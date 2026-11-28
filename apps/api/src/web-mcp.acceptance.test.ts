@@ -181,6 +181,19 @@ test(
     await editor.getByLabel('폴더 이름').fill(destination);
     await button(editor, '만들기').click();
     await button(editor, 'MCP 연결').click();
+    await editor
+      .context()
+      .grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await button(editor, '등록 명령 복사').click();
+    await editor
+      .getByRole('status')
+      .getByText('Codex 등록 명령을 복사했습니다.')
+      .waitFor();
+    assert.equal(
+      await editor.evaluate(() => navigator.clipboard.readText()),
+      `codex mcp add cibo-drive-oauth --url '${origin}/api/mcp' --oauth-client-id cibo-codex`,
+    );
+    await editor.getByText('수동 토큰으로 연결', { exact: true }).click();
     await editor.getByLabel('연결 이름').fill('인수시험');
     await button(editor, '읽기 전용 토큰 발급').click();
     const token = await editor.getByLabel(/발급된 토큰/).inputValue();

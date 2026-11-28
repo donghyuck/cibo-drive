@@ -68,6 +68,7 @@ export async function verifyApp(db, s3, bucket, manifest) {
     await page.goto(origin);
     const btn = (name) => page.getByRole('button', { name, exact: true });
     await btn('MCP 연결').click();
+    await page.getByText('수동 토큰으로 연결', { exact: true }).click();
     await page.getByLabel('연결 이름').fill('복원 연습');
     await btn('읽기 전용 토큰 발급').click();
     const token = await page.getByLabel(/발급된 토큰/).inputValue();
