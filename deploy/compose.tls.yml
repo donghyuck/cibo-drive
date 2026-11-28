@@ -1,0 +1,18 @@
+services:
+  web:
+    volumes:
+      - type: bind
+        source: ./tls-files.caddy
+        target: /etc/caddy/site.d/tls-files.caddy
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${TLS_CERT_FILE:?Set TLS_CERT_FILE}
+        target: /etc/caddy/certificates/fullchain.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${TLS_KEY_FILE:?Set TLS_KEY_FILE}
+        target: /etc/caddy/certificates/key.pem
+        read_only: true
+        bind: {create_host_path: false}

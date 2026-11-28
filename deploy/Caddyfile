@@ -1,4 +1,5 @@
 {$SITE_ADDRESS} {
+	import /etc/caddy/site.d/*.caddy
 	@api path /api/* /.well-known/oauth-*
 	handle @api {
 		reverse_proxy api:4000
