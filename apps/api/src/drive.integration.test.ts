@@ -164,10 +164,14 @@ test('team approval, space access and original file lifecycle', async (t) => {
     );
   await grant('active', 'editor', true);
   const verifier = 'a'.repeat(64);
+  const legacyCallback = createHash('sha256')
+    .update(origin + '/api/mcp')
+    .digest('base64url')
+    .slice(0, 12);
   const authorization = {
     client_id: 'cibo-codex',
     response_type: 'code',
-    redirect_uri: 'http://127.0.0.1:49233/callback/fwqfvb1UgHvX',
+    redirect_uri: 'http://127.0.0.1:49233/callback',
     state: 'test-state',
     code_challenge: createHash('sha256').update(verifier).digest('base64url'),
     code_challenge_method: 'S256',
@@ -180,10 +184,26 @@ test('team approval, space access and original file lifecycle', async (t) => {
       approve: true,
       ...extra,
     });
+  assert.equal(
+    (
+      await approve({
+        redirect_uri: 'http://127.0.0.1:49233/callback/abcdefghijkl',
+      })
+    ).status,
+    400,
+  );
+  const denied = await approve({
+    redirect_uri: 'http://127.0.0.1:49233/callback/' + legacyCallback,
+    approve: false,
+  });
+  const deniedUrl = new URL((await denied.json()).redirect);
+  assert.equal(deniedUrl.searchParams.get('iss'), origin);
+  assert.equal(deniedUrl.searchParams.get('error'), 'access_denied');
   const consent = await approve();
   assert.equal(consent.status, 200);
   const redirect = new URL((await consent.json()).redirect);
   assert.equal(redirect.searchParams.get('state'), authorization.state);
+  assert.equal(redirect.searchParams.get('iss'), origin);
   const redeem = (extra: Record<string, string> = {}) =>
     request('oauth/token', '', {
       method: 'POST',
@@ -202,7 +222,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(
     (
       await redeem({
-        redirect_uri: 'http://127.0.0.1:49234/callback/fwqfvb1UgHvX',
+        redirect_uri: 'http://127.0.0.1:49234/callback',
       })
     ).status,
     400,
@@ -216,9 +236,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(redeemed.status, 200);
   const oauth = await redeemed.json();
   assert.equal((await redeem()).status, 400);
-  const oauthConnection = (await (await request('mcp-tokens', member)).json()).find(
-    (row: { oauth: boolean }) => row.oauth,
-  );
+  const oauthConnection = (
+    await (await request('mcp-tokens', member)).json()
+  ).find((row: { oauth: boolean }) => row.oauth);
   assert.ok(oauthConnection);
   const oauthStatus = (token: string) =>
     request('mcp', '', { headers: { Authorization: 'Bearer ' + token } });
@@ -234,19 +254,39 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(renewed.status, 200);
   const rotated = await renewed.json();
   assert.notEqual(rotated.refresh_token, oauth.refresh_token);
-  assert.equal((await refresh(oauth.refresh_token)).status, 400);
+
   assert.equal((await oauthStatus(rotated.access_token)).status, 405);
   await grant('active', 'editor', false);
   assert.equal((await oauthStatus(rotated.access_token)).status, 403);
   assert.equal((await refresh(rotated.refresh_token)).status, 400);
   await grant('active', 'editor', true);
+  const separate = new URL((await (await approve()).json()).redirect);
+  const separateTokens = await (
+    await redeem({ code: separate.searchParams.get('code')! })
+  ).json();
+  assert.equal((await oauthStatus(separateTokens.access_token)).status, 405);
+
+  // Simulate OAuth retry of a superseded credential after two rotations.
+  const secondRotation = await refresh(rotated.refresh_token);
+  assert.equal(secondRotation.status, 200);
+  const latestOAuth = await secondRotation.json();
+  assert.equal((await refresh(oauth.refresh_token)).status, 400);
+  assert.equal((await oauthStatus(latestOAuth.access_token)).status, 401);
+  assert.equal((await refresh(latestOAuth.refresh_token)).status, 400);
+  assert.equal((await oauthStatus(separateTokens.access_token)).status, 405);
+
+  const connections = await (await request('mcp-tokens', member)).json();
+  assert.equal(connections.length, 1);
+  assert.notEqual(connections[0].id, oauthConnection.id);
   assert.equal(
-    (await request('mcp-tokens/' + oauthConnection.id, member, { method: 'DELETE' }))
-      .status,
+    (
+      await request('mcp-tokens/' + connections[0].id, member, {
+        method: 'DELETE',
+      })
+    ).status,
     204,
   );
-  assert.equal((await oauthStatus(rotated.access_token)).status, 401);
-  assert.equal((await refresh(rotated.refresh_token)).status, 400);
+  assert.equal((await refresh(separateTokens.refresh_token)).status, 400);
   const issue = await post('mcp-tokens', member, {
     name: 'Integration client',
   });

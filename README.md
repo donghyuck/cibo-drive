@@ -116,7 +116,7 @@ npx --package=node@24 --package=@modelcontextprotocol/inspector@2.17.0 mcp-inspe
 codex mcp add cibo-drive-oauth --url http://localhost:3000/api/mcp --oauth-client-id cibo-codex
 ```
 
-OAuth 로그인이 자동 시작됩니다. 이미 등록한 서버는 `codex mcp login cibo-drive-oauth`로 로그인할 수 있습니다. 브라우저에서 기존 Cibo 계정으로 로그인하고 **읽기 권한 승인**을 선택합니다. Codex가 인증 정보를 저장하고 필요할 때 갱신합니다. 접근 토큰은 1시간, 갱신 토큰은 마지막 갱신부터 90일간 유효합니다. **MCP 연결**에서 해제하면 접근과 갱신이 모두 종료됩니다. 팀 서버는 HTTPS 주소를 사용하고 브라우저·클라이언트의 서버 주소를 동일하게 지정합니다.
+OAuth 로그인이 자동 시작됩니다. 이미 등록한 서버는 `codex mcp login cibo-drive-oauth`로 로그인할 수 있습니다. 브라우저에서 기존 Cibo 계정으로 로그인하고 **읽기 권한 승인**을 선택합니다. Codex가 인증 정보를 저장하고 필요할 때 갱신합니다. 접근 토큰은 1시간, 갱신 토큰은 마지막 갱신부터 90일간 유효합니다. **MCP 연결**에서 해제하면 접근과 갱신이 모두 종료됩니다. 이미 교체한 갱신 토큰이 다시 사용되면 해당 연결을 종료하며, Codex에서 다시 승인해야 합니다. 팀 서버는 HTTPS 주소를 사용하고 브라우저·클라이언트의 서버 주소를 동일하게 지정합니다.
 
 ### Codex에서 연결 확인과 범위 요약
 
