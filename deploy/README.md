@@ -10,6 +10,29 @@
 
 저장소 연결은 `npm run infra:check`로 확인한다. `npm run test:drive`는 지정한 DB에 임시 스키마를 만들고 지정한 버킷에 시험 객체를 쓴 뒤 정리한다. API는 `npm run dev`를 다시 시작할 때 새 환경을 읽는다.
 
+### HTTPS 시험 배포에서 OCI 사용
+
+이미 사용 중인 OCI Object Storage의 경우 서버 배포 설정에 `S3_ENDPOINT`와 `S3_REGION`을 설정하고 다음처럼 웹과 API만 시작한다. `SITE_DOMAIN`은 DNS를 연결하고 Google OAuth 클라이언트에 승인된 JavaScript 원본으로 등록한 실제 HTTPS 주소의 호스트명이다. 시험 데이터가 운영 DB와 섞이지 않도록 시험용 DB와 버킷을 지정한다.
+
+```sh
+docker compose -f compose.yml config --quiet
+docker compose -f compose.yml up -d --wait web api
+docker compose -f compose.yml exec -T api node apps/api/dist/check-infra.js
+```
+
+브라우저에서 이 HTTPS 주소를 열어 Google 로그인 후 문서 공간 접근 권한을 확인한다. 시험 문서를 업로드한 뒤 **MCP 연결**의 Codex 등록 명령으로 읽기 권한을 승인한다. 질문 검색 결과의 출처를 열고, 새 Codex 세션에서도 조회되는지 확인한다. 시험 계정의 공간 권한을 제거할 때 검색과 기존 링크가 차단되는지 검사한 다음 접근을 복구한다.
+
+### 이미 발급한 TLS 인증서 사용
+
+DNS-01로 발급한 인증서를 사용하려면 같은 배포 디렉터리의 `compose.tls.yml`을 함께 지정한다. 서버 설정에 `TLS_CERT_FILE`(서버 인증서와 중간 인증서가 포함된 PEM), `TLS_KEY_FILE`(해당 개인키)의 절대경로를 설정한다. `SITE_DOMAIN`은 인증서를 발급한 호스트명과 일치해야 한다. 두 파일은 Caddy 컨테이너에 읽기 전용으로 연결된다.
+
+```sh
+docker compose -f compose.yml -f compose.tls.yml config --quiet
+docker compose -f compose.yml -f compose.tls.yml up -d --wait web api
+```
+
+갱신된 인증서와 개인키 파일을 배포한 뒤 같은 Compose 설정으로 웹 컨테이너를 다시 생성한다. 컨테이너가 새 파일을 읽고 외부 HTTPS 접속에서 새 만료일이 반환되는지 확인한다.
+
 ## 기존 DB를 사용해 로컬에서 먼저 운영하기
 
 PostgreSQL은 기존 `dev-postgres-vm`의 Cibo 전용 DB를 사용한다. 로컬 PC에서는 웹·API를 실행하고 SeaweedFS만 Docker로 띄울 수 있다. 저장소 루트의 `.env`를 준비하고, `DATABASE_URL`에는 VPN 등으로 접근할 수 있는 DB의 실제 사설 DNS 이름과 전용 계정을 입력한다. OCI 콘솔의 VM 표시 이름은 DNS 이름과 다를 수 있다. 최초 DB·역할 생성과 TLS 설정은 아래 2절을 따른다.

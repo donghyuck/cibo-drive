@@ -1,0 +1,1 @@
+tls /etc/caddy/certificates/fullchain.pem /etc/caddy/certificates/key.pem
