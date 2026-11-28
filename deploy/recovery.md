@@ -23,6 +23,36 @@ node --import tsx scripts/recovery/rehearse.mjs "$archive"
 
 백업은 새 디렉터리에만 쓴다. 모든 객체의 크기 및 SHA-256 검사 후 마지막에 생성되는 `manifest.json`이 완료 표시다. 정상 아카이브에는 `database.dump`, `objects/<객체 키>`, manifest가 있다. 소유자 전용 권한의 **암호화되지 않은** 사본이므로 별도 보관소로 반출할 때는 암호화한다. 자격증명, 아카이브, manifest를 Git에 넣지 않는다.
 
+## macOS 정기 백업
+
+현재처럼 DB와 객체 저장소가 다른 서버에 있을 때, 로그인된 Mac에서 **매일 오전 3시(현지 시간)**에 백업을 실행한다. 완료된 아카이브만 공개하며 새 백업이 성공한 뒤 이 작업이 만든 **14일 이상 지난 아카이브**를 정리한다. 실패하면 macOS 알림을 요청하고 시스템 로그와 작업 오류 로그에 기록한다. Mac이 꺼져 있거나 사용자가 로그아웃되어 있는 시간에는 예약 실행의 성공을 별도로 확인해야 한다.
+
+```sh
+# 저장소 루트에서 실행. node, pg_dump, age, Python 3과 프로젝트 의존성이 필요하다.
+umask 077
+store="$HOME/.local/share/cibo-drive/scheduled-backups"
+keys="$HOME/.config/cibo-drive/recovery"
+mkdir -m 700 -p "$store" "$keys"
+test -f "$keys/backup.agekey" || age-keygen -o "$keys/backup.agekey"
+age-keygen -y "$keys/backup.agekey" > "$keys/recipients.txt"
+python3 scripts/recovery/install-macos-backup.py .env "$store" "$keys/recipients.txt"
+launchctl kickstart "gui/$(id -u)/org.cibo-drive.backup"
+```
+
+이 작업은 송신 서버와 별도인 Mac에 age 암호화 사본을 보관한다. 예약 작업은 공개 수신자 키만 사용한다. 복구용 개인키와 원본 접속 설정은 아카이브에 포함되지 않는다. Mac 분실에도 복구할 수 있도록 개인키를 독립적인 보관 장소에 보관한다. 실행 결과는 저장 경로의 `logs/stdout.log`와 `logs/stderr.log`에서 확인한다. 로그 경로는 자동 보존 대상에서 제외된다.
+
+예약 작업은 설치한 시점의 스크립트를 복사해 실행한다. 스크립트 버전을 갱신하려면 실행 중인 백업이 끝난 뒤 LaunchAgent를 내리고 해당 plist 파일을 별도 이름으로 옮긴 후 같은 설치 명령을 다시 실행한다.
+
+복원 훈련 시 암호화 사본을 소유자만 접근 가능한 별도 디렉터리에서 풀고, 아카이브의 `manifest.json`과 원본·DB 지문을 확인한다.
+
+```sh
+archive=$(mktemp -d)
+age -d -i "$keys/backup.agekey" "$store/cibo-YYYYMMDDTHHMMSSZ.tar.gz.age" | tar -xzf - -C "$archive"
+node --import tsx scripts/recovery/rehearse.mjs "$archive"
+```
+
+Google 재로그인과 Codex 재승인을 확인할 때는 같은 복원본을 승인된 HTTPS 주소의 격리 배포에 연결한다. Google로 다시 로그인하고 Codex에서 새 연결을 승인한 뒤, 문서 질문과 출처 링크를 확인한다. 복구 시간을 복호화 시작부터 출처 확인까지 기록한다.
+
 ## 검증과 전환
 
 1. 복원 도구는 덤프·객체 체크섬을 확인하고 매번 새 Docker 네트워크, PostgreSQL DB, SeaweedFS 버킷을 만든다. 원본 접속 정보 없이 실행한다. 새 DB의 전용 소유 계정으로 스키마·데이터를 복원하고 객체 키를 보존해 원본을 적재한다.

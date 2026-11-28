@@ -1,0 +1,63 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+if [ "$#" -ne 3 ]; then
+  echo 'Usage: run-scheduled-backup.sh SOURCE_ENV BACKUP_DIRECTORY AGE_RECIPIENT_FILE' >&2
+  exit 2
+fi
+
+source_env="$1"
+backup_dir="$2"
+recipients="$3"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+stage=
+locked=false
+failure_stage=initialization
+cleanup() {
+  code=$?
+  trap - EXIT
+  if [ -n "$stage" ]; then rm -rf -- "$stage"; fi
+  if [ "$locked" = true ]; then rmdir "$backup_dir/.backup-lock"; fi
+  if [ "$code" -ne 0 ]; then
+    message="Cibo Drive backup failed ($failure_stage, exit $code). Check the backup log."
+    printf '%s %s\n' "$stamp" "$message" >&2
+    /usr/bin/logger -t cibo-drive-backup "$message" || true
+    if [ -x /usr/bin/osascript ]; then
+      if /usr/bin/osascript -e "display notification \"$message\" with title \"Cibo Drive backup failed\"" >/dev/null 2>&1; then
+        echo 'macOS failure notification requested.' >&2
+      else
+        echo 'macOS notification unavailable. The failure was written to the system log.' >&2
+      fi
+    fi
+  fi
+  exit "$code"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+test -r "$source_env"
+test -r "$recipients"
+mkdir -p -m 700 "$backup_dir"
+mkdir "$backup_dir/.backup-lock"
+locked=true
+stage="$(mktemp -d "$backup_dir/.stage.XXXXXXXX")"
+archive="cibo-$stamp.tar.gz.age"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+
+failure_stage=snapshot
+node --env-file="$source_env" "$script_dir/backup.mjs" "$stage/archive"
+test -s "$stage/archive/manifest.json"
+failure_stage=encryption
+tar -C "$stage/archive" -czf - database.dump manifest.json objects |
+  age -R "$recipients" -o "$stage/$archive"
+test -s "$stage/$archive"
+failure_stage=publication
+mv -n "$stage/$archive" "$backup_dir/$archive"
+test ! -e "$stage/$archive"
+failure_stage=retention
+# Only expire completed archives from this job, after publishing a new one.
+find "$backup_dir" -maxdepth 1 -type f -name 'cibo-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z.tar.gz.age' \
+  -mtime +13 -delete
+printf '%s backup ready: %s\n' "$stamp" "$archive"
