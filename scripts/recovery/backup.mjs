@@ -44,6 +44,7 @@ try {
       ),
       'lgn_ssn',
       'mcp_acs_tkn',
+      ...(names.includes('mcp_rfrsh_tkn_hstry') ? ['mcp_rfrsh_tkn_hstry'] : []),
     ]
       .sort()
       .join()
@@ -62,6 +63,7 @@ try {
       '--schema=public',
       '--exclude-table-data=public.lgn_ssn',
       '--exclude-table-data=public.mcp_acs_tkn',
+      '--exclude-table-data=public.mcp_rfrsh_tkn_hstry',
       '--snapshot=' + point.snapshot,
       '--file',
       join(dir, 'database.dump'),

@@ -40,6 +40,7 @@ export function oauthDiscovery(origin: string) {
   router.get('/oauth-authorization-server', (_, res) =>
     res.json({
       issuer: origin,
+      authorization_response_iss_parameter_supported: true,
       authorization_endpoint: origin + '/api/oauth/authorize',
       token_endpoint: origin + '/api/oauth/token',
       response_types_supported: ['code'],
@@ -74,11 +75,24 @@ const authorizeRequest = z.object({
   scope: z.literal(scope).optional(),
 });
 
+function validCallback(redirectUri: string, origin: string) {
+  const { pathname } = new URL(redirectUri);
+  // Older Codex versions append the first 12 base64url characters of the
+  // MCP server URL's SHA-256 digest. Allow exactly that server's legacy path.
+  const callbackId = createHash('sha256')
+    .update(resourceUrl(origin))
+    .digest('base64url')
+    .slice(0, 12);
+  return pathname === '/callback' || pathname === '/callback/' + callbackId;
+}
+
 function authorization(input: unknown, origin: string) {
   const request = authorizeRequest.safeParse(input);
   if (
     !request.success ||
-    (request.data.resource && request.data.resource !== resourceUrl(origin))
+    !validCallback(request.data.redirect_uri, origin) ||
+    (request.data.resource !== undefined &&
+      request.data.resource !== resourceUrl(origin))
   )
     throw new HttpError(400, 'Codex의 OAuth 요청 주소와 설정을 확인하세요.');
   return request.data;
@@ -125,28 +139,50 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
       const condition = refresh
         ? 't.rfrsh_tkn_sha256=$1 AND t.rfrsh_expry_dt>now()'
         : 't.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge=$5 AND t.oauth_redirect_url=$6';
-      const updated = await db.query(
-        `UPDATE mcp_acs_tkn t SET tkn_sha256=$3, expry_dt=now()+interval '1 hour',
+      const proofHash = sha256(proof);
+      const updated = await transaction(db, async (client) => {
+        const result = await client.query(
+          `UPDATE mcp_acs_tkn t SET tkn_sha256=$3, expry_dt=now()+interval '1 hour',
         rfrsh_tkn_sha256=$4, rfrsh_expry_dt=now()+interval '90 days',
         pkce_challenge=NULL, oauth_redirect_url=NULL
         WHERE ${condition} AND t.oauth_rsrc_url=$2
         AND EXISTS (SELECT 1 FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
-          WHERE a.acnt_idntfr=t.acnt_idntfr AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=t.doc_space_idntfr)`,
-        [
-          sha256(proof),
-          resourceUrl(origin),
-          accessDigest(accessToken, origin),
-          sha256(refreshToken),
-          ...(refresh
-            ? []
-            : [
-                createHash('sha256')
-                  .update(body.code_verifier)
-                  .digest('base64url'),
-                body.redirect_uri,
-              ]),
-        ],
-      );
+          WHERE a.acnt_idntfr=t.acnt_idntfr AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=t.doc_space_idntfr)
+        RETURNING t.tkn_idntfr`,
+          [
+            proofHash,
+            resourceUrl(origin),
+            accessDigest(accessToken, origin),
+            sha256(refreshToken),
+            ...(refresh
+              ? []
+              : [
+                  createHash('sha256')
+                    .update(body.code_verifier)
+                    .digest('base64url'),
+                  body.redirect_uri,
+                ]),
+          ],
+        );
+        if (refresh) {
+          if (result.rowCount) {
+            await client.query(
+              'INSERT INTO mcp_rfrsh_tkn_hstry (rfrsh_tkn_sha256,tkn_idntfr) VALUES ($1,$2)',
+              [proofHash, result.rows[0].tkn_idntfr],
+            );
+          } else {
+            // A second UPDATE racing with rotation waits for the winning
+            // transaction. This statement can then see its committed history.
+            await client.query(
+              `DELETE FROM mcp_acs_tkn t USING mcp_rfrsh_tkn_hstry h
+                WHERE h.rfrsh_tkn_sha256=$1 AND t.tkn_idntfr=h.tkn_idntfr
+                  AND t.oauth_rsrc_url=$2 AND t.rfrsh_expry_dt>now()`,
+              [proofHash, resourceUrl(origin)],
+            );
+          }
+        }
+        return result;
+      });
       if (!updated.rowCount)
         return res.status(400).json({ error: 'invalid_grant' });
       return res.json({
@@ -168,6 +204,7 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
     const user = res.locals.user;
     const redirect = new URL(request.redirect_uri);
     redirect.searchParams.set('state', request.state);
+    redirect.searchParams.set('iss', origin);
     if (req.body.approve === false) {
       redirect.searchParams.set('error', 'access_denied');
       return res.json({ redirect: redirect.href });
