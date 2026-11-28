@@ -14,7 +14,6 @@ import {
   Home,
   ArrowUp,
   LayoutGrid,
-  Layers3,
   List,
   Search,
   Upload,
@@ -338,13 +337,13 @@ export function FileBrowser({
           />
         </div>
         <div className="space-tools">
-          <button onClick={() => setLookup('evidence')}>
+          <button className="ask-drive" onClick={() => setLookup('evidence')}>
             <MessageCircleQuestion />
             질문 검색
           </button>
           <button onClick={() => setLookup('search')}>
             <Search />
-            전체 공간 검색
+            파일명 검색
           </button>
           {writable && (
             <button onClick={() => setLookup('trash')}>
@@ -410,25 +409,19 @@ export function FileBrowser({
           ))}
         </nav>
         <div className="cover">
-          <div className="cover-art" aria-hidden="true">
-            <div className="folio">
-              <i className="folio-back" />
-              <i className="leaf one" />
-              <i className="leaf two" />
-              <i className="leaf three" />
-              <i className="folio-front">
-                <Layers3 />
-              </i>
-            </div>
-          </div>
           <div className="heading">
-            <div>
-              <h1>{current.name}</h1>
-              <p>
-                폴더 {folder.entries.filter((i) => i.folder).length}개{' '}
-                <span>·</span> 파일{' '}
-                {folder.entries.filter((i) => !i.folder).length}개
-              </p>
+            <div className="folder-heading">
+              <span className="folder-heading-icon">
+                <FolderIcon aria-hidden="true" />
+              </span>
+              <div>
+                <h1>{current.name}</h1>
+                <p>
+                  폴더 {folder.entries.filter((i) => i.folder).length}개{' '}
+                  <span>·</span> 파일{' '}
+                  {folder.entries.filter((i) => !i.folder).length}개
+                </p>
+              </div>
             </div>
             {writable && (
               <div>

@@ -65,7 +65,10 @@ export function EvidenceSearch({
       }}
     >
       <header>
-        <h2 id="evidence-title">질문으로 검색</h2>
+        <div>
+          <h2 id="evidence-title">질문으로 검색</h2>
+          <p>문서 본문에서 관련 문단과 출처를 찾습니다.</p>
+        </div>
         <button className="icon" aria-label="검색 닫기" onClick={close}>
           <X />
         </button>
@@ -100,14 +103,15 @@ export function EvidenceSearch({
             {results.map((hit) => (
               <li key={[hit.fileId, hit.segment, hit.offset].join(':')}>
                 <button className="evidence-hit" onClick={() => open(hit)}>
-                  <strong>{hit.name}</strong>
-                  <small>
-                    {[...hit.path.slice(0, -1), sourceLocation(hit)].join(
-                      ' / ',
-                    )}{' '}
-                    <ArrowUpRight size={14} />
+                  <span className="evidence-title-row">
+                    <strong>{hit.name}</strong>
+                    <ArrowUpRight size={16} aria-hidden="true" />
+                  </span>
+                  <small className="evidence-location">
+                    <span>{sourceLocation(hit)}</span>
+                    {hit.path.slice(0, -1).join(' / ')}
                   </small>
-                  <span>{hit.text}</span>
+                  <span className="evidence-excerpt">{hit.text}</span>
                 </button>
               </li>
             ))}
