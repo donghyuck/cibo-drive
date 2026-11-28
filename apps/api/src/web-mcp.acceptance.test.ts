@@ -176,7 +176,28 @@ test(
         (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key })))
           .Body as Readable,
     );
+    assert.equal(
+      await indexNext(db, {
+        ...embeddings,
+        embed: async () => {
+          throw Error('Embedding HTTP 429');
+        },
+      }),
+      true,
+    );
+    await db.query(
+      "INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr) SELECT acnt_idntfr,1 FROM user_acnt WHERE oidc_subject='owner' ON CONFLICT DO NOTHING",
+    );
+    await owner.reload();
+    await button(owner, '색인 관리').click();
+    await owner.getByText('Embedding HTTP 429', { exact: true }).waitFor();
+    await button(owner, existing + ' 재시도').click();
+    await owner.getByText(/재시도를 대기열에 등록했습니다/).waitFor();
+    await owner.getByText(/임베딩 대기 또는 처리 중/).waitFor();
     assert.equal(await indexNext(db, embeddings), true);
+    await button(owner, '새로고침').click();
+    await owner.getByText(/색인 완료/).waitFor();
+    await button(owner, '계정 관리').click();
     await button(editor, '새 폴더').click();
     await editor.getByLabel('폴더 이름').fill(destination);
     await button(editor, '만들기').click();

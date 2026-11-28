@@ -1,6 +1,7 @@
 'use client';
 
 import { Layers3 } from 'lucide-react';
+import { IndexOperations } from './index-operations';
 import { McpConnections } from './mcp-connections';
 import { Sidebar } from './sidebar';
 import { FileBrowser, type Folder } from './file-browser';
@@ -94,7 +95,13 @@ export default function Drive() {
   const [clientId, setClientId] = useState('');
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState('');
-  const [view, setView] = useState<'files' | 'accounts' | 'mcp'>('files');
+  const [view, setView] = useState<'files' | 'accounts' | 'mcp' | 'indexing'>(
+    'files',
+  );
+  const canViewIndex =
+    user?.role === 'admin' &&
+    user.status === 'active' &&
+    Boolean(user.space_id);
   const [oauthRequest, setOAuthRequest] = useState<Record<
     string,
     string
@@ -160,6 +167,8 @@ export default function Drive() {
         user={user}
         view={view}
         canManage={accounts.length > 0}
+        canViewIndex={canViewIndex}
+        onIndex={() => setView('indexing')}
         onFiles={() =>
           void act(async () => {
             await refresh();
@@ -245,6 +254,8 @@ export default function Drive() {
           <McpConnections
             canIssue={user.status === 'active' && Boolean(user.space_id)}
           />
+        ) : canViewIndex && view === 'indexing' ? (
+          <IndexOperations />
         ) : user && view === 'accounts' && accounts.length > 0 ? (
           <section className="admin">
             <h1>계정 관리</h1>

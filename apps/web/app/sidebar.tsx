@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Files,
+  ListChecks,
   Plug,
   Layers3,
   LogOut,
@@ -13,8 +14,10 @@ import {
 
 type SidebarProps = {
   user: { email: string; role: 'admin' | 'editor' | 'viewer' } | null;
-  view: 'files' | 'accounts' | 'mcp';
+  view: 'files' | 'accounts' | 'mcp' | 'indexing';
   canManage: boolean;
+  canViewIndex: boolean;
+  onIndex: () => void;
   onFiles: () => void;
   onManage: () => void;
   onMcp: () => void;
@@ -34,6 +37,8 @@ export function Sidebar({
   user,
   view,
   canManage,
+  canViewIndex,
+  onIndex,
   onFiles,
   onManage,
   onMcp,
@@ -84,6 +89,17 @@ export function Sidebar({
         <Plug />
         <span>MCP 연결</span>
       </button>
+      {canViewIndex && (
+        <button
+          title="색인 관리"
+          aria-label="색인 관리"
+          aria-current={view === 'indexing' ? 'page' : undefined}
+          onClick={() => select(onIndex)}
+        >
+          <ListChecks />
+          <span>색인 관리</span>
+        </button>
+      )}
       {canManage && (
         <button
           title="계정 관리"
