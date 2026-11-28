@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api, post } from './drive-api';
 
-type Connection = { id: string; name: string; expires_at: string };
+type Connection = {
+  id: string;
+  name: string;
+  expires_at: string;
+  oauth?: boolean;
+};
 export function McpConnections({ canIssue }: { canIssue: boolean }) {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [name, setName] = useState(''),
@@ -10,6 +15,7 @@ export function McpConnections({ canIssue }: { canIssue: boolean }) {
   const [endpoint, setEndpoint] = useState(''),
     [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false);
+  const command = `codex mcp add cibo-drive --url '${endpoint}' --bearer-token-env-var CIBO_MCP_TOKEN`;
   async function refresh() {
     setConnections(await api('mcp-tokens'));
   }
@@ -36,6 +42,18 @@ export function McpConnections({ canIssue }: { canIssue: boolean }) {
         MCP를 지원하는 앱에서 내 문서 공간을 검색하고 파일 본문과 출처를 읽을 수
         있습니다.
       </p>
+      <details open>
+        <summary>Codex에서 브라우저로 연결하기</summary>
+        <pre>
+          {endpoint &&
+            `codex mcp add cibo-drive-oauth --url '${endpoint}' --oauth-client-id cibo-codex`}
+        </pre>
+        <p>
+          Codex가 연 브라우저에서 로그인하고 읽기 권한을 승인하세요. 연결은
+          사용할 때 자동 갱신되며, 90일 동안 갱신하지 않으면 다시 로그인해야
+          합니다.
+        </p>
+      </details>
       <ol className="mcp-steps">
         <li>
           <h2>연결 이름을 정하고 토큰을 발급하세요</h2>
@@ -114,6 +132,44 @@ export function McpConnections({ canIssue }: { canIssue: boolean }) {
             앱의 MCP 설정에서 연결 방식은 <strong>Streamable HTTP</strong>를
             선택하고 아래 서버 주소를 붙여 넣으세요.
           </p>
+          <details>
+            <summary>Codex에 연결하기</summary>
+            <p>
+              Mac 터미널(zsh)에서 아래 첫 줄을 실행하고 발급된 토큰을 붙여
+              넣으세요. 입력은 화면에 표시되지 않습니다.
+            </p>
+            <pre>
+              read -rs 'CIBO_MCP_TOKEN?Cibo 토큰: ' &amp;&amp; export
+              CIBO_MCP_TOKEN
+            </pre>
+            <pre>{command}</pre>
+            <button
+              disabled={!endpoint}
+              onClick={() =>
+                void action(async () => {
+                  await navigator.clipboard.writeText(command);
+                  setMessage('Codex 등록 명령을 복사했습니다.');
+                })
+              }
+            >
+              Codex 등록 명령 복사
+            </button>
+            <p>
+              <code>codex mcp get cibo-drive</code>로 등록을 확인하고, 같은
+              터미널에서 <code>codex</code>를 실행하세요. 데스크톱 앱은 앱 실행
+              환경에도 CIBO_MCP_TOKEN이 필요합니다.
+            </p>
+            <p>
+              Codex에 “cibo-drive의 connection_status를 실행해줘”라고
+              요청하세요. 인증과 현재 공간의 색인 완료 파일 수를 확인한 뒤 질문
+              검색을 시험할 수 있습니다.
+            </p>
+            <p>
+              연결 거부 시 서버 주소와 실행 상태를 확인하세요. 401이면 토큰
+              만료·해제 또는 실행 환경을, 403이면 계정 상태와 공간 권한을
+              확인하세요.
+            </p>
+          </details>
           <div className="mcp-endpoint">
             <label>
               서버 주소
@@ -165,7 +221,8 @@ export function McpConnections({ canIssue }: { canIssue: boolean }) {
             <div>
               <strong>{c.name}</strong>
               <small>
-                {new Date(c.expires_at).toLocaleDateString('ko-KR')} 만료
+                {new Date(c.expires_at).toLocaleDateString('ko-KR')}{' '}
+                {c.oauth ? '미사용 시 만료' : '만료'}
               </small>
             </div>
             <button
