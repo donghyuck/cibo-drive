@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Copy, Terminal, Plug2 } from 'lucide-react';
+import chatgptPlugin from './chatgpt-plugin.json';
 import { api, post } from './drive-api';
 
 type Connection = {
@@ -49,6 +50,9 @@ export function McpConnections({ canIssue }: { canIssue: boolean }) {
         MCP를 지원하는 앱에서 내 문서 공간을 검색하고 파일 본문과 출처를 읽을 수
         있습니다.
       </p>
+      <a className="chatgpt-connect primary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
+        <Plug2 size={16} aria-hidden="true" /> ChatGPT에서 연결
+      </a>
       <details className="mcp-help">
         <summary>폴더 생성 및 파일 업로드 승인</summary>
         <p>편집자와 관리자는 별도 OAuth 연결에서 <code>documents:read documents:write</code>를 요청한 뒤 쓰기 동의란을 선택하세요. 기존 읽기 연결은 계속 사용할 수 있습니다.</p>
@@ -58,6 +62,7 @@ export function McpConnections({ canIssue }: { canIssue: boolean }) {
         <summary>ChatGPT · Claude · Gemini CLI 연결</summary>
         <p>앱의 원격 MCP 서버 주소에 <code>{endpoint}</code>를 입력하고 OAuth를 선택하세요.</p>
         <p>공개 클라이언트 ID는 ChatGPT <code>cibo-chatgpt</code>, Claude <code>cibo-claude</code>, Gemini CLI <code>cibo-gemini</code>입니다. 시크릿은 비워 두고 권한 범위로 <code>documents:read</code>를 사용하세요.</p>
+        <p>아이콘 파일을 요청하는 앱에서는 <a href="/icon.png" download="cibo-drive.png">Cibo Drive 아이콘 다운로드</a>를 사용하세요.</p>
       </details>
       <section
         className="mcp-card mcp-codex"

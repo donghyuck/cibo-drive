@@ -1120,6 +1120,16 @@ dialog.lookup {
 .mcp-connections h2 { font-size: 19px; }
 .mcp-connections p { margin-block: 8px; }
 .mcp-connections input { width: 100%; min-width: 0; }
+.chatgpt-connect {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: start;
+  justify-self: start;
+  padding: 9px 14px;
+  border-radius: 8px;
+  text-decoration: none;
+}
 .mcp-card {
   min-width: 0;
   margin-block: 12px;

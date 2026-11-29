@@ -90,6 +90,12 @@ AI 에이전트 ─→ MCP 서버 ──┘
 - MVP에서는 관리자 승인 및 파일 변경을 웹에서만 수행합니다. MCP에서 업로드·수정·삭제를 지원하지 않습니다.
 - 원본과 메타데이터를 함께 백업하고 복원까지 검증합니다. 웹은 Next.js/React, API·MCP는 Node.js/Express와 공식 MCP SDK로 구성합니다. 메타데이터는 PostgreSQL, 파일은 S3 호환 비공개 저장소를 사용합니다.
 
+## ChatGPT 연결과 배포 ZIP
+
+웹의 **MCP 연결 → ChatGPT에서 연결**은 기존 Cibo Drive 플러그인 카드를 엽니다. ChatGPT에서 카드에 접근할 수 있는 사용자가 자신의 Cibo Drive 계정으로 OAuth를 승인합니다.
+
+GitHub Release를 게시하면 해당 태그의 아이콘, 설명, 웹사이트 주소와 등록된 앱 ID를 담은 `cibo-drive-chatgpt.zip`이 릴리스 자산에 첨부됩니다. 태그는 `v1.0.3`처럼 플러그인에 사용할 버전을 지정합니다. 수동 빌드 명령은 `python3 scripts/package-chatgpt-plugin.py v1.0.3 cibo-drive-chatgpt.zip`입니다. ChatGPT 카드 메타데이터 갱신은 기존 카드의 **새 버전 업로드**에서 진행합니다.
+
 ## 사용자 인증 MCP 연결
 
 Google로 웹에 로그인한 뒤 사이드바 **MCP 연결**에서 연결 이름을 입력하고 읽기 전용 토큰을 발급합니다. 현재 공간에 접근 가능한 활성 사용자(조회자 포함)가 발급할 수 있습니다. 토큰은 사용자와 발급 당시 공간에 묶이며, 30일 후 만료됩니다. 원문은 발급 직후에만 복사할 수 있습니다. 연결 해제는 해당 토큰만 폐기합니다.

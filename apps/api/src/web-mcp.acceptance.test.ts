@@ -203,6 +203,10 @@ test(
     await editor.getByLabel('폴더 이름').fill(destination);
     await button(editor, '만들기').click();
     await button(editor, 'MCP 연결').click();
+    const connectLink = editor.getByRole('link', {name:'ChatGPT에서 연결'});
+    assert.equal(await connectLink.getAttribute('href'), 'https://chatgpt.com/plugins/plugin_asdk_app_6b0be06845d081919a26ac6841781a6c');
+    assert.equal(await connectLink.getAttribute('target'), '_blank');
+
     await editor
       .context()
       .grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
@@ -232,6 +236,15 @@ test(
       }),
     );
     t.after(() => mcp.close());
+    const icon = mcp.getServerVersion()?.icons?.[0];
+    assert.equal(icon?.src, origin + '/icon.png');
+    const image = await fetch(icon.src);
+    assert.equal(image.status, 200);
+    assert.match(image.headers.get('content-type') ?? '', /^image\/png/);
+    const png = Buffer.from(await image.arrayBuffer());
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(png.readUInt32BE(16), 256);
+    assert.equal(png.readUInt32BE(20), 256);
     const call = (name: string, args: Record<string, unknown> = {}) =>
       mcp.callTool({ name, arguments: args });
     const read = async (name: string, args: Record<string, unknown> = {}) => {
