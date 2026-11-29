@@ -2,7 +2,7 @@ import io
 import unittest
 import zipfile
 from pypdf import PdfWriter
-from pypdf.generic import NameObject, DecodedStreamObject, DictionaryObject
+from pypdf.generic import ArrayObject, NumberObject, TextStringObject, NameObject, DecodedStreamObject, DictionaryObject
 from extract import extract
 
 
@@ -26,6 +26,34 @@ class SourceTests(unittest.TestCase):
         result = extract(pdf([graphic, b"BT /F1 12 Tf (page two) Tj ET"]), ".pdf")
         self.assertEqual(result["segments"], [dict(unit="page", start=2, end=2, text="page two")])
         self.assertEqual(extract(pdf([graphic]), ".pdf")["status"], "empty")
+
+    def test_pdf_inherited_korea1_cmap(self):
+        # These are Adobe-Korea1 character IDs, not Unicode code points.
+        operations = b"BT /F1 12 Tf 10 100 Td <04b308bf0499073b> Tj ET"
+        writer = PdfWriter(clone_from=io.BytesIO(pdf([b"", operations])))
+        cmap = DecodedStreamObject()
+        cmap.set_data(b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap "
+                      b"/Adobe-Korea1-UCS2 usecmap /CMapType 2 def "
+                      b"1 begincodespacerange <0000> <ffff> endcodespacerange endcmap end end")
+        font = writer.pages[1]["/Resources"]["/Font"]["/F1"]
+        descendant = DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/CIDFontType2"),
+            NameObject("/BaseFont"): NameObject("/TestKorean"),
+            NameObject("/CIDSystemInfo"): DictionaryObject({
+                NameObject("/Registry"): TextStringObject("Adobe"),
+                NameObject("/Ordering"): TextStringObject("Korea1"),
+                NameObject("/Supplement"): NumberObject(1),
+            }),
+        })
+        font.update({NameObject("/Subtype"): NameObject("/Type0"),
+                     NameObject("/Encoding"): NameObject("/Identity-H"),
+                     NameObject("/DescendantFonts"): ArrayObject([writer._add_object(descendant)]),
+                     NameObject("/ToUnicode"): writer._add_object(cmap)})
+        buf = io.BytesIO()
+        writer.write(buf)
+        result = extract(buf.getvalue(), ".pdf")
+        self.assertEqual(result["segments"], [dict(unit="page", start=2, end=2, text="구성관리")])
 
     def test_docx_body_paragraph_numbers_include_blanks_and_tables(self):
         buf = io.BytesIO()
