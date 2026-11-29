@@ -314,6 +314,9 @@ export default function Drive() {
             </section>
           ))
         )}
+        <nav className="service-links" aria-label="서비스 안내">
+          <a href="/about">서비스 소개</a><a href="/terms">서비스 이용약관</a><a href="/privacy">개인정보 처리방침</a>
+        </nav>
       </main>
     </div>
   );

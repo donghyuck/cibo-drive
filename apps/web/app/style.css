@@ -1502,3 +1502,6 @@ dialog.lookup.evidence { width: min(740px, 94vw); }
 .index-list small { color: var(--muted); }
 .index-location { display: block; }
 .index-list button { flex: none; }
+
+.service-links { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 2rem; font-size: .875rem; }
+.service-links a { color: var(--green); }
