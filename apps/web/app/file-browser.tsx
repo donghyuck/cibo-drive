@@ -69,7 +69,7 @@ export function FileBrowser({
   const [folder, setFolder] = useState(initial);
   const [trail, setTrail] = useState([initial.current]);
   const [preview, setPreview] = useState<
-    (Pick<DriveItem, 'id' | 'name'> & { source?: EvidenceHit }) | null
+    (Pick<DriveItem, 'id' | 'name'> & { source?: EvidenceHit; replaced?: boolean }) | null
   >(null);
   const [lookup, setLookup] = useState<'search' | 'trash' | 'evidence' | null>(
     null,
@@ -123,6 +123,10 @@ export function FileBrowser({
     void api('files/' + id + '/text?offset=' + segment, { signal: c.signal })
       .then((data) => {
         if (c.signal.aborted) return;
+        if (Number(query.get('revision') ?? 0) !== data.revision) {
+          setPreview({ id, name: data.name, replaced:true });
+          return;
+        }
         const part = data.segments[0];
         if (!part)
           throw new Error(
@@ -772,7 +776,7 @@ export function FileBrowser({
             setPreview(null);
             const url = new URL(location.href);
             if (url.searchParams.has('file')) {
-              for (const k of ['file', 'segment', 'offset', 'length'])
+              for (const k of ['file', 'segment', 'offset', 'length', 'revision'])
                 url.searchParams.delete(k);
               history.replaceState(history.state, '', url);
             }

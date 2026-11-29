@@ -4,7 +4,12 @@ import { fillMissingFileSizes } from './file-sizes.js';
 import pg from 'pg';
 import { startExtraction } from './document-text.js';
 import type { Readable } from 'node:stream';
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
+import { disposeReplacedObject } from './drive-create.js';
+import {
+  S3Client,
+  GetObjectCommand,
+  DeleteObjectCommand,
+} from '@aws-sdk/client-s3';
 import { migrate } from './database.js';
 import { driveRouter, googleVerifier } from './drive.js';
 import { createApp } from './app.js';
@@ -45,14 +50,24 @@ if (process.env.DATABASE_URL) {
   app.use('/.well-known', oauthDiscovery(origin));
   const provider = embeddingProvider(env);
   if (provider) startIndexing(db, provider);
-  startExtraction(db, async (key) => {
-    const response = await s3.send(
-      new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
-      { abortSignal: AbortSignal.timeout(30000) },
-    );
-    if (!response.Body) throw new Error('Missing original');
-    return response.Body as Readable;
-  });
+  startExtraction(
+    db,
+    async (key) => {
+      const response = await s3.send(
+        new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
+        { abortSignal: AbortSignal.timeout(30000) },
+      );
+      if (!response.Body) throw new Error('Missing original');
+      return response.Body as Readable;
+    },
+    () =>
+      disposeReplacedObject(db, async (key) => {
+        await s3.send(
+          new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
+          { abortSignal: AbortSignal.timeout(30000) },
+        );
+      }),
+  );
   app.use(
     '/api',
     driveRouter({

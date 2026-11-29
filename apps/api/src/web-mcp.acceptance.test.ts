@@ -17,6 +17,7 @@ import {
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { driveRouter } from './drive.js';
+import { disposeReplacedObject } from './drive-create.js';
 import { migrate } from './database.js';
 import { embeddingProvider, indexNext } from './embeddings.js';
 import { extractNext } from './document-text.js';
@@ -371,7 +372,7 @@ test(
     }
     // Both users authorize the same OAuth client. Changing one user's grant or
     // membership must not affect the other user's live connection or source.
-    async function connectChatGPT(page: Page) {
+    async function connectChatGPT(page: Page, edit = false) {
       const verifier = randomBytes(32).toString('base64url');
       const clientId = 'cibo-chatgpt';
       const callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
@@ -387,6 +388,13 @@ test(
             .update(verifier)
             .digest('base64url'),
           approve: true,
+          ...(edit
+            ? {
+                scope: 'documents:read documents:write documents:edit',
+                approveWrite: true,
+                approveEdit: true,
+              }
+            : {}),
         },
       });
       assert.equal(consent.status(), 200);
@@ -411,8 +419,7 @@ test(
         }),
       );
       t.after(() => client.close());
-      return () =>
-        client.callTool({ name: 'search_passages', arguments: question });
+      return client;
     }
     const ownerAccount = await (
       await owner.request.get(origin + '/api/me')
@@ -425,8 +432,12 @@ test(
       },
     );
     assert.equal(ownerAccess.status(), 204);
-    const ownerSearch = await connectChatGPT(owner);
-    const editorSearch = await connectChatGPT(editor);
+    const ownerClient = await connectChatGPT(owner);
+    const ownerSearch = () =>
+      ownerClient.callTool({ name: 'search_passages', arguments: question });
+    const editorClient = await connectChatGPT(editor);
+    const editorSearch = () =>
+      editorClient.callTool({ name: 'search_passages', arguments: question });
     async function verifyOwner() {
       const result = await ownerSearch();
       assert.equal(result.isError ?? false, false);
@@ -539,5 +550,134 @@ test(
     await blockedAccount();
     await assert.rejects(editorSearch(), { code: 403 });
     await verifyOwner();
+    await setAccess('active', true);
+    const editing = await connectChatGPT(editor, true);
+    const editCall = async (name: string, args: Record<string, unknown>) => {
+      const result = await editing.callTool({ name, arguments: args });
+      assert.ok(!result.isError, JSON.stringify(result.content));
+      return result.structuredContent!;
+    };
+    assert.ok(
+      !(await editorClient.listTools()).tools.some(
+        (tool) => tool.name === 'rename_entry',
+      ),
+    );
+    const rootId = (await read('list_folder')).folder.id;
+    const container = (await editCall('create_folder', { name: '이관' })).id;
+    await editCall('rename_entry', {
+      id: folderId,
+      expectedParent: rootId,
+      expectedName: destination,
+      name: '문서',
+    });
+    await editCall('move_entry', {
+      id: folderId,
+      expectedParent: rootId,
+      parent: container,
+    });
+    await editCall('rename_entry', {
+      id,
+      expectedParent: folderId,
+      expectedName: renamed,
+      name: '개정.txt',
+    });
+    await editCall('move_entry', {
+      id,
+      expectedParent: folderId,
+      parent: container,
+    });
+    await accessible('개정.txt');
+    assert.deepEqual((await read('get_file_metadata', { fileId: id })).path, [
+      '팀 문서 공간',
+      '이관',
+      '개정.txt',
+    ]);
+    const replacement = Buffer.from(
+      '새 승인 기준은 검토자 두 명의 서명입니다.',
+    );
+    const prepare = (data: Buffer) =>
+      editCall('prepare_file_replacement', {
+        fileId: id,
+        expectedName: '개정.txt',
+        expectedParent: container,
+        revision: 0,
+        size: data.length,
+        sha256: createHash('sha256').update(data).digest('hex'),
+      });
+    const cycle = await editing.callTool({
+      name: 'move_entry',
+      arguments: { id: container, expectedParent: rootId, parent: folderId },
+    });
+    assert.equal(cycle.isError, true);
+    const stalePath = await editing.callTool({
+      name: 'prepare_file_replacement',
+      arguments: {
+        fileId: id,
+        revision: 0,
+        expectedParent: folderId,
+        expectedName: renamed,
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      },
+    });
+    assert.equal(stalePath.isError, true);
+    const outdated = await prepare(bytes);
+    const staged = await prepare(replacement);
+    const put = (ticket: Record<string, unknown>, data: Buffer) =>
+      editor.request.put(String(ticket.uploadUrl), {
+        headers: {
+          Authorization: 'Bearer ' + ticket.uploadToken,
+          'Content-Type': 'application/octet-stream',
+        },
+        data,
+      });
+    await setAccess('active', false);
+    assert.equal((await put(staged, replacement)).status(), 403);
+    await setAccess('active', true);
+    assert.equal((await put(staged, replacement)).status(), 200);
+    assert.equal((await put(staged, replacement)).status(), 200);
+    assert.equal((await put(outdated, bytes)).status(), 409);
+    assert.deepEqual((await search()).results, []);
+    assert.deepEqual((await (await get(text)).json()).segments, []);
+    assert.deepEqual(await (await get(preview)).body(), replacement);
+    await extractNext(
+      db,
+      async (key) =>
+        (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key })))
+          .Body as Readable,
+    );
+    assert.equal(await indexNext(db, embeddings), true);
+    const newHits = (
+      await read('search_passages', {
+        question: '승인을 받으려면 몇 명이 서명해야 하나요?',
+      })
+    ).results;
+    assert.equal(newHits.length, 1);
+    assert.equal(newHits[0].text, replacement.toString());
+    assert.equal(newHits[0].fileId, id);
+    const view = await editor.context().newPage();
+    await view.goto(hit.previewUrl);
+    await view
+      .getByRole('dialog')
+      .getByText(/파일 내용이 교체되어/)
+      .waitFor();
+    await view
+      .getByRole('dialog', { name: '개정.txt' })
+      .getByText(replacement.toString(), { exact: true })
+      .waitFor();
+    await view.goto(newHits[0].previewUrl);
+    await view
+      .getByRole('dialog', { name: '개정.txt' })
+      .locator('mark')
+      .getByText(replacement.toString(), { exact: true })
+      .waitFor();
+    await view.close();
+    await db.query('UPDATE objt_del_wait SET del_after_dt=now()');
+    assert.equal(
+      await disposeReplacedObject(db, async (key) => {
+        await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+      }),
+      true,
+    );
   },
 );

@@ -20,7 +20,7 @@ export function FilePreview({
   close,
 }: {
   source?: EvidenceHit;
-  file: { id: string; name: string };
+  file: { id: string; name: string; replaced?: boolean };
   writable: boolean;
   close: () => void;
 }) {
@@ -147,6 +147,7 @@ export function FilePreview({
           </button>
         </div>
       </header>
+      {file.replaced && <p role="status">파일 내용이 교체되어 최신 원본을 열었습니다. 새 근거 위치는 다시 검색하세요.</p>}
       {ext !== 'epub' && (
         <div className="preview-modes" aria-label="문서 보기 방식">
           <button aria-pressed={!sources} onClick={() => setSources(false)}>

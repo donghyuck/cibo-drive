@@ -26,6 +26,7 @@ export async function createEntry(
   name: string,
   bytes: Buffer | null,
   authorize?: (client: pg.PoolClient) => Promise<void>,
+  replacement?: { id: string; revision: number },
 ) {
   const { db, s3, bucket } = settings;
   const checksum = bytes === null ? null : sha256(bytes);
@@ -43,11 +44,35 @@ export async function createEntry(
         throw new HttpError(404, '대상 폴더를 찾을 수 없습니다.');
       const existing = (
         await client.query(
-          'SELECT artcl_idntfr AS id,s3_objt_key IS NULL AS folder,file_sha256 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL',
+          'SELECT artcl_idntfr AS id,s3_objt_key IS NULL AS folder,file_sha256,cn_ver_no,s3_objt_key FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL',
           [parent, name],
         )
       ).rows[0];
-      if (existing) {
+      if (replacement) {
+        if (
+          !existing ||
+          existing.folder ||
+          existing.id !== replacement.id ||
+          !bytes
+        )
+          throw new HttpError(409, '교체 대상의 이름이나 위치가 바뀌었습니다.');
+        if (
+          existing.file_sha256 === checksum &&
+          (existing.cn_ver_no === replacement.revision ||
+            existing.cn_ver_no === replacement.revision + 1)
+        )
+          return {
+            id: existing.id,
+            size,
+            sha256: checksum,
+            revision: existing.cn_ver_no,
+          };
+        if (existing.cn_ver_no !== replacement.revision)
+          throw new HttpError(
+            409,
+            '원본이 이미 변경되었습니다. 최신 파일을 확인하세요.',
+          );
+      } else if (existing) {
         if (
           authorize &&
           existing.folder === (bytes === null) &&
@@ -62,6 +87,34 @@ export async function createEntry(
           new PutObjectCommand({ Bucket: bucket, Key: storedKey, Body: bytes }),
           { abortSignal: AbortSignal.timeout(60000) },
         );
+      }
+      if (replacement) {
+        await client.query(
+          'UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,cn_ver_no=cn_ver_no+1 WHERE artcl_idntfr=$1',
+          [replacement.id, storedKey, size, checksum],
+        );
+        // Recreate the extraction job. FK cascades remove every old embedding.
+        await client.query('DELETE FROM doc_artcl_txt WHERE artcl_idntfr=$1', [
+          replacement.id,
+        ]);
+        await client.query(
+          'INSERT INTO doc_artcl_txt(artcl_idntfr) VALUES ($1)',
+          [replacement.id],
+        );
+        await client.query(
+          'INSERT INTO objt_del_wait(s3_objt_key) VALUES ($1)',
+          [existing.s3_objt_key],
+        );
+        await client.query(
+          "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES ($1,'file.replace',$2)",
+          [user.id, replacement.id],
+        );
+        return {
+          id: replacement.id,
+          size,
+          sha256: checksum,
+          revision: replacement.revision + 1,
+        };
       }
       const {
         rows: [row],
@@ -94,4 +147,24 @@ export async function createEntry(
       );
     throw error;
   }
+}
+
+// Delay disposal so in-flight downloads can finish. A failed delete is retried.
+export async function disposeReplacedObject(
+  db: pg.Pool,
+  remove: (key: string) => Promise<void>,
+) {
+  return transaction(db, async (client) => {
+    const {
+      rows: [row],
+    } = await client.query(
+      'SELECT s3_objt_key FROM objt_del_wait WHERE del_after_dt<=now() ORDER BY del_after_dt LIMIT 1 FOR UPDATE SKIP LOCKED',
+    );
+    if (!row) return false;
+    await remove(row.s3_objt_key);
+    await client.query('DELETE FROM objt_del_wait WHERE s3_objt_key=$1', [
+      row.s3_objt_key,
+    ]);
+    return true;
+  });
 }
