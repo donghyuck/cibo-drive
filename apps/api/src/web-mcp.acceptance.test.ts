@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -348,6 +348,79 @@ test(
       ])
         assert.equal((await get(origin + '/api/' + path)).status(), 403);
     }
+    // Both users authorize the same OAuth client. Changing one user's grant or
+    // membership must not affect the other user's live connection or source.
+    async function connectChatGPT(page: Page) {
+      const verifier = randomBytes(32).toString('base64url');
+      const clientId = 'cibo-chatgpt';
+      const callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
+      const consent = await page.request.post(origin + '/api/oauth/approve', {
+        headers: { Origin: origin },
+        data: {
+          client_id: clientId,
+          redirect_uri: callback,
+          response_type: 'code',
+          state: randomUUID(),
+          code_challenge_method: 'S256',
+          code_challenge: createHash('sha256')
+            .update(verifier)
+            .digest('base64url'),
+          approve: true,
+        },
+      });
+      assert.equal(consent.status(), 200);
+      const code = new URL((await consent.json()).redirect).searchParams.get(
+        'code',
+      )!;
+      const exchange = await page.request.post(origin + '/api/oauth/token', {
+        form: {
+          grant_type: 'authorization_code',
+          client_id: clientId,
+          redirect_uri: callback,
+          code_verifier: verifier,
+          code,
+        },
+      });
+      assert.equal(exchange.status(), 200);
+      const { access_token } = await exchange.json();
+      const client = new Client({ name: 'chatgpt-acceptance', version: '1' });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(origin + '/api/mcp'), {
+          requestInit: { headers: { Authorization: 'Bearer ' + access_token } },
+        }),
+      );
+      t.after(() => client.close());
+      return () =>
+        client.callTool({ name: 'search_passages', arguments: question });
+    }
+    const ownerAccount = await (
+      await owner.request.get(origin + '/api/me')
+    ).json();
+    const ownerAccess = await owner.request.post(
+      origin + '/api/admin/accounts/' + ownerAccount.id,
+      {
+        headers: { Origin: origin },
+        data: { status: 'active', role: 'admin', access: true },
+      },
+    );
+    assert.equal(ownerAccess.status(), 204);
+    const ownerSearch = await connectChatGPT(owner);
+    const editorSearch = await connectChatGPT(editor);
+    async function verifyOwner() {
+      const result = await ownerSearch();
+      assert.equal(result.isError ?? false, false);
+      assert.equal(
+        (result.structuredContent as typeof initial).results[0].previewUrl,
+        hit.previewUrl,
+      );
+      assert.equal((await owner.request.get(preview)).status(), 200);
+    }
+    await verifyOwner();
+    assert.equal(
+      ((await editorSearch()).structuredContent as typeof initial).results[0]
+        .fileId,
+      id,
+    );
     await accessible(existing);
     await button(editor, '팀 문서 공간').click();
     await button(editor, '질문 검색').click();
@@ -437,9 +510,13 @@ test(
     await accessible();
     await setAccess('active', false);
     await blockedAccount();
+    await assert.rejects(editorSearch(), { code: 403 });
+    await verifyOwner();
     await setAccess('active', true);
     await accessible();
     await setAccess('suspended', true);
     await blockedAccount();
+    await assert.rejects(editorSearch(), { code: 403 });
+    await verifyOwner();
   },
 );
