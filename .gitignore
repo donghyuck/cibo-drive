@@ -10,3 +10,5 @@ next-env.d.ts
 /apps/web/out/
 /apps/api/extraction/.venv/
 __pycache__/
+
+/apps/web/public/downloads/cibo-drive-*.zip

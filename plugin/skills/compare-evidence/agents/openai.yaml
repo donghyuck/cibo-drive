@@ -1,0 +1,4 @@
+interface:
+  display_name: "문서 근거 대조"
+  short_description: "여러 문서의 판단 기준과 예외를 원문 위치와 함께 비교합니다"
+  default_prompt: "$compare-evidence 로 팀 문서의 변경 승인 기준을 비교하고 각 근거의 원문 링크를 보여줘."

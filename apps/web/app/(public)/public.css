@@ -1,0 +1,87 @@
+.public-site {
+  --paper: #f8f8f5;
+  --ink: #17201d;
+  --jade: #0d6d50;
+  --rule: #c7cbc4;
+  color: var(--ink);
+  background: var(--paper);
+  display: grid;
+  grid-template-columns: clamp(155px, 13vw, 208px) minmax(0, 1fr);
+  min-height: 100vh;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.public-site a { text-underline-offset: .24em; }
+.archive-skip { position: fixed; top: -6rem; left: 1rem; z-index: 2; padding: .75rem; background: white; color: var(--ink); }
+.archive-skip:focus { top: .5rem; }
+.archive-rail {
+  position: sticky; top: 0; align-self: start; min-height: 100vh;
+  padding: clamp(32px, 5vw, 80px) clamp(15px, 2.1vw, 36px);
+  border-right: 1px solid var(--rule);
+}
+.public-brand { color: var(--ink); display: inline-flex; flex-direction: column; align-items: flex-start; gap: .55rem; font-weight: 740; font-size: clamp(20px, 1.6vw, 29px); letter-spacing: -.05em; text-decoration: none; }
+.public-brand img { display: block; border-radius: 12px; }
+.archive-navigation { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding-top: 1rem; display: grid; }
+.archive-navigation a { display: flex; align-items: center; color: #435049; min-height: 44px; text-decoration: none; font-size: .98rem; }
+.archive-navigation a[aria-current] { color: var(--jade); font-weight: 750; text-decoration: underline; }
+main.public-document { padding: 0; min-width: 0; background: var(--paper); }
+.archive-hero { display: grid; grid-template-columns: 45% 55%; min-height: clamp(480px, 49vw, 780px); }
+.archive-intro { align-self: center; padding: 3rem 1.4rem 3rem clamp(22px, 3.25vw, 60px); }
+.archive-intro h1,.policy-heading h1 { font-size: clamp(36px, 4.2vw, 76px); line-height: 1.14; letter-spacing: -.065em; color: #131a17; word-break: keep-all; }
+.archive-intro p { max-width: 36em; margin: 1.9rem 0 0; font-size: clamp(16px, 1.22vw, 20px); line-height: 1.8; }
+.archive-actions { display: flex; gap: .7rem; flex-wrap: wrap; margin-top: clamp(2rem, 5vw, 5.8rem); }
+.archive-button { padding: .76rem 1.05rem; min-height: 46px; border: 1px solid #66736d; border-radius: 6px; text-decoration: none; color: var(--ink); display: inline-flex; align-items: center; justify-content: center; gap: .65rem; background: var(--paper); font-weight: 650; }
+.archive-button svg { flex: none; width: 1.12em; height: 1.12em; }
+.archive-button:hover { background: #e6ece6; }
+a.archive-primary { background: var(--jade); color: white; border-color: var(--jade); }
+a.archive-primary:hover { background: #094f3c; }
+.archive-photo { display: block; width: 100%; height: 100%; min-height: 0; max-height: clamp(480px, 49vw, 780px); object-fit: cover; }
+.archive-index { margin: 0 clamp(22px, 3.25vw, 60px); padding-bottom: 2.5rem; }
+.archive-index section { display: grid; grid-template-columns: minmax(180px, 27%) 1fr; align-items: start; gap: clamp(18px, 3vw, 46px); border-top: 1px solid var(--rule); padding: clamp(24px, 2.6vw, 48px) 0; }
+.archive-index h2,.policy-sections h2 { font-size: clamp(21px, 1.9vw, 32px); letter-spacing: -.045em; line-height: 1.35; }
+.archive-index section > :last-child { border-left: 1px solid var(--rule); padding-left: clamp(18px, 3vw, 46px); }
+.archive-index p { font-size: 1.09rem; max-width: 65ch; line-height: 1.8; }
+.archive-index .archive-note { font-size: .94rem; margin-top: .65rem; color: #48544e; }
+.archive-policy { max-width: 80rem; margin: 0 auto; padding: clamp(30px, 6vw, 90px) clamp(20px, 5vw, 80px); }
+.policy-heading { padding-bottom: 2rem; border-bottom: 1px solid var(--rule); }
+.policy-heading h1 { font-size: clamp(33px, 3.6vw, 61px); }
+.policy-date { margin: .8rem 0 1.6rem; font-size: .95rem; color: #57645d; }
+.policy-heading > p:last-child,.policy-sections p { max-width: 64ch; line-height: 1.9; font-size: 1.08rem; }
+.policy-layout { display: grid; grid-template-columns: minmax(145px, 22%) 1fr; gap: clamp(20px, 4vw, 65px); }
+.policy-contents { display: grid; align-self: start; position: sticky; top: 1rem; padding: 1.8rem 0; }
+.policy-contents strong { margin-bottom: .5rem; }
+.policy-contents a { padding: .45rem 0; font-size: .98rem; color: var(--jade); }
+.policy-sections section { padding: 1.8rem 0; border-bottom: 1px solid var(--rule); scroll-margin-top: 1rem; }
+.policy-sections p { margin-top: .8rem; }
+.policy-sections a { color: var(--jade); }
+@media (max-width: 850px) {
+  .public-site { display: block; }
+  .archive-rail { min-height: 0; position: static; padding: .8rem clamp(16px, 4vw, 36px); display: flex; align-items: center; flex-wrap: wrap; gap: .25rem 1.25rem; border: 0; border-bottom: 1px solid var(--rule); }
+  .public-brand { flex-direction: row; align-items: center; font-size: 21px; }
+  .public-brand img { width: 36px; height: 36px; border-radius: 9px; }
+  .archive-navigation { margin: 0; margin-left: auto; padding: 0; display: flex; gap: 1rem; border: 0; flex-wrap: wrap; }
+  .archive-navigation a { font-size: .94rem; }
+}
+@media (max-width: 660px) {
+  .archive-navigation { width: 100%; margin: 0; }
+  .archive-hero { grid-template-columns: 1fr; min-height: auto; }
+  .archive-intro { padding: 2.4rem 1.3rem 1.7rem; }
+  .archive-intro h1 { font-size: clamp(34px, 8.5vw, 48px); }
+  .archive-intro p { margin-top: 1.15rem; }
+  .archive-actions { margin-top: 1.45rem; }
+  .archive-photo { height: clamp(185px, 54vw, 310px); object-position: center 44%; }
+  .archive-index { margin: 0 1.3rem; }
+  .archive-index section { grid-template-columns: 1fr; gap: .7rem; }
+  .archive-index section > :last-child { padding-left: 0; border: 0; }
+  .archive-policy { padding: 2.4rem 1.3rem; }
+  .policy-layout { display: block; }
+  .policy-contents { position: static; border-bottom: 1px solid var(--rule); padding: 1rem 0; }
+  .policy-contents a { display: flex; align-items: center; min-height: 44px; }
+}
+@media (min-width: 1100px) {
+  .archive-intro h1 { font-size: clamp(52px, 5.1vw, 84px); }
+  .archive-intro p { font-size: clamp(18px, 1.4vw, 22px); }
+  .archive-actions { margin-top: clamp(3rem, 6.5vw, 6.8rem); position: relative; width: max-content; max-width: calc(100% + 4rem); }
+  .archive-actions .archive-button { font-size: clamp(17px, 1.55vw, 24px); padding: .85em 1.2em; }
+  .archive-index h2 { font-size: clamp(27px, 2.35vw, 39px); }
+}

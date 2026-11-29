@@ -5,17 +5,29 @@ import re
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
-web = Path(__file__).resolve().parents[1] / "apps/web/app"
+root = Path(__file__).resolve().parents[1]
+web = root / "apps/web/app"
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("tag", help="release tag, e.g. v1.0.3")
-parser.add_argument("output", type=Path)
+parser.add_argument("tag", nargs="?", help="release tag, e.g. v1.0.3")
+parser.add_argument("output", type=Path, nargs="?")
+parser.add_argument("--website", action="store_true", help="generate the current web download")
 args = parser.parse_args()
-version = args.tag.removeprefix("v")
+meta = json.loads((web / "chatgpt-plugin.json").read_text(encoding="utf-8"))
+package_version = meta.pop("packageVersion")
+if args.website:
+    if args.tag or args.output:
+        parser.error("--website takes no release arguments")
+    version = package_version
+    args.output = root / "apps/web/public/downloads" / f"cibo-drive-{version}.zip"
+elif args.tag and args.output:
+    version = args.tag.removeprefix("v")
+else:
+    parser.error("supply a release tag and output path, or use --website")
 if not re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", version, re.ASCII):
     parser.error("expected a release version such as v1.0.3 or 1.1.0-rc.1")
-meta = json.loads((web / "chatgpt-plugin.json").read_text(encoding="utf-8"))
+args.output.parent.mkdir(parents=True, exist_ok=True)
 name, app_id = meta.pop("packageName"), meta.pop("appId")
-asset = "assets/icon.png"
+asset = "assets/logo.png"
 manifest = {
     "name": name,
     "version": version,
@@ -23,11 +35,16 @@ manifest = {
     "homepage": meta["websiteURL"],
     "author": {"name": meta["developerName"]},
     "apps": "./.app.json",
-    "interface": {**meta, "category": "Other", "capabilities": [],
-                  "logo": "./" + asset, "composerIcon": "./" + asset},
+    "skills": "./skills/",
+    "interface": {**meta, "capabilities": ["문서 검색", "출처 확인"],
+                  "logo": "./" + asset, "composerIcon": "./" + asset,
+                  "logoDark": "./" + asset, "composerIconDark": "./" + asset},
 }
 with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
     for path, config in [(".codex-plugin/plugin.json", manifest),
                          (".app.json", {"apps": {name: {"id": app_id}}})]:
         archive.writestr(path, json.dumps(config, ensure_ascii=False, indent=2) + "\n")
-    archive.write(web / "icon.png", asset)
+    archive.write(root / "plugin" / asset, asset)
+    skill = Path("skills/compare-evidence")
+    for relative in ("SKILL.md", "agents/openai.yaml"):
+        archive.write(root / "plugin" / skill / relative, (skill / relative).as_posix())
