@@ -137,6 +137,7 @@ export async function thumbnailNext(
 export function startExtraction(
   db: pg.Pool,
   read: (key: string) => Promise<Readable>,
+  dispose: () => Promise<boolean>,
 ) {
   async function tick() {
     let more = false;
@@ -144,6 +145,7 @@ export function startExtraction(
       more = await extractNext(db, read);
       if (await rebuildPassages(db)) more = true;
       if (await thumbnailNext(db, read)) more = true;
+      if (await dispose()) more = true;
     } catch {
       console.error('Document extraction queue unavailable');
     }

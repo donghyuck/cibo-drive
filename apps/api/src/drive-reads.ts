@@ -10,7 +10,7 @@ export const tree = `WITH RECURSIVE tree AS (
 const fields =
   'artcl_idntfr AS id, artcl_nm AS name, s3_objt_key IS NULL AS folder,file_sz::float8 AS size,reg_dt AS registered_at';
 
-export async function folder(db: pg.Pool, id: unknown, space: number) {
+export async function folder(db: pg.Pool | pg.PoolClient, id: unknown, space: number) {
   const { rows } = await db.query(
     `SELECT artcl_idntfr AS id,artcl_nm AS name,up_artcl_idntfr AS parent_id FROM doc_artcl WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NULL
       AND (CASE WHEN $2::uuid IS NULL THEN up_artcl_idntfr IS NULL ELSE artcl_idntfr=$2 END)`,
@@ -90,7 +90,7 @@ export async function readText(
   const {
     rows: [row],
   } = await db.query(
-    `SELECT a.artcl_nm AS name,coalesce(t.prcs_stts_cd,'unsupported') AS status,t.fail_rsn AS reason,
+    `SELECT a.artcl_nm AS name,a.cn_ver_no AS revision,coalesce(t.prcs_stts_cd,'unsupported') AS status,t.fail_rsn AS reason,
       ${total} AS total, ${first} AS "firstSegment",
       ARRAY(SELECT t.src_sctn_list->(${first}+i) FROM generate_series($3::int,least($3::int+$4::int-1,${total}-1)) i ORDER BY i) AS segments
       FROM doc_artcl a LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) ${bounds} WHERE a.artcl_idntfr=$1

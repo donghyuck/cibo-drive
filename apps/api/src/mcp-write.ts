@@ -1,9 +1,11 @@
+import { changeEntry } from './entry-routes.js';
+import { tree } from './drive-reads.js';
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import type { Settings } from './drive.js';
 import { createEntry, fileName, maxFileSize, sha256 } from './drive-create.js';
-import { HttpError, nameOf, transaction } from './drive-db.js';
+import { HttpError, nameOf, transaction, lockSpace } from './drive-db.js';
 import { folder } from './drive-reads.js';
 
 const writable = (
@@ -13,13 +15,19 @@ const writable = (
  ${ticket ? 'JOIN mcp_upld_req u ON u.tkn_idntfr=t.tkn_idntfr' : ''}
  WHERE t.wrt_aprv_yn AND t.pkce_challenge IS NULL AND t.expry_dt>now()
  AND a.acnt_stts_cd='active' AND a.role_cd IN ('admin','editor')`;
-async function writer(db: pg.PoolClient | pg.Pool, hash: string, lock = false) {
+async function writer(
+  db: pg.PoolClient | pg.Pool,
+  hash: string,
+  lock = false,
+  edit = false,
+) {
   const {
     rows: [user],
   } = await db.query(
     'SELECT t.acnt_idntfr AS id,t.doc_space_idntfr AS space_id,t.tkn_idntfr AS token_id' +
       writable() +
       ' AND t.tkn_sha256=$1' +
+      (edit ? ' AND t.edit_aprv_yn' : '') +
       (lock ? ' FOR SHARE OF t,a,m' : ''),
     [hash],
   );
@@ -45,21 +53,77 @@ export async function createMcpFolder(
     },
   );
 }
+export async function editEntry(
+  settings: Settings,
+  hash: string,
+  id: string,
+  action: 'rename' | 'move',
+  input: {
+    name?: string;
+    parent?: string;
+    expectedParent: string;
+    expectedName?: string;
+  },
+) {
+  return transaction(settings.db, async (client) => {
+    const user = await writer(client, hash, true, true);
+    await lockSpace(client, user.space_id);
+    await changeEntry(client, user, id, action, input);
+    const {
+      rows: [entry],
+    } = await client.query(
+      tree +
+        ' SELECT artcl_idntfr AS id,path,up_artcl_idntfr AS "parentId" FROM tree WHERE artcl_idntfr=$2',
+      [user.space_id, id],
+    );
+    return entry;
+  });
+}
 export async function prepareUpload(
   settings: Settings,
   hash: string,
-  input: { parentId?: string; name: string; size: number; sha256: string },
+  input: { size: number; sha256: string } & (
+    | { parentId?: string; name: string }
+    | {
+        fileId: string;
+        revision: number;
+        expectedName: string;
+        expectedParent: string;
+      }
+  ),
 ) {
-  const name = fileName(input.name);
-  const user = await writer(settings.db, hash);
-  const parent = await folder(settings.db, input.parentId, user.space_id);
+  const replacement = 'fileId' in input ? input : undefined;
+  const user = await writer(settings.db, hash, false, !!replacement);
   const ticket = randomBytes(32).toString('base64url');
   await transaction(settings.db, async (c) => {
     await c.query(
       'SELECT tkn_idntfr FROM mcp_acs_tkn WHERE tkn_idntfr=$1 FOR UPDATE',
       [user.token_id],
     );
-    await writer(c, hash, true);
+    await writer(c, hash, true, !!replacement);
+    let parentId: string, name: string;
+    if ('fileId' in input) {
+      const {
+        rows: [file],
+      } = await c.query(
+        tree +
+          ' SELECT artcl_nm,up_artcl_idntfr,cn_ver_no FROM tree WHERE artcl_idntfr=$2 AND s3_objt_key IS NOT NULL',
+        [user.space_id, input.fileId],
+      );
+      if (!file) throw new HttpError(404, '교체할 파일을 찾을 수 없습니다.');
+      if (
+        file.artcl_nm !== input.expectedName ||
+        file.up_artcl_idntfr !== input.expectedParent
+      )
+        throw new HttpError(409, '파일의 이름이나 위치가 바뀌었습니다.');
+      if (file.cn_ver_no !== input.revision)
+        throw new HttpError(409, '파일 버전이 바뀌었습니다.');
+      name = file.artcl_nm;
+      parentId = file.up_artcl_idntfr;
+    } else {
+      name = fileName(input.name);
+      parentId = (await folder(c, input.parentId, user.space_id)).id;
+    }
     await c.query('DELETE FROM mcp_upld_req WHERE expry_dt<=now()');
     if (
       Number(
@@ -73,14 +137,16 @@ export async function prepareUpload(
     )
       throw new HttpError(429, '진행 중인 업로드를 마친 뒤 다시 요청하세요.');
     await c.query(
-      'INSERT INTO mcp_upld_req(req_sha256,tkn_idntfr,up_artcl_idntfr,artcl_nm,file_sz,file_sha256) VALUES ($1,$2,$3,$4,$5,$6)',
+      'INSERT INTO mcp_upld_req(req_sha256,tkn_idntfr,up_artcl_idntfr,artcl_nm,file_sz,file_sha256,repl_artcl_idntfr,prev_ver_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
       [
         sha256(ticket),
         user.token_id,
-        parent.id,
+        parentId,
         name,
         input.size,
         input.sha256,
+        replacement?.fileId ?? null,
+        replacement?.revision ?? null,
       ],
     );
   });
@@ -106,9 +172,9 @@ export function uploadEndpoint(settings: Settings) {
       if (!ticket) return res.sendStatus(401);
       const digest = sha256(ticket[1]);
       const query =
-        'SELECT t.acnt_idntfr AS id,t.doc_space_idntfr AS space_id,u.up_artcl_idntfr,u.artcl_nm,u.file_sz,u.file_sha256' +
+        'SELECT t.acnt_idntfr AS id,t.doc_space_idntfr AS space_id,u.up_artcl_idntfr,u.artcl_nm,u.file_sz,u.file_sha256,u.repl_artcl_idntfr,u.prev_ver_no' +
         writable(true) +
-        ' AND u.req_sha256=$1 AND u.expry_dt>now()';
+        ' AND (u.repl_artcl_idntfr IS NULL OR t.edit_aprv_yn) AND u.req_sha256=$1 AND u.expry_dt>now()';
       const item = (await settings.db.query(query, [digest])).rows[0];
       if (!item) return res.sendStatus(403);
       res.locals.item = item;
@@ -140,6 +206,9 @@ export function uploadEndpoint(settings: Settings) {
             item.artcl_nm,
             bytes,
             res.locals.authorize,
+            item.repl_artcl_idntfr
+              ? { id: item.repl_artcl_idntfr, revision: item.prev_ver_no }
+              : undefined,
           ),
         );
     },

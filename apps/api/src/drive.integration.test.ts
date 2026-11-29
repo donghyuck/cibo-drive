@@ -999,6 +999,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'create_folder'));
   const writeConsent = {scope:'documents:read documents:write',approveWrite:true};
   assert.equal((await approve({...writeConsent,approveWrite:false})).status,403);
+  assert.equal((await approve({...writeConsent,scope:writeConsent.scope+' documents:edit'})).status,403);
   await grant('active','viewer',true);
   assert.equal((await approve(writeConsent)).status,403);
   await grant('active','editor',true);
@@ -1009,6 +1010,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const uploader=new Client({name:'write-test',version:'1'});
   await uploader.connect(new StreamableHTTPClientTransport(mcpEndpoint,{requestInit:{headers:{Authorization:'Bearer '+writeCredentials.access_token}}}));
   t.after(()=>uploader.close());
+  assert.ok(!(await uploader.listTools()).tools.some(tool=>tool.name==='prepare_file_replacement'));
   const makeFolder=async()=>await uploader.callTool({name:'create_folder',arguments:{name:'mcp-created'}});
   const created=await makeFolder();
   assert.ok(!created.isError,JSON.stringify(created.content));

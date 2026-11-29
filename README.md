@@ -206,3 +206,9 @@ codex mcp login cibo-write --scopes documents:read,documents:write
 ```
 
 쓰기 연결에서 `create_folder`로 대상 폴더 ID를 구합니다. 원본 바이트의 크기와 SHA-256을 계산해 `prepare_file_upload`에 파일명, 크기, 해시와 parentId를 보냅니다. 반환된 운영 URL에만 일시 업로드 토큰을 Bearer 헤더로 전달하고 원본 바이트를 PUT합니다. 동일 경로·동일 해시는 기존 파일 ID를 반환합니다. 업로드 토큰은 10분 후 만료되고 공간 권한과 연결 상태를 전송 시점에 다시 확인합니다. 클라이언트에서 원본 바이트를 읽고 HTTPS로 전송할 수 있어야 합니다.
+
+### 기존 파일·폴더 편집
+
+새 OAuth 연결에서 `documents:read documents:write documents:edit`를 요청하고 기존 항목 편집에 동의합니다. 활성 편집자·관리자가 `list_folder`로 경로와 부모 ID를 확인한 뒤 `rename_entry`, `move_entry`를 사용할 수 있습니다. 파일 확장자는 유지하고 폴더는 자기 하위로 이동할 수 없습니다.
+
+파일 내용 교체 시 `get_file_metadata`의 파일 ID·이름·부모 ID와 현재 `revision`을 `prepare_file_replacement`에 보내고, 업로드와 같은 방식으로 새 바이트를 PUT합니다. 승인 후 대상 경로나 버전이 바뀌면 최신 상태를 확인하고 다시 요청하세요. 이름 변경·이동 후에도 같은 출처 URL이 열립니다. 내용 교체 후 이전 링크는 같은 파일의 최신 원본을 열고, 재색인된 검색 결과는 새 문단을 강조합니다.
