@@ -2,7 +2,9 @@
 import os
 import io
 import json
+import re
 import resource
+from contextlib import ExitStack
 import sys
 import zipfile
 
@@ -27,8 +29,34 @@ def locations(data, extension):
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             raise DocumentError("암호화된 PDF입니다.")
-        for number, page in enumerate(reader.pages, 1):
-            yield "page", number, page.extract_text() or ""
+        # Some ToUnicode streams inherit an Adobe character map with usecmap.
+        # pypdf otherwise returns plausible nonempty text made of raw CID values.
+        with ExitStack() as stack:
+            pdfium_doc = None
+            for number, page in enumerate(reader.pages, 1):
+                inherited = False
+
+                def inspect_font(text, cm, tm, font, size):
+                    nonlocal inherited
+                    if not inherited and font and "/ToUnicode" in font:
+                        mapping = font["/ToUnicode"]
+                        if hasattr(mapping, "get_data"):
+                            inherited = ("/UseCMap" in mapping or
+                                         re.search(rb"/[\w.-]+\s+usecmap\b", mapping.get_data()) is not None)
+
+                value = page.extract_text(visitor_text=inspect_font) or ""
+                if inherited:
+                    import pypdfium2
+                    if pdfium_doc is None:
+                        pdfium_doc = pypdfium2.PdfDocument(data)
+                        stack.callback(pdfium_doc.close)
+                    with ExitStack() as handles:
+                        rendered = pdfium_doc[number - 1]
+                        handles.callback(rendered.close)
+                        text_page = rendered.get_textpage()
+                        handles.callback(text_page.close)
+                        value = text_page.get_text_bounded().replace("\r\n", "\n")
+                yield "page", number, value
     elif extension == ".docx":
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             info = archive.getinfo("word/document.xml")
