@@ -2,7 +2,11 @@ import { archiveOriginal, measureOriginal } from './file-versions.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
 import type pg from 'pg';
-import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import {
+  PutObjectCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+} from '@aws-sdk/client-s3';
 import type { Settings } from './drive.js';
 import { HttpError, lockSpace, nameOf, transaction } from './drive-db.js';
 
@@ -27,11 +31,11 @@ export async function createEntry(
   name: string,
   bytes: Buffer | null,
   authorize?: (client: pg.PoolClient) => Promise<void>,
-  replacement?: { id: string; revision: number },
+  replacement?: { id: string; revision: number; sourceRevision?: number },
 ) {
   const { db, s3, bucket } = settings;
-  const checksum = bytes === null ? null : sha256(bytes);
-  const size = bytes?.length ?? null;
+  let checksum = bytes === null ? null : sha256(bytes);
+  let size = bytes?.length ?? null;
   let storedKey: string | null = null;
   try {
     return await transaction(db, async (client) => {
@@ -45,7 +49,7 @@ export async function createEntry(
         throw new HttpError(404, '대상 폴더를 찾을 수 없습니다.');
       const existing = (
         await client.query(
-          'SELECT artcl_idntfr AS id,s3_objt_key IS NULL AS folder,file_sz,file_sha256,cn_ver_no,s3_objt_key FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL',
+          'SELECT artcl_idntfr AS id,s3_objt_key IS NULL AS folder,file_sz,file_sha256,cn_ver_no,rstr_src_ver_no,s3_objt_key FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL',
           [parent, name],
         )
       ).rows[0];
@@ -54,9 +58,56 @@ export async function createEntry(
           !existing ||
           existing.folder ||
           existing.id !== replacement.id ||
-          !bytes
+          (!bytes && replacement.sourceRevision === undefined)
         )
           throw new HttpError(409, '교체 대상의 이름이나 위치가 바뀌었습니다.');
+        if (replacement.sourceRevision !== undefined) {
+          if (
+            existing.cn_ver_no === replacement.revision + 1 &&
+            existing.rstr_src_ver_no === replacement.sourceRevision
+          )
+            return {
+              id: existing.id,
+              revision: existing.cn_ver_no,
+              size: Number(existing.file_sz),
+              sha256: existing.file_sha256,
+            };
+          if (existing.cn_ver_no !== replacement.revision)
+            throw new HttpError(
+              409,
+              '현재 버전이 변경됐습니다. 목록을 다시 확인하세요.',
+            );
+          // Serialize with history eviction across spaces until the source has been copied.
+          await client.query(
+            'LOCK TABLE doc_artcl_ver IN SHARE ROW EXCLUSIVE MODE',
+          );
+          const {
+            rows: [source],
+          } = await client.query(
+            'SELECT s3_objt_key,file_sz,file_sha256 FROM doc_artcl_ver WHERE artcl_idntfr=$1 AND cn_ver_no=$2',
+            [existing.id, replacement.sourceRevision],
+          );
+          if (!source)
+            throw new HttpError(404, '보관 중인 버전을 찾을 수 없습니다.');
+          const obj = await s3.send(
+            new GetObjectCommand({ Bucket: bucket, Key: source.s3_objt_key }),
+            { abortSignal: AbortSignal.timeout(60000) },
+          );
+          if (
+            !obj.Body ||
+            obj.ContentLength !== Number(source.file_sz) ||
+            obj.ContentLength > maxFileSize
+          )
+            throw new HttpError(502, '보관 원본의 크기가 일치하지 않습니다.');
+          bytes = Buffer.from(await obj.Body.transformToByteArray());
+          size = bytes.length;
+          checksum = sha256(bytes);
+          if (
+            size !== Number(source.file_sz) ||
+            checksum !== source.file_sha256
+          )
+            throw new HttpError(502, '보관 원본의 체크섬이 일치하지 않습니다.');
+        }
         if (existing.file_sha256 === null || existing.file_sz === null) {
           const prior = await measureOriginal(s3, bucket, existing.s3_objt_key);
           if (
@@ -76,6 +127,7 @@ export async function createEntry(
           existing.file_sha256 = prior.checksum;
         }
         if (
+          replacement.sourceRevision === undefined &&
           existing.file_sha256 === checksum &&
           (existing.cn_ver_no === replacement.revision ||
             existing.cn_ver_no === replacement.revision + 1)
@@ -110,8 +162,14 @@ export async function createEntry(
       if (replacement) {
         await archiveOriginal(client, replacement.id);
         await client.query(
-          'UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,cn_ver_no=cn_ver_no+1 WHERE artcl_idntfr=$1',
-          [replacement.id, storedKey, size, checksum],
+          'UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,cn_ver_no=cn_ver_no+1,rstr_src_ver_no=$5 WHERE artcl_idntfr=$1',
+          [
+            replacement.id,
+            storedKey,
+            size,
+            checksum,
+            replacement.sourceRevision ?? null,
+          ],
         );
         // Recreate the extraction job. FK cascades remove every old embedding.
         await client.query('DELETE FROM doc_artcl_txt WHERE artcl_idntfr=$1', [
@@ -122,8 +180,8 @@ export async function createEntry(
           [replacement.id],
         );
         await client.query(
-          "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES ($1,'file.replace',$2)",
-          [user.id, replacement.id],
+          "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES ($1,$2,$3)",
+          [user.id, replacement.sourceRevision === undefined ? 'file.replace' : 'file.restore', replacement.id],
         );
         return {
           id: replacement.id,
@@ -190,4 +248,38 @@ export async function disposeReplacedObject(
     ]);
     return true;
   });
+}
+
+export async function restoreFileVersion(
+  settings: Pick<Settings, 'db' | 's3' | 'bucket'>,
+  user: { id: string; space_id: number },
+  fileId: string,
+  sourceRevision: number,
+  expectedRevision: number,
+  authorize: (client: pg.PoolClient) => Promise<void>,
+) {
+  if (
+    !Number.isInteger(sourceRevision) ||
+    !Number.isInteger(expectedRevision) ||
+    sourceRevision < 0 ||
+    expectedRevision > 2147483646 ||
+    sourceRevision >= expectedRevision
+  )
+    throw new HttpError(400, '복원할 과거 버전과 현재 버전을 확인하세요.');
+  const {
+    rows: [file],
+  } = await settings.db.query(
+    'SELECT artcl_nm,up_artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NOT NULL AND del_grp_idntfr IS NULL',
+    [fileId, user.space_id],
+  );
+  if (!file) throw new HttpError(404, '파일을 찾을 수 없습니다.');
+  return createEntry(
+    settings,
+    user,
+    file.up_artcl_idntfr,
+    file.artcl_nm,
+    null,
+    authorize,
+    { id: fileId, revision: expectedRevision, sourceRevision },
+  );
 }
