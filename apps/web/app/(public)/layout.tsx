@@ -1,11 +1,17 @@
 import type { ReactNode } from 'react';
+import { PublicNavigation } from './public-navigation';
 import './public.css';
 
 export default function PublicLayout({ children }: { children: ReactNode }) {
   return <div className="public-site">
-    <header><a className="public-brand" href="/about"><img src="/icon.png" alt="" width="38" height="38" />Cibo Drive</a>
-      <a href="/">드라이브 열기</a></header>
-    <main className="public-document">{children}</main>
-    <footer><nav aria-label="서비스 안내"><a href="/about">서비스 소개</a><a href="/terms">서비스 이용약관</a><a href="/privacy">개인정보 처리방침</a></nav></footer>
+    <a className="archive-skip" href="#public-content">본문으로 건너뛰기</a>
+    <header className="archive-rail">
+      <a className="public-brand" href="/about">
+        <img src="/icon.png" alt="" width="52" height="52" />
+        <span>Cibo Drive</span>
+      </a>
+      <PublicNavigation />
+    </header>
+    <main id="public-content" className="public-document">{children}</main>
   </div>;
 }
