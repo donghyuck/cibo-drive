@@ -78,3 +78,10 @@ a.archive-primary:hover { background: #094f3c; }
   .policy-contents { position: static; border-bottom: 1px solid var(--rule); padding: 1rem 0; }
   .policy-contents a { display: flex; align-items: center; min-height: 44px; }
 }
+@media (min-width: 1100px) {
+  .archive-intro h1 { font-size: clamp(52px, 5.1vw, 84px); }
+  .archive-intro p { font-size: clamp(18px, 1.4vw, 22px); }
+  .archive-actions { margin-top: clamp(3rem, 6.5vw, 6.8rem); position: relative; width: max-content; max-width: calc(100% + 4rem); }
+  .archive-actions .archive-button { font-size: clamp(17px, 1.55vw, 24px); padding: .85em 1.2em; }
+  .archive-index h2 { font-size: clamp(27px, 2.35vw, 39px); }
+}
