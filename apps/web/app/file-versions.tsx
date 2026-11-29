@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { History as HistoryIcon, RotateCcw } from 'lucide-react';
 import { api, post } from './drive-api';
 
 type Version = {
@@ -10,6 +11,88 @@ type Version = {
   current: boolean;
 };
 type History = { currentRevision: number; versions: Version[] };
+
+function VersionChecksum({
+  version,
+  fileId,
+}: {
+  version: Version;
+  fileId: string;
+}) {
+  const [result, setResult] = useState('');
+  const [checking, setChecking] = useState(false);
+  async function compare(load: () => Promise<ArrayBuffer>, label: string) {
+    setChecking(true);
+    setResult('');
+    try {
+      const bytes = await load();
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      const hash = Array.from(new Uint8Array(digest), (n) =>
+        n.toString(16).padStart(2, '0'),
+      ).join('');
+      setResult(
+        `${label} · ${bytes.byteLength.toLocaleString()}바이트 · ${hash === version.sha256 ? 'SHA-256 일치' : 'SHA-256 불일치'} · ${hash}`,
+      );
+    } catch (e) {
+      setResult((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  }
+  return (
+    <details className="version-integrity">
+      <summary>무결성 확인</summary>
+      <div>
+        <small>기록된 SHA-256</small>
+        <code>{version.sha256}</code>
+        {version.current && (
+          <button
+            disabled={checking}
+            onClick={() =>
+              void compare(async () => {
+                const response = await fetch(
+                  '/api/files/' + encodeURIComponent(fileId),
+                  { cache: 'no-store' },
+                );
+                if (!response.ok)
+                  throw new Error(
+                    '원본을 내려받을 수 없습니다. 접근 권한을 확인하세요.',
+                  );
+                return response.arrayBuffer();
+              }, '웹 다운로드 원본')
+            }
+          >
+            웹 원본 내려받아 비교
+          </button>
+        )}
+        <label>
+          내 파일과 비교{' '}
+          <input
+            type="file"
+            disabled={checking}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              if (file.size !== version.size && version.size !== null) {
+                setResult(
+                  `${file.name} · 크기 불일치 (${file.size.toLocaleString()}바이트)`,
+                );
+                return;
+              }
+              if (file.size > 30 * 1024 * 1024) {
+                setResult('파일당 최대 크기는 30 MiB입니다.');
+                return;
+              }
+              void compare(() => file.arrayBuffer(), file.name);
+            }}
+          />
+        </label>
+        <p role="status">{checking ? '체크섬 계산 중…' : result}</p>
+      </div>
+    </details>
+  );
+}
 
 export function FileVersions({
   fileId,
@@ -58,58 +141,105 @@ export function FileVersions({
   }
   return (
     <section className="version-panel" aria-label="파일 버전 기록">
-      <h3>버전 기록</h3>
+      <div className="version-title">
+        <HistoryIcon aria-hidden="true" size={21} />
+        <h3>버전 기록</h3>
+      </div>
       {error && <p role="alert">{error}</p>}
       {!history && !error && <p role="status">버전을 불러오는 중…</p>}
+      {!history && error && (
+        <button
+          onClick={() => {
+            setError('');
+            setRefresh((n) => n + 1);
+          }}
+        >
+          다시 불러오기
+        </button>
+      )}
       {history && (
-        <ul>
-          {history.versions.map((v) => (
+        <ol className="version-list">
+          {history.versions.map((v, i) => (
             <li key={v.revision}>
-              <strong>
-                v{v.revision}
-                {v.current ? ' · 현재 버전' : ''}
-              </strong>
-              <p>
-                {v.at
-                  ? new Date(v.at).toLocaleString('ko-KR')
-                  : '등록 시각 미기록'}{' '}
-                · {v.authorEmail ?? '작성자 미기록'} ·{' '}
-                {v.size === null
-                  ? '크기 미기록'
-                  : v.size.toLocaleString() + ' 바이트'}
-              </p>
-              {v.sha256 && (
-                <details>
-                  <summary>SHA-256 확인</summary>
-                  <code>{v.sha256}</code>
-                </details>
+              {i === 1 && (
+                <h4>
+                  보관된 버전 <span>{history.versions.length - 1}</span>
+                </h4>
               )}
-              {writable && !v.current && (
-                <button disabled={busy} onClick={() => setSelected(v.revision)}>
-                  v{v.revision} 복원
-                </button>
-              )}
+              <div
+                className={
+                  v.current ? 'version-card version-current' : 'version-card'
+                }
+              >
+                <div className="version-card-top">
+                  <strong>v{v.revision}</strong>
+                  {v.current && (
+                    <span className="version-label">현재 버전</span>
+                  )}
+                  {writable && !v.current && selected !== v.revision && (
+                    <button
+                      disabled={busy}
+                      onClick={() => setSelected(v.revision)}
+                      aria-label={`v${v.revision} 복원`}
+                    >
+                      <RotateCcw size={15} aria-hidden="true" />
+                      복원
+                    </button>
+                  )}
+                </div>
+                <dl className="version-meta">
+                  <div>
+                    <dt>등록 일시</dt>
+                    <dd>
+                      {v.at ? (
+                        <time dateTime={v.at}>
+                          {new Date(v.at).toLocaleString('ko-KR')}
+                        </time>
+                      ) : (
+                        '미기록'
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>작성자</dt>
+                    <dd>{v.authorEmail ?? '미기록'}</dd>
+                  </div>
+                  <div>
+                    <dt>크기</dt>
+                    <dd>
+                      {v.size === null
+                        ? '미기록'
+                        : v.size.toLocaleString() + ' 바이트'}
+                    </dd>
+                  </div>
+                </dl>
+                {v.sha256 && <VersionChecksum fileId={fileId} version={v} />}
+                {selected === v.revision && writable && (
+                  <div className="version-confirm">
+                    <p>
+                      <strong>v{v.revision}</strong>의 내용을 새 최신 버전{' '}
+                      <strong>v{history.currentRevision + 1}</strong>으로
+                      복원할까요?
+                    </p>
+                    <button disabled={busy} onClick={() => setSelected(null)}>
+                      취소
+                    </button>{' '}
+                    <button
+                      disabled={busy}
+                      className="primary"
+                      onClick={() => void restore()}
+                    >
+                      {busy ? '복원 중…' : '복원 확인'}
+                    </button>
+                  </div>
+                )}
+              </div>
             </li>
           ))}
-        </ul>
+        </ol>
       )}
-      {history && selected !== null && (
-        <div>
-          <p>
-            v{selected}의 내용으로 새 버전 v{history.currentRevision + 1}을
-            만드시겠습니까?
-          </p>
-          <button disabled={busy} onClick={() => setSelected(null)}>
-            취소
-          </button>{' '}
-          <button
-            disabled={busy}
-            className="primary"
-            onClick={() => void restore()}
-          >
-            복원 확인
-          </button>
-        </div>
+      {history?.versions.length === 1 && (
+        <p>아직 보관된 이전 버전이 없습니다.</p>
       )}
     </section>
   );

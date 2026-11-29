@@ -871,6 +871,33 @@ test(
       name: '개정.txt',
     });
     await previewDialog.getByRole('button', { name: '버전 기록' }).click();
+    await versionsPage.setViewportSize({ width: 390, height: 844 });
+    const currentCard = previewDialog.locator('.version-current');
+    await currentCard.getByText('현재 버전', { exact: true }).waitFor();
+    await currentCard.getByText('무결성 확인').click();
+    await currentCard
+      .getByRole('button', { name: '웹 원본 내려받아 비교' })
+      .click();
+    await currentCard
+      .getByRole('status')
+      .filter({ hasText: 'SHA-256 일치' })
+      .waitFor();
+    await currentCard.getByLabel('내 파일과 비교').setInputFiles({
+      name: '검증.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('수정 2'),
+    });
+    await currentCard
+      .getByRole('status')
+      .filter({ hasText: 'SHA-256 불일치' })
+      .waitFor();
+    assert.ok(
+      await currentCard.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    );
+    await previewDialog.getByRole('button', { name: 'v5 복원' }).click();
+    await previewDialog
+      .getByRole('button', { name: '취소', exact: true })
+      .click();
     await previewDialog.getByRole('button', { name: 'v5 복원' }).click();
     await previewDialog.getByRole('button', { name: '복원 확인' }).click();
     await versionsPage

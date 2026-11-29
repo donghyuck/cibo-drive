@@ -1506,8 +1506,31 @@ dialog.lookup.evidence { width: min(740px, 94vw); }
 .service-links { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 2rem; font-size: .875rem; }
 .service-links a { color: var(--green); }
 
-.version-panel { padding: 1.25rem; overflow-wrap: anywhere; }
-.version-panel ul { list-style: none; padding: 0; }
-.version-panel li { padding: .9rem 0; border-bottom: 1px solid var(--line); }
-.version-panel p, .version-panel details { margin: .4rem 0; }
-.version-panel summary { cursor: pointer; }
+
+.version-panel {max-width: 880px; margin: auto; padding: clamp(14px, 3vw, 32px); overflow-wrap: anywhere;}
+.version-title,.version-card-top {display:flex; align-items:center; gap:.7rem;}
+.version-title {color:#174b3c;}
+.version-title h3 {margin:0;font-size:1.35rem;}
+.version-list {margin:1rem 0;padding:0;list-style:none;}
+.version-card {background:white;border:1px solid #cedad3;border-radius:9px;padding:clamp(12px,2vw,22px);margin:.55rem 0;}
+.version-current {border-left:4px solid var(--green);background:#f6fcf8;}
+.version-card-top strong {font-size:1.2rem;font-variant-numeric:tabular-nums;}
+.version-card-top button {margin-left:auto;}
+.version-label {color:#11543f;background:#d9efdf;border-radius:4px;padding:.15rem .5rem;font-size:.85rem;}
+.version-list h4 {margin:1.5rem 0 .55rem;font-size:1rem;}
+.version-list h4 span,.version-meta dt,.version-integrity small {color:var(--muted);}
+.version-meta {display:flex;flex-wrap:wrap;gap:.6rem 2rem;margin:.8rem 0;}
+.version-meta dt {font-size:.8rem;}
+.version-meta dd {margin:0;font-size:.95rem;}
+.version-integrity {border-top:1px solid var(--line);padding-top:.55rem;}
+.version-integrity summary {cursor:pointer;color:var(--green);width:fit-content;}
+.version-integrity code,.version-integrity label {display:block;margin:.4rem 0 .8rem;}
+.version-integrity code {word-break:break-all;}
+.version-integrity input {display:block;max-width:100%;}
+.version-confirm {background:#edf5ef;padding:.8rem;border-radius:6px;margin-top:.7rem;}
+.version-confirm p {margin:0 0 .65rem;}
+@media(max-width:600px) {
+  .version-meta {display:grid;gap:.35rem;}
+  .version-meta div {display:grid;grid-template-columns:5rem minmax(0,1fr);align-items:baseline;}
+  .version-card button,.version-integrity summary {min-height:44px;}
+}
