@@ -203,6 +203,10 @@ test(
     await editor.getByLabel('폴더 이름').fill(destination);
     await button(editor, '만들기').click();
     await button(editor, 'MCP 연결').click();
+    const connectLink = editor.getByRole('link', {name:'ChatGPT에서 연결'});
+    assert.equal(await connectLink.getAttribute('href'), 'https://chatgpt.com/plugins/plugin_asdk_app_6b0be06845d081919a26ac6841781a6c');
+    assert.equal(await connectLink.getAttribute('target'), '_blank');
+
     await editor
       .context()
       .grantPermissions(['clipboard-read', 'clipboard-write'], { origin });

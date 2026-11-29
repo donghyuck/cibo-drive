@@ -1,0 +1,24 @@
+name: Package ChatGPT plugin
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  attach-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build plugin for this release
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: python3 scripts/package-chatgpt-plugin.py "$RELEASE_TAG" cibo-drive-chatgpt.zip
+      - name: Attach ZIP to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" cibo-drive-chatgpt.zip --clobber --repo "$GITHUB_REPOSITORY"

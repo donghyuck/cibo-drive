@@ -21,6 +21,7 @@ jobs:
           cache: npm
       - run: python3 -m venv apps/api/extraction/.venv && apps/api/extraction/.venv/bin/pip install -r apps/api/extraction/requirements.txt
       - run: apps/api/extraction/.venv/bin/python apps/api/extraction/test_extract.py
+      - run: python3 scripts/package-chatgpt-plugin.py v1.0.0 "$RUNNER_TEMP/plugin.zip" && unzip -t "$RUNNER_TEMP/plugin.zip"
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

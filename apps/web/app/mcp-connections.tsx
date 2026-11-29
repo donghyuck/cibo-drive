@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Copy, Terminal, Plug2 } from 'lucide-react';
+import chatgptPlugin from './chatgpt-plugin.json';
 import { api, post } from './drive-api';
 
 type Connection = {
@@ -49,6 +50,9 @@ export function McpConnections({ canIssue }: { canIssue: boolean }) {
         MCP를 지원하는 앱에서 내 문서 공간을 검색하고 파일 본문과 출처를 읽을 수
         있습니다.
       </p>
+      <a className="chatgpt-connect primary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
+        <Plug2 size={16} aria-hidden="true" /> ChatGPT에서 연결
+      </a>
       <details className="mcp-help">
         <summary>폴더 생성 및 파일 업로드 승인</summary>
         <p>편집자와 관리자는 별도 OAuth 연결에서 <code>documents:read documents:write</code>를 요청한 뒤 쓰기 동의란을 선택하세요. 기존 읽기 연결은 계속 사용할 수 있습니다.</p>
