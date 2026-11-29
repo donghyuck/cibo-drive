@@ -15,11 +15,11 @@ const writable = (
  ${ticket ? 'JOIN mcp_upld_req u ON u.tkn_idntfr=t.tkn_idntfr' : ''}
  WHERE t.wrt_aprv_yn AND t.pkce_challenge IS NULL AND t.expry_dt>now()
  AND a.acnt_stts_cd='active' AND a.role_cd IN ('admin','editor')`;
-async function writer(
+export async function writer(
   db: pg.PoolClient | pg.Pool,
   hash: string,
   lock = false,
-  edit = false,
+  permission?: 'edit' | 'trash',
 ) {
   const {
     rows: [user],
@@ -27,7 +27,8 @@ async function writer(
     'SELECT t.acnt_idntfr AS id,t.doc_space_idntfr AS space_id,t.tkn_idntfr AS token_id' +
       writable() +
       ' AND t.tkn_sha256=$1' +
-      (edit ? ' AND t.edit_aprv_yn' : '') +
+      (permission === 'edit' ? ' AND t.edit_aprv_yn' : '') +
+      (permission === 'trash' ? ' AND t.trash_aprv_yn' : '') +
       (lock ? ' FOR SHARE OF t,a,m' : ''),
     [hash],
   );
@@ -66,7 +67,7 @@ export async function editEntry(
   },
 ) {
   return transaction(settings.db, async (client) => {
-    const user = await writer(client, hash, true, true);
+    const user = await writer(client, hash, true, 'edit');
     await lockSpace(client, user.space_id);
     await changeEntry(client, user, id, action, input);
     const {
@@ -93,14 +94,14 @@ export async function prepareUpload(
   ),
 ) {
   const replacement = 'fileId' in input ? input : undefined;
-  const user = await writer(settings.db, hash, false, !!replacement);
+  const user = await writer(settings.db, hash, false, replacement ? 'edit' : undefined);
   const ticket = randomBytes(32).toString('base64url');
   await transaction(settings.db, async (c) => {
     await c.query(
       'SELECT tkn_idntfr FROM mcp_acs_tkn WHERE tkn_idntfr=$1 FOR UPDATE',
       [user.token_id],
     );
-    await writer(c, hash, true, !!replacement);
+    await writer(c, hash, true, replacement ? 'edit' : undefined);
     let parentId: string, name: string;
     if ('fileId' in input) {
       const {

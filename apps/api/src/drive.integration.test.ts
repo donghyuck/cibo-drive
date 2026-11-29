@@ -1003,6 +1003,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   await grant('active','viewer',true);
   assert.equal((await approve(writeConsent)).status,403);
   await grant('active','editor',true);
+  assert.equal((await approve({...writeConsent,scope:writeConsent.scope+' documents:trash'})).status,403);
   const writeAuth=await approve(writeConsent);
   const writeCode=new URL((await writeAuth.json()).redirect).searchParams.get('code')!;
   const writeCredentials=await (await redeem({code:writeCode})).json();

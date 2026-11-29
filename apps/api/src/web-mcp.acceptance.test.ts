@@ -390,7 +390,9 @@ test(
           approve: true,
           ...(edit
             ? {
-                scope: 'documents:read documents:write documents:edit',
+                scope:
+                  'documents:read documents:write documents:edit documents:trash',
+                approveTrash: true,
                 approveWrite: true,
                 approveEdit: true,
               }
@@ -666,6 +668,49 @@ test(
       .getByText(replacement.toString(), { exact: true })
       .waitFor();
     await view.goto(newHits[0].previewUrl);
+    await view
+      .getByRole('dialog', { name: '개정.txt' })
+      .locator('mark')
+      .getByText(replacement.toString(), { exact: true })
+      .waitFor();
+    const plan = (action: 'trash' | 'restore') =>
+      editCall('preview_trash_action', { id: container, action });
+    const execute = (confirmationId: unknown) =>
+      editCall('confirm_trash_action', { confirmationId, confirmed: true });
+    const stale = await plan('trash');
+    await editCall('create_folder', { name: '추가 폴더', parentId: container });
+    const rejected = await editing.callTool({
+      name: 'confirm_trash_action',
+      arguments: { confirmationId: stale.confirmationId, confirmed: true },
+    });
+    assert.equal(rejected.isError, true);
+    const checked = await plan('trash');
+    assert.deepEqual(checked.path, ['팀 문서 공간', '이관']);
+    assert.equal(checked.fileCount, 1);
+    await execute(checked.confirmationId);
+    const replay = await editing.callTool({
+      name: 'confirm_trash_action',
+      arguments: { confirmationId: checked.confirmationId, confirmed: true },
+    });
+    assert.equal(replay.isError, true);
+    assert.deepEqual((await search()).results, []);
+    assert.equal((await get(preview)).status(), 404);
+    await view.reload();
+    await view
+      .getByRole('alert')
+      .filter({ hasText: '파일을 찾을 수 없습니다.' })
+      .first()
+      .waitFor();
+    const listing = await editCall('list_trash', {});
+    assert.ok(
+      (listing.entries as { id: string }[]).some(
+        (entry) => entry.id === container,
+      ),
+    );
+    const restore = await plan('restore');
+    await execute(restore.confirmationId);
+    assert.equal((await search()).results[0].previewUrl, newHits[0].previewUrl);
+    await view.reload();
     await view
       .getByRole('dialog', { name: '개정.txt' })
       .locator('mark')

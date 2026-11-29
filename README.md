@@ -212,3 +212,9 @@ codex mcp login cibo-write --scopes documents:read,documents:write
 새 OAuth 연결에서 `documents:read documents:write documents:edit`를 요청하고 기존 항목 편집에 동의합니다. 활성 편집자·관리자가 `list_folder`로 경로와 부모 ID를 확인한 뒤 `rename_entry`, `move_entry`를 사용할 수 있습니다. 파일 확장자는 유지하고 폴더는 자기 하위로 이동할 수 없습니다.
 
 파일 내용 교체 시 `get_file_metadata`의 파일 ID·이름·부모 ID와 현재 `revision`을 `prepare_file_replacement`에 보내고, 업로드와 같은 방식으로 새 바이트를 PUT합니다. 승인 후 대상 경로나 버전이 바뀌면 최신 상태를 확인하고 다시 요청하세요. 이름 변경·이동 후에도 같은 출처 URL이 열립니다. 내용 교체 후 이전 링크는 같은 파일의 최신 원본을 열고, 재색인된 검색 결과는 새 문단을 강조합니다.
+
+### MCP 휴지통 이동과 복원
+
+편집자·관리자가 별도 OAuth 연결에서 `documents:read documents:write documents:trash`를 요청하고 휴지통 관리에 동의합니다. `preview_trash_action`에 항목 ID와 `trash` 또는 `restore`를 전달합니다. 클라이언트는 반환된 전체 경로, 복원 목적지 및 하위 파일 수를 사용자에게 보여주고 확인받은 후 `confirm_trash_action`을 호출합니다. 확인은 해당 연결에서 5분간 한 번만 유효하며, 미리보기 이후 경로나 하위 항목이 바뀌면 다시 확인해야 합니다.
+
+`list_trash`로 복원할 항목의 ID를 찾을 수 있습니다. 상위 폴더를 먼저 복원하고, 같은 이름이 이미 사용 중이면 복원 미리보기에 `restoreName`을 지정합니다. 복원 후 동일한 출처 링크로 다시 열 수 있습니다.
