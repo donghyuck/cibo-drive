@@ -146,6 +146,13 @@ export async function migrate(db: pg.Pool) {
           'utf8',
         ),
       );
+    const oauthClient = await client.query(
+      "SELECT 1 FROM pg_attribute WHERE attrelid='mcp_acs_tkn'::regclass AND attname='oauth_clnt_id' AND NOT attisdropped",
+    );
+    if (!oauthClient.rowCount)
+      await client.query(
+        await readFile(new URL('../migrations/012-oauth-client.sql', import.meta.url), 'utf8'),
+      );
     // Preserve account IDs, memberships and history from earlier M1 builds.
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);

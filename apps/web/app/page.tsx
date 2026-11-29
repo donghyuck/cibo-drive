@@ -212,13 +212,13 @@ export default function Drive() {
         )}
         {user && oauthRequest ? (
           <section className="welcome">
-            <h1>Codex 읽기 권한 승인</h1>
+            <h1>{({'cibo-chatgpt':'ChatGPT','cibo-claude':'Claude','cibo-gemini':'Gemini CLI','cibo-codex':'Codex'} as Record<string,string>)[oauthRequest.client_id] || 'MCP 앱'} 읽기 권한 승인</h1>
             <p>
               {user.email} 계정이 접근할 수 있는 문서 공간의 검색과 본문 읽기를
               허용합니다.
             </p>
             <p>
-              연결 결과를 이 Mac에서 대기 중인 Codex(127.0.0.1)로 돌려보냅니다.
+              승인 후 돌아갈 주소는 <code>{oauthRequest.redirect_uri}</code>입니다.
               연결은 MCP 연결 화면에서 해제할 수 있습니다.
             </p>
             <div className="space-tools">
