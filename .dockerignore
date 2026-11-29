@@ -21,3 +21,8 @@ apps/api/extraction/**
 !apps/api/extraction/requirements.txt
 !apps/api/extraction/ebook.py
 !apps/api/extraction/thumbnail.py
+
+!scripts/
+!scripts/package-chatgpt-plugin.py
+!plugin/
+!plugin/**

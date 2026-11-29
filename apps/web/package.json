@@ -4,7 +4,9 @@
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit",
-    "build": "next build"
+    "build": "next build",
+    "predev": "python3 ../../scripts/package-chatgpt-plugin.py --website",
+    "prebuild": "python3 ../../scripts/package-chatgpt-plugin.py --website"
   },
   "dependencies": {
     "@zip.js/zip.js": "^2.25.0",

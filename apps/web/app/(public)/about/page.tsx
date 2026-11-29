@@ -9,6 +9,9 @@ export default function About() {
     <h2>내 계정으로 연결하기</h2>
     <p>Google 계정으로 로그인한 뒤 팀 관리자가 계정과 공간 접근을 승인하면 이용할 수 있습니다. ChatGPT와 Codex는 사용자가 승인한 연결 권한 안에서 동작합니다. 웹의 ‘MCP 연결’에서 각 연결을 해제할 수 있습니다.</p>
     <p><a href="/">팀 문서 공간 열기</a> · <a href={`https://chatgpt.com/plugins/plugin_${plugin.appId}`}>ChatGPT에서 연결</a></p>
+    <h2>플러그인 설치 파일</h2>
+    <p>ChatGPT에서 기존 카드를 업데이트할 때는 카드의 ‘새 버전 업로드’에서 아래 ZIP 파일을 선택하세요.</p>
+    <p><a href={`/downloads/cibo-drive-${plugin.packageVersion}.zip`} download>플러그인 ZIP 다운로드 · {plugin.packageVersion}</a></p>
     <h2>운영 안내</h2>
     <p>운영자 별칭은 키리(Killy)입니다. 팀 이용과 계정에 관한 문의는 가입을 안내한 팀 관리자에게 전달해 주세요.</p>
   </article>;

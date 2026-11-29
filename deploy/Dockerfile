@@ -9,6 +9,9 @@ RUN npm ci --no-audit --no-fund
 COPY apps/ apps/
 
 FROM build AS web-build
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+COPY scripts/package-chatgpt-plugin.py scripts/
+COPY plugin/ plugin/
 ENV CIBO_STATIC_EXPORT=true NEXT_TELEMETRY_DISABLED=1
 RUN npm run build -w @cibo/web
 

@@ -15,5 +15,6 @@
     "내 드라이브의 최상위 폴더와 파일 목록을 보여줘"
   ],
   "termsOfServiceURL": "https://cibo-drive.duckdns.org/terms",
-  "privacyPolicyURL": "https://cibo-drive.duckdns.org/privacy"
+  "privacyPolicyURL": "https://cibo-drive.duckdns.org/privacy",
+  "packageVersion": "1.0.7"
 }
