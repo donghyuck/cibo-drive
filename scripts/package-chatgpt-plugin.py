@@ -5,7 +5,8 @@ import re
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
-web = Path(__file__).resolve().parents[1] / "apps/web/app"
+root = Path(__file__).resolve().parents[1]
+web = root / "apps/web/app"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("tag", help="release tag, e.g. v1.0.3")
 parser.add_argument("output", type=Path)
@@ -23,11 +24,16 @@ manifest = {
     "homepage": meta["websiteURL"],
     "author": {"name": meta["developerName"]},
     "apps": "./.app.json",
-    "interface": {**meta, "category": "Other", "capabilities": [],
-                  "logo": "./" + asset, "composerIcon": "./" + asset},
+    "skills": "./skills/",
+    "interface": {**meta, "capabilities": ["문서 검색", "출처 확인"],
+                  "logo": "./" + asset, "composerIcon": "./" + asset,
+                  "logoDark": "./" + asset, "composerIconDark": "./" + asset},
 }
 with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
     for path, config in [(".codex-plugin/plugin.json", manifest),
                          (".app.json", {"apps": {name: {"id": app_id}}})]:
         archive.writestr(path, json.dumps(config, ensure_ascii=False, indent=2) + "\n")
     archive.write(web / "icon.png", asset)
+    skill = Path("skills/compare-evidence")
+    for relative in ("SKILL.md", "agents/openai.yaml"):
+        archive.write(root / "plugin" / skill / relative, (skill / relative).as_posix())
