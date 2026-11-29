@@ -12,6 +12,11 @@ const clients = {
 } as const;
 const clientId = z.enum(['cibo-codex', 'cibo-chatgpt', 'cibo-claude', 'cibo-gemini']);
 const scope = 'documents:read';
+const writeScope = 'documents:write';
+const scopes = [scope, writeScope];
+function validScopes(value: unknown) {
+  return typeof value === 'string' && value.split(' ').includes(scope) && value.split(' ').every(item => scopes.includes(item));
+}
 const secret = () => randomBytes(32).toString('base64url');
 const sha256 = (value: string) =>
   createHash('sha256').update(value).digest('hex');
@@ -39,7 +44,7 @@ export function oauthDiscovery(origin: string) {
       res.json({
         resource: resourceUrl(origin),
         authorization_servers: [origin],
-        scopes_supported: [scope],
+        scopes_supported: scopes,
         bearer_methods_supported: ['header'],
       }),
   );
@@ -53,7 +58,7 @@ export function oauthDiscovery(origin: string) {
       grant_types_supported: ['authorization_code', 'refresh_token'],
       token_endpoint_auth_methods_supported: ['none'],
       code_challenge_methods_supported: ['S256'],
-      scopes_supported: [scope],
+      scopes_supported: scopes,
     }),
   );
   return router;
@@ -67,7 +72,7 @@ const authorizeRequest = z.object({
   code_challenge: z.string().regex(/^[\w-]{43}$/),
   code_challenge_method: z.literal('S256'),
   resource: z.string().optional(),
-  scope: z.literal(scope).optional(),
+  scope: z.string().refine(validScopes).optional(),
 });
 
 function validCallback(id: keyof typeof clients, redirectUri: string, origin: string) {
@@ -118,7 +123,7 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
         return res.status(400).json({ error: 'invalid_client' });
       if (body.resource !== undefined && body.resource !== resourceUrl(origin))
         return res.status(400).json({ error: 'invalid_target' });
-      if (body.scope !== undefined && body.scope !== scope)
+      if (body.scope !== undefined && !validScopes(body.scope))
         return res.status(400).json({ error: 'invalid_scope' });
       const refresh = body.grant_type === 'refresh_token';
       if (!refresh && body.grant_type !== 'authorization_code')
@@ -147,7 +152,7 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
         WHERE ${condition} AND t.oauth_rsrc_url=$2 AND t.oauth_clnt_id=$${refresh ? 5 : 7}
         AND EXISTS (SELECT 1 FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
           WHERE a.acnt_idntfr=t.acnt_idntfr AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=t.doc_space_idntfr)
-        RETURNING t.tkn_idntfr`,
+        RETURNING t.tkn_idntfr,t.wrt_aprv_yn`,
           [
             proofHash,
             resourceUrl(origin),
@@ -164,6 +169,12 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
             body.client_id,
           ],
         );
+        if (result.rowCount && body.scope !== undefined) {
+          const granted = result.rows[0].wrt_aprv_yn ? scopes : [scope];
+          if (body.scope.split(' ').some((item: string) => !granted.includes(item)) ||
+              (refresh && result.rows[0].wrt_aprv_yn && !body.scope.split(' ').includes(writeScope)))
+            throw new HttpError(400, '승인된 연결의 권한 범위를 확인하세요.');
+        }
         if (refresh) {
           if (result.rowCount) {
             await client.query(
@@ -190,7 +201,7 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
         refresh_token: refreshToken,
         token_type: 'Bearer',
         expires_in: 3600,
-        scope,
+        scope: updated.rows[0].wrt_aprv_yn ? scopes.join(' ') : scope,
       });
     },
   );
@@ -213,12 +224,18 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
       throw new HttpError(403, '활성 계정과 문서 공간 접근권한이 필요합니다.');
     if (req.body.approve !== true)
       throw new HttpError(400, '읽기 권한 승인 여부를 확인하세요.');
+    const write = request.scope?.split(' ').includes(writeScope) ?? false;
+    if (write && (req.body.approveWrite !== true || !['editor','admin'].includes(user.role)))
+      throw new HttpError(403, '활성 편집자 또는 관리자의 별도 쓰기 승인이 필요합니다.');
     const code = secret();
     await transaction(db, async (client) => {
-      await client.query(
-        'SELECT acnt_idntfr FROM user_acnt WHERE acnt_idntfr=$1 FOR UPDATE',
-        [user.id],
+      const locked = await client.query(
+        `SELECT a.role_cd FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
+         WHERE a.acnt_idntfr=$1 AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=$2
+         FOR UPDATE OF a FOR SHARE OF m`, [user.id,user.space_id],
       );
+      if (!locked.rowCount || (write && !['admin','editor'].includes(locked.rows[0].role_cd)))
+        throw new HttpError(403,'현재 계정으로 요청한 권한을 승인할 수 없습니다.');
       await client.query(
         'DELETE FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND coalesce(rfrsh_expry_dt,expry_dt)<=now()',
         [user.id],
@@ -232,8 +249,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
       if (result.total >= 10)
         throw new HttpError(409, '기존 연결을 해제한 뒤 다시 승인하세요.');
       await client.query(
-        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id)
-         VALUES ($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7)`,
+        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn)
+         VALUES ($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9)`,
         [
           user.id,
           user.space_id,
@@ -242,7 +259,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
           request.redirect_uri,
           request.code_challenge,
           request.client_id,
-          clients[request.client_id] + ' · 브라우저 로그인',
+          clients[request.client_id] + (write ? ' · 읽기 및 쓰기' : ' · 브라우저 로그인'),
+          write,
         ],
       );
     });

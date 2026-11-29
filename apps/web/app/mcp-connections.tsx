@@ -50,6 +50,11 @@ export function McpConnections({ canIssue }: { canIssue: boolean }) {
         있습니다.
       </p>
       <details className="mcp-help">
+        <summary>폴더 생성 및 파일 업로드 승인</summary>
+        <p>편집자와 관리자는 별도 OAuth 연결에서 <code>documents:read documents:write</code>를 요청한 뒤 쓰기 동의란을 선택하세요. 기존 읽기 연결은 계속 사용할 수 있습니다.</p>
+        <p>쓰기 연결은 아래 목록에서 개별 해제할 수 있습니다. 업로드에는 원본 파일을 읽어 HTTPS로 전송할 수 있는 클라이언트가 필요합니다.</p>
+      </details>
+      <details className="mcp-help">
         <summary>ChatGPT · Claude · Gemini CLI 연결</summary>
         <p>앱의 원격 MCP 서버 주소에 <code>{endpoint}</code>를 입력하고 OAuth를 선택하세요.</p>
         <p>공개 클라이언트 ID는 ChatGPT <code>cibo-chatgpt</code>, Claude <code>cibo-claude</code>, Gemini CLI <code>cibo-gemini</code>입니다. 시크릿은 비워 두고 권한 범위로 <code>documents:read</code>를 사용하세요.</p>
