@@ -232,6 +232,25 @@ test('team approval, space access and original file lifecycle', async (t) => {
       .status,
     400,
   );
+  const chatgpt = {
+    client_id: 'cibo-chatgpt',
+    redirect_uri: 'https://chatgpt.com/connector_platform_oauth_redirect',
+  };
+  assert.equal((await approve({ redirect_uri: chatgpt.redirect_uri })).status, 400);
+  assert.equal((await redeem(chatgpt)).status, 400);
+  const chatConsent = await approve(chatgpt);
+  assert.equal(chatConsent.status, 200);
+  const code = new URL((await chatConsent.json()).redirect).searchParams.get('code')!;
+  const chatTokens = await redeem({ ...chatgpt, code });
+  assert.equal(chatTokens.status, 200);
+  const chatRefresh = (await chatTokens.json()).refresh_token;
+  assert.equal((await redeem({grant_type:'refresh_token', refresh_token:chatRefresh})).status, 400);
+  const chatConnection = (await (await request('mcp-tokens', member)).json()).find(
+    (item: {name:string}) => item.name.startsWith('ChatGPT'),
+  );
+  assert.equal((await request('mcp-tokens/' + chatConnection.id, master, {method:'DELETE'})).status, 404);
+  assert.equal((await request('mcp-tokens/' + chatConnection.id, member, {method:'DELETE'})).status, 204);
+  assert.equal((await redeem({...chatgpt, grant_type:'refresh_token', refresh_token:chatRefresh})).status, 400);
   const redeemed = await redeem();
   assert.equal(redeemed.status, 200);
   const oauth = await redeemed.json();

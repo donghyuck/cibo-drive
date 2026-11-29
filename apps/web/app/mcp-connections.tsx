@@ -49,6 +49,11 @@ export function McpConnections({ canIssue }: { canIssue: boolean }) {
         MCP를 지원하는 앱에서 내 문서 공간을 검색하고 파일 본문과 출처를 읽을 수
         있습니다.
       </p>
+      <details className="mcp-help">
+        <summary>ChatGPT · Claude · Gemini CLI 연결</summary>
+        <p>앱의 원격 MCP 서버 주소에 <code>{endpoint}</code>를 입력하고 OAuth를 선택하세요.</p>
+        <p>공개 클라이언트 ID는 ChatGPT <code>cibo-chatgpt</code>, Claude <code>cibo-claude</code>, Gemini CLI <code>cibo-gemini</code>입니다. 시크릿은 비워 두고 권한 범위로 <code>documents:read</code>를 사용하세요.</p>
+      </details>
       <section
         className="mcp-card mcp-codex"
         aria-labelledby="codex-connection"

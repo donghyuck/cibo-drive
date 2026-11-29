@@ -4,7 +4,13 @@ import { z } from 'zod';
 import type { Settings } from './drive.js';
 import { HttpError, transaction } from './drive-db.js';
 
-const clientId = 'cibo-codex';
+const clients = {
+  'cibo-codex': 'Codex',
+  'cibo-chatgpt': 'ChatGPT',
+  'cibo-claude': 'Claude',
+  'cibo-gemini': 'Gemini CLI',
+} as const;
+const clientId = z.enum(['cibo-codex', 'cibo-chatgpt', 'cibo-claude', 'cibo-gemini']);
 const scope = 'documents:read';
 const secret = () => randomBytes(32).toString('base64url');
 const sha256 = (value: string) =>
@@ -54,20 +60,9 @@ export function oauthDiscovery(origin: string) {
 }
 
 const authorizeRequest = z.object({
-  client_id: z.literal(clientId),
+  client_id: clientId,
   response_type: z.literal('code'),
-  redirect_uri: z
-    .string()
-    .regex(
-      /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/callback(?:\/[A-Za-z0-9_-]{12})?$/,
-    )
-    .refine((url) => {
-      try {
-        return Boolean(new URL(url).port) || url.includes(':80/');
-      } catch {
-        return false;
-      }
-    }),
+  redirect_uri: z.string().max(2048).refine(value => URL.canParse(value)),
   state: z.string().min(1).max(512),
   code_challenge: z.string().regex(/^[\w-]{43}$/),
   code_challenge_method: z.literal('S256'),
@@ -75,7 +70,11 @@ const authorizeRequest = z.object({
   scope: z.literal(scope).optional(),
 });
 
-function validCallback(redirectUri: string, origin: string) {
+function validCallback(id: keyof typeof clients, redirectUri: string, origin: string) {
+  if (id === 'cibo-chatgpt') return redirectUri === 'https://chatgpt.com/connector_platform_oauth_redirect';
+  if (id === 'cibo-claude') return redirectUri === 'https://claude.ai/api/mcp/auth_callback';
+  if (id === 'cibo-gemini') return /^http:\/\/localhost:[1-9]\d{0,4}\/oauth\/callback$/.test(redirectUri);
+  if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/callback(?:\/[A-Za-z0-9_-]{12})?$/.test(redirectUri)) return false;
   const { pathname } = new URL(redirectUri);
   // Older Codex versions append the first 12 base64url characters of the
   // MCP server URL's SHA-256 digest. Allow exactly that server's legacy path.
@@ -90,7 +89,7 @@ function authorization(input: unknown, origin: string) {
   const request = authorizeRequest.safeParse(input);
   if (
     !request.success ||
-    !validCallback(request.data.redirect_uri, origin) ||
+    !validCallback(request.data.client_id, request.data.redirect_uri, origin) ||
     (request.data.resource !== undefined &&
       request.data.resource !== resourceUrl(origin))
   )
@@ -115,7 +114,7 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
     express.urlencoded({ extended: false, limit: '8kb' }),
     async (req, res) => {
       const body = req.body ?? {};
-      if (body.client_id !== clientId)
+      if (!clientId.safeParse(body.client_id).success)
         return res.status(400).json({ error: 'invalid_client' });
       if (body.resource !== undefined && body.resource !== resourceUrl(origin))
         return res.status(400).json({ error: 'invalid_target' });
@@ -145,7 +144,7 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
           `UPDATE mcp_acs_tkn t SET tkn_sha256=$3, expry_dt=now()+interval '1 hour',
         rfrsh_tkn_sha256=$4, rfrsh_expry_dt=now()+interval '90 days',
         pkce_challenge=NULL, oauth_redirect_url=NULL
-        WHERE ${condition} AND t.oauth_rsrc_url=$2
+        WHERE ${condition} AND t.oauth_rsrc_url=$2 AND t.oauth_clnt_id=$${refresh ? 5 : 7}
         AND EXISTS (SELECT 1 FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
           WHERE a.acnt_idntfr=t.acnt_idntfr AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=t.doc_space_idntfr)
         RETURNING t.tkn_idntfr`,
@@ -162,6 +161,7 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
                     .digest('base64url'),
                   body.redirect_uri,
                 ]),
+            body.client_id,
           ],
         );
         if (refresh) {
@@ -176,8 +176,8 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
             await client.query(
               `DELETE FROM mcp_acs_tkn t USING mcp_rfrsh_tkn_hstry h
                 WHERE h.rfrsh_tkn_sha256=$1 AND t.tkn_idntfr=h.tkn_idntfr
-                  AND t.oauth_rsrc_url=$2 AND t.rfrsh_expry_dt>now()`,
-              [proofHash, resourceUrl(origin)],
+                  AND t.oauth_rsrc_url=$2 AND t.oauth_clnt_id=$3 AND t.rfrsh_expry_dt>now()`,
+              [proofHash, resourceUrl(origin), body.client_id],
             );
           }
         }
@@ -232,8 +232,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
       if (result.total >= 10)
         throw new HttpError(409, '기존 연결을 해제한 뒤 다시 승인하세요.');
       await client.query(
-        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge)
-         VALUES ($1,$2,'Codex · 브라우저 로그인',$3,now()+interval '3 minutes',$4,$5,$6)`,
+        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id)
+         VALUES ($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7)`,
         [
           user.id,
           user.space_id,
@@ -241,6 +241,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
           resourceUrl(origin),
           request.redirect_uri,
           request.code_challenge,
+          request.client_id,
+          clients[request.client_id] + ' · 브라우저 로그인',
         ],
       );
     });
