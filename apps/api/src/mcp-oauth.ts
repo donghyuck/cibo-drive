@@ -14,12 +14,13 @@ const clientId = z.enum(['cibo-codex', 'cibo-chatgpt', 'cibo-claude', 'cibo-gemi
 const scope = 'documents:read';
 const writeScope = 'documents:write';
 const editScope = 'documents:edit';
-const scopes = [scope, writeScope, editScope];
-function grantedScopes(row:{wrt_aprv_yn:boolean;edit_aprv_yn:boolean}) {
-  return scopes.filter(s=>s===scope || (s===writeScope ? row.wrt_aprv_yn : row.edit_aprv_yn));
+const trashScope = 'documents:trash';
+const scopes = [scope, writeScope, editScope, trashScope];
+function grantedScopes(row:{wrt_aprv_yn:boolean;edit_aprv_yn:boolean;trash_aprv_yn:boolean}) {
+  return scopes.filter(s=>s===scope || (s===writeScope ? row.wrt_aprv_yn : s === editScope ? row.edit_aprv_yn : row.trash_aprv_yn));
 }
 function validScopes(value: unknown) {
-  return typeof value === 'string' && value.split(' ').includes(scope) && (!value.split(' ').includes(editScope) || value.split(' ').includes(writeScope)) && value.split(' ').every(item => scopes.includes(item));
+  return typeof value === 'string' && value.split(' ').includes(scope) && (!value.split(' ').some(s => s === editScope || s === trashScope) || value.split(' ').includes(writeScope)) && value.split(' ').every(item => scopes.includes(item));
 }
 const secret = () => randomBytes(32).toString('base64url');
 const sha256 = (value: string) =>
@@ -156,7 +157,7 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
         WHERE ${condition} AND t.oauth_rsrc_url=$2 AND t.oauth_clnt_id=$${refresh ? 5 : 7}
         AND EXISTS (SELECT 1 FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
           WHERE a.acnt_idntfr=t.acnt_idntfr AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=t.doc_space_idntfr)
-        RETURNING t.tkn_idntfr,t.wrt_aprv_yn,t.edit_aprv_yn`,
+        RETURNING t.tkn_idntfr,t.wrt_aprv_yn,t.edit_aprv_yn,t.trash_aprv_yn`,
           [
             proofHash,
             resourceUrl(origin),
@@ -230,6 +231,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
       throw new HttpError(400, '읽기 권한 승인 여부를 확인하세요.');
     const write = request.scope?.split(' ').includes(writeScope) ?? false;
     const edit = request.scope?.split(' ').includes(editScope) ?? false;
+    const trash = request.scope?.split(' ').includes(trashScope) ?? false;
+    if (trash && req.body.approveTrash !== true) throw new HttpError(403,'휴지통 관리 승인이 필요합니다.');
     if(edit && req.body.approveEdit !== true) throw new HttpError(403,'기존 항목 편집 승인이 필요합니다.');
     if (write && (req.body.approveWrite !== true || !['editor','admin'].includes(user.role)))
       throw new HttpError(403, '활성 편집자 또는 관리자의 별도 쓰기 승인이 필요합니다.');
@@ -255,8 +258,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
       if (result.total >= 10)
         throw new HttpError(409, '기존 연결을 해제한 뒤 다시 승인하세요.');
       await client.query(
-        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn,edit_aprv_yn)
-         VALUES ($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9,$10)`,
+        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn,edit_aprv_yn,trash_aprv_yn)
+         VALUES ($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9,$10,$11)`,
         [
           user.id,
           user.space_id,
@@ -265,8 +268,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
           request.redirect_uri,
           request.code_challenge,
           request.client_id,
-          clients[request.client_id] + (edit ? ' · 파일 편집' : write ? ' · 읽기 및 쓰기' : ' · 브라우저 로그인'),
-          write, edit,
+          clients[request.client_id] + (trash ? ' · 휴지통 관리' : edit ? ' · 파일 편집' : write ? ' · 읽기 및 쓰기' : ' · 브라우저 로그인'),
+          write, edit, trash,
         ],
       );
     });

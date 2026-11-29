@@ -107,6 +107,8 @@ export default function Drive() {
     string
   > | null>(null);
   const wantsWrite = oauthRequest?.scope?.split(' ').includes('documents:write') ?? false;
+  const wantsTrash = oauthRequest?.scope?.split(' ').includes('documents:trash') ?? false;
+  const [approveTrash,setApproveTrash] = useState(false);
   const wantsEdit = oauthRequest?.scope?.split(' ').includes('documents:edit') ?? false;
   const [approveEdit,setApproveEdit] = useState(false);
   const [approveWrite,setApproveWrite] = useState(false);
@@ -225,6 +227,7 @@ export default function Drive() {
               승인 후 돌아갈 주소는 <code>{oauthRequest.redirect_uri}</code>입니다.
               연결은 MCP 연결 화면에서 해제할 수 있습니다.
             </p>
+             {wantsTrash && <label><input type="checkbox" checked={approveTrash} onChange={e => setApproveTrash(e.target.checked)} disabled={user.role === 'viewer'} />파일과 폴더의 휴지통 이동 및 복원을 허용합니다.</label>}
              {wantsEdit && <label><input type="checkbox" checked={approveEdit} onChange={e => setApproveEdit(e.target.checked)} disabled={user.role === 'viewer'} />기존 파일·폴더의 이름 변경과 이동, 파일 원본 교체를 허용합니다.</label>}
              {wantsWrite && <label><input type="checkbox" checked={approveWrite} onChange={e => setApproveWrite(e.target.checked)} disabled={user.role === 'viewer'} />이 앱의 폴더 생성과 파일 업로드를 허용합니다.</label>}
             <div className="space-tools">
@@ -234,7 +237,7 @@ export default function Drive() {
                   className={approve ? 'primary' : undefined}
                   disabled={
                     approving ||
-                    (approve && (user.status !== 'active' || !user.space_id || (wantsEdit && !approveEdit) || (wantsWrite && (!approveWrite || user.role === 'viewer'))))
+                    (approve && (user.status !== 'active' || !user.space_id || (wantsTrash && !approveTrash) || (wantsEdit && !approveEdit) || (wantsWrite && (!approveWrite || user.role === 'viewer'))))
                   }
                   onClick={() =>
                     void act(async () => {
@@ -242,7 +245,7 @@ export default function Drive() {
                       try {
                         const { redirect } = await post('oauth/approve', {
                           ...oauthRequest,
-                          approve, approveWrite, approveEdit,
+                          approve, approveWrite, approveEdit, approveTrash,
                         });
                         location.replace(redirect);
                       } finally {
