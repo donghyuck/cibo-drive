@@ -13,17 +13,26 @@ import {
   HeadBucketCommand,
   ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
-import { command, digest, digestFile, metadata, pgEnv } from './state.mjs';
+import {
+  command,
+  digest,
+  digestFile,
+  metadata,
+  pgEnv,
+  versionObjects,
+} from './state.mjs';
 import { verifyApp } from './verify-app.mjs';
 
 process.umask(0o077);
 if (!process.argv[2]) throw new Error('Usage: rehearse.mjs BACKUP_DIRECTORY');
 const dir = resolve(process.argv[2]),
   m = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
-assert.equal(m.version, 1);
+assert.ok(m.version === 1 || m.version === 2);
+const versions = m.version === 2 ? m.versions : [];
+const objects = [...m.files, ...versions];
 assert.deepEqual(await digestFile(join(dir, 'database.dump')), m.dump);
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-for (const f of m.files) {
+for (const f of objects) {
   assert.match(f.key, uuid);
   assert.deepEqual(await digestFile(join(dir, 'objects', f.key)), {
     size: f.size,
@@ -127,7 +136,7 @@ try {
     ).rows[0].n,
     '0',
   );
-  for (const f of m.files) {
+  for (const f of objects) {
     await s3.send(
       new PutObjectCommand({
         Bucket: bucket,
@@ -148,6 +157,7 @@ try {
     references.rows,
     m.files.map(({ id, key }) => ({ id, key })),
   );
+  if (m.version === 2) assert.deepEqual(await versionObjects(db), versions);
   const keys = [];
   let cursor;
   do {
@@ -157,13 +167,14 @@ try {
     keys.push(...(list.Contents ?? []).map((x) => x.Key));
     cursor = list.NextContinuationToken;
   } while (cursor);
-  assert.deepEqual(keys.sort(), m.files.map((f) => f.key).sort());
+  assert.deepEqual(keys.sort(), objects.map((f) => f.key).sort());
   const checks = await verifyApp(db, s3, bucket, m);
   const report = {
     snapshot: m.at,
     verifiedAt: new Date().toISOString(),
-    files: keys.length,
-    bytes: m.files.reduce((n, f) => n + f.size, 0),
+    files: m.files.length,
+    versions: versions.length,
+    bytes: objects.reduce((n, f) => n + f.size, 0),
     tableCounts: Object.fromEntries(
       Object.entries(restored).map(([k, v]) => [k, v.count]),
     ),
