@@ -4,7 +4,7 @@ import { tree } from './drive-reads.js';
 
 export const tokenAccess = (
   parameter: '$1' | '$5',
-) => `SELECT a.acnt_stts_cd AS status,t.doc_space_idntfr AS space,m.acnt_idntfr AS member
+) => `SELECT (t.wrt_aprv_yn AND a.role_cd IN ('admin','editor')) AS writable,a.acnt_stts_cd AS status,t.doc_space_idntfr AS space,m.acnt_idntfr AS member
       FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr)
       LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr
       WHERE t.tkn_sha256=${parameter} AND t.expry_dt>now() AND t.pkce_challenge IS NULL`;

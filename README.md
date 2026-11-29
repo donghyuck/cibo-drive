@@ -195,3 +195,14 @@ CIBO_EMBED_API_KEY=
 ## 데이터베이스 표준화 기준
 
 [공공데이터 표준 물리명 대조표](docs/database-names.md)에 9개 테이블과 49개 컬럼의 기존 이름, 적용 이름, 표준용어·단어 및 프로젝트 용어를 기록합니다. [SQL 마이그레이션](apps/api/migrations)은 기존 DB에서 데이터를 유지한 채 이름을 변경합니다. 스키마 변경 시 논리명·물리명, 자료형, 키, NULL의 의미, 코드 허용값을 함께 검토합니다. 기관 적용 시에는 [공공기관의 데이터베이스 표준화 지침](https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000255382)과 해당 기관 표준사전을 기준으로 도메인 및 코드 대응을 확인합니다.
+
+### MCP 쓰기 연결
+
+활성 편집자와 관리자는 별도 OAuth 연결에서 `documents:read documents:write`를 요청하고 승인 화면에서 폴더 생성·파일 업로드를 허용할 수 있습니다. 기존 연결과 수동 토큰은 읽기 전용입니다. Codex에서는 별도 이름으로 등록한 뒤 권한을 지정합니다.
+
+```sh
+codex mcp add cibo-write --url https://cibo-drive.duckdns.org/api/mcp --oauth-client-id cibo-codex
+codex mcp login cibo-write --scopes documents:read,documents:write
+```
+
+쓰기 연결에서 `create_folder`로 대상 폴더 ID를 구합니다. 원본 바이트의 크기와 SHA-256을 계산해 `prepare_file_upload`에 파일명, 크기, 해시와 parentId를 보냅니다. 반환된 운영 URL에만 일시 업로드 토큰을 Bearer 헤더로 전달하고 원본 바이트를 PUT합니다. 동일 경로·동일 해시는 기존 파일 ID를 반환합니다. 업로드 토큰은 10분 후 만료되고 공간 권한과 연결 상태를 전송 시점에 다시 확인합니다. 클라이언트에서 원본 바이트를 읽고 HTTPS로 전송할 수 있어야 합니다.

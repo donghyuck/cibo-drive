@@ -1,19 +1,19 @@
+import {createEntry,fileName,maxFileSize} from './drive-create.js';
+import {uploadEndpoint} from './mcp-write.js';
 import { indexOperations } from './index-operations.js';
 import { oauthProtocolRoutes, oauthConsentRoutes } from './mcp-oauth.js';
-import { HttpError, nameOf, transaction, lockSpace } from './drive-db.js';
+import { HttpError, nameOf, transaction } from './drive-db.js';
 import { listFolder, folder, readText, bookContents } from './drive-reads.js';
 import { searchPassages } from './evidence-search.js';
 import { mcpEndpoint, tokenRoutes } from './user-mcp.js';
 import { entryRoutes } from './entry-routes.js';
-import express, { type Request, type Response } from 'express';
+import express, { type Request } from 'express';
 import pg from 'pg';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { extname } from 'node:path';
 import { OAuth2Client } from 'google-auth-library';
 import {
-  PutObjectCommand,
   GetObjectCommand,
-  DeleteObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import { PreviewCache, byteRange, readSlice } from './preview-cache.js';
@@ -67,6 +67,7 @@ export function driveRouter(settings: Settings) {
   const { db, origin, masterSubject, clientId, s3, bucket } = settings;
   const router = express.Router();
   router.use('/oauth', oauthProtocolRoutes(settings));
+  router.use('/mcp-uploads',uploadEndpoint(settings));
   router.use('/mcp', mcpEndpoint(settings));
   const cookie = {
     httpOnly: true,
@@ -245,81 +246,17 @@ export function driveRouter(settings: Settings) {
       ),
     );
   });
-  async function insert(
-    res: Response,
-    parent: string,
-    name: string,
-    key: string | null,
-    size: number | null = null,
-  ) {
-    return transaction(db, async (client) => {
-      const u = res.locals.user;
-      await lockSpace(client, u.space_id);
-      const live = await client.query(
-        'SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL',
-        [parent, u.space_id],
-      );
-      if (!live.rowCount)
-        throw new HttpError(404, '대상 폴더를 찾을 수 없습니다.');
-      const { rows } = await client.query(
-        'INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz) VALUES ($1,$2,$3,$4,$5,$6) RETURNING artcl_idntfr AS id',
-        [u.space_id, parent, name, key, u.id, size],
-      );
-      if (key)
-        await client.query(
-          'INSERT INTO doc_artcl_txt(artcl_idntfr) VALUES ($1)',
-          [rows[0].id],
-        );
-      await client.query(
-        'INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES ($1,$2,$3)',
-        [u.id, key ? 'file.upload' : 'folder.create', rows[0].id],
-      );
-      return rows[0];
-    });
-  }
   router.post('/folders', async (req, res) => {
     const name = nameOf(req.body?.name);
     const parent = await folder(db, req.body?.parent, res.locals.user.space_id);
-    res.status(201).json(await insert(res, parent.id, name, null));
+    res.status(201).json(await createEntry(settings,res.locals.user,parent.id,name,null));
   });
-  router.post(
-    '/files',
-    express.raw({ type: 'application/octet-stream', limit: '30mb' }),
-    async (req, res) => {
-      const name = nameOf(req.query.name);
-      if (
-        !['.pdf', '.docx', '.txt', '.md', '.epub'].includes(
-          extname(name).toLowerCase(),
-        )
-      )
-        throw new HttpError(400, '지원하지 않는 확장자입니다.');
-      if (!Buffer.isBuffer(req.body))
-        throw new HttpError(400, '원본 파일이 필요합니다.');
-      const parent = await folder(
-        db,
-        req.query.parent,
-        res.locals.user.space_id,
-      );
-      const key = randomUUID();
-      await s3.send(
-        new PutObjectCommand({ Bucket: bucket, Key: key, Body: req.body }),
-      );
-      try {
-        res
-          .status(201)
-          .json(await insert(res, parent.id, name, key, req.body.length));
-      } catch (error) {
-        // A lost COMMIT response may still represent a committed file.
-        const referenced = await db.query(
-          'SELECT 1 FROM doc_artcl WHERE s3_objt_key=$1',
-          [key],
-        );
-        if (!referenced.rowCount)
-          await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
-        throw error;
-      }
-    },
-  );
+  router.post('/files', express.raw({type:'application/octet-stream',limit:maxFileSize}), async(req,res)=>{
+    const name=fileName(req.query.name);
+    if (!Buffer.isBuffer(req.body)) throw new HttpError(400,'원본 파일이 필요합니다.');
+    const parent=await folder(db,req.query.parent,res.locals.user.space_id);
+    res.status(201).json(await createEntry(settings,res.locals.user,parent.id,name,req.body));
+  });
   const previews = new PreviewCache();
   async function findFile(id: string, space: number) {
     const { rows } = await db.query(

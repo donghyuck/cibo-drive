@@ -106,6 +106,8 @@ export default function Drive() {
     string,
     string
   > | null>(null);
+  const wantsWrite = oauthRequest?.scope?.split(' ').includes('documents:write') ?? false;
+  const [approveWrite,setApproveWrite] = useState(false);
   const [approving, setApproving] = useState(false);
   useEffect(() => {
     const params = new URLSearchParams(location.hash.slice(1));
@@ -212,7 +214,7 @@ export default function Drive() {
         )}
         {user && oauthRequest ? (
           <section className="welcome">
-            <h1>{({'cibo-chatgpt':'ChatGPT','cibo-claude':'Claude','cibo-gemini':'Gemini CLI','cibo-codex':'Codex'} as Record<string,string>)[oauthRequest.client_id] || 'MCP 앱'} 읽기 권한 승인</h1>
+            <h1>{({'cibo-chatgpt':'ChatGPT','cibo-claude':'Claude','cibo-gemini':'Gemini CLI','cibo-codex':'Codex'} as Record<string,string>)[oauthRequest.client_id] || 'MCP 앱'} {wantsWrite ? '읽기 및 쓰기' : '읽기'} 권한 승인</h1>
             <p>
               {user.email} 계정이 접근할 수 있는 문서 공간의 검색과 본문 읽기를
               허용합니다.
@@ -221,6 +223,7 @@ export default function Drive() {
               승인 후 돌아갈 주소는 <code>{oauthRequest.redirect_uri}</code>입니다.
               연결은 MCP 연결 화면에서 해제할 수 있습니다.
             </p>
+             {wantsWrite && <label><input type="checkbox" checked={approveWrite} onChange={e => setApproveWrite(e.target.checked)} disabled={user.role === 'viewer'} />이 앱의 폴더 생성과 파일 업로드를 허용합니다.</label>}
             <div className="space-tools">
               {[true, false].map((approve) => (
                 <button
@@ -228,7 +231,7 @@ export default function Drive() {
                   className={approve ? 'primary' : undefined}
                   disabled={
                     approving ||
-                    (approve && (user.status !== 'active' || !user.space_id))
+                    (approve && (user.status !== 'active' || !user.space_id || (wantsWrite && (!approveWrite || user.role === 'viewer'))))
                   }
                   onClick={() =>
                     void act(async () => {
@@ -236,7 +239,7 @@ export default function Drive() {
                       try {
                         const { redirect } = await post('oauth/approve', {
                           ...oauthRequest,
-                          approve,
+                          approve, approveWrite,
                         });
                         location.replace(redirect);
                       } finally {
@@ -245,7 +248,7 @@ export default function Drive() {
                     })
                   }
                 >
-                  {approve ? '읽기 권한 승인' : '거부'}
+                  {approve ? (wantsWrite ? '읽기 및 쓰기 승인' : '읽기 권한 승인') : '거부'}
                 </button>
               ))}
             </div>
