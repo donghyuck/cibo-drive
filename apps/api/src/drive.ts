@@ -1,3 +1,4 @@
+import { indexOperations } from './index-operations.js';
 import { oauthProtocolRoutes, oauthConsentRoutes } from './mcp-oauth.js';
 import { HttpError, nameOf, transaction, lockSpace } from './drive-db.js';
 import { listFolder, folder, readText, bookContents } from './drive-reads.js';
@@ -140,6 +141,7 @@ export function driveRouter(settings: Settings) {
       throw new HttpError(403, '관리 권한이 필요합니다.');
     next();
   });
+  router.use('/admin/indexing', indexOperations(settings));
   router.get('/admin/accounts', async (_req, res) => {
     const { rows } = await db.query(
       'SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,doc_space_idntfr AS space_id,oidc_subject=$1 AS master FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr ORDER BY user_eml_addr',

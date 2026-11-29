@@ -146,6 +146,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
     me.id,
   );
   assert.equal((await request('folder', master)).status, 403);
+  assert.equal((await request('admin/indexing', master)).status, 403);
+  assert.equal((await request('admin/indexing', member)).status, 403);
+
   assert.equal((await request('folder', member)).status, 403);
   assert.equal((await request('admin/accounts', member)).status, 403);
   assert.equal(
@@ -736,7 +739,73 @@ test('team approval, space access and original file lifecycle', async (t) => {
   };
   assert.equal(await indexNext(db, fail), true);
   assert.equal(await indexNext(db, provider), false);
-  assert.equal(await retryIndex(db, bookId), true);
+  assert.equal((await request('admin/indexing', member)).status, 403);
+  await db.query(
+    'INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr) VALUES ($1,1)',
+    [activated.id],
+  );
+  const failedQueue = await (await request('admin/indexing', master)).json();
+  const failedBook = failedQueue.entries.find(
+    (entry: { id: string }) => entry.id === bookId,
+  );
+  assert.equal(failedBook.status, 'failed');
+  assert.equal(failedBook.reason, 'Embedding HTTP 429');
+  assert.equal(failedBook.indexed, 8);
+  assert.equal(
+    (
+      await post('admin/indexing/' + bookId + '/retry', member, {
+        stage: 'index',
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await post('admin/indexing/' + bookId + '/retry', master, {
+        stage: 'index',
+      })
+    ).status,
+    204,
+  );
+  assert.equal(
+    (
+      await post('admin/indexing/' + bookId + '/retry', master, {
+        stage: 'index',
+      })
+    ).status,
+    409,
+  );
+  const pendingQueue = await (await request('admin/indexing', master)).json();
+  const pendingBook = pendingQueue.entries.find(
+    (entry: { id: string }) => entry.id === bookId,
+  );
+  assert.equal(pendingBook.status, 'pending');
+  assert.equal(pendingBook.reason, null);
+  assert.equal(pendingBook.indexed, 8);
+  const extractionFailure = failedQueue.entries.find(
+    (r: { status: string }) => r.status === 'extraction_failed',
+  );
+  assert.ok(extractionFailure?.reason);
+  assert.equal(
+    (
+      await post('admin/indexing/' + extractionFailure.id + '/retry', master, {
+        stage: 'extraction',
+      })
+    ).status,
+    204,
+  );
+  assert.equal(
+    (
+      await post('admin/indexing/' + extractionFailure.id + '/retry', master, {
+        stage: 'extraction',
+      })
+    ).status,
+    409,
+  );
+  await db.query('DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1', [
+    activated.id,
+  ]);
+
   let entered!: () => void, resume!: () => void;
   const started = new Promise<void>((resolve) => {
     entered = resolve;

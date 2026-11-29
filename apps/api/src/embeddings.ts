@@ -118,10 +118,13 @@ export async function indexNext(db: pg.Pool, provider: EmbeddingProvider) {
   });
 }
 
-export async function retryIndex(db: pg.Pool, id: string) {
+export async function retryIndex(db: pg.Pool, id: string, space?: number) {
   const result = await db.query(
-    "UPDATE doc_artcl_txt SET idx_stts_cd='pending',idx_fail_rsn=NULL WHERE artcl_idntfr=$1 AND idx_stts_cd='failed'",
-    [id],
+    `UPDATE doc_artcl_txt t SET idx_stts_cd='pending',idx_fail_rsn=NULL FROM doc_artcl a
+      WHERE a.artcl_idntfr=t.artcl_idntfr AND t.artcl_idntfr=$1 AND t.idx_stts_cd='failed'
+      AND a.del_grp_idntfr IS NULL AND a.s3_objt_key IS NOT NULL
+      AND ($2::int IS NULL OR a.doc_space_idntfr=$2)`,
+    [id, space ?? null],
   );
   return result.rowCount === 1;
 }
