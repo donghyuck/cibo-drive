@@ -1,5 +1,7 @@
+import {listFileVersions} from './file-versions.js';
+import {restoreFileVersion} from './drive-create.js';
 import {previewTrash,confirmTrash,listTrash} from './mcp-trash.js';
-import {createMcpFolder,prepareUpload,editEntry} from './mcp-write.js';
+import {createMcpFolder,prepareUpload,editEntry,writer} from './mcp-write.js';
 import {maxFileSize} from './drive-create.js';
 import { accessDigest, oauthChallenge } from './mcp-oauth.js';
 import { searchPassages, tokenAccess, previewLink } from './evidence-search.js';
@@ -172,7 +174,19 @@ function userServer(
       annotations:{...annotations,readOnlyHint:false,destructiveHint:true,idempotentHint:false},
     },({confirmationId})=>tool(()=>confirmTrash(db,tokenHash,confirmationId)));
   }
+  server.registerTool('list_file_versions',{
+    description:'List current and retained versions of an accessible file, newest first, including revision, byte size, SHA-256 and author.',
+    inputSchema:{fileId:z.uuid()},annotations,
+  },({fileId})=>tool(()=>listFileVersions(db,space,fileId)));
   if (editable) {
+    server.registerTool('restore_file_version',{
+      description:'Restore a retained version as a new current version on the same file ID. Verify the chosen sourceRevision and expectedRevision from list_file_versions.',
+      inputSchema:{fileId:z.uuid(),sourceRevision:z.number().int().nonnegative(),expectedRevision:z.number().int().nonnegative()},
+      annotations:{...annotations,readOnlyHint:false,destructiveHint:true,idempotentHint:true},
+    },({fileId,sourceRevision,expectedRevision})=>tool(async()=>{
+      const user=await writer(db,tokenHash,false,'edit');
+      return restoreFileVersion(settings,user,fileId,sourceRevision,expectedRevision,async c=>{await writer(c,tokenHash,true,'edit')});
+    }));
     const editHints = {
       ...annotations,
       readOnlyHint: false,

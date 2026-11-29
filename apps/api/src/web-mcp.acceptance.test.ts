@@ -149,9 +149,9 @@ test(
     const form = owner
       .locator('form')
       .filter({ hasText: 'editor@example.invalid' });
-    async function setAccess(status: string, access: boolean) {
+    async function setAccess(status: string, access: boolean, role = 'editor') {
       await form.getByLabel('상태').selectOption(status);
-      await form.getByLabel('역할').selectOption('editor');
+      await form.getByLabel('역할').selectOption(role);
       await form.getByLabel('공간 접근').setChecked(access);
       const [response] = await Promise.all([
         owner.waitForResponse(
@@ -801,6 +801,56 @@ test(
       (await history()).map((row) => row.cn_ver_no),
       [2, 3, 4],
     );
+    const restoreArgs = { fileId: id, sourceRevision: 2, expectedRevision: 5 };
+    const restoreWeb = (sourceRevision: number, expectedRevision: number) =>
+      editor.request.post(link + '/versions/restore', {
+        headers: { Origin: origin },
+        data: { sourceRevision, expectedRevision },
+      });
+    await setAccess('active', true, 'viewer');
+    assert.equal((await get(link + '/versions')).status(), 200);
+    assert.equal(
+      (await read('list_file_versions', { fileId: id })).currentRevision,
+      5,
+    );
+    assert.equal((await restoreWeb(2, 5)).status(), 403);
+    assert.ok(
+      !(await editing.listTools()).tools.some(
+        (t) => t.name === 'restore_file_version',
+      ),
+    );
+    await setAccess('active', false);
+    assert.equal((await get(link + '/versions')).status(), 403);
+    await assert.rejects(call('list_file_versions', { fileId: id }), {
+      code: 403,
+    });
+    await setAccess('active', true);
+    const saved = await read('list_file_versions', { fileId: id });
+    assert.deepEqual(
+      saved.versions.map((v: { revision: number }) => v.revision),
+      [5, 4, 3, 2],
+    );
+    const [fromMcp, fromWeb] = await Promise.all([
+      editCall('restore_file_version', restoreArgs),
+      restoreWeb(2, 5),
+    ]);
+    assert.equal(fromWeb.status(), 200);
+    assert.deepEqual(await fromWeb.json(), fromMcp);
+    assert.equal(fromMcp.id, id);
+    assert.equal(fromMcp.revision, 6);
+    assert.equal(fromMcp.sha256, saved.versions[3].sha256);
+    assert.equal(
+      createHash('sha256')
+        .update(await (await get(link)).body())
+        .digest('hex'),
+      fromMcp.sha256,
+    );
+    assert.equal((await restoreWeb(3, 5)).status(), 409);
+    assert.equal((await restoreWeb(2, 6)).status(), 404);
+    assert.deepEqual(
+      (await history()).map((row) => row.cn_ver_no),
+      [3, 4, 5],
+    );
     // Exercise the same budget algorithm with a small cap in the isolated schema.
     const latest = (await history()).at(-1)!;
     await transaction(db, async (client) => {
@@ -808,13 +858,26 @@ test(
     });
     assert.deepEqual(
       (await history()).map((row) => row.cn_ver_no),
-      [4],
+      [5],
     );
     assert.equal(
       (await db.query('SELECT count(*) FROM objt_del_wait')).rows[0].count,
-      '4',
+      '5',
     );
+    assert.equal((await (await get(link)).body()).toString(), '수정 1');
+    const versionsPage = await editor.context().newPage();
+    await versionsPage.goto(hit.previewUrl);
+    const previewDialog = versionsPage.getByRole('dialog', {
+      name: '개정.txt',
+    });
+    await previewDialog.getByRole('button', { name: '버전 기록' }).click();
+    await previewDialog.getByRole('button', { name: 'v5 복원' }).click();
+    await previewDialog.getByRole('button', { name: '복원 확인' }).click();
+    await versionsPage
+      .getByText('v7으로 복원했습니다.', { exact: true })
+      .waitFor();
     assert.equal((await (await get(link)).body()).toString(), '수정 4');
+    await versionsPage.close();
     await db.query('UPDATE objt_del_wait SET del_after_dt=now()');
     assert.equal(
       await disposeReplacedObject(db, async (key) => {

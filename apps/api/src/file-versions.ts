@@ -1,3 +1,4 @@
+import { HttpError } from './drive-db.js';
 import type pg from 'pg';
 import { createHash } from 'node:crypto';
 import { GetObjectCommand, type S3Client } from '@aws-sdk/client-s3';
@@ -66,10 +67,40 @@ export async function archiveOriginal(client: pg.PoolClient, fileId: string) {
       CASE WHEN a.cn_ver_no=0 THEN coalesce(a.reg_dt,h.rcd_dt) ELSE h.rcd_dt END
     FROM doc_artcl a LEFT JOIN LATERAL (
       SELECT oprtr_acnt_idntfr,rcd_dt FROM chg_hstry WHERE trgt_idntfr=a.artcl_idntfr
-      AND job_type_cd=CASE WHEN a.cn_ver_no=0 THEN 'file.upload' ELSE 'file.replace' END
+      AND ((a.cn_ver_no=0 AND job_type_cd='file.upload') OR (a.cn_ver_no>0 AND job_type_cd IN ('file.replace','file.restore')))
       ORDER BY chg_hstry_sn DESC LIMIT 1
     ) h ON true WHERE a.artcl_idntfr=$1`,
     [fileId],
   );
   await pruneHistory(client, fileId);
+}
+
+export async function listFileVersions(
+  db: pg.Pool,
+  space: number,
+  fileId: string,
+) {
+  const { rows } = await db.query(
+    `
+    WITH file AS (
+      SELECT * FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2
+      AND s3_objt_key IS NOT NULL AND del_grp_idntfr IS NULL
+    ), versions AS (
+      SELECT cn_ver_no AS revision, file_sz::float8 AS size,file_sha256 AS sha256,
+        CASE WHEN cn_ver_no=0 THEN creatr_acnt_idntfr ELSE h.oprtr_acnt_idntfr END AS author,
+        CASE WHEN cn_ver_no=0 THEN coalesce(reg_dt,h.rcd_dt) ELSE h.rcd_dt END AS at,true AS current
+      FROM file LEFT JOIN LATERAL (
+        SELECT oprtr_acnt_idntfr,rcd_dt FROM chg_hstry WHERE trgt_idntfr=file.artcl_idntfr
+        AND ((cn_ver_no=0 AND job_type_cd='file.upload') OR (cn_ver_no>0 AND job_type_cd IN ('file.replace','file.restore')))
+        ORDER BY chg_hstry_sn DESC LIMIT 1
+      ) h ON true
+      UNION ALL
+      SELECT v.cn_ver_no,v.file_sz::float8,v.file_sha256,v.creatr_acnt_idntfr,v.reg_dt,false
+      FROM doc_artcl_ver v JOIN file USING(artcl_idntfr)
+    ) SELECT revision,size,sha256,at,current, a.user_eml_addr AS "authorEmail"
+      FROM versions LEFT JOIN user_acnt a ON a.acnt_idntfr=versions.author ORDER BY revision DESC`,
+    [fileId, space],
+  );
+  if (!rows.length) throw new HttpError(404, '파일을 찾을 수 없습니다.');
+  return { fileId, currentRevision: Number(rows[0].revision), versions: rows };
 }

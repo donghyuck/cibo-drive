@@ -356,6 +356,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), [
     'connection_status',
     'get_file_metadata',
+    'list_file_versions',
     'list_folder',
     'read_file_text',
     'search_files',

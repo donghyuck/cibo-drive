@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, Maximize2, Minimize2, X } from 'lucide-react';
 import type { EvidenceHit } from './evidence-search';
+import {FileVersions} from './file-versions';
 import { DocumentSources } from './document-sources';
 import { EpubReader } from './epub-reader';
 import dynamic from 'next/dynamic';
@@ -17,15 +18,18 @@ export function FilePreview({
   file,
   source,
   writable,
+  onRestored,
   close,
 }: {
   source?: EvidenceHit;
   file: { id: string; name: string; replaced?: boolean };
   writable: boolean;
+  onRestored:(revision:number)=>void;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [versions,setVersions]=useState(false);
   const [expanded, setExpanded] = useState(false);
   const [sources, setSources] = useState(
     source?.unit === 'line' || source?.unit === 'paragraph',
@@ -148,18 +152,17 @@ export function FilePreview({
         </div>
       </header>
       {file.replaced && <p role="status">파일 내용이 교체되어 최신 원본을 열었습니다. 새 근거 위치는 다시 검색하세요.</p>}
-      {ext !== 'epub' && (
-        <div className="preview-modes" aria-label="문서 보기 방식">
-          <button aria-pressed={!sources} onClick={() => setSources(false)}>
+      <div className="preview-modes" aria-label="문서 보기 방식">
+          <button aria-pressed={!versions && !sources} onClick={() => {setVersions(false);setSources(false)}}>
             원본 보기
           </button>
-          <button aria-pressed={sources} onClick={() => setSources(true)}>
+          {ext!=='epub' && <button aria-pressed={!versions && sources} onClick={() => {setVersions(false);setSources(true)}}>
             본문·출처
-          </button>
-        </div>
-      )}
+          </button>}
+          <button aria-pressed={versions} onClick={()=>setVersions(true)}>버전 기록</button>
+      </div>
       <div className="preview-body" key={String(sources)}>
-        {sources ? (
+        {versions ? <FileVersions fileId={file.id} writable={writable} onRestored={onRestored}/> : sources ? (
           <DocumentSources
             source={source}
             fileId={file.id}

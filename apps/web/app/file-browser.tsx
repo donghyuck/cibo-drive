@@ -772,6 +772,15 @@ export function FileBrowser({
           file={preview}
           source={preview.source}
           writable={writable}
+          onRestored={(version)=>{
+            setPreview(null);
+            setRevision(n=>n+1);
+            setNotice(`v${version}으로 복원했습니다.`);
+            const url = new URL(location.href);
+            for (const k of ['file','segment','offset','length','revision']) url.searchParams.delete(k);
+            history.replaceState(history.state,'',url);
+            void read(current.id).then(setFolder).catch(e=>setError(e.message));
+          }}
           close={() => {
             setPreview(null);
             const url = new URL(location.href);

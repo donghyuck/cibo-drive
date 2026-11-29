@@ -1,3 +1,5 @@
+import {listFileVersions} from './file-versions.js';
+import {restoreFileVersion} from './drive-create.js';
 import {createEntry,fileName,maxFileSize} from './drive-create.js';
 import {uploadEndpoint} from './mcp-write.js';
 import { indexOperations } from './index-operations.js';
@@ -273,6 +275,19 @@ export function driveRouter(settings: Settings) {
     if (!object.Body) throw new HttpError(502, '원본을 읽을 수 없습니다.');
     return object.Body as Readable;
   }
+  router.get('/files/:id/versions',async(req,res)=>{
+    res.json(await listFileVersions(db,res.locals.user.space_id,req.params.id));
+  });
+  router.post('/files/:id/versions/restore',async(req,res)=>{
+    const user=res.locals.user;
+    res.json(await restoreFileVersion(settings,user,req.params.id,req.body?.sourceRevision,req.body?.expectedRevision,async c=>{
+      const access=await c.query(`SELECT 1 FROM lgn_ssn s JOIN user_acnt a USING(acnt_idntfr)
+        JOIN doc_space_acs_authrt m USING(acnt_idntfr)
+        WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND a.acnt_idntfr=$2 AND m.doc_space_idntfr=$3
+        AND a.acnt_stts_cd='active' AND a.role_cd IN ('admin','editor') FOR SHARE OF a,s,m`,[digest(req),user.id,user.space_id]);
+      if(!access.rowCount) throw new HttpError(403,'문서 편집 권한이 필요합니다.');
+    }));
+  });
   router.get('/files/:id', async (req, res) => {
     const file = await findFile(req.params.id, res.locals.user.space_id);
     const stream = await original(file.object_key);

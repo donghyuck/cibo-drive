@@ -1505,3 +1505,9 @@ dialog.lookup.evidence { width: min(740px, 94vw); }
 
 .service-links { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 2rem; font-size: .875rem; }
 .service-links a { color: var(--green); }
+
+.version-panel { padding: 1.25rem; overflow-wrap: anywhere; }
+.version-panel ul { list-style: none; padding: 0; }
+.version-panel li { padding: .9rem 0; border-bottom: 1px solid var(--line); }
+.version-panel p, .version-panel details { margin: .4rem 0; }
+.version-panel summary { cursor: pointer; }
