@@ -17,6 +17,8 @@ import {
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { driveRouter } from './drive.js';
+import { pruneHistory } from './file-versions.js';
+import { transaction } from './drive-db.js';
 import { disposeReplacedObject } from './drive-create.js';
 import { migrate } from './database.js';
 import { embeddingProvider, indexNext } from './embeddings.js';
@@ -62,7 +64,7 @@ test(
         ) {
           for (const { key } of (
             await db.query(
-              'SELECT s3_objt_key AS key FROM doc_artcl WHERE s3_objt_key IS NOT NULL',
+              'SELECT s3_objt_key::text AS key FROM doc_artcl WHERE s3_objt_key IS NOT NULL UNION SELECT s3_objt_key::text FROM doc_artcl_ver UNION SELECT s3_objt_key FROM objt_del_wait',
             )
           ).rows)
             await s3.send(
@@ -203,8 +205,11 @@ test(
     await editor.getByLabel('폴더 이름').fill(destination);
     await button(editor, '만들기').click();
     await button(editor, 'MCP 연결').click();
-    const connectLink = editor.getByRole('link', {name:'ChatGPT에서 연결'});
-    assert.equal(await connectLink.getAttribute('href'), 'https://chatgpt.com/plugins/plugin_asdk_app_6b0be06845d081919a26ac6841781a6c');
+    const connectLink = editor.getByRole('link', { name: 'ChatGPT에서 연결' });
+    assert.equal(
+      await connectLink.getAttribute('href'),
+      'https://chatgpt.com/plugins/plugin_asdk_app_6b0be06845d081919a26ac6841781a6c',
+    );
     assert.equal(await connectLink.getAttribute('target'), '_blank');
 
     await editor
@@ -610,12 +615,12 @@ test(
     const replacement = Buffer.from(
       '새 승인 기준은 검토자 두 명의 서명입니다.',
     );
-    const prepare = (data: Buffer) =>
+    const prepare = (data: Buffer, revision = 0) =>
       editCall('prepare_file_replacement', {
         fileId: id,
         expectedName: '개정.txt',
         expectedParent: container,
-        revision: 0,
+        revision,
         size: data.length,
         sha256: createHash('sha256').update(data).digest('hex'),
       });
@@ -649,8 +654,59 @@ test(
     await setAccess('active', false);
     assert.equal((await put(staged, replacement)).status(), 403);
     await setAccess('active', true);
-    assert.equal((await put(staged, replacement)).status(), 200);
-    assert.equal((await put(staged, replacement)).status(), 200);
+    // Simulate an upload predating file size and hash metadata.
+    await db.query(
+      'UPDATE doc_artcl SET file_sha256=NULL,file_sz=NULL WHERE artcl_idntfr=$1',
+      [id],
+    );
+    await db.query(
+      'ALTER TABLE doc_artcl_ver ADD CONSTRAINT test_history_failure CHECK (cn_ver_no > 0) NOT VALID',
+    );
+    assert.equal((await put(staged, replacement)).status(), 500);
+    assert.deepEqual(await (await get(link)).body(), bytes);
+    assert.equal(
+      (await db.query('SELECT count(*) FROM doc_artcl_ver')).rows[0].count,
+      '0',
+    );
+    await db.query(
+      'ALTER TABLE doc_artcl_ver DROP CONSTRAINT test_history_failure',
+    );
+    const writes = await Promise.all([
+      put(staged, replacement),
+      put(staged, replacement),
+    ]);
+    assert.deepEqual(
+      writes.map((r) => r.status()),
+      [200, 200],
+    );
+    const history = async () =>
+      (
+        await db.query(
+          'SELECT * FROM doc_artcl_ver WHERE artcl_idntfr=$1 ORDER BY cn_ver_no',
+          [id],
+        )
+      ).rows;
+    const [first] = await history();
+    assert.equal((await history()).length, 1);
+    assert.equal(first.cn_ver_no, 0);
+    assert.equal(Number(first.file_sz), bytes.length);
+    assert.equal(
+      first.file_sha256,
+      createHash('sha256').update(bytes).digest('hex'),
+    );
+    assert.equal(
+      first.creatr_acnt_idntfr,
+      (await (await editor.request.get(origin + '/api/me')).json()).id,
+    );
+    assert.ok(first.reg_dt);
+    const prior = await s3.send(
+      new GetObjectCommand({ Bucket: bucket, Key: first.s3_objt_key }),
+    );
+    assert.deepEqual(
+      Buffer.from(await prior.Body!.transformToByteArray()),
+      bytes,
+    );
+
     assert.equal((await put(outdated, bytes)).status(), 409);
     assert.deepEqual((await search()).results, []);
     assert.deepEqual((await (await get(text)).json()).segments, []);
@@ -730,6 +786,35 @@ test(
       .getByText(replacement.toString(), { exact: true })
       .waitFor();
     await view.close();
+    assert.equal(
+      (await db.query('SELECT count(*) FROM objt_del_wait')).rows[0].count,
+      '0',
+    );
+    for (let revision = 1; revision <= 4; revision++) {
+      const next = Buffer.from('수정 ' + revision);
+      assert.equal(
+        (await put(await prepare(next, revision), next)).status(),
+        200,
+      );
+    }
+    assert.deepEqual(
+      (await history()).map((row) => row.cn_ver_no),
+      [2, 3, 4],
+    );
+    // Exercise the same budget algorithm with a small cap in the isolated schema.
+    const latest = (await history()).at(-1)!;
+    await transaction(db, async (client) => {
+      await pruneHistory(client, id, Number(latest.file_sz));
+    });
+    assert.deepEqual(
+      (await history()).map((row) => row.cn_ver_no),
+      [4],
+    );
+    assert.equal(
+      (await db.query('SELECT count(*) FROM objt_del_wait')).rows[0].count,
+      '4',
+    );
+    assert.equal((await (await get(link)).body()).toString(), '수정 4');
     await db.query('UPDATE objt_del_wait SET del_after_dt=now()');
     assert.equal(
       await disposeReplacedObject(db, async (key) => {

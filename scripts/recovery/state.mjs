@@ -46,6 +46,7 @@ export const tables = {
   doc_space: 'doc_space_idntfr',
   doc_space_acs_authrt: 'acnt_idntfr',
   doc_artcl: 'artcl_idntfr',
+  doc_artcl_ver: 'artcl_idntfr,cn_ver_no',
   doc_artcl_txt: 'artcl_idntfr',
   doc_sctn_idx: 'artcl_idntfr,sctn_sn',
   chg_hstry: 'chg_hstry_sn',
@@ -56,10 +57,10 @@ export async function metadata(db) {
   await db.query("SET TIME ZONE 'UTC'");
   const result = {};
   for (const [name, pk] of Object.entries(tables)) {
-    // Older archives predate the passage-vector table.
+    // These tables were introduced after the first supported archives.
     if (
-      name === 'doc_sctn_idx' &&
-      !(await db.query("SELECT to_regclass('public.doc_sctn_idx') AS id"))
+      ['doc_artcl_ver', 'doc_sctn_idx'].includes(name) &&
+      !(await db.query('SELECT to_regclass($1) AS id', ['public.' + name]))
         .rows[0].id
     )
       continue;
@@ -70,4 +71,13 @@ export async function metadata(db) {
     result[name] = row;
   }
   return result;
+}
+
+export async function versionObjects(db) {
+  return (
+    await db.query(`
+    SELECT artcl_idntfr AS id, cn_ver_no AS revision, s3_objt_key AS key,
+           file_sz::float8 AS size, file_sha256 AS sha256
+    FROM public.doc_artcl_ver ORDER BY artcl_idntfr,cn_ver_no`)
+  ).rows;
 }

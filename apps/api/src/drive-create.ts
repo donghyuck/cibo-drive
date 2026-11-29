@@ -1,3 +1,4 @@
+import { archiveOriginal, measureOriginal } from './file-versions.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
 import type pg from 'pg';
@@ -44,7 +45,7 @@ export async function createEntry(
         throw new HttpError(404, '대상 폴더를 찾을 수 없습니다.');
       const existing = (
         await client.query(
-          'SELECT artcl_idntfr AS id,s3_objt_key IS NULL AS folder,file_sha256,cn_ver_no,s3_objt_key FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL',
+          'SELECT artcl_idntfr AS id,s3_objt_key IS NULL AS folder,file_sz,file_sha256,cn_ver_no,s3_objt_key FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL',
           [parent, name],
         )
       ).rows[0];
@@ -56,6 +57,24 @@ export async function createEntry(
           !bytes
         )
           throw new HttpError(409, '교체 대상의 이름이나 위치가 바뀌었습니다.');
+        if (existing.file_sha256 === null || existing.file_sz === null) {
+          const prior = await measureOriginal(s3, bucket, existing.s3_objt_key);
+          if (
+            (existing.file_sz !== null &&
+              Number(existing.file_sz) !== prior.size) ||
+            (existing.file_sha256 !== null &&
+              existing.file_sha256 !== prior.checksum)
+          )
+            throw new HttpError(
+              409,
+              '이전 원본의 무결성을 확인할 수 없습니다.',
+            );
+          await client.query(
+            'UPDATE doc_artcl SET file_sha256=$2,file_sz=$3 WHERE artcl_idntfr=$1',
+            [existing.id, prior.checksum, prior.size],
+          );
+          existing.file_sha256 = prior.checksum;
+        }
         if (
           existing.file_sha256 === checksum &&
           (existing.cn_ver_no === replacement.revision ||
@@ -89,6 +108,7 @@ export async function createEntry(
         );
       }
       if (replacement) {
+        await archiveOriginal(client, replacement.id);
         await client.query(
           'UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,cn_ver_no=cn_ver_no+1 WHERE artcl_idntfr=$1',
           [replacement.id, storedKey, size, checksum],
@@ -100,10 +120,6 @@ export async function createEntry(
         await client.query(
           'INSERT INTO doc_artcl_txt(artcl_idntfr) VALUES ($1)',
           [replacement.id],
-        );
-        await client.query(
-          'INSERT INTO objt_del_wait(s3_objt_key) VALUES ($1)',
-          [existing.s3_objt_key],
         );
         await client.query(
           "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES ($1,'file.replace',$2)",
@@ -137,9 +153,10 @@ export async function createEntry(
     if (
       storedKey &&
       !(
-        await db.query('SELECT 1 FROM doc_artcl WHERE s3_objt_key=$1', [
-          storedKey,
-        ])
+        await db.query(
+          'SELECT 1 FROM doc_artcl WHERE s3_objt_key=$1 UNION ALL SELECT 1 FROM doc_artcl_ver WHERE s3_objt_key=$1',
+          [storedKey],
+        )
       ).rowCount
     )
       await s3.send(
@@ -161,6 +178,12 @@ export async function disposeReplacedObject(
       'SELECT s3_objt_key FROM objt_del_wait WHERE del_after_dt<=now() ORDER BY del_after_dt LIMIT 1 FOR UPDATE SKIP LOCKED',
     );
     if (!row) return false;
+    // The backup client holds the shared session lock while copying its snapshot.
+    if (
+      !(await client.query('SELECT pg_try_advisory_xact_lock(73041, 16) AS ok'))
+        .rows[0].ok
+    )
+      return false;
     await remove(row.s3_objt_key);
     await client.query('DELETE FROM objt_del_wait WHERE s3_objt_key=$1', [
       row.s3_objt_key,

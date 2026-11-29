@@ -6,7 +6,14 @@ import { pipeline } from 'node:stream/promises';
 import { join, resolve } from 'node:path';
 import pg from 'pg';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { command, digestFile, metadata, pgEnv, tables } from './state.mjs';
+import {
+  command,
+  digestFile,
+  metadata,
+  pgEnv,
+  tables,
+  versionObjects,
+} from './state.mjs';
 
 process.umask(0o077);
 if (!process.argv[2])
@@ -27,6 +34,7 @@ const s3 = new S3Client({
 });
 await db.connect();
 try {
+  await db.query('SELECT pg_advisory_lock_shared(73041, 16)');
   await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   const {
     rows: [point],
@@ -40,11 +48,18 @@ try {
     names.sort().join() !==
     [
       ...Object.keys(tables).filter(
-        (name) => name !== 'doc_sctn_idx' || names.includes(name),
+        (name) =>
+          !['doc_sctn_idx', 'doc_artcl_ver'].includes(name) ||
+          names.includes(name),
       ),
       'lgn_ssn',
       'mcp_acs_tkn',
-      ...(names.includes('mcp_rfrsh_tkn_hstry') ? ['mcp_rfrsh_tkn_hstry'] : []),
+      ...[
+        'mcp_rfrsh_tkn_hstry',
+        'mcp_upld_req',
+        'mcp_trash_cfm',
+        'objt_del_wait',
+      ].filter((name) => names.includes(name)),
     ]
       .sort()
       .join()
@@ -54,6 +69,7 @@ try {
   const { rows: files } = await db.query(
     'SELECT artcl_idntfr AS id,s3_objt_key AS key,file_sz::float8 AS size FROM public.doc_artcl WHERE s3_objt_key IS NOT NULL ORDER BY artcl_idntfr',
   );
+  const versions = state.doc_artcl_ver ? await versionObjects(db) : [];
   await command(
     'pg_dump',
     [
@@ -64,6 +80,9 @@ try {
       '--exclude-table-data=public.lgn_ssn',
       '--exclude-table-data=public.mcp_acs_tkn',
       '--exclude-table-data=public.mcp_rfrsh_tkn_hstry',
+      '--exclude-table-data=public.mcp_upld_req',
+      '--exclude-table-data=public.mcp_trash_cfm',
+      '--exclude-table-data=public.objt_del_wait',
       '--snapshot=' + point.snapshot,
       '--file',
       join(dir, 'database.dump'),
@@ -72,7 +91,7 @@ try {
   );
   await db.query('COMMIT');
   // Object keys are random, immutable and not deleted by normal trash/move.
-  for (const f of files) {
+  for (const f of [...files, ...versions]) {
     const path = join(dir, 'objects', f.key);
     const object = await s3.send(
       new GetObjectCommand({ Bucket: e.S3_BUCKET, Key: f.key }),
@@ -91,6 +110,7 @@ try {
     const actual = await digestFile(path);
     if (
       received.digest('hex') !== actual.sha256 ||
+      (f.sha256 !== undefined && f.sha256 !== actual.sha256) ||
       (f.size !== null && f.size !== actual.size) ||
       actual.size !== object.ContentLength
     )
@@ -98,7 +118,8 @@ try {
     Object.assign(f, actual);
   }
   const manifest = {
-    version: 1,
+    version: state.doc_artcl_ver ? 2 : 1,
+    ...(state.doc_artcl_ver && { versions }),
     at: point.at,
     database: point.database,
     state,
@@ -111,7 +132,8 @@ try {
     JSON.stringify({
       backup: dir,
       files: files.length,
-      bytes: files.reduce((n, f) => n + f.size, 0),
+      versions: versions.length,
+      bytes: [...files, ...versions].reduce((n, f) => n + f.size, 0),
       at: point.at,
     }),
   );
