@@ -37,7 +37,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-test -r "$source_env"
+if [ "$source_env" != "-" ]; then test -r "$source_env"; fi
 test -r "$recipients"
 mkdir -p -m 700 "$backup_dir"
 mkdir "$backup_dir/.backup-lock"
@@ -47,7 +47,11 @@ archive="cibo-$stamp.tar.gz.age"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
 failure_stage=snapshot
-node --env-file="$source_env" "$script_dir/backup.mjs" "$stage/archive"
+if [ "$source_env" = "-" ]; then
+  node "$script_dir/backup.mjs" "$stage/archive"
+else
+  node --env-file="$source_env" "$script_dir/backup.mjs" "$stage/archive"
+fi
 test -s "$stage/archive/manifest.json"
 failure_stage=encryption
 tar -C "$stage/archive" -czf - database.dump manifest.json objects |

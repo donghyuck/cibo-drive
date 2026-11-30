@@ -1,4 +1,4 @@
-import { mkdir, writeFile, rename } from 'node:fs/promises';
+import { mkdir, writeFile, rename, statfs } from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { Transform } from 'node:stream';
@@ -70,6 +70,14 @@ try {
     'SELECT artcl_idntfr AS id,s3_objt_key AS key,file_sz::float8 AS size FROM public.doc_artcl WHERE s3_objt_key IS NOT NULL ORDER BY artcl_idntfr',
   );
   const versions = state.doc_artcl_ver ? await versionObjects(db) : [];
+  if (e.CIBO_BACKUP_DISK_CHECK === 'true') {
+    const { rows: [dbSize] } = await db.query('SELECT pg_database_size(current_database()) AS bytes');
+    const objectBytes = [...files, ...versions].reduce((n, f) => n + Number(f.size ?? 30 * 1024 ** 2), 0);
+    const disk = await statfs(dir);
+    // Staged originals and encrypted output coexist until publication.
+    if (disk.bavail * disk.bsize < 2 * (Number(dbSize.bytes) + objectBytes) + 256 * 1024 ** 2)
+      throw new Error('Insufficient disk space to stage and encrypt backup');
+  }
   await command(
     'pg_dump',
     [

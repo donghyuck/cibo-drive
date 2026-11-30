@@ -1534,3 +1534,8 @@ dialog.lookup.evidence { width: min(740px, 94vw); }
   .version-meta div {display:grid;grid-template-columns:5rem minmax(0,1fr);align-items:baseline;}
   .version-card button,.version-integrity summary {min-height:44px;}
 }
+
+.backup-settings form { display: flex; align-items: end; gap: 1rem; flex-wrap: wrap; }
+.backup-settings label { display: grid; gap: .4rem; }
+.backup-settings label:has(input[type=checkbox]) { display: flex; align-items: center; }
+.backup-settings h2 { margin-top: 1.5rem; }

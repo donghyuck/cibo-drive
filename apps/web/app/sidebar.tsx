@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  DatabaseBackup,
   Files,
   ListChecks,
   Plug,
@@ -14,9 +15,10 @@ import {
 
 type SidebarProps = {
   user: { email: string; role: 'admin' | 'editor' | 'viewer' } | null;
-  view: 'files' | 'accounts' | 'mcp' | 'indexing';
+  view: 'files' | 'accounts' | 'mcp' | 'indexing' | 'backup';
   canManage: boolean;
   canViewIndex: boolean;
+  onBackup: () => void;
   onIndex: () => void;
   onFiles: () => void;
   onManage: () => void;
@@ -39,6 +41,7 @@ export function Sidebar({
   canManage,
   canViewIndex,
   onIndex,
+  onBackup,
   onFiles,
   onManage,
   onMcp,
@@ -100,6 +103,10 @@ export function Sidebar({
           <span>색인 관리</span>
         </button>
       )}
+      {canManage && <button title="백업 관리" aria-label="백업 관리"
+        aria-current={view === 'backup' ? 'page' : undefined} onClick={() => select(onBackup)}>
+        <DatabaseBackup /><span>백업 관리</span>
+      </button>}
       {canManage && (
         <button
           title="계정 관리"

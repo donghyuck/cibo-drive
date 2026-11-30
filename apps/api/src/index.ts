@@ -77,6 +77,7 @@ if (process.env.DATABASE_URL) {
       bucket: env.S3_BUCKET,
       origin,
       clientId: env.GOOGLE_CLIENT_ID ?? '',
+      backupDirectory: env.CIBO_BACKUP_SETTINGS_DIR,
       masterSubject: env.CIBO_MASTER_GOOGLE_SUB ?? '',
       verify: googleVerifier(env.GOOGLE_CLIENT_ID ?? ''),
     }),
