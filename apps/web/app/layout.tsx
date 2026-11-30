@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import './style.css';
+import './drive-interface.css';
 
 export const metadata: Metadata = {
   title: 'Cibo Drive',

@@ -120,7 +120,15 @@ export function FilePreview({
       }}
     >
       <header>
-        <div>
+          <button
+            autoFocus
+            className="icon"
+            onClick={close}
+            aria-label="미리보기 닫기"
+          >
+            <X />
+          </button>
+        <div className="preview-filename">
           <small>
             {ext?.toUpperCase()} ·{' '}
             {ext === 'docx' ? '본문 미리보기' : '미리보기'}
@@ -141,14 +149,7 @@ export function FilePreview({
           >
             {expanded ? <Minimize2 /> : <Maximize2 />}
           </button>
-          <button
-            autoFocus
-            className="icon"
-            onClick={close}
-            aria-label="미리보기 닫기"
-          >
-            <X />
-          </button>
+
         </div>
       </header>
       {file.replaced && <p role="status">파일 내용이 교체되어 최신 원본을 열었습니다. 새 근거 위치는 다시 검색하세요.</p>}

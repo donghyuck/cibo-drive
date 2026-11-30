@@ -143,6 +143,27 @@ test(
       headless: true,
     });
     t.after(() => browser.close());
+    // A fixture credential exercises the redesigned sign-in entry without a live Google account.
+    const signInContext = await browser.newContext();
+    await signInContext.route('https://accounts.google.com/gsi/client', route =>
+      route.fulfill({ contentType: 'application/javascript', body: `
+        let onCredential;
+        window.google = { accounts: { id: {
+          initialize(options) { onCredential = options.callback; },
+          renderButton(parent) {
+            const button = document.createElement('button');
+            button.textContent = '시험 계정 선택';
+            button.onclick = () => onCredential({credential:'owner'});
+            parent.replaceChildren(button);
+          }
+        } } };
+      ` }));
+    const landing = await signInContext.newPage();
+    await landing.goto(origin);
+    await landing.getByRole('button', {name:'로그인',exact:true}).click();
+    await landing.getByRole('dialog', {name:'Cibo Drive 로그인'}).getByRole('button', {name:'시험 계정 선택'}).click();
+    await landing.getByRole('button', {name:'로그아웃'}).waitFor();
+    await signInContext.close();
     const login = async (subject: string) => {
       const ctx = await browser.newContext();
       const response = await ctx.request.post(origin + '/api/login', {
@@ -1357,6 +1378,16 @@ test(
     await reader.goto(citation.href);
     const chapter = reader.getByRole('region', { name: '책 본문' });
     await chapter.getByText('제 3 장', { exact: true }).waitFor();
+    await chapter.locator('mark').getByText(quote, { exact: true }).waitFor();
+    await button(reader, '어두운 배경').click();
+    await reader.reload();
+    await reader.locator('.ebook[data-theme="paper"]').waitFor();
+    await button(reader, '목차 열기').click();
+    await reader.getByRole('navigation', { name: '챕터 목차' })
+      .getByRole('button', { name: /Part Two/ }).click();
+    await chapter.getByText('제 2 장', { exact: true }).waitFor();
+    await chapter.focus();
+    await chapter.press('ArrowRight');
     await chapter.locator('mark').getByText(quote, { exact: true }).waitFor();
     await setAccess('active', false);
     await reader.reload();
