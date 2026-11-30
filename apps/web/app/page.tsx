@@ -1,6 +1,7 @@
 'use client';
 
 import { Layers3 } from 'lucide-react';
+import { BackupSettings } from './backup-settings';
 import { IndexOperations } from './index-operations';
 import { McpConnections } from './mcp-connections';
 import { Sidebar } from './sidebar';
@@ -95,7 +96,7 @@ export default function Drive() {
   const [clientId, setClientId] = useState('');
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState('');
-  const [view, setView] = useState<'files' | 'accounts' | 'mcp' | 'indexing'>(
+  const [view, setView] = useState<'files' | 'accounts' | 'mcp' | 'indexing' | 'backup'>(
     'files',
   );
   const canViewIndex =
@@ -174,6 +175,7 @@ export default function Drive() {
         view={view}
         canManage={accounts.length > 0}
         canViewIndex={canViewIndex}
+        onBackup={() => setView('backup')}
         onIndex={() => setView('indexing')}
         onFiles={() =>
           void act(async () => {
@@ -263,6 +265,8 @@ export default function Drive() {
           <McpConnections
             canIssue={user.status === 'active' && Boolean(user.space_id)}
           />
+        ) : accounts.length > 0 && view === 'backup' ? (
+          <BackupSettings />
         ) : canViewIndex && view === 'indexing' ? (
           <IndexOperations />
         ) : user && view === 'accounts' && accounts.length > 0 ? (

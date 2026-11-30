@@ -1,5 +1,8 @@
 // Exercise file links and evidence search through the web UI and MCP transport.
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -79,6 +82,8 @@ test(
       }
     });
     await migrate(db);
+    const backupDirectory = await mkdtemp(join(tmpdir(), 'cibo-backup-settings-'));
+    t.after(() => rm(backupDirectory, { recursive: true, force: true }));
     const app = express(),
       server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -101,6 +106,7 @@ test(
       '/api',
       driveRouter({
         origin,
+        backupDirectory,
         db,
         s3,
         bucket,
@@ -145,6 +151,22 @@ test(
       editor = await login('editor');
     const button = (p: Page, name: string) =>
       p.getByRole('button', { name, exact: true });
+    await button(owner, '백업 관리').click();
+    const autoBackup = owner.getByLabel('자동 백업 사용');
+    await autoBackup.check();
+    await owner.getByLabel('주기', { exact: true }).selectOption('weekly');
+    await owner.getByLabel('요일', { exact: true }).selectOption('3');
+    await owner.getByLabel('실행 시각 (한국 시간)').fill('04:15');
+    await button(owner, '일정 저장').click();
+    await owner.getByText('백업 일정을 저장했습니다.').waitFor();
+    const backupUrl = origin + '/api/admin/backup';
+    const persisted = (await (await owner.request.get(backupUrl)).json()).settings;
+    assert.deepEqual([persisted.enabled, persisted.frequency, persisted.weekday, persisted.time],
+      [true, 'weekly', 3, '04:15']);
+    await button(owner, '지금 백업').click();
+    await owner.getByText('서버에 백업을 요청했습니다.').waitFor();
+    assert.ok((await stat(join(backupDirectory, 'requested'))).isFile());
+    assert.equal((await editor.request.get(backupUrl)).status(), 403);
     await button(owner, '계정 관리').click();
     const form = owner
       .locator('form')
@@ -164,6 +186,7 @@ test(
       assert.equal(response.status(), 204);
     }
     await setAccess('active', true);
+    assert.equal((await editor.request.post(backupUrl, { headers: { Origin: origin }, data: persisted })).status(), 403);
     await editor.reload();
     const existing = '기존 파일.txt',
       renamed = '변경된 파일.txt',

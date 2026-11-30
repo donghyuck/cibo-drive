@@ -1,3 +1,4 @@
+import { backupAdmin } from './backup-admin.js';
 import {listFileVersions} from './file-versions.js';
 import {restoreFileVersion} from './drive-create.js';
 import {createEntry,fileName,maxFileSize} from './drive-create.js';
@@ -36,6 +37,7 @@ export interface Settings {
   origin: string;
   clientId: string;
   masterSubject: string;
+  backupDirectory?: string;
   verify: (credential: string) => Promise<Identity>;
 }
 export function googleVerifier(clientId: string) {
@@ -144,6 +146,7 @@ export function driveRouter(settings: Settings) {
       throw new HttpError(403, '관리 권한이 필요합니다.');
     next();
   });
+  router.use('/admin/backup', backupAdmin(settings.backupDirectory));
   router.use('/admin/indexing', indexOperations(settings));
   router.get('/admin/accounts', async (_req, res) => {
     const { rows } = await db.query(
