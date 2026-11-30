@@ -1,3 +1,4 @@
+import { purgeRoutes } from './trash-purge.js';
 import { backupAdmin } from './backup-admin.js';
 import {listFileVersions} from './file-versions.js';
 import {restoreFileVersion} from './drive-create.js';
@@ -128,7 +129,7 @@ export function driveRouter(settings: Settings) {
   });
   router.use(async (req, res, next) => {
     const { rows } = await db.query(
-      `SELECT a.acnt_idntfr AS id,a.user_eml_addr AS email,a.acnt_stts_cd AS status,a.role_cd AS role,a.oidc_subject AS subject,m.doc_space_idntfr AS space_id FROM user_acnt a
+      `SELECT a.acnt_idntfr AS id,a.user_eml_addr AS email,a.acnt_stts_cd AS status,a.role_cd AS role,a.oidc_subject AS subject,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge FROM user_acnt a
       JOIN lgn_ssn s ON s.acnt_idntfr=a.acnt_idntfr LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr
       WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now()`,
       [digest(req)],
@@ -150,17 +151,17 @@ export function driveRouter(settings: Settings) {
   router.use('/admin/indexing', indexOperations(settings));
   router.get('/admin/accounts', async (_req, res) => {
     const { rows } = await db.query(
-      'SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,doc_space_idntfr AS space_id,oidc_subject=$1 AS master FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr ORDER BY user_eml_addr',
+      'SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,oidc_subject=$1 AS master FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr ORDER BY user_eml_addr',
       [masterSubject],
     );
     res.json(rows);
   });
   router.post('/admin/accounts/:id', async (req, res) => {
-    const { status, role, access } = req.body ?? {};
+    const { status, role, access, purge } = req.body ?? {};
     if (
       !['active', 'pending', 'suspended'].includes(status) ||
       !['admin', 'editor', 'viewer'].includes(role) ||
-      typeof access !== 'boolean'
+      typeof access !== 'boolean' || (purge !== undefined && typeof purge !== 'boolean')
     )
       throw new HttpError(400, '계정 설정을 확인하세요.');
     await transaction(db, async (client) => {
@@ -184,8 +185,11 @@ export function driveRouter(settings: Settings) {
       );
       if (access)
         await client.query(
-          'INSERT INTO doc_space_acs_authrt VALUES ($1,1) ON CONFLICT DO NOTHING',
-          [req.params.id],
+          `INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,trash_purge_yn)
+           VALUES ($1,1,coalesce($2,false)) ON CONFLICT (acnt_idntfr) DO UPDATE
+           SET trash_purge_yn=coalesce($2,doc_space_acs_authrt.trash_purge_yn)
+           WHERE doc_space_acs_authrt.doc_space_idntfr=1`,
+          [req.params.id, purge ?? null],
         );
       else
         await client.query(
@@ -230,6 +234,8 @@ export function driveRouter(settings: Settings) {
       ),
     );
   });
+  const previews = new PreviewCache();
+  router.use('/trash/purge', purgeRoutes(db, settings.backupDirectory, keys => previews.invalidate(keys)));
   router.use((req, res, next) => {
     if (
       !['GET', 'HEAD'].includes(req.method) &&
@@ -262,7 +268,6 @@ export function driveRouter(settings: Settings) {
     const parent=await folder(db,req.query.parent,res.locals.user.space_id);
     res.status(201).json(await createEntry(settings,res.locals.user,parent.id,name,req.body));
   });
-  const previews = new PreviewCache();
   async function findFile(id: string, space: number) {
     const { rows } = await db.query(
       'SELECT s3_objt_key AS object_key,artcl_nm AS name FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL',

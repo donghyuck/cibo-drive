@@ -61,9 +61,11 @@ function fileType(entry: Folder['entries'][number]) {
 
 export function FileBrowser({
   initial,
+  canPurge,
   writable,
 }: {
   initial: Folder;
+  canPurge: boolean;
   writable: boolean;
 }) {
   const [folder, setFolder] = useState(initial);
@@ -349,7 +351,7 @@ export function FileBrowser({
             <Search />
             파일명 검색
           </button>
-          {writable && (
+          {(writable || canPurge) && (
             <button onClick={() => setLookup('trash')}>
               <Trash2 />
               휴지통
@@ -733,6 +735,7 @@ export function FileBrowser({
       {lookup && lookup !== 'evidence' && (
         <SpaceLookup
           mode={lookup}
+          canPurge={canPurge}
           writable={writable}
           close={() => setLookup(null)}
           refreshKey={revision}

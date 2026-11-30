@@ -1,3 +1,4 @@
+import { recordUsage } from './embedding-usage.js';
 // Exercise file links and evidence search through the web UI and MCP transport.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
@@ -103,13 +104,16 @@ test(
         }),
     );
     const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
-    const embeddings = embeddingProvider({
-      ...env,
-      CIBO_EMBED_MODEL: env.CIBO_ACCEPTANCE_EMBED_MODEL,
-    }) ?? {
-      model: 'acceptance@2',
-      embed: async (texts: string[]) => texts.map((text) => [text.length, 1]),
-    };
+    const meter = (event: Parameters<typeof recordUsage>[1]) => recordUsage(db,event);
+    app.post('/fixture-embedding',express.json(),(req,res)=>{
+      const {model,input}=req.body;
+      res.json({model, data:input.map((text:string,index:number)=>({index,embedding:[text.length,1]})),
+        usage:model==='unreported'?undefined:{total_tokens:125}});
+    });
+    const fixtureModel = {CIBO_EMBED_URL:origin+'/fixture-embedding',CIBO_EMBED_MODEL:'acceptance',
+      CIBO_EMBED_DIMENSIONS:'2',CIBO_EMBED_USD_PER_MILLION:'0.02'};
+    const embeddings = embeddingProvider(env.CIBO_ACCEPTANCE_EMBED_MODEL
+      ? {...env,CIBO_EMBED_MODEL:env.CIBO_ACCEPTANCE_EMBED_MODEL}:fixtureModel,meter)!;
     app.use(
       '/api',
       driveRouter({
@@ -1003,5 +1007,254 @@ test(
       }),
       true,
     );
+    const postAs = (page: Page, path: string, data: object = {}) =>
+      page.request.post(origin + '/api/' + path, {
+        headers: { Origin: origin },
+        data,
+      });
+    const purge = (page: Page, action: string, data: object) =>
+      postAs(page, 'trash/purge/' + action, data);
+    const selected = { scope: 'selected', id: container };
+    const all = { scope: 'all' };
+    const moveToTrash = async (entry: string) => {
+      assert.equal(
+        (await postAs(editor, 'entries/' + entry + '/trash')).status(),
+        204,
+      );
+    };
+    const currentKey = (
+      await db.query(
+        'SELECT s3_objt_key FROM doc_artcl WHERE artcl_idntfr=$1',
+        [id],
+      )
+    ).rows[0].s3_objt_key;
+    const oldVersions = await history();
+    const verKeys = oldVersions.map((v) => v.s3_objt_key as string);
+    assert.ok(verKeys.length);
+    if (!env.CIBO_ACCEPTANCE_EMBED_MODEL) {
+      const unpriced = embeddingProvider(
+        {
+          ...fixtureModel,
+          CIBO_EMBED_MODEL: 'unreported',
+          CIBO_EMBED_USD_PER_MILLION: '',
+        },
+        meter,
+      )!;
+      await unpriced.embed(['사용량 미제공 시험'], {
+        space: 1,
+        purpose: 'web',
+      });
+      const summary = await (
+        await owner.request.get(origin + '/api/admin/indexing')
+      ).json();
+      assert.equal(summary.currentModel, 'acceptance@2');
+      const measured = summary.usage.filter(
+        (r: any) => r.model === 'acceptance',
+      );
+      assert.deepEqual(measured.map((r: any) => r.purpose).sort(), [
+        'index',
+        'mcp',
+        'web',
+      ]);
+      for (const row of measured) {
+        assert.equal(row.provider, '127.0.0.1');
+        assert.equal(row.dimensions, 2);
+        assert.equal(Number(row.tokens), Number(row.requests) * 125);
+        assert.equal(Number(row.usd), (Number(row.tokens) * 0.02) / 1e6);
+      }
+      const unknown = summary.usage.find((r: any) => r.model === 'unreported');
+      assert.deepEqual([unknown.unknown, unknown.priced], ['1', '0']);
+      await button(owner, '색인 관리').click();
+      await owner
+        .getByRole('region', { name: '임베딩 사용량' })
+        .getByText(/비용 미산정 1건/)
+        .waitFor();
+    }
+    const otherSpace = randomUUID();
+    await db.query("INSERT INTO doc_space VALUES (2,'다른 공간')");
+    await db.query(
+      "INSERT INTO doc_artcl(artcl_idntfr,doc_space_idntfr,artcl_nm,del_grp_idntfr) VALUES ($1,2,'다른 공간 시험',$1)",
+      [otherSpace],
+    );
+    const foreignChild = randomUUID();
+    await db.query(
+      "INSERT INTO doc_artcl(artcl_idntfr,doc_space_idntfr,up_artcl_idntfr,artcl_nm,del_grp_idntfr) VALUES ($1,2,$2,'다른 공간 폴더',$1)",
+      [foreignChild, otherSpace],
+    );
+    await moveToTrash(folderId);
+    await moveToTrash(container);
+    for (const scope of [all, selected]) {
+      assert.equal((await purge(editor, 'preview', scope)).status(), 403);
+      assert.equal(
+        (
+          await purge(editor, 'confirm', { ...scope, token: 'invalid' })
+        ).status(),
+        403,
+      );
+    }
+    assert.equal((await purge(owner, 'preview', selected)).status(), 409);
+    assert.equal(
+      (
+        await purge(owner, 'preview', { scope: 'selected', id: foreignChild })
+      ).status(),
+      409,
+    );
+    // Clear the separately trashed child first; deleting its parent must not include it.
+    const separate = { scope: 'selected', id: folderId };
+    const planChild = await (await purge(owner, 'preview', separate)).json();
+    assert.equal(
+      (
+        await purge(owner, 'confirm', { ...separate, token: planChild.token })
+      ).status(),
+      200,
+    );
+    const unknown = await (await purge(owner, 'preview', selected)).json();
+    assert.ok(unknown.coverage.unknown > 0);
+    await mkdir(join(backupDirectory, 'status/coverage'), { recursive: true });
+    await writeFile(
+      join(backupDirectory, 'status/coverage', archiveName + '.json'),
+      JSON.stringify([currentKey]),
+    );
+    const known = await (await purge(owner, 'preview', selected)).json();
+    assert.equal(known.files, 1);
+    assert.equal(known.versions, verKeys.length);
+    assert.equal(
+      known.bytes,
+      Buffer.byteLength('수정 4') +
+        oldVersions.reduce((n, v) => n + Number(v.file_sz), 0),
+    );
+    assert.deepEqual(known.coverage, {
+      archives: 1,
+      unknown: 0,
+      currentIncluded: 1,
+      versionsIncluded: 0,
+    });
+    assert.equal(
+      (
+        await purge(owner, 'confirm', { ...selected, token: unknown.token })
+      ).status(),
+      409,
+    );
+    await button(owner, '계정 관리').click();
+    await form.getByLabel('휴지통 비우기 권한').check();
+    await setAccess('active', true);
+    const delegated = await (await purge(editor, 'preview', selected)).json();
+    await form.getByLabel('휴지통 비우기 권한').uncheck();
+    await setAccess('active', true);
+    assert.equal(
+      (
+        await purge(editor, 'confirm', { ...selected, token: delegated.token })
+      ).status(),
+      403,
+    );
+    await form.getByLabel('휴지통 비우기 권한').check();
+    await setAccess('active', true);
+    await editor.reload();
+    await button(editor, '휴지통').click();
+    const trash = editor.getByRole('dialog', { name: '휴지통', exact: true });
+    await trash.getByRole('button', { name: '이관 선택 삭제' }).click();
+    await trash.getByText(/과거 버전/).waitFor();
+    await trash.getByRole('button', { name: '삭제 확정' }).click();
+    await trash
+      .getByRole('status')
+      .filter({ hasText: '저장소 정리' })
+      .waitFor();
+    assert.equal((await get(link)).status(), 404);
+    assert.deepEqual((await search()).results, []);
+    for (const table of [
+      'doc_artcl',
+      'doc_artcl_ver',
+      'doc_artcl_txt',
+      'doc_sctn_idx',
+    ])
+      assert.equal(
+        (
+          await db.query('SELECT 1 FROM ' + table + ' WHERE artcl_idntfr=$1', [
+            id,
+          ])
+        ).rowCount,
+        0,
+      );
+    const leftover = await postAs(owner, 'folders', {
+      name: '전체 비우기 시험',
+    });
+    assert.equal(leftover.status(), 201);
+    const another = (await leftover.json()).id;
+    const fullFile = await owner.request.post(
+      origin +
+        '/api/files?' +
+        new URLSearchParams({ parent: another, name: '전체 시험.txt' }),
+      {
+        headers: { Origin: origin, 'Content-Type': 'application/octet-stream' },
+        data: Buffer.from('비우기 시험'),
+      },
+    );
+    assert.equal(fullFile.status(), 201);
+    const fullId = (await fullFile.json()).id;
+    const fullKey = (
+      await db.query(
+        'SELECT s3_objt_key FROM doc_artcl WHERE artcl_idntfr=$1',
+        [fullId],
+      )
+    ).rows[0].s3_objt_key;
+    await moveToTrash(another);
+    const stalePurge = await (await purge(owner, 'preview', all)).json();
+    const extra = (
+      await (await postAs(owner, 'folders', { name: '확인 후 추가' })).json()
+    ).id;
+    await moveToTrash(extra);
+    assert.equal(
+      (
+        await purge(owner, 'confirm', { ...all, token: stalePurge.token })
+      ).status(),
+      409,
+    );
+    await trash.getByRole('button', { name: '닫기' }).click();
+    await button(editor, '휴지통').click();
+    await trash.getByRole('button', { name: '휴지통 비우기' }).click();
+    await trash.getByRole('button', { name: '삭제 확정' }).click();
+    await trash.getByText('휴지통이 비어 있습니다.').waitFor();
+    assert.equal(
+      (
+        await db.query('SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1', [
+          foreignChild,
+        ])
+      ).rowCount,
+      1,
+    );
+    assert.equal(
+      (
+        await db.query('SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1', [
+          rootId,
+        ])
+      ).rowCount,
+      1,
+    );
+    await db.query('UPDATE objt_del_wait SET del_after_dt=now()');
+    let failedKey = '';
+    await disposeReplacedObject(db, async (key) => {
+      failedKey = key;
+      throw Error('temporary outage');
+    });
+    assert.equal(
+      (
+        await db.query(
+          'SELECT 1 FROM objt_del_wait WHERE s3_objt_key=$1 AND del_after_dt>now()',
+          [failedKey],
+        )
+      ).rowCount,
+      1,
+    );
+    await db.query('UPDATE objt_del_wait SET del_after_dt=now()');
+    while (
+      await disposeReplacedObject(db, async (key) => {
+        await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+      })
+    ) {}
+    for (const key of [currentKey, fullKey, ...verKeys])
+      await assert.rejects(
+        s3.send(new GetObjectCommand({ Bucket: bucket, Key: key })),
+        (e: any) => e.$metadata?.httpStatusCode === 404,
+      );
   },
 );

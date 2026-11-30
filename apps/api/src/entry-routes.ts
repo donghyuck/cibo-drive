@@ -35,7 +35,7 @@ export function entryRoutes(db: pg.Pool) {
     res.json(rows);
   });
   r.get('/trash', async (_req, res) => {
-    if (res.locals.user.role === 'viewer')
+    if (res.locals.user.role === 'viewer' && !res.locals.user.purge)
       throw new HttpError(403, '휴지통 관리 권한이 필요합니다.');
     const { rows } = await db.query(
       `SELECT ${fields}, del_dt AS trashed_at FROM doc_artcl

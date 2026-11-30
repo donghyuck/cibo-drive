@@ -69,6 +69,10 @@ if [ -n "${CIBO_BACKUP_BUCKET:-}" ]; then
   failure_stage=remote-publication
   node "$script_dir/oci/offsite.mjs" publish "$backup_dir/$archive" "$retention_days"
 fi
+if [ -n "${CIBO_BACKUP_COVERAGE_DIR:-}" ]; then
+  failure_stage=coverage
+  node "$script_dir/coverage.mjs" "$stage/archive/manifest.json" "$CIBO_BACKUP_COVERAGE_DIR" "$archive"
+fi
 failure_stage=retention
 # Only expire completed archives from this job, after publishing a new one.
 find "$backup_dir" -maxdepth 1 -type f -name 'cibo-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z.tar.gz.age' \

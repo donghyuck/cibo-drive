@@ -8,6 +8,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { TrashPurge } from './trash-purge';
 import { api, post } from './drive-api';
 
 export type DriveItem = {
@@ -205,6 +206,7 @@ export function EntryTools({
 
 export function SpaceLookup({
   mode,
+  canPurge,
   writable,
   close,
   refreshKey,
@@ -212,6 +214,7 @@ export function SpaceLookup({
   preview,
 }: {
   mode: 'search' | 'trash';
+  canPurge: boolean;
   writable: boolean;
   close: () => void;
   refreshKey: number;
@@ -224,6 +227,10 @@ export function SpaceLookup({
     [error, setError] = useState(''),
     [loading, setLoading] = useState(false);
   const trash = mode === 'trash';
+  const [target, setTarget] = useState<{ id?: string; name: string } | null>(
+    null,
+  );
+  const [purged, setPurged] = useState(0);
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
@@ -260,7 +267,7 @@ export function SpaceLookup({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, trash, refreshKey]);
+  }, [query, trash, refreshKey, purged]);
   return (
     <dialog
       ref={ref}
@@ -290,7 +297,27 @@ export function SpaceLookup({
           />
         </label>
       )}
-      {error ? (
+      {purged > 0 && (
+        <p role="status">
+          휴지통에서 삭제했습니다. 원본과 버전의 저장소 정리를 요청했습니다.
+        </p>
+      )}
+      {trash && canPurge && !target && items.length > 0 && (
+        <button onClick={() => setTarget({ name: '이 공간의 휴지통 전체' })}>
+          휴지통 비우기
+        </button>
+      )}
+      {target ? (
+        <TrashPurge
+          key={target.id ?? 'all'}
+          target={target}
+          cancel={() => setTarget(null)}
+          done={() => {
+            setTarget(null);
+            setPurged((n) => n + 1);
+          }}
+        />
+      ) : error ? (
         <p role="alert">{error}</p>
       ) : loading ? (
         <p role="status">불러오는 중…</p>
@@ -324,6 +351,14 @@ export function SpaceLookup({
                       : null)}
                 </small>
               </div>
+              {trash && canPurge && (
+                <button
+                  aria-label={item.name + ' 선택 삭제'}
+                  onClick={() => setTarget({ id: item.id, name: item.name })}
+                >
+                  선택 삭제
+                </button>
+              )}
               {writable && (
                 <button
                   aria-label={item.name + (trash ? ' 복원' : ' 관리')}

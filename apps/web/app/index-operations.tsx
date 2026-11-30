@@ -22,7 +22,97 @@ type Entry = {
   passages: number | null;
   indexed: number;
 };
-type Result = { enabled: boolean; entries: Entry[]; nextOffset: number | null };
+type UsageRow = {
+  provider: string;
+  model: string;
+  dimensions: number;
+  purpose: 'index' | 'web' | 'mcp';
+  requests: string;
+  tokens: string;
+  unknown: string;
+  priced: string;
+  usd: string;
+  since: string;
+};
+function usd(n: number) {
+  return n.toLocaleString('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 10,
+  });
+}
+function UsageReport({
+  rows,
+  model,
+}: {
+  rows: UsageRow[];
+  model: string | null;
+}) {
+  const tokens = rows.reduce((sum, row) => sum + Number(row.tokens), 0);
+  const cost = rows.reduce((sum, row) => sum + Number(row.usd), 0);
+  const priced = rows.reduce((sum, row) => sum + Number(row.priced), 0);
+  const requests = rows.reduce((sum, row) => sum + Number(row.requests), 0);
+  return (
+    <section aria-label="임베딩 사용량">
+      <h2>임베딩 사용량</h2>
+      <p>현재 색인 모델 · {model ?? '미설정'}</p>
+      {rows.length === 0 ? (
+        <p>집계를 시작한 뒤 기록된 요청이 없습니다.</p>
+      ) : (
+        <>
+          <p>
+            보고된 누적 토큰 {tokens.toLocaleString()}개 · 추정 비용{' '}
+            {priced ? usd(cost) : '미산정'}
+            {requests > priced &&
+              ' · 비용 미산정 ' + (requests - priced).toLocaleString() + '건'}
+          </p>
+          <ul className="index-list">
+            {rows.map((r) => (
+              <li
+                key={JSON.stringify([
+                  r.provider,
+                  r.model,
+                  r.dimensions,
+                  r.purpose,
+                ])}
+              >
+                <div>
+                  <strong>{r.model}</strong> · {r.provider} ·{' '}
+                  {r.dimensions.toLocaleString()}차원
+                  <p>
+                    {
+                      {
+                        index: '문서 색인',
+                        web: '웹 질문 검색',
+                        mcp: 'MCP 질문 검색',
+                      }[r.purpose]
+                    }{' '}
+                    · 요청 {Number(r.requests).toLocaleString()}건 · 보고된 토큰{' '}
+                    {Number(r.tokens).toLocaleString()}개 · 추정 비용{' '}
+                    {Number(r.priced) ? usd(Number(r.usd)) : '미산정'}
+                    {Number(r.unknown) > 0 &&
+                      ' · 토큰 미보고 ' + r.unknown + '건'}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <small>
+            이 공간에서 집계한 임베딩 요청 기준입니다. 비용은 요청 당시 단가로
+            계산한 USD 추정치입니다.
+          </small>
+        </>
+      )}
+    </section>
+  );
+}
+type Result = {
+  currentModel: string | null;
+  usage: UsageRow[];
+  enabled: boolean;
+  entries: Entry[];
+  nextOffset: number | null;
+};
 
 export function IndexOperations() {
   const [result, setResult] = useState<Result | null>(null);
@@ -73,6 +163,9 @@ export function IndexOperations() {
       {busy && !result && <p role="status">색인 상태를 불러오는 중…</p>}
       {result && !result.enabled && (
         <p>서버에 임베딩 모델을 설정하면 임베딩 대기열을 처리합니다.</p>
+      )}
+      {result && (
+        <UsageReport rows={result.usage} model={result.currentModel} />
       )}
       {result && result.entries.length === 0 && <p>표시할 문서가 없습니다.</p>}
       {result && result.entries.length > 0 && (

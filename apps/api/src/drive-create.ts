@@ -242,7 +242,14 @@ export async function disposeReplacedObject(
         .rows[0].ok
     )
       return false;
-    await remove(row.s3_objt_key);
+    try {
+      await remove(row.s3_objt_key);
+    } catch {
+      // Keep a failing object retryable without starving the rest of the queue.
+      await client.query("UPDATE objt_del_wait SET del_after_dt=now()+interval '1 minute' WHERE s3_objt_key=$1", [row.s3_objt_key]);
+      console.warn('Object deletion deferred for retry');
+      return true;
+    }
     await client.query('DELETE FROM objt_del_wait WHERE s3_objt_key=$1', [
       row.s3_objt_key,
     ]);
