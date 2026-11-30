@@ -1,6 +1,6 @@
 // Exercise file links and evidence search through the web UI and MCP transport.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -84,6 +84,11 @@ test(
     await migrate(db);
     const backupDirectory = await mkdtemp(join(tmpdir(), 'cibo-backup-settings-'));
     t.after(() => rm(backupDirectory, { recursive: true, force: true }));
+    const archiveName = 'cibo-20260101T030000Z.tar.gz.age';
+    await mkdir(join(backupDirectory, 'status'));
+    await writeFile(join(backupDirectory, 'status/archives.json'), JSON.stringify({
+      lastDeletion: null, files: [{name: archiveName, size: 1024, at: '2026-01-01T03:00:00Z'}],
+    }));
     const app = express(),
       server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -171,6 +176,16 @@ test(
       assert.equal((await owner.request.post(backupUrl, { headers: { Origin: origin },
         data: { ...persisted, retentionDays: invalid } })).status(), 400);
     }
+    const deletion = { name: archiveName, confirmation: archiveName };
+    for (const invalid of [{...deletion, confirmation: ''}, { name: '../policy.json', confirmation: '../policy.json' }]) {
+      assert.equal((await owner.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: invalid })).status(), 400);
+    }
+    await button(owner, archiveName + ' 삭제').click();
+    assert.equal(await button(owner, '사본 영구 삭제').isEnabled(), false);
+    await owner.getByLabel('확인할 백업 파일명').fill(archiveName);
+    await button(owner, '사본 영구 삭제').click();
+    await owner.getByText('서버에 백업 사본 삭제를 요청했습니다.').waitFor();
+    assert.ok((await stat(join(backupDirectory, 'delete-' + archiveName))).isFile());
     await button(owner, '지금 백업').click();
     await owner.getByText('서버에 백업을 요청했습니다.').waitFor();
     assert.ok((await stat(join(backupDirectory, 'requested'))).isFile());
@@ -194,6 +209,7 @@ test(
       assert.equal(response.status(), 204);
     }
     await setAccess('active', true);
+    assert.equal((await editor.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: deletion })).status(), 403);
     assert.equal((await editor.request.post(backupUrl, { headers: { Origin: origin }, data: persisted })).status(), 403);
     await editor.reload();
     const existing = '기존 파일.txt',

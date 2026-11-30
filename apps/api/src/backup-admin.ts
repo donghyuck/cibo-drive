@@ -31,6 +31,7 @@ export function backupAdmin(directory?: string) {
     };
     res.json({
       settings: { retentionDays: 14, ...settings },
+      archives: await readJson(join(directory!, 'status', 'archives.json')),
       status: await readJson(join(directory!, 'status', 'latest.json')),
     });
   });
@@ -80,6 +81,33 @@ export function backupAdmin(directory?: string) {
     );
     await rename(tmp, policy);
     res.sendStatus(204);
+  });
+  router.post('/delete', async (req, res) => {
+    const { name, confirmation } = req.body ?? {};
+    if (
+      typeof name !== 'string' ||
+      !/^cibo-\d{8}T\d{6}Z\.tar\.gz\.age$/.test(name) ||
+      confirmation !== name
+    )
+      return res
+        .status(400)
+        .json({ error: '삭제할 백업 파일명을 정확히 입력하세요.' });
+    const inventory = await readJson(
+      join(directory!, 'status', 'archives.json'),
+    );
+    if (!inventory?.files.some((file: { name: string }) => file.name === name))
+      return res
+        .status(404)
+        .json({ error: '백업 목록에서 파일을 찾을 수 없습니다.' });
+    try {
+      await writeFile(join(directory!, 'delete-' + name), '', {
+        flag: 'wx',
+        mode: 0o600,
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    res.status(202).json({ queued: true });
   });
   router.post('/run', async (_req, res) => {
     try {

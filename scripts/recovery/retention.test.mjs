@@ -76,3 +76,37 @@ test('retention removes only expired archives after a successful publication', a
       files.includes('unrelated.age'),
   );
 });
+
+import { symlink, stat, readFile } from 'node:fs/promises';
+import { refreshArchives } from './archive-management.mjs';
+
+test('explicit deletion is confined to the named regular archive', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cibo-delete-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const settings = join(dir, 'settings'),
+    archives = join(dir, 'archives');
+  await mkdir(join(settings, 'status'), { recursive: true });
+  await mkdir(archives);
+  const target = 'cibo-20260101T000000Z.tar.gz.age',
+    keep = 'cibo-20260102T000000Z.tar.gz.age';
+  const alias = 'cibo-20260103T000000Z.tar.gz.age';
+  await writeFile(join(archives, target), 'test');
+  await writeFile(join(archives, keep), 'keep');
+  await symlink(join(archives, keep), join(archives, alias));
+  await writeFile(join(settings, 'delete-' + target), '');
+  await refreshArchives(settings, archives);
+  assert.deepEqual((await readdir(archives)).sort(), [keep, alias]);
+  const status = async () =>
+    JSON.parse(
+      await readFile(join(settings, 'status', 'archives.json'), 'utf8'),
+    );
+  assert.deepEqual(
+    (await status()).files.map((f) => f.name),
+    [keep],
+  );
+  assert.equal((await status()).lastDeletion.outcome, 'deleted');
+  await writeFile(join(settings, 'delete-' + alias), '');
+  await refreshArchives(settings, archives);
+  assert.equal((await status()).lastDeletion.outcome, 'failed');
+  assert.ok((await stat(join(archives, keep))).isFile());
+});

@@ -9,6 +9,7 @@ import {
   rm,
 } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { refreshArchives } from './archive-management.mjs';
 import { command } from './state.mjs';
 
 const defaultSettings = '/settings';
@@ -136,6 +137,11 @@ if (
       await tick();
     } catch (error) {
       console.error('Backup scheduler:', error.message);
+    }
+    try {
+      await refreshArchives(defaultSettings, '/archives');
+    } catch (error) {
+      console.error('Backup archive management:', error.message);
     }
     await delay(30000);
   }
