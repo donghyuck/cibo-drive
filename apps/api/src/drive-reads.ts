@@ -62,7 +62,7 @@ export async function searchFiles(
     tree +
       ` SELECT ${fields},path[1:cardinality(path)-1] AS location,
     (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at FROM tree
-    WHERE s3_objt_key IS NOT NULL AND strpos(lower(artcl_nm),lower($2))>0 AND ($5::uuid IS NULL OR $5=ANY(ids))
+    WHERE s3_objt_key IS NOT NULL AND strpos(lower(normalize(artcl_nm, NFC)),lower(normalize($2::text, NFC)))>0 AND ($5::uuid IS NULL OR $5=ANY(ids))
     ORDER BY path, artcl_idntfr LIMIT $3 OFFSET $4`,
     [space, q, limit, offset, folderId ?? null],
   );

@@ -1,7 +1,7 @@
 import { recordUsage } from './embedding-usage.js';
 // Exercise file links and evidence search through the web UI and MCP transport.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -83,16 +83,26 @@ test(
       }
     });
     await migrate(db);
-    const backupDirectory = await mkdtemp(join(tmpdir(), 'cibo-backup-settings-'));
+    const backupDirectory = await mkdtemp(
+      join(tmpdir(), 'cibo-backup-settings-'),
+    );
     t.after(() => rm(backupDirectory, { recursive: true, force: true }));
     const archiveName = 'cibo-20260101T030000Z.tar.gz.age';
     await mkdir(join(backupDirectory, 'status'));
-    await writeFile(join(backupDirectory, 'status/latest.json'), JSON.stringify({
-      startedAt: new Date().toISOString(), outcome: 'failed',
-    }));
-    await writeFile(join(backupDirectory, 'status/archives.json'), JSON.stringify({
-      lastDeletion: null, files: [{name: archiveName, size: 1024, at: '2026-01-01T03:00:00Z'}],
-    }));
+    await writeFile(
+      join(backupDirectory, 'status/latest.json'),
+      JSON.stringify({
+        startedAt: new Date().toISOString(),
+        outcome: 'failed',
+      }),
+    );
+    await writeFile(
+      join(backupDirectory, 'status/archives.json'),
+      JSON.stringify({
+        lastDeletion: null,
+        files: [{ name: archiveName, size: 1024, at: '2026-01-01T03:00:00Z' }],
+      }),
+    );
     const app = express(),
       server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -104,16 +114,31 @@ test(
         }),
     );
     const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
-    const meter = (event: Parameters<typeof recordUsage>[1]) => recordUsage(db,event);
-    app.post('/fixture-embedding',express.json(),(req,res)=>{
-      const {model,input}=req.body;
-      res.json({model, data:input.map((text:string,index:number)=>({index,embedding:[text.length,1]})),
-        usage:model==='unreported'?undefined:{total_tokens:125}});
+    const meter = (event: Parameters<typeof recordUsage>[1]) =>
+      recordUsage(db, event);
+    app.post('/fixture-embedding', express.json(), (req, res) => {
+      const { model, input } = req.body;
+      res.json({
+        model,
+        data: input.map((text: string, index: number) => ({
+          index,
+          embedding: [text.length, 1],
+        })),
+        usage: model === 'unreported' ? undefined : { total_tokens: 125 },
+      });
     });
-    const fixtureModel = {CIBO_EMBED_URL:origin+'/fixture-embedding',CIBO_EMBED_MODEL:'acceptance',
-      CIBO_EMBED_DIMENSIONS:'2',CIBO_EMBED_USD_PER_MILLION:'0.02'};
-    const embeddings = embeddingProvider(env.CIBO_ACCEPTANCE_EMBED_MODEL
-      ? {...env,CIBO_EMBED_MODEL:env.CIBO_ACCEPTANCE_EMBED_MODEL}:fixtureModel,meter)!;
+    const fixtureModel = {
+      CIBO_EMBED_URL: origin + '/fixture-embedding',
+      CIBO_EMBED_MODEL: 'acceptance',
+      CIBO_EMBED_DIMENSIONS: '2',
+      CIBO_EMBED_USD_PER_MILLION: '0.02',
+    };
+    const embeddings = embeddingProvider(
+      env.CIBO_ACCEPTANCE_EMBED_MODEL
+        ? { ...env, CIBO_EMBED_MODEL: env.CIBO_ACCEPTANCE_EMBED_MODEL }
+        : fixtureModel,
+      meter,
+    )!;
     app.use(
       '/api',
       driveRouter({
@@ -163,7 +188,10 @@ test(
       editor = await login('editor');
     const button = (p: Page, name: string) =>
       p.getByRole('button', { name, exact: true });
-    await owner.getByRole('alert').filter({ hasText: '서버 백업 실패' }).waitFor();
+    await owner
+      .getByRole('alert')
+      .filter({ hasText: '서버 백업 실패' })
+      .waitFor();
     await button(owner, '백업 상태 확인').click();
     const autoBackup = owner.getByLabel('자동 백업 사용');
     await autoBackup.check();
@@ -176,24 +204,52 @@ test(
     await button(owner, '일정 저장').click();
     await owner.getByText('백업 일정을 저장했습니다.').waitFor();
     const backupUrl = origin + '/api/admin/backup';
-    const persisted = (await (await owner.request.get(backupUrl)).json()).settings;
-    assert.deepEqual([persisted.enabled, persisted.frequency, persisted.weekday, persisted.time],
-      [true, 'weekly', 3, '04:15']);
+    const persisted = (await (await owner.request.get(backupUrl)).json())
+      .settings;
+    assert.deepEqual(
+      [
+        persisted.enabled,
+        persisted.frequency,
+        persisted.weekday,
+        persisted.time,
+      ],
+      [true, 'weekly', 3, '04:15'],
+    );
     assert.equal(persisted.retentionDays, 7);
     for (const invalid of [0, 366, 1.5, null]) {
-      assert.equal((await owner.request.post(backupUrl, { headers: { Origin: origin },
-        data: { ...persisted, retentionDays: invalid } })).status(), 400);
+      assert.equal(
+        (
+          await owner.request.post(backupUrl, {
+            headers: { Origin: origin },
+            data: { ...persisted, retentionDays: invalid },
+          })
+        ).status(),
+        400,
+      );
     }
     const deletion = { name: archiveName, confirmation: archiveName };
-    for (const invalid of [{...deletion, confirmation: ''}, { name: '../policy.json', confirmation: '../policy.json' }]) {
-      assert.equal((await owner.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: invalid })).status(), 400);
+    for (const invalid of [
+      { ...deletion, confirmation: '' },
+      { name: '../policy.json', confirmation: '../policy.json' },
+    ]) {
+      assert.equal(
+        (
+          await owner.request.post(backupUrl + '/delete', {
+            headers: { Origin: origin },
+            data: invalid,
+          })
+        ).status(),
+        400,
+      );
     }
     await button(owner, archiveName + ' 삭제').click();
     assert.equal(await button(owner, '사본 영구 삭제').isEnabled(), false);
     await owner.getByLabel('확인할 백업 파일명').fill(archiveName);
     await button(owner, '사본 영구 삭제').click();
     await owner.getByText('서버에 백업 사본 삭제를 요청했습니다.').waitFor();
-    assert.ok((await stat(join(backupDirectory, 'delete-' + archiveName))).isFile());
+    assert.ok(
+      (await stat(join(backupDirectory, 'delete-' + archiveName))).isFile(),
+    );
     await button(owner, '지금 백업').click();
     await owner.getByText('서버에 백업을 요청했습니다.').waitFor();
     assert.ok((await stat(join(backupDirectory, 'requested'))).isFile());
@@ -217,8 +273,24 @@ test(
       assert.equal(response.status(), 204);
     }
     await setAccess('active', true);
-    assert.equal((await editor.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: deletion })).status(), 403);
-    assert.equal((await editor.request.post(backupUrl, { headers: { Origin: origin }, data: persisted })).status(), 403);
+    assert.equal(
+      (
+        await editor.request.post(backupUrl + '/delete', {
+          headers: { Origin: origin },
+          data: deletion,
+        })
+      ).status(),
+      403,
+    );
+    assert.equal(
+      (
+        await editor.request.post(backupUrl, {
+          headers: { Origin: origin },
+          data: persisted,
+        })
+      ).status(),
+      403,
+    );
     await editor.reload();
     const existing = '기존 파일.txt',
       renamed = '변경된 파일.txt',
@@ -1256,5 +1328,113 @@ test(
         s3.send(new GetObjectCommand({ Bucket: bucket, Key: key })),
         (e: any) => e.$metadata?.httpStatusCode === 404,
       );
+    // Existing decomposed filenames must retain their original spelling and ID.
+    const readToolSpec = (await mcp.listTools()).tools.find(
+      (t) => t.name === 'read_file_text',
+    );
+    assert.match(
+      readToolSpec?.description ?? '',
+      /segments.*3 segments, maximum 10/i,
+    );
+    const shelf = (
+      await (await postAs(owner, 'folders', { name: '인용 서가' })).json()
+    ).id;
+    const emptyShelf = (
+      await (await postAs(owner, 'folders', { name: '다른 서가' })).json()
+    ).id;
+    const epub = await readFile(
+      new URL('../fixtures/sample.epub', import.meta.url),
+    );
+    const books = [];
+    for (const form of ['NFC', 'NFD'] as const) {
+      const name = '합성 한글 서적'.normalize(form) + '-' + form + '.epub';
+      const uploaded = await owner.request.post(
+        origin + '/api/files?' + new URLSearchParams({ parent: shelf, name }),
+        {
+          headers: {
+            Origin: origin,
+            'Content-Type': 'application/octet-stream',
+          },
+          data: epub,
+        },
+      );
+      assert.equal(uploaded.status(), 201);
+      books.push({ id: (await uploaded.json()).id, name });
+    }
+    await editor.reload();
+    await button(editor, '파일명 검색').click();
+    const lookup = editor.getByRole('dialog', { name: '전체 공간 검색' });
+    for (const form of ['NFC', 'NFD'] as const) {
+      const query = '한글 서적'.normalize(form);
+      await lookup.getByPlaceholder('모든 폴더에서 파일 찾기').fill(query);
+      const webRows = await (
+        await editor.request.get(
+          origin + '/api/search?' + new URLSearchParams({ q: query }),
+        )
+      ).json();
+      const mcpRows = (await read('search_files', { query, folderId: shelf }))
+        .entries;
+      for (const book of books) {
+        assert.ok(
+          webRows.some(
+            (row: { id: string; name: string }) =>
+              row.id === book.id && row.name === book.name,
+          ),
+        );
+        assert.ok(
+          mcpRows.some(
+            (row: { id: string; name: string }) =>
+              row.id === book.id && row.name === book.name,
+          ),
+        );
+        await lookup
+          .getByRole('button', { name: book.name, exact: true })
+          .waitFor();
+      }
+      assert.deepEqual(
+        (await read('search_files', { query, folderId: emptyShelf })).entries,
+        [],
+      );
+    }
+    await lookup.getByRole('button', { name: '닫기' }).click();
+    while (
+      await extractNext(
+        db,
+        async (key) =>
+          (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key })))
+            .Body as Readable,
+      )
+    ) {}
+    const chapterRead = await read('read_file_text', {
+      fileId: books[1].id,
+      range: { unit: 'chapter', start: 3, end: 3 },
+      limit: 1,
+    });
+    assert.equal(chapterRead.segments.length, 1);
+    const quote = '셋째 장 🧭 한글과 이모지 경계 📚';
+    assert.equal(chapterRead.segments[0].text, quote);
+    const citation = new URL(chapterRead.citations[0]);
+    assert.equal(
+      citation.searchParams.get('length'),
+      String(Array.from(quote).length),
+    );
+    const reader = await editor.context().newPage();
+    await reader.goto(citation.href);
+    const chapter = reader.getByRole('region', { name: '책 본문' });
+    await chapter.getByText('제 3 장', { exact: true }).waitFor();
+    await chapter.locator('mark').getByText(quote, { exact: true }).waitFor();
+    await setAccess('active', false);
+    await reader.reload();
+    assert.equal(
+      (
+        await editor.request.get(origin + '/api/files/' + books[1].id + '/text')
+      ).status(),
+      403,
+    );
+    assert.equal(await reader.locator('mark').count(), 0);
+    await assert.rejects(call('read_file_text', { fileId: books[1].id }), {
+      code: 403,
+    });
+    await reader.close();
   },
 );
