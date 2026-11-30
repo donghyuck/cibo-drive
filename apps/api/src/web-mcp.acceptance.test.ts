@@ -83,26 +83,16 @@ test(
       }
     });
     await migrate(db);
-    const backupDirectory = await mkdtemp(
-      join(tmpdir(), 'cibo-backup-settings-'),
-    );
+    const backupDirectory = await mkdtemp(join(tmpdir(), 'cibo-backup-settings-'));
     t.after(() => rm(backupDirectory, { recursive: true, force: true }));
     const archiveName = 'cibo-20260101T030000Z.tar.gz.age';
     await mkdir(join(backupDirectory, 'status'));
-    await writeFile(
-      join(backupDirectory, 'status/latest.json'),
-      JSON.stringify({
-        startedAt: new Date().toISOString(),
-        outcome: 'failed',
-      }),
-    );
-    await writeFile(
-      join(backupDirectory, 'status/archives.json'),
-      JSON.stringify({
-        lastDeletion: null,
-        files: [{ name: archiveName, size: 1024, at: '2026-01-01T03:00:00Z' }],
-      }),
-    );
+    await writeFile(join(backupDirectory, 'status/latest.json'), JSON.stringify({
+      startedAt: new Date().toISOString(), outcome: 'failed',
+    }));
+    await writeFile(join(backupDirectory, 'status/archives.json'), JSON.stringify({
+      lastDeletion: null, files: [{name: archiveName, size: 1024, at: '2026-01-01T03:00:00Z'}],
+    }));
     const app = express(),
       server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -114,31 +104,16 @@ test(
         }),
     );
     const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
-    const meter = (event: Parameters<typeof recordUsage>[1]) =>
-      recordUsage(db, event);
-    app.post('/fixture-embedding', express.json(), (req, res) => {
-      const { model, input } = req.body;
-      res.json({
-        model,
-        data: input.map((text: string, index: number) => ({
-          index,
-          embedding: [text.length, 1],
-        })),
-        usage: model === 'unreported' ? undefined : { total_tokens: 125 },
-      });
+    const meter = (event: Parameters<typeof recordUsage>[1]) => recordUsage(db,event);
+    app.post('/fixture-embedding',express.json(),(req,res)=>{
+      const {model,input}=req.body;
+      res.json({model, data:input.map((text:string,index:number)=>({index,embedding:[text.length,1]})),
+        usage:model==='unreported'?undefined:{total_tokens:125}});
     });
-    const fixtureModel = {
-      CIBO_EMBED_URL: origin + '/fixture-embedding',
-      CIBO_EMBED_MODEL: 'acceptance',
-      CIBO_EMBED_DIMENSIONS: '2',
-      CIBO_EMBED_USD_PER_MILLION: '0.02',
-    };
-    const embeddings = embeddingProvider(
-      env.CIBO_ACCEPTANCE_EMBED_MODEL
-        ? { ...env, CIBO_EMBED_MODEL: env.CIBO_ACCEPTANCE_EMBED_MODEL }
-        : fixtureModel,
-      meter,
-    )!;
+    const fixtureModel = {CIBO_EMBED_URL:origin+'/fixture-embedding',CIBO_EMBED_MODEL:'acceptance',
+      CIBO_EMBED_DIMENSIONS:'2',CIBO_EMBED_USD_PER_MILLION:'0.02'};
+    const embeddings = embeddingProvider(env.CIBO_ACCEPTANCE_EMBED_MODEL
+      ? {...env,CIBO_EMBED_MODEL:env.CIBO_ACCEPTANCE_EMBED_MODEL}:fixtureModel,meter)!;
     app.use(
       '/api',
       driveRouter({
@@ -188,10 +163,7 @@ test(
       editor = await login('editor');
     const button = (p: Page, name: string) =>
       p.getByRole('button', { name, exact: true });
-    await owner
-      .getByRole('alert')
-      .filter({ hasText: '서버 백업 실패' })
-      .waitFor();
+    await owner.getByRole('alert').filter({ hasText: '서버 백업 실패' }).waitFor();
     await button(owner, '백업 상태 확인').click();
     const autoBackup = owner.getByLabel('자동 백업 사용');
     await autoBackup.check();
@@ -204,52 +176,24 @@ test(
     await button(owner, '일정 저장').click();
     await owner.getByText('백업 일정을 저장했습니다.').waitFor();
     const backupUrl = origin + '/api/admin/backup';
-    const persisted = (await (await owner.request.get(backupUrl)).json())
-      .settings;
-    assert.deepEqual(
-      [
-        persisted.enabled,
-        persisted.frequency,
-        persisted.weekday,
-        persisted.time,
-      ],
-      [true, 'weekly', 3, '04:15'],
-    );
+    const persisted = (await (await owner.request.get(backupUrl)).json()).settings;
+    assert.deepEqual([persisted.enabled, persisted.frequency, persisted.weekday, persisted.time],
+      [true, 'weekly', 3, '04:15']);
     assert.equal(persisted.retentionDays, 7);
     for (const invalid of [0, 366, 1.5, null]) {
-      assert.equal(
-        (
-          await owner.request.post(backupUrl, {
-            headers: { Origin: origin },
-            data: { ...persisted, retentionDays: invalid },
-          })
-        ).status(),
-        400,
-      );
+      assert.equal((await owner.request.post(backupUrl, { headers: { Origin: origin },
+        data: { ...persisted, retentionDays: invalid } })).status(), 400);
     }
     const deletion = { name: archiveName, confirmation: archiveName };
-    for (const invalid of [
-      { ...deletion, confirmation: '' },
-      { name: '../policy.json', confirmation: '../policy.json' },
-    ]) {
-      assert.equal(
-        (
-          await owner.request.post(backupUrl + '/delete', {
-            headers: { Origin: origin },
-            data: invalid,
-          })
-        ).status(),
-        400,
-      );
+    for (const invalid of [{...deletion, confirmation: ''}, { name: '../policy.json', confirmation: '../policy.json' }]) {
+      assert.equal((await owner.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: invalid })).status(), 400);
     }
     await button(owner, archiveName + ' 삭제').click();
     assert.equal(await button(owner, '사본 영구 삭제').isEnabled(), false);
     await owner.getByLabel('확인할 백업 파일명').fill(archiveName);
     await button(owner, '사본 영구 삭제').click();
     await owner.getByText('서버에 백업 사본 삭제를 요청했습니다.').waitFor();
-    assert.ok(
-      (await stat(join(backupDirectory, 'delete-' + archiveName))).isFile(),
-    );
+    assert.ok((await stat(join(backupDirectory, 'delete-' + archiveName))).isFile());
     await button(owner, '지금 백업').click();
     await owner.getByText('서버에 백업을 요청했습니다.').waitFor();
     assert.ok((await stat(join(backupDirectory, 'requested'))).isFile());
@@ -273,24 +217,8 @@ test(
       assert.equal(response.status(), 204);
     }
     await setAccess('active', true);
-    assert.equal(
-      (
-        await editor.request.post(backupUrl + '/delete', {
-          headers: { Origin: origin },
-          data: deletion,
-        })
-      ).status(),
-      403,
-    );
-    assert.equal(
-      (
-        await editor.request.post(backupUrl, {
-          headers: { Origin: origin },
-          data: persisted,
-        })
-      ).status(),
-      403,
-    );
+    assert.equal((await editor.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: deletion })).status(), 403);
+    assert.equal((await editor.request.post(backupUrl, { headers: { Origin: origin }, data: persisted })).status(), 403);
     await editor.reload();
     const existing = '기존 파일.txt',
       renamed = '변경된 파일.txt',
