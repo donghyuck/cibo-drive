@@ -1,11 +1,22 @@
 import { useEffect, useState } from 'react';
 import { api, post } from './drive-api';
 
-type Policy = { enabled: boolean; frequency: string; weekday: number; time: string };
-type Status = { outcome: 'running' | 'success' | 'failed'; lastSuccess?: string; startedAt: string };
+type Policy = {
+  enabled: boolean;
+  frequency: string;
+  weekday: number;
+  time: string;
+};
+type Status = {
+  outcome: 'running' | 'success' | 'failed';
+  lastSuccess?: string;
+  startedAt: string;
+};
 const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
 function date(value?: string) {
-  return value ? new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : '기록 없음';
+  return value
+    ? new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
+    : '기록 없음';
 }
 export function BackupSettings() {
   const [policy, setPolicy] = useState<Policy | null>(null);
@@ -26,37 +37,112 @@ export function BackupSettings() {
     };
     void load(true);
     const timer = setInterval(() => void load(false), 15000);
-    return () => { controller.abort(); clearInterval(timer); };
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
   }, []);
   async function send(run: boolean) {
     setBusy(true);
     try {
       await post(run ? 'admin/backup/run' : 'admin/backup', run ? {} : policy!);
-      setMessage(run ? '서버에 백업을 요청했습니다.' : '백업 일정을 저장했습니다.');
-    } catch (error) { setMessage((error as Error).message); }
-    finally { setBusy(false); }
+      setMessage(
+        run ? '서버에 백업을 요청했습니다.' : '백업 일정을 저장했습니다.',
+      );
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
-  return <section className="admin backup-settings">
-    <h1>백업 관리</h1>
-    {message && <p role="status">{message}</p>}
-    {policy && <>
-      <h2>서버 백업 일정</h2>
-      <form onSubmit={e => { e.preventDefault(); void send(false); }}>
-        <label><input type="checkbox" checked={policy.enabled} onChange={e => setPolicy({...policy, enabled:e.target.checked})}/> 자동 백업 사용</label>
-        <label>주기 <select value={policy.frequency} onChange={e => setPolicy({...policy,frequency:e.target.value})}>
-          <option value="daily">매일</option><option value="weekly">매주</option>
-        </select></label>
-        {policy.frequency === 'weekly' && <label>요일 <select value={policy.weekday} onChange={e => setPolicy({...policy,weekday:Number(e.target.value)})}>
-          {weekdays.map((d,i) => <option key={d} value={i}>{d}요일</option>)}
-        </select></label>}
-        <label>실행 시각 (한국 시간) <input required type="time" value={policy.time} onChange={e => setPolicy({...policy,time:e.target.value})}/></label>
-        <button className="primary" disabled={busy}>일정 저장</button>
-      </form>
-      <h2>실행 상태</h2>
-      <p>최근 성공 (KST) · {date(status?.lastSuccess)}</p>
-      <p>최근 시도 (KST) · {date(status?.startedAt)} {status && {running:'진행 중',success:'성공',failed:'실패'}[status.outcome]}</p>
-      <button disabled={busy || status?.outcome === 'running'} onClick={() => void send(true)}>지금 백업</button>
-      <p>암호화 백업은 서버에 14일간 보관합니다. 새 백업이 성공한 뒤 만료된 사본을 정리합니다.</p>
-    </>}
-  </section>;
+  return (
+    <section className="admin backup-settings">
+      <h1>백업 관리</h1>
+      {message && <p role="status">{message}</p>}
+      {policy && (
+        <>
+          <h2>서버 백업 일정</h2>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void send(false);
+            }}
+          >
+            <label>
+              <input
+                type="checkbox"
+                checked={policy.enabled}
+                onChange={(e) =>
+                  setPolicy({ ...policy, enabled: e.target.checked })
+                }
+              />{' '}
+              자동 백업 사용
+            </label>
+            <label>
+              주기{' '}
+              <select
+                aria-label="주기"
+                value={policy.frequency}
+                onChange={(e) =>
+                  setPolicy({ ...policy, frequency: e.target.value })
+                }
+              >
+                <option value="daily">매일</option>
+                <option value="weekly">매주</option>
+              </select>
+            </label>
+            {policy.frequency === 'weekly' && (
+              <label>
+                요일{' '}
+                <select
+                  aria-label="요일"
+                  value={policy.weekday}
+                  onChange={(e) =>
+                    setPolicy({ ...policy, weekday: Number(e.target.value) })
+                  }
+                >
+                  {weekdays.map((d, i) => (
+                    <option key={d} value={i}>
+                      {d}요일
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              실행 시각 (한국 시간){' '}
+              <input
+                required
+                type="time"
+                value={policy.time}
+                onChange={(e) => setPolicy({ ...policy, time: e.target.value })}
+              />
+            </label>
+            <button className="primary" disabled={busy}>
+              일정 저장
+            </button>
+          </form>
+          <h2>실행 상태</h2>
+          <p>최근 성공 (KST) · {date(status?.lastSuccess)}</p>
+          <p>
+            최근 시도 (KST) · {date(status?.startedAt)}{' '}
+            {status &&
+              { running: '진행 중', success: '성공', failed: '실패' }[
+                status.outcome
+              ]}
+          </p>
+          <button
+            disabled={busy || status?.outcome === 'running'}
+            onClick={() => void send(true)}
+          >
+            지금 백업
+          </button>
+          <p>
+            암호화 백업은 서버에 14일간 보관합니다. 새 백업이 성공한 뒤 만료된
+            사본을 정리합니다.
+          </p>
+        </>
+      )}
+    </section>
+  );
 }
