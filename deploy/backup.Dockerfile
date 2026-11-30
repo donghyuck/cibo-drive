@@ -5,5 +5,7 @@ COPY package*.json ./
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 RUN npm ci --omit=dev --workspace @cibo/api --no-audit --no-fund
+COPY scripts/recovery/oci/package*.json scripts/recovery/oci/
+RUN npm ci --prefix scripts/recovery/oci --omit=dev --no-audit --no-fund
 COPY scripts/recovery scripts/recovery/
 ENTRYPOINT ["flock", "-n", "/archives/.worker", "node", "scripts/recovery/server-worker.mjs"]

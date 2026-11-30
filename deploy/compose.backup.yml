@@ -12,6 +12,9 @@ services:
     mem_limit: 180m
     cpus: 0.50
     environment:
+      CIBO_BACKUP_BUCKET: ${CIBO_BACKUP_BUCKET:-}
+      CIBO_BACKUP_NAMESPACE: ${CIBO_BACKUP_NAMESPACE:-}
+      CIBO_REMOTE_BUDGET_BYTES: ${CIBO_REMOTE_BUDGET_BYTES:-4294967296}
       CIBO_BACKUP_DISK_CHECK: "true"
       NODE_OPTIONS: --max-old-space-size=72
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}

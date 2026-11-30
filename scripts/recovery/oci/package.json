@@ -1,0 +1,9 @@
+{
+  "name": "cibo-backup-oci",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "oci-common": "2.148.0",
+    "oci-objectstorage": "2.148.0"
+  }
+}
