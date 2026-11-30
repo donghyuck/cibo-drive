@@ -26,3 +26,7 @@ apps/api/extraction/**
 !scripts/package-chatgpt-plugin.py
 !plugin/
 !plugin/**
+
+!scripts/recovery/
+!scripts/recovery/**
+scripts/recovery/oci/node_modules/

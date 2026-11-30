@@ -1,6 +1,7 @@
 'use client';
 
 import { Layers3 } from 'lucide-react';
+import { BackupAlert } from './backup-alert';
 import { BackupSettings } from './backup-settings';
 import { IndexOperations } from './index-operations';
 import { McpConnections } from './mcp-connections';
@@ -200,6 +201,7 @@ export default function Drive() {
         }
       />
       <main>
+        {user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setView('backup')} />}
         {message && <p role="alert">{message}</p>}
         {!user && (
           <section className="welcome">

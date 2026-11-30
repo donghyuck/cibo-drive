@@ -86,6 +86,9 @@ test(
     t.after(() => rm(backupDirectory, { recursive: true, force: true }));
     const archiveName = 'cibo-20260101T030000Z.tar.gz.age';
     await mkdir(join(backupDirectory, 'status'));
+    await writeFile(join(backupDirectory, 'status/latest.json'), JSON.stringify({
+      startedAt: new Date().toISOString(), outcome: 'failed',
+    }));
     await writeFile(join(backupDirectory, 'status/archives.json'), JSON.stringify({
       lastDeletion: null, files: [{name: archiveName, size: 1024, at: '2026-01-01T03:00:00Z'}],
     }));
@@ -156,7 +159,8 @@ test(
       editor = await login('editor');
     const button = (p: Page, name: string) =>
       p.getByRole('button', { name, exact: true });
-    await button(owner, '백업 관리').click();
+    await owner.getByRole('alert').filter({ hasText: '서버 백업 실패' }).waitFor();
+    await button(owner, '백업 상태 확인').click();
     const autoBackup = owner.getByLabel('자동 백업 사용');
     await autoBackup.check();
     await owner.getByLabel('주기', { exact: true }).selectOption('weekly');

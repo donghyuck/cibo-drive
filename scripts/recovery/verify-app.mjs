@@ -201,6 +201,17 @@ export async function verifyApp(db, s3, bucket, manifest) {
         (v) => v.id === target && v.revision === revision,
       );
       assert.ok(expected, 'Requested historical version missing from backup');
+      // The named historical fixture can now be in the trash. Restore its
+      // own group in the disposable database using the editor's normal API.
+      const { rows: [entry] } = await db.query(
+        'SELECT del_grp_idntfr AS batch FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2',
+        [target, user.doc_space_idntfr],
+      );
+      if (entry?.batch) {
+        const restored = await page.request.post(origin + '/api/entries/' + entry.batch + '/restore',
+          { headers: { Origin: origin }, data: {} });
+        assert.equal(restored.status(), 204);
+      }
       const { currentRevision } = await read('list_file_versions', {
         fileId: target,
       });
