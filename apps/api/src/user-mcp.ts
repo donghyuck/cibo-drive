@@ -448,12 +448,20 @@ function userServer(
     'read_file_text',
     {
       description:
-        'Read extracted document text with page, paragraph, line or EPUB chapter references. Specify an inclusive page or chapter range. Offset is relative to the range; follow nextOffset to finish.',
+        'Read extracted document text with page, paragraph, line or EPUB chapter references. Specify an inclusive page or chapter range. Offset and limit count extracted text segments. Limit defaults to 3 segments, maximum 10. Offset is relative to the range; follow nextOffset to finish.',
       inputSchema: {
         fileId: z.uuid(),
         range: rangeSchema.optional(),
         offset: z.number().int().min(0).max(8192).default(0),
-        limit: z.number().int().min(1).max(10).default(3),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(10)
+          .default(3)
+          .describe(
+            'Number of text segments per response (default 3, maximum 10).',
+          ),
       },
       annotations,
     },
@@ -486,8 +494,15 @@ function userServer(
                   : remaining
                     ? '동일한 범위와 nextOffset으로 이어 읽으세요.'
                     : null,
-          citations: page.segments.map((_: unknown, i: number) =>
-            previewLink(origin, fileId, page.firstSegment + offset + i,0,0,page.revision),
+          citations: page.segments.map((segment: { text: string }, i: number) =>
+            previewLink(
+              origin,
+              fileId,
+              page.firstSegment + offset + i,
+              0,
+              Array.from(segment.text).length,
+              page.revision,
+            ),
           ),
         };
       }),

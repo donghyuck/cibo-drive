@@ -1,7 +1,7 @@
 import { recordUsage } from './embedding-usage.js';
 // Exercise file links and evidence search through the web UI and MCP transport.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -1256,5 +1256,113 @@ test(
         s3.send(new GetObjectCommand({ Bucket: bucket, Key: key })),
         (e: any) => e.$metadata?.httpStatusCode === 404,
       );
+    // Existing decomposed filenames must retain their original spelling and ID.
+    const readToolSpec = (await mcp.listTools()).tools.find(
+      (t) => t.name === 'read_file_text',
+    );
+    assert.match(
+      readToolSpec?.description ?? '',
+      /segments.*3 segments, maximum 10/i,
+    );
+    const shelf = (
+      await (await postAs(owner, 'folders', { name: '인용 서가' })).json()
+    ).id;
+    const emptyShelf = (
+      await (await postAs(owner, 'folders', { name: '다른 서가' })).json()
+    ).id;
+    const epub = await readFile(
+      new URL('../fixtures/sample.epub', import.meta.url),
+    );
+    const books = [];
+    for (const form of ['NFC', 'NFD'] as const) {
+      const name = '합성 한글 서적'.normalize(form) + '-' + form + '.epub';
+      const uploaded = await owner.request.post(
+        origin + '/api/files?' + new URLSearchParams({ parent: shelf, name }),
+        {
+          headers: {
+            Origin: origin,
+            'Content-Type': 'application/octet-stream',
+          },
+          data: epub,
+        },
+      );
+      assert.equal(uploaded.status(), 201);
+      books.push({ id: (await uploaded.json()).id, name });
+    }
+    await editor.reload();
+    await button(editor, '파일명 검색').click();
+    const lookup = editor.getByRole('dialog', { name: '전체 공간 검색' });
+    for (const form of ['NFC', 'NFD'] as const) {
+      const query = '한글 서적'.normalize(form);
+      await lookup.getByPlaceholder('모든 폴더에서 파일 찾기').fill(query);
+      const webRows = await (
+        await editor.request.get(
+          origin + '/api/search?' + new URLSearchParams({ q: query }),
+        )
+      ).json();
+      const mcpRows = (await read('search_files', { query, folderId: shelf }))
+        .entries;
+      for (const book of books) {
+        assert.ok(
+          webRows.some(
+            (row: { id: string; name: string }) =>
+              row.id === book.id && row.name === book.name,
+          ),
+        );
+        assert.ok(
+          mcpRows.some(
+            (row: { id: string; name: string }) =>
+              row.id === book.id && row.name === book.name,
+          ),
+        );
+        await lookup
+          .getByRole('button', { name: book.name, exact: true })
+          .waitFor();
+      }
+      assert.deepEqual(
+        (await read('search_files', { query, folderId: emptyShelf })).entries,
+        [],
+      );
+    }
+    await lookup.getByRole('button', { name: '닫기' }).click();
+    while (
+      await extractNext(
+        db,
+        async (key) =>
+          (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key })))
+            .Body as Readable,
+      )
+    ) {}
+    const chapterRead = await read('read_file_text', {
+      fileId: books[1].id,
+      range: { unit: 'chapter', start: 3, end: 3 },
+      limit: 1,
+    });
+    assert.equal(chapterRead.segments.length, 1);
+    const quote = '셋째 장 🧭 한글과 이모지 경계 📚';
+    assert.equal(chapterRead.segments[0].text, quote);
+    const citation = new URL(chapterRead.citations[0]);
+    assert.equal(
+      citation.searchParams.get('length'),
+      String(Array.from(quote).length),
+    );
+    const reader = await editor.context().newPage();
+    await reader.goto(citation.href);
+    const chapter = reader.getByRole('region', { name: '책 본문' });
+    await chapter.getByText('제 3 장', { exact: true }).waitFor();
+    await chapter.locator('mark').getByText(quote, { exact: true }).waitFor();
+    await setAccess('active', false);
+    await reader.reload();
+    assert.equal(
+      (
+        await editor.request.get(origin + '/api/files/' + books[1].id + '/text')
+      ).status(),
+      403,
+    );
+    assert.equal(await reader.locator('mark').count(), 0);
+    await assert.rejects(call('read_file_text', { fileId: books[1].id }), {
+      code: 403,
+    });
+    await reader.close();
   },
 );
