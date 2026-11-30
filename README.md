@@ -4,14 +4,16 @@
 [![최신 릴리스](https://img.shields.io/github/v/release/donghyuck/cibo-drive?label=release)](https://github.com/donghyuck/cibo-drive/releases)
 [![main CI](https://github.com/donghyuck/cibo-drive/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/donghyuck/cibo-drive/actions/workflows/ci.yml)
 
-> 버전은 GitHub Releases의 최신 정식 릴리스를 표시합니다. CI 상태는 `main`의 마지막 워크플로 실행을 기준으로 합니다.
-사람과 AI 에이전트가 함께 쓰는 팀 파일 저장소입니다. 팀원은 웹에서 파일을 올리고 정리하고, AI 에이전트는 MCP를 통해 같은 접근 권한 안에서 파일을 찾고 읽습니다. 먼저 구글 드라이브의 기본 파일 관리 기능을 대체하고, 이후에는 파일명을 몰라도 질문만으로 관련 문서와 출처를 찾는 기능을 추가합니다.
+Cibo Drive는 사람과 AI가 같은 접근 권한으로 사용하는 팀 문서 저장소입니다. 웹에 올린 문서를 ChatGPT와 Codex에서 파일명 없이 검색하고, 답의 근거가 된 PDF 페이지나 EPUB 챕터를 열 수 있습니다.
 
-## 개요
+## v1.0.0에서 할 수 있는 일
 
-팀이 파일을 보관하고, 사람은 웹에서, AI 에이전트는 MCP에서 **같은 저장소의 파일을 권한에 맞게 찾고 열 수 있도록** 하는 서비스입니다. Studio API와 별도 저장소에서 개발합니다.
+- **문서 보관과 열람** — 폴더를 만들고 PDF·DOCX·TXT·MD·EPUB 파일을 최대 30 MiB까지 올립니다. 웹에서 미리 보고 이름 변경, 이동, 휴지통 이동과 복원을 할 수 있습니다.
+- **출처가 있는 검색** — 문서를 자동으로 색인합니다. 웹과 MCP에서 질문하면 접근할 수 있는 문서의 근거 문단과 원본 위치를 반환합니다.
+- **버전 기록과 복원** — 파일을 교체한 뒤에도 기존 링크를 사용할 수 있습니다. 편집자는 웹이나 MCP에서 과거 버전을 새 최신본으로 복원할 수 있습니다. 기본 보존 한도는 파일당 과거 버전 3개, 전체 과거 원본 1 GiB입니다.
+- **설치와 복구** — PostgreSQL에 메타데이터를, 비공개 S3 호환 저장소에 원본을 보관합니다. 두 저장소를 함께 백업하고 별도 환경에서 복원을 검증할 수 있습니다.
 
-기존 PostgreSQL과 1코어·1GB 앱 서버를 사용하는 경우 [OCI 배포 및 설치 가이드](deploy/README.md)를 참고합니다.
+[첫 정식 릴리스와 다운로드](https://github.com/donghyuck/cibo-drive/releases/tag/v1.0.0) · [OCI 설치 가이드](deploy/README.md) · [백업·복원 가이드](deploy/recovery.md)
 
 ## 로컬에서 시작하기
 
@@ -87,14 +89,14 @@ AI 에이전트 ─→ MCP 서버 ──┘
 
 - DB는 사용자, 공간, 폴더, 파일 ID 및 경로, 저장 객체 키, 권한과 변경 이력을 관리합니다. 폴더나 파일이 이동해도 파일 ID는 유지합니다.
 - 웹과 MCP는 같은 파일 API와 권한 정책을 사용합니다. 업로드 완료 및 검증 후 목록에 표시합니다. PDF·DOCX 텍스트 추출은 비동기로 처리할 수 있으며 추출 실패가 원본 보관과 다운로드를 막지는 않습니다.
-- MVP에서는 관리자 승인 및 파일 변경을 웹에서만 수행합니다. MCP에서 업로드·수정·삭제를 지원하지 않습니다.
+- 관리자는 웹에서 계정과 공간 접근을 승인합니다. 편집자는 승인한 MCP 권한 범위에서 파일을 업로드·교체하고 항목을 이동하거나 휴지통에서 복원할 수 있습니다.
 - 원본과 메타데이터를 함께 백업하고 복원까지 검증합니다. 웹은 Next.js/React, API·MCP는 Node.js/Express와 공식 MCP SDK로 구성합니다. 메타데이터는 PostgreSQL, 파일은 S3 호환 비공개 저장소를 사용합니다.
 
 ## ChatGPT 연결과 배포 ZIP
 
 웹의 **MCP 연결 → ChatGPT에서 연결**은 기존 Cibo Drive 플러그인 카드를 엽니다. ChatGPT에서 카드에 접근할 수 있는 사용자가 자신의 Cibo Drive 계정으로 OAuth를 승인합니다.
 
-GitHub Release를 게시하면 해당 태그의 아이콘, 설명, 웹사이트 주소와 등록된 앱 ID를 담은 `cibo-drive-chatgpt.zip`이 릴리스 자산에 첨부됩니다. 태그는 `v1.0.3`처럼 플러그인에 사용할 버전을 지정합니다. 수동 빌드 명령은 `python3 scripts/package-chatgpt-plugin.py v1.0.3 cibo-drive-chatgpt.zip`입니다. ChatGPT 카드 메타데이터 갱신은 기존 카드의 **새 버전 업로드**에서 진행합니다.
+GitHub 정식 릴리스에는 `cibo-drive-chatgpt.zip`이 첨부됩니다. 웹 다운로드와 릴리스 ZIP은 모두 [플러그인 설정](apps/web/app/chatgpt-plugin.json)의 `packageVersion`을 사용합니다. 제품 v1.0.0에 포함된 플러그인은 1.0.7입니다. 같은 설치 파일은 `python3 scripts/package-chatgpt-plugin.py --output cibo-drive-chatgpt.zip`으로 만들 수 있습니다. 기존 ChatGPT 카드에는 **새 버전 업로드**로 적용합니다.
 
 ## 사용자 인증 MCP 연결
 
