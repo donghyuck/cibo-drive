@@ -9,6 +9,7 @@ import {
   rm,
 } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { refreshArchives } from './archive-management.mjs';
 import { command } from './state.mjs';
 
 const defaultSettings = '/settings';
@@ -61,12 +62,13 @@ function scheduledState(state) {
   };
 }
 
-function runBackup() {
+function runBackup(retentionDays) {
   return command('bash', [
     'scripts/recovery/run-scheduled-backup.sh',
     '-',
     '/archives',
     '/keys/recipients.txt',
+    String(retentionDays),
   ]);
 }
 
@@ -77,7 +79,8 @@ export async function tick(
 ) {
   const statusFile = settings + '/status/latest.json';
   const requestFile = settings + '/requested';
-  const slot = dueSlot(await read(settings + '/policy.json'), now);
+  const policy = await read(settings + '/policy.json');
+  const slot = dueSlot(policy, now);
   const state = (await read(statusFile)) ?? {};
   const scheduled = scheduledState(state);
   const manual = await optional(() => stat(requestFile));
@@ -106,7 +109,7 @@ export async function tick(
     };
   await save(statusFile, next);
   try {
-    await run();
+    await run(policy?.retentionDays === undefined ? 14 : policy.retentionDays);
     next.outcome = 'success';
     next.lastSuccess = new Date().toISOString();
   } catch (error) {
@@ -134,6 +137,11 @@ if (
       await tick();
     } catch (error) {
       console.error('Backup scheduler:', error.message);
+    }
+    try {
+      await refreshArchives(defaultSettings, '/archives');
+    } catch (error) {
+      console.error('Backup archive management:', error.message);
     }
     await delay(30000);
   }

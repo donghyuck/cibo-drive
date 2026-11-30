@@ -2,14 +2,19 @@
 set -euo pipefail
 umask 077
 
-if [ "$#" -ne 3 ]; then
-  echo 'Usage: run-scheduled-backup.sh SOURCE_ENV BACKUP_DIRECTORY AGE_RECIPIENT_FILE' >&2
+if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
+  echo 'Usage: run-scheduled-backup.sh SOURCE_ENV BACKUP_DIRECTORY AGE_RECIPIENT_FILE [RETENTION_DAYS]' >&2
   exit 2
 fi
 
 source_env="$1"
 backup_dir="$2"
 recipients="$3"
+retention_days=${4-14}
+if ! [[ $retention_days =~ ^[1-9][0-9]{0,2}$ ]] || (( retention_days > 365 )); then
+  echo 'RETENTION_DAYS must be an integer from 1 to 365' >&2
+  exit 2
+fi
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 stage=
 locked=false
@@ -63,5 +68,5 @@ test ! -e "$stage/$archive"
 failure_stage=retention
 # Only expire completed archives from this job, after publishing a new one.
 find "$backup_dir" -maxdepth 1 -type f -name 'cibo-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z.tar.gz.age' \
-  -mtime +13 -delete
+  -mtime "+$((retention_days - 1))" -delete
 printf '%s backup ready: %s\n' "$stamp" "$archive"

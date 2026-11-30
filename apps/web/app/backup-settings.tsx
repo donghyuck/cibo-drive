@@ -6,6 +6,14 @@ type Policy = {
   frequency: string;
   weekday: number;
   time: string;
+  retentionDays: number;
+};
+type ArchiveInventory = {
+  files: { name: string; size: number; at: string }[];
+  lastDeletion: {
+    name: string;
+    outcome: 'deleted' | 'absent' | 'failed';
+  } | null;
 };
 type Status = {
   outcome: 'running' | 'success' | 'failed';
@@ -21,6 +29,9 @@ function date(value?: string) {
 export function BackupSettings() {
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
+  const [archives, setArchives] = useState<ArchiveInventory | null>(null);
+  const [selected, setSelected] = useState('');
+  const [confirmation, setConfirmation] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -31,6 +42,7 @@ export function BackupSettings() {
         if (controller.signal.aborted) return;
         if (first) setPolicy(data.settings);
         setStatus(data.status);
+        setArchives(data.archives);
       } catch (error) {
         if (!controller.signal.aborted) setMessage((error as Error).message);
       }
@@ -49,6 +61,19 @@ export function BackupSettings() {
       setMessage(
         run ? '서버에 백업을 요청했습니다.' : '백업 일정을 저장했습니다.',
       );
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function deleteArchive() {
+    if (!selected || confirmation !== selected) return;
+    setBusy(true);
+    try {
+      await post('admin/backup/delete', { name: selected, confirmation });
+      setSelected('');
+      setMessage('서버에 백업 사본 삭제를 요청했습니다.');
     } catch (error) {
       setMessage((error as Error).message);
     } finally {
@@ -118,6 +143,27 @@ export function BackupSettings() {
                 onChange={(e) => setPolicy({ ...policy, time: e.target.value })}
               />
             </label>
+            <label>
+              암호화 백업 보관 일수
+              <input
+                required
+                type="number"
+                min={1}
+                max={365}
+                step={1}
+                value={
+                  Number.isFinite(policy.retentionDays)
+                    ? policy.retentionDays
+                    : ''
+                }
+                onChange={(e) =>
+                  setPolicy({
+                    ...policy,
+                    retentionDays: e.target.valueAsNumber,
+                  })
+                }
+              />
+            </label>
             <button className="primary" disabled={busy}>
               일정 저장
             </button>
@@ -138,9 +184,84 @@ export function BackupSettings() {
             지금 백업
           </button>
           <p>
-            암호화 백업은 서버에 14일간 보관합니다. 새 백업이 성공한 뒤 만료된
-            사본을 정리합니다.
+            보관 기간은 1~365일입니다. 기간을 줄이면 다음 백업 성공 후 기존
+            암호화 사본에도 적용됩니다.
           </p>
+          <h2>서버에 보관된 암호화 사본</h2>
+          {!archives ? (
+            <p>서버 백업 목록을 기다리는 중입니다.</p>
+          ) : (
+            <>
+              {archives.lastDeletion && (
+                <p role="status">
+                  {archives.lastDeletion.name} ·
+                  {
+                    {
+                      deleted: '삭제 완료',
+                      absent: '이미 삭제됨',
+                      failed: '삭제 실패',
+                    }[archives.lastDeletion.outcome]
+                  }
+                </p>
+              )}
+              {archives.files.length === 0 && <p>보관된 백업이 없습니다.</p>}
+              <ul className="index-list">
+                {archives.files.map((file) => (
+                  <li key={file.name}>
+                    <div>
+                      <strong>{file.name}</strong>
+                      <br />
+                      <small>
+                        {date(file.at)} KST · {(file.size / 1048576).toFixed(1)}{' '}
+                        MiB
+                      </small>
+                    </div>
+                    {selected !== file.name ? (
+                      <button
+                        disabled={busy}
+                        aria-label={file.name + ' 삭제'}
+                        onClick={() => {
+                          setSelected(file.name);
+                          setConfirmation('');
+                        }}
+                      >
+                        삭제
+                      </button>
+                    ) : (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void deleteArchive();
+                        }}
+                      >
+                        <p>
+                          이 서버 사본을 영구 삭제하면 이 사본으로 복구할 수
+                          없습니다.
+                        </p>
+                        <label>
+                          확인할 백업 파일명
+                          <input
+                            value={confirmation}
+                            onChange={(e) => setConfirmation(e.target.value)}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setSelected('')}
+                        >
+                          취소
+                        </button>
+                        <button disabled={busy || confirmation !== selected}>
+                          사본 영구 삭제
+                        </button>
+                      </form>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </>
       )}
     </section>
