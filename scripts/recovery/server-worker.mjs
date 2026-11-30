@@ -11,9 +11,7 @@ import {
 import { setTimeout as delay } from 'node:timers/promises';
 import { command } from './state.mjs';
 
-const settings = '/settings';
-const statusFile = settings + '/status/latest.json';
-const requestFile = settings + '/requested';
+const defaultSettings = '/settings';
 async function optional(load) {
   try {
     return await load();
@@ -25,7 +23,7 @@ async function optional(load) {
 async function read(path) {
   return optional(async () => JSON.parse(await readFile(path, 'utf8')));
 }
-async function save(state) {
+async function save(statusFile, state) {
   await writeFile(statusFile + '.new', JSON.stringify(state), { mode: 0o644 });
   await rename(statusFile + '.new', statusFile);
 }
@@ -48,35 +46,67 @@ export function dueSlot(policy, now) {
     : null;
 }
 
-async function tick() {
-  const now = Date.now();
+function scheduledState(state) {
+  if (state.scheduled || !state.slot) return state.scheduled;
+  // Older workers stored only the latest run. A later manual failure can
+  // obscure a completed slot, but lastSuccess survives that failure.
+  const covered =
+    state.trigger === 'manual' &&
+    Date.parse(state.lastSuccess) >= Date.parse(state.slot);
+  return {
+    slot: state.slot,
+    attempts: state.attempts ?? 1,
+    startedAt: state.startedAt,
+    outcome: covered ? 'success' : state.outcome,
+  };
+}
+
+function runBackup() {
+  return command('bash', [
+    'scripts/recovery/run-scheduled-backup.sh',
+    '-',
+    '/archives',
+    '/keys/recipients.txt',
+  ]);
+}
+
+export async function tick(
+  settings = defaultSettings,
+  now = Date.now(),
+  run = runBackup,
+) {
+  const statusFile = settings + '/status/latest.json';
+  const requestFile = settings + '/requested';
   const slot = dueSlot(await read(settings + '/policy.json'), now);
   const state = (await read(statusFile)) ?? {};
+  const scheduled = scheduledState(state);
   const manual = await optional(() => stat(requestFile));
-  const attempts = state.slot === slot ? (state.attempts ?? 0) : 0;
+  const sameSlot = Date.parse(scheduled?.slot) === Date.parse(slot);
   const due =
     slot &&
-    (state.slot !== slot ||
-      (state.outcome !== 'success' &&
-        attempts < 3 &&
-        now - Date.parse(state.startedAt) >= 15 * 60000));
+    (!sameSlot ||
+      (scheduled.outcome !== 'success' &&
+        scheduled.attempts < 3 &&
+        now - Date.parse(scheduled.startedAt) >= 15 * 60000));
   if (!manual && !due) return;
   const next = {
-    ...state,
+    lastSuccess: state.lastSuccess,
+    scheduled,
     startedAt: new Date(now).toISOString(),
     finishedAt: null,
     outcome: 'running',
-    trigger: manual ? 'manual' : 'scheduled',
+    trigger: due ? 'scheduled' : 'manual',
   };
-  if (slot) Object.assign(next, { slot, attempts: attempts + 1 });
-  await save(next);
+  if (due)
+    next.scheduled = {
+      slot,
+      attempts: sameSlot ? scheduled.attempts + 1 : 1,
+      startedAt: next.startedAt,
+      outcome: 'running',
+    };
+  await save(statusFile, next);
   try {
-    await command('bash', [
-      'scripts/recovery/run-scheduled-backup.sh',
-      '-',
-      '/archives',
-      '/keys/recipients.txt',
-    ]);
+    await run();
     next.outcome = 'success';
     next.lastSuccess = new Date().toISOString();
   } catch (error) {
@@ -84,7 +114,8 @@ async function tick() {
     console.error('Backup failed', error.message);
   }
   next.finishedAt = new Date().toISOString();
-  await save(next);
+  if (due) next.scheduled.outcome = next.outcome;
+  await save(statusFile, next);
   if (manual) await optional(() => unlink(requestFile));
 }
 
