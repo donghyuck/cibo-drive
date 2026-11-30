@@ -12,6 +12,7 @@ services:
     mem_limit: 180m
     cpus: 0.50
     environment:
+      CIBO_BACKUP_DISK_CHECK: "true"
       NODE_OPTIONS: --max-old-space-size=72
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
       S3_ENDPOINT: ${S3_ENDPOINT:?Set S3_ENDPOINT}
