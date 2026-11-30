@@ -49,7 +49,7 @@ try {
     [
       ...Object.keys(tables).filter(
         (name) =>
-          !['doc_sctn_idx', 'doc_artcl_ver'].includes(name) ||
+          !['doc_sctn_idx', 'doc_artcl_ver', 'embed_use_stats'].includes(name) ||
           names.includes(name),
       ),
       'lgn_ssn',

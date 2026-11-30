@@ -1,3 +1,4 @@
+import { recordUsage } from './embedding-usage.js';
 import { oauthDiscovery } from './mcp-oauth.js';
 import { embeddingProvider, startIndexing } from './embeddings.js';
 import { fillMissingFileSizes } from './file-sizes.js';
@@ -48,7 +49,7 @@ if (process.env.DATABASE_URL) {
   );
   const origin = env.CIBO_WEB_ORIGIN ?? 'http://127.0.0.1:3000';
   app.use('/.well-known', oauthDiscovery(origin));
-  const provider = embeddingProvider(env);
+  const provider = embeddingProvider(env, usage => recordUsage(db, usage));
   if (provider) startIndexing(db, provider);
   startExtraction(
     db,

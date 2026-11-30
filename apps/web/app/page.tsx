@@ -20,6 +20,7 @@ type Account = {
   status: Status;
   space_id: number | null;
   master?: boolean;
+  purge?: boolean;
 };
 type Google = {
   accounts: {
@@ -86,6 +87,9 @@ function AccountForm({
         />{' '}
         공간 접근
       </label>
+      <label><input type="checkbox" disabled={!a.space_id || a.role === 'admin'}
+        checked={!!a.space_id && (a.role === 'admin' || !!a.purge)}
+        onChange={e=>set({...a,purge:e.target.checked})}/> 휴지통 비우기 권한</label>
       <button>저장</button>
     </form>
   );
@@ -283,6 +287,7 @@ export default function Drive() {
                   a.role,
                   a.space_id,
                   a.master,
+                  a.purge,
                 ])}
                 account={a}
                 save={(next) =>
@@ -291,6 +296,7 @@ export default function Drive() {
                       status: next.status,
                       role: next.role,
                       access: !!next.space_id,
+                      purge: next.role !== 'admin' && !!next.purge,
                     });
                     await refresh();
                   })
@@ -304,6 +310,7 @@ export default function Drive() {
             <FileBrowser
               key={homeKey}
               initial={folder}
+              canPurge={user.role === 'admin' || !!user.purge}
               writable={user.role !== 'viewer'}
             />
           ) : (

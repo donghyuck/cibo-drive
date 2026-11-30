@@ -42,8 +42,17 @@ export class PreviewCache {
 
   private discard(key: string, entry: Entry) {
     clearTimeout(entry.timer);
-    this.entries.delete(key);
+    if (this.entries.get(key) === entry) this.entries.delete(key);
     void entry.file.then((file) => file.handle.close()).catch(() => {});
+  }
+
+  invalidate(keys: string[]) {
+    for (const key of keys) {
+      const entry = this.entries.get(key);
+      if (!entry) continue;
+      this.entries.delete(key);
+      if (!entry.readers) this.discard(key, entry);
+    }
   }
 
   async acquire(key: string, source: () => Promise<Readable>) {
@@ -69,6 +78,10 @@ export class PreviewCache {
         ...file,
         release: () => {
           if (--held.readers === 0) {
+            if (this.entries.get(key) !== held) {
+              this.discard(key, held);
+              return;
+            }
             held.timer = setTimeout(
               () => this.discard(key, held),
               lifetimeMs,

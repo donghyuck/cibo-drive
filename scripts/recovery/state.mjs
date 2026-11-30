@@ -50,6 +50,7 @@ export const tables = {
   doc_artcl_txt: 'artcl_idntfr',
   doc_sctn_idx: 'artcl_idntfr,sctn_sn',
   chg_hstry: 'chg_hstry_sn',
+  embed_use_stats: 'doc_space_idntfr,provider_nm,mdl_nm,dimension_cnt,usage_type_cd',
 };
 // Hash canonical per-row digests in primary-key order. Payloads, including
 // extracted text and thumbnail bytes, stay in PostgreSQL during comparison.
@@ -59,7 +60,7 @@ export async function metadata(db) {
   for (const [name, pk] of Object.entries(tables)) {
     // These tables were introduced after the first supported archives.
     if (
-      ['doc_artcl_ver', 'doc_sctn_idx'].includes(name) &&
+      ['doc_artcl_ver', 'doc_sctn_idx', 'embed_use_stats'].includes(name) &&
       !(await db.query('SELECT to_regclass($1) AS id', ['public.' + name]))
         .rows[0].id
     )

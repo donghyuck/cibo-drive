@@ -163,6 +163,10 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/016-file-versions.sql', import.meta.url), 'utf8'));
     if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='doc_artcl'::regclass AND attname='rstr_src_ver_no' AND NOT attisdropped")).rowCount)
       await client.query(await readFile(new URL('../migrations/017-file-version-restore.sql', import.meta.url), 'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='doc_space_acs_authrt'::regclass AND attname='trash_purge_yn' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/018-trash-purge.sql', import.meta.url), 'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.embed_use_stats') AS id")).rows[0].id)
+      await client.query(await readFile(new URL('../migrations/019-embedding-usage.sql', import.meta.url), 'utf8'));
     // Preserve account IDs, memberships and history from earlier M1 builds.
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);

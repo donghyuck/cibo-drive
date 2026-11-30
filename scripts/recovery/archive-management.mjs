@@ -50,5 +50,14 @@ export async function refreshArchives(settings, archives) {
     await writeFile(inventory + '.new', json, { mode: 0o644 });
     await rename(inventory + '.new', inventory);
   }
+  const coverageDir = join(settings, 'status', 'coverage');
+  const retained = new Set(files.map(f => f.name + '.json'));
+  for (const name of await readdir(coverageDir).catch(error => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  })) {
+    if (name.endsWith('.json') && archiveName.test(name.slice(0,-5)) && !retained.has(name))
+      await unlink(join(coverageDir,name));
+  }
   for (const request of processed) await unlink(join(settings, request));
 }

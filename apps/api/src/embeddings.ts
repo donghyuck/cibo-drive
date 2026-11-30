@@ -1,7 +1,11 @@
 import type pg from 'pg';
 import { transaction } from './drive-db.js';
 
-export function embeddingProvider(env: NodeJS.ProcessEnv) {
+import type { Usage, UsageScope } from './embedding-usage.js';
+export function embeddingProvider(
+  env: NodeJS.ProcessEnv,
+  record?: (usage: Usage) => Promise<void>,
+) {
   const model = env.CIBO_EMBED_MODEL;
   if (!model) return;
   const endpoint = env.CIBO_EMBED_URL || 'https://api.openai.com/v1/embeddings';
@@ -11,9 +15,23 @@ export function embeddingProvider(env: NodeJS.ProcessEnv) {
   const dimensions = Number(env.CIBO_EMBED_DIMENSIONS || 1536);
   if (!Number.isInteger(dimensions) || dimensions < 1 || dimensions > 8192)
     throw new Error('Invalid CIBO_EMBED_DIMENSIONS');
+  const url = new URL(endpoint);
+  const isOpenAI = url.origin === 'https://api.openai.com';
+  const override = env.CIBO_EMBED_USD_PER_MILLION?.trim();
+  const publicRates: Record<string, number> = {
+    'text-embedding-3-small': 0.02,
+    'text-embedding-3-large': 0.13,
+  };
+  const rate = override
+    ? Number(override)
+    : isOpenAI
+      ? (publicRates[model] ?? null)
+      : null;
+  if (rate !== null && (!Number.isFinite(rate) || rate < 0))
+    throw new Error('Invalid embedding price');
   return {
     model: model + '@' + dimensions,
-    async embed(input: string[]): Promise<number[][]> {
+    async embed(input: string[], scope?: UsageScope): Promise<number[][]> {
       const res = await fetch(endpoint, {
         method: 'POST',
         redirect: 'error',
@@ -26,6 +44,19 @@ export function embeddingProvider(env: NodeJS.ProcessEnv) {
       });
       if (!res.ok) throw new Error('Embedding HTTP ' + res.status);
       const result = await res.json();
+      if (scope && record) {
+        const reported =
+          result.usage?.total_tokens ?? result.usage?.prompt_tokens;
+        await record({
+          ...scope,
+          provider: url.hostname,
+          model: typeof result.model === 'string' ? result.model : model,
+          dimensions,
+          rate: result.model === model ? rate : null,
+          tokens:
+            Number.isSafeInteger(reported) && reported >= 0 ? reported : null,
+        });
+      }
       if (
         result.model !== model ||
         !Array.isArray(result.data) ||
@@ -61,7 +92,7 @@ export async function indexNext(db: pg.Pool, provider: EmbeddingProvider) {
     const {
       rows: [job],
     } = await client.query(
-      `SELECT t.artcl_idntfr id,t.idx_mdl_nm model,jsonb_array_length(t.srch_sctn_list) total
+      `SELECT t.artcl_idntfr id,a.doc_space_idntfr space,t.idx_mdl_nm model,jsonb_array_length(t.srch_sctn_list) total
        FROM doc_artcl_txt t JOIN doc_artcl a USING (artcl_idntfr)
        WHERE t.prcs_stts_cd='ready' AND t.srch_sctn_list IS NOT NULL AND a.del_grp_idntfr IS NULL
        AND (t.idx_stts_cd='pending' OR t.idx_mdl_nm IS DISTINCT FROM $1)
@@ -87,7 +118,10 @@ export async function indexNext(db: pg.Pool, provider: EmbeddingProvider) {
     if (rows.length) {
       let vectors: number[][];
       try {
-        vectors = await provider.embed(rows.map((r) => r.text));
+        vectors = await provider.embed(
+          rows.map((r) => r.text),
+          { space: job.space, purpose: 'index' },
+        );
       } catch (err) {
         // Provider error bodies may contain document content or credentials.
         const message =

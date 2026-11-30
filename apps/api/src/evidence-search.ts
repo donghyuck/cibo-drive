@@ -50,7 +50,7 @@ export async function searchPassages(
   fileId?: string,
   range?: SourceRange,
 ) {
-  const [vector] = await embeddings.embed([question]);
+  const [vector] = await embeddings.embed([question], { space, purpose:credential.kind });
   // Recheck the token after remote inference, in the same snapshot as the passages.
   const access = credential.kind === 'mcp' ? tokenAccess('$5') : sessionAccess;
   const { rows } = await db.query(

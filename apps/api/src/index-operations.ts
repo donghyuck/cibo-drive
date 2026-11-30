@@ -5,6 +5,8 @@ import { HttpError } from './drive-db.js';
 import { retryIndex } from './embeddings.js';
 import { z } from 'zod';
 
+import { usageSummary } from './embedding-usage.js';
+
 export function indexOperations({ db, embeddings }: Settings) {
   const router = express.Router();
   router.use((_req, res, next) => {
@@ -43,6 +45,8 @@ export function indexOperations({ db, embeddings }: Settings) {
     );
     res.json({
       enabled: Boolean(embeddings),
+      currentModel: embeddings?.model ?? null,
+      usage: await usageSummary(db, res.locals.user.space_id),
       entries: rows.slice(0, 50),
       nextOffset: rows.length > 50 ? offset + 50 : null,
     });
