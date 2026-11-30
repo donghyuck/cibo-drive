@@ -30,7 +30,7 @@ export function backupAdmin(directory?: string) {
       time: '03:00',
     };
     res.json({
-      settings,
+      settings: { retentionDays: 14, ...settings },
       status: await readJson(join(directory!, 'status', 'latest.json')),
     });
   });
@@ -47,6 +47,24 @@ export function backupAdmin(directory?: string) {
     ) {
       return res.status(400).json({ error: '백업 주기와 시각을 확인하세요.' });
     }
+    const previous = await readJson(policy);
+    const retentionDays =
+      req.body.retentionDays === undefined
+        ? (previous?.retentionDays ?? 14)
+        : req.body.retentionDays;
+    if (
+      !Number.isInteger(retentionDays) ||
+      retentionDays < 1 ||
+      retentionDays > 365
+    )
+      return res
+        .status(400)
+        .json({ error: '보관 기간은 1~365 사이의 정수로 입력하세요.' });
+    const sameSchedule =
+      previous?.enabled === enabled &&
+      previous.frequency === frequency &&
+      previous.weekday === weekday &&
+      previous.time === time;
     const tmp = policy + '.' + randomUUID();
     await writeFile(
       tmp,
@@ -55,7 +73,8 @@ export function backupAdmin(directory?: string) {
         frequency,
         weekday,
         time,
-        changedAt: new Date().toISOString(),
+        retentionDays,
+        changedAt: sameSchedule ? previous.changedAt : new Date().toISOString(),
       }),
       { mode: 0o600 },
     );

@@ -25,7 +25,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - run: node --test scripts/recovery/server-worker.test.mjs
+      - run: node --test scripts/recovery/*.test.mjs
       - name: Start development storage
         run: |
           cp .env.example .env

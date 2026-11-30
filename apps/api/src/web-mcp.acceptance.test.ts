@@ -157,12 +157,20 @@ test(
     await owner.getByLabel('주기', { exact: true }).selectOption('weekly');
     await owner.getByLabel('요일', { exact: true }).selectOption('3');
     await owner.getByLabel('실행 시각 (한국 시간)').fill('04:15');
+    const retention = owner.getByLabel('암호화 백업 보관 일수');
+    assert.equal(await retention.inputValue(), '14');
+    await retention.fill('7');
     await button(owner, '일정 저장').click();
     await owner.getByText('백업 일정을 저장했습니다.').waitFor();
     const backupUrl = origin + '/api/admin/backup';
     const persisted = (await (await owner.request.get(backupUrl)).json()).settings;
     assert.deepEqual([persisted.enabled, persisted.frequency, persisted.weekday, persisted.time],
       [true, 'weekly', 3, '04:15']);
+    assert.equal(persisted.retentionDays, 7);
+    for (const invalid of [0, 366, 1.5, null]) {
+      assert.equal((await owner.request.post(backupUrl, { headers: { Origin: origin },
+        data: { ...persisted, retentionDays: invalid } })).status(), 400);
+    }
     await button(owner, '지금 백업').click();
     await owner.getByText('서버에 백업을 요청했습니다.').waitFor();
     assert.ok((await stat(join(backupDirectory, 'requested'))).isFile());

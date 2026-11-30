@@ -6,6 +6,7 @@ type Policy = {
   frequency: string;
   weekday: number;
   time: string;
+  retentionDays: number;
 };
 type Status = {
   outcome: 'running' | 'success' | 'failed';
@@ -118,6 +119,27 @@ export function BackupSettings() {
                 onChange={(e) => setPolicy({ ...policy, time: e.target.value })}
               />
             </label>
+            <label>
+              암호화 백업 보관 일수
+              <input
+                required
+                type="number"
+                min={1}
+                max={365}
+                step={1}
+                value={
+                  Number.isFinite(policy.retentionDays)
+                    ? policy.retentionDays
+                    : ''
+                }
+                onChange={(e) =>
+                  setPolicy({
+                    ...policy,
+                    retentionDays: e.target.valueAsNumber,
+                  })
+                }
+              />
+            </label>
             <button className="primary" disabled={busy}>
               일정 저장
             </button>
@@ -138,8 +160,8 @@ export function BackupSettings() {
             지금 백업
           </button>
           <p>
-            암호화 백업은 서버에 14일간 보관합니다. 새 백업이 성공한 뒤 만료된
-            사본을 정리합니다.
+            보관 기간은 1~365일입니다. 기간을 줄이면 다음 백업 성공 후 기존
+            암호화 사본에도 적용됩니다.
           </p>
         </>
       )}
