@@ -21,6 +21,7 @@ import {
   pgEnv,
   versionObjects,
 } from './state.mjs';
+import { migrate } from '../../apps/api/src/database.ts';
 import { verifyApp } from './verify-app.mjs';
 
 process.umask(0o077);
@@ -168,6 +169,8 @@ try {
     cursor = list.NextContinuationToken;
   } while (cursor);
   assert.deepEqual(keys.sort(), objects.map((f) => f.key).sort());
+  // Verify the snapshot before upgrading the disposable DB for the current app.
+  await migrate(db);
   const checks = await verifyApp(db, s3, bucket, m);
   const report = {
     snapshot: m.at,

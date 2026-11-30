@@ -785,7 +785,6 @@ test(
       .locator('mark')
       .getByText(replacement.toString(), { exact: true })
       .waitFor();
-    await view.close();
     assert.equal(
       (await db.query('SELECT count(*) FROM objt_del_wait')).rows[0].count,
       '0',
@@ -801,6 +800,44 @@ test(
       (await history()).map((row) => row.cn_ver_no),
       [2, 3, 4],
     );
+    // Query using the same MCP connection and reopen the original citation
+    // after each transition. Only the current passage may be returned.
+    async function checkRevision(body: string, staleCitation: string) {
+      assert.deepEqual((await search()).results, []);
+      assert.equal(
+        await extractNext(
+          db,
+          async (key) =>
+            (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key })))
+              .Body as Readable,
+        ),
+        true,
+      );
+      assert.equal(await indexNext(db, embeddings), true);
+      const hits = (await search()).results;
+      assert.deepEqual(
+        hits.map((h: typeof hit) => [h.fileId, h.text, h.unit, h.start, h.end]),
+        [[id, body, 'line', 1, 1]],
+      );
+      const downloaded = await get(link);
+      assert.equal(downloaded.status(), 200);
+      assert.equal(
+        createHash('sha256')
+          .update(await downloaded.body())
+          .digest('hex'),
+        createHash('sha256').update(body).digest('hex'),
+      );
+      await view.goto(staleCitation);
+      await view.getByRole('dialog').getByText(body, { exact: true }).waitFor();
+      await view.goto(hits[0].previewUrl);
+      await view
+        .getByRole('dialog')
+        .locator('mark')
+        .getByText(body, { exact: true })
+        .waitFor();
+      return hits[0].previewUrl as string;
+    }
+    const beforeRestore = await checkRevision('수정 4', hit.previewUrl);
     const restoreArgs = { fileId: id, sourceRevision: 2, expectedRevision: 5 };
     const restoreWeb = (sourceRevision: number, expectedRevision: number) =>
       editor.request.post(link + '/versions/restore', {
@@ -838,6 +875,7 @@ test(
     assert.deepEqual(await fromWeb.json(), fromMcp);
     assert.equal(fromMcp.id, id);
     assert.equal(fromMcp.revision, 6);
+    await checkRevision('수정 1', beforeRestore);
     assert.equal(fromMcp.sha256, saved.versions[3].sha256);
     assert.equal(
       createHash('sha256')
@@ -904,7 +942,9 @@ test(
       .getByText('v7으로 복원했습니다.', { exact: true })
       .waitFor();
     assert.equal((await (await get(link)).body()).toString(), '수정 4');
+    await checkRevision('수정 4', beforeRestore);
     await versionsPage.close();
+    await view.close();
     await db.query('UPDATE objt_del_wait SET del_after_dt=now()');
     assert.equal(
       await disposeReplacedObject(db, async (key) => {

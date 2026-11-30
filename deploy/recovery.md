@@ -71,3 +71,14 @@ Google 재로그인과 Codex 재승인을 확인할 때는 같은 복원본을 �
 ### 파일 버전 보관 도입 이후
 
 매니페스트 v2는 현재 원본(`files`)과 보존 중인 과거 객체(`versions`)를 함께 수집합니다. 복원 도구는 v1도 읽습니다. 이전 원본의 SHA-256을 DB 기록과 대조하고, 백업 중에는 스냅샷에 포함된 객체가 삭제되지 않도록 삭제 워커와 잠금을 공유합니다. 인증·업로드 승인·휴지통 확인 및 객체 삭제 대기열은 데이터 없이 복원합니다. 예약 작업이 스크립트를 복사해 사용하는 환경에서는 새 백업 도구를 배포하세요.
+
+### 보관 버전 복원 인수시험 (#58)
+
+매니페스트의 `versions`에서 복원할 파일 ID와 버전 번호를 고른다. 복원 연습 계정에 해당 파일을 편집할 권한이 있어야 한다. 다음 명령은 격리 DB와 버킷에만 쓰며, 복원 전 스냅샷을 대조한 후 운영 앱과 같은 마이그레이션을 적용한다.
+
+```sh
+CIBO_REHEARSAL_VERSION_FILE="$file_id" CIBO_REHEARSAL_SOURCE_REVISION="$revision" \
+  node --import tsx scripts/recovery/rehearse.mjs "$archive"
+```
+
+`verified.json`의 `checks.restoredVersion`에서 원본 번호와 새 최신 번호, 웹으로 다시 받은 바이트 수와 SHA-256을 확인한다. 파일 ID를 지정하지 않으면 일반 읽기 검증을 수행한다.

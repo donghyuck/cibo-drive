@@ -193,7 +193,48 @@ export async function verifyApp(db, s3, bucket, manifest) {
       (await read('get_file_metadata', { fileId: files[0].id })).fileId,
       files[0].id,
     );
+    let restoredVersion;
+    const target = process.env.CIBO_REHEARSAL_VERSION_FILE;
+    if (target) {
+      const revision = Number(process.env.CIBO_REHEARSAL_SOURCE_REVISION);
+      const expected = manifest.versions?.find(
+        (v) => v.id === target && v.revision === revision,
+      );
+      assert.ok(expected, 'Requested historical version missing from backup');
+      const { currentRevision } = await read('list_file_versions', {
+        fileId: target,
+      });
+      const url = origin + '/api/files/' + target;
+      const response = await page.request.post(url + '/versions/restore', {
+        headers: { Origin: origin },
+        data: { sourceRevision: revision, expectedRevision: currentRevision },
+      });
+      assert.equal(response.status(), 200);
+      const result = await response.json();
+      assert.equal(result.id, target);
+      assert.equal(result.revision, currentRevision + 1);
+      assert.equal(result.sha256, expected.sha256);
+      const download = await page.request.get(url);
+      assert.equal(download.status(), 200);
+      const bytes = await download.body();
+      assert.equal(bytes.length, expected.size);
+      assert.equal(
+        createHash('sha256').update(bytes).digest('hex'),
+        expected.sha256,
+      );
+      assert.equal(
+        (await read('list_file_versions', { fileId: target })).currentRevision,
+        result.revision,
+      );
+      restoredVersion = {
+        source: revision,
+        current: result.revision,
+        bytes: bytes.length,
+        sha256: expected.sha256,
+      };
+    }
     return {
+      restoredVersion,
       revokedWebAndMcp: 403,
       webDownloads: files.length,
       mcpFiles: files.length,
