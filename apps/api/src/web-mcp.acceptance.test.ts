@@ -1136,19 +1136,26 @@ test(
       409,
     );
     await button(owner, '계정 관리').click();
-    await form.getByLabel('휴지통 비우기 권한').check();
-    await setAccess('active', true);
+    async function setPurgeGrant(enabled: boolean) {
+      // Saving refreshes the account list and remounts the changed form.
+      const previous = await form.elementHandle();
+      assert.ok(previous);
+      await form.getByLabel('휴지통 비우기 권한').setChecked(enabled);
+      await setAccess('active', true);
+      await owner.waitForFunction(el => !el.isConnected, previous);
+      assert.equal(await form.getByLabel('휴지통 비우기 권한').isChecked(), enabled);
+      await previous.dispose();
+    }
+    await setPurgeGrant(true);
     const delegated = await (await purge(editor, 'preview', selected)).json();
-    await form.getByLabel('휴지통 비우기 권한').uncheck();
-    await setAccess('active', true);
+    await setPurgeGrant(false);
     assert.equal(
       (
         await purge(editor, 'confirm', { ...selected, token: delegated.token })
       ).status(),
       403,
     );
-    await form.getByLabel('휴지통 비우기 권한').check();
-    await setAccess('active', true);
+    await setPurgeGrant(true);
     await editor.reload();
     await button(editor, '휴지통').click();
     const trash = editor.getByRole('dialog', { name: '휴지통', exact: true });
