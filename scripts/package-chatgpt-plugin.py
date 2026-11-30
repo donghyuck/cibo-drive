@@ -11,14 +11,20 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("tag", nargs="?", help="release tag, e.g. v1.0.3")
 parser.add_argument("output", type=Path, nargs="?")
 parser.add_argument("--website", action="store_true", help="generate the current web download")
+parser.add_argument("--output", type=Path, dest="release_output", help="package the configured plugin version at this path")
 args = parser.parse_args()
 meta = json.loads((web / "chatgpt-plugin.json").read_text(encoding="utf-8"))
 package_version = meta.pop("packageVersion")
 if args.website:
-    if args.tag or args.output:
+    if args.tag or args.output or args.release_output:
         parser.error("--website takes no release arguments")
     version = package_version
     args.output = root / "apps/web/public/downloads" / f"cibo-drive-{version}.zip"
+elif args.release_output:
+    if args.tag or args.output:
+        parser.error("--output takes no positional arguments")
+    version = package_version
+    args.output = args.release_output
 elif args.tag and args.output:
     version = args.tag.removeprefix("v")
 else:
