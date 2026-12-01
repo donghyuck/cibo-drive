@@ -4,6 +4,7 @@ import {previewTrash,confirmTrash,listTrash} from './mcp-trash.js';
 import {createMcpFolder,prepareUpload,editEntry,writer} from './mcp-write.js';
 import {MiB,uploadLimit} from './upload-policy.js';
 import { accessDigest, oauthChallenge } from './mcp-oauth.js';
+import { epubSourceLabel } from './passages.js';
 import { searchPassages, tokenAccess, previewLink } from './evidence-search.js';
 import express from 'express';
 import { createHash, randomBytes } from 'node:crypto';
@@ -337,7 +338,7 @@ function userServer(
     'search_files',
     {
       description:
-        'Find files by literal filename substring, optionally within a folder subtree.',
+        'Find filenames within the permitted folder subtree. Exact and literal substring matches come before Korean spacing variants.',
       inputSchema: {
         query: z.string().trim().min(1).max(200),
         folderId: z.uuid().optional(),
@@ -360,7 +361,7 @@ function userServer(
       'search_passages',
       {
         description:
-          'Find supporting passages by natural-language question. The question is sent to the configured embedding provider. Results include the source location and a web URL that requires login.',
+          'Find supporting passages by natural-language question. The question is sent to the configured embedding provider. Results combine semantic and keyword relevance and include a permission-checked citation URL. groups contains zero-based result indexes sharing a source; cite distinct supporting passages separately.',
         inputSchema: {
           fileId: z.uuid().optional(),
           range: rangeSchema.optional(),
@@ -368,6 +369,7 @@ function userServer(
           limit: z.number().int().min(1).max(10).default(5),
         },
         outputSchema: {
+          groups: z.array(z.array(z.number().int().nonnegative())).optional(),
           results: z.array(
             z
               .object({
@@ -383,6 +385,8 @@ function userServer(
                 score: z.number(),
                 previewUrl: z.url(),
                 downloadUrl: z.url(),
+                rankScore: z.number(),
+                sourceLabel: z.string().optional().describe('EPUB source label for citations'),
                 chapterTitle: z.string().optional(),
                 href: z.string().optional(),
               })
@@ -410,7 +414,7 @@ function userServer(
     'get_file_metadata',
     {
       description:
-        'Read file metadata and its permission-checked web download URL.',
+        'Read file metadata and its permission-checked web download URL. EPUB chapters[].number is a stable extraction section ordinal, not the publisher chapter number. Use tocPath and titleSource for publisher labels.',
       inputSchema: { fileId: z.uuid() },
       annotations,
     },
@@ -449,7 +453,7 @@ function userServer(
     'read_file_text',
     {
       description:
-        'Read extracted document text with page, paragraph, line or EPUB chapter references. Specify an inclusive page or chapter range. Offset and limit count extracted text segments. Limit defaults to 3 segments, maximum 10. Offset is relative to the range; follow nextOffset to finish.',
+        'Read extracted document text with page, paragraph, line or EPUB chapter references. Specify an inclusive page or EPUB extraction section range (unit=chapter). Cite the publisher title when available, otherwise label the stable ordinal as 구간, not a publisher chapter. Offset and limit count extracted text segments. Limit defaults to 3 segments, maximum 10. Offset is relative to the range; follow nextOffset to finish.',
       inputSchema: {
         fileId: z.uuid(),
         range: rangeSchema.optional(),
@@ -476,6 +480,9 @@ function userServer(
         return {
           ...page,
           range: range ?? null,
+          ...(page.segments.some((s: {unit:string})=>s.unit==='chapter') && {
+            sourceLabels: page.segments.map(epubSourceLabel),
+          }),
           remaining,
           readCount: page.segments.length,
           readSpan: page.segments.length

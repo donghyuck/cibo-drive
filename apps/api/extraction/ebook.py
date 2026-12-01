@@ -63,35 +63,62 @@ class Book:
                 return self.read(self.item_path(self.items[meta.get("content")]))
         return None
 
-    def toc(self):
+    def toc(self, item, is_nav):
         labels = {}
-        nav = next((i for i in self.items.values() if "nav" in i.get("properties","").split()), None)
-        ncx = self.items.get(self.spine.get("toc"))
-        if nav is not None:
-            path = self.item_path(nav)
-            for node in self.xml(path).iterfind(".//{*}nav"):
-                if "toc" not in node.get("{http://www.idpf.org/2007/ops}type","").split():
-                    continue
-                for link in node.iterfind(".//{*}a"):
-                    self.add_label(labels,path,link.get("href",""),"".join(link.itertext()))
-        elif ncx is not None:
-            path = self.item_path(ncx)
-            for point in self.xml(path).iterfind(".//{*}navPoint"):
+        if item is None:
+            return labels
+        path = self.item_path(item)
+        root = self.xml(path)
+        parents = {child: node for node in root.iter() for child in node}
+        def add(node, href, title):
+            if not href or not title.strip():
+                return
+            try:
+                target = resolve(path, href)
+            except ValueError:
+                return
+            chain = [" ".join(title.split())[:300]]
+            parent = parents.get(node)
+            while parent is not None:
+                if is_nav and tag(parent) == "li":
+                    label = next((c for c in parent if tag(c) in ("a", "span")), None)
+                    if label is not None and label is not node:
+                        chain.append(" ".join("".join(label.itertext()).split())[:300])
+                elif not is_nav and tag(parent) == "navPoint":
+                    chain.append(" ".join((parent.findtext("{*}navLabel/{*}text") or "").split())[:300])
+                parent = parents.get(parent)
+            labels.setdefault(target, [value for value in reversed(chain) if value])
+        if is_nav:
+            for nav in root.iterfind(".//{*}nav"):
+                if "toc" in nav.get("{http://www.idpf.org/2007/ops}type", "").split():
+                    for link in nav.iterfind(".//{*}a"):
+                        add(link, link.get("href", ""), "".join(link.itertext()))
+        else:
+            for point in root.iterfind(".//{*}navPoint"):
                 link = point.find("{*}content")
-                title = point.findtext("{*}navLabel/{*}text")
-                if link is not None and title:
-                    self.add_label(labels,path,link.get("src",""),title)
+                if link is not None:
+                    add(point, link.get("src", ""), point.findtext("{*}navLabel/{*}text") or "")
         return labels
 
-    @staticmethod
-    def add_label(labels, path, href, title):
-        if not href or not title.strip(): return
-        try: target = resolve(path,href)
-        except ValueError: return
-        labels.setdefault(target, " ".join(title.split())[:300])
-
     def sections(self):
-        labels = self.toc()
+        nav = next((i for i in self.items.values() if "nav" in i.get("properties","").split()), None)
+        ncx = self.items.get(self.spine.get("toc"))
+        # Keep historical boundaries even when a secondary TOC supplies more labels.
+        labels = self.toc(nav, True) if nav is not None else self.toc(ncx, False)
+        other = {}
+        if nav is not None and ncx is not None:
+            try:
+                other = self.toc(ncx, False)
+            except (KeyError, ValueError, ET.ParseError):
+                pass
+        book_title = " ".join((self.meta.findtext("{*}title") or "").split()) if self.meta is not None else ""
+        def label_for(target, heading):
+            for catalog in (labels, other):
+                names = catalog.get(target) or []
+                if names and names[-1] != book_title:
+                    return names[-1], "toc", names
+            return heading, "heading" if heading else "section", []
+
         for ref in self.spine.findall("{*}itemref"):
             item = self.items[ref.attrib["idref"]]
             if item.get("media-type") not in ("application/xhtml+xml","text/html"): continue
@@ -99,20 +126,24 @@ class Book:
             root = self.xml(path)
             body = root.find(".//{*}body")
             if body is None: continue
-            heading = next((n for n in body.iter() if tag(n) in ("h1","h2")),None)
-            title = labels.get((path,"")) or ("".join(heading.itertext()) if heading is not None else "") or root.findtext(".//{*}title") or posixpath.basename(path)
+            title, source, toc_path = label_for((path, ""), "")
             parts = []
             anchor = ""
             def walk(n):
-                nonlocal title, anchor, parts
+                nonlocal title, anchor, parts, source, toc_path
                 kind = tag(n)
                 if kind in ("script","style","svg","iframe","object","nav","head","noscript") or "hidden" in n.attrib: return
                 ident = n.get("id")
                 if ident and (path,ident) in labels:
                     previous = "".join(parts).strip()
-                    if previous: yield title, path + ("#"+anchor if anchor else ""), previous
+                    if previous: yield title, path + ("#"+anchor if anchor else ""), previous, source, toc_path
                     parts = []
-                    title, anchor = labels[(path,ident)], ident
+                    anchor = ident
+                    title, source, toc_path = label_for((path, ident), "")
+                if source == "section" and kind in ("h1", "h2", "h3"):
+                    heading = " ".join("".join(n.itertext()).split())[:300]
+                    if heading and heading != book_title:
+                        title, source = heading, "heading"
                 if kind in ("p","div","section","li","br","tr","h1","h2","h3","h4","h5","h6"): parts.append("\n")
                 parts.append(n.text or "")
                 for child in n:
@@ -121,10 +152,10 @@ class Book:
                 if kind in ("p","li","tr","div","section"): parts.append("\n")
             yield from walk(body)
             value = "".join(parts).strip()
-            if value: yield title,path+("#"+anchor if anchor else ""),value
+            if value: yield title,path+("#"+anchor if anchor else ""),value,source,toc_path
 
 def chapters(data):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        for number,(title,href,content) in enumerate(Book(archive).sections(),1):
+        for number,(title,href,content,source,toc_path) in enumerate(Book(archive).sections(),1):
             text = "\n".join(line.strip() for line in content.splitlines() if line.strip())
-            yield "chapter",number,text,{"chapterTitle":" ".join(title.split())[:300],"href":href[:1024]}
+            yield "chapter",number,text,{"chapterTitle":title or f"구간 {number}", "titleSource":source, "tocPath":toc_path, "href":href[:1024]}

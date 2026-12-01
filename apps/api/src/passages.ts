@@ -7,8 +7,20 @@ export type Segment = {
   end: number;
   text: string;
   chapterTitle?: string;
+  titleSource?: string;
+  tocPath?: string[];
   href?: string;
 };
+
+export function epubSourceLabel(
+  section: Pick<Segment, 'start' | 'tocPath' | 'titleSource' | 'chapterTitle'>,
+) {
+  const title =
+    section.tocPath?.join(' › ') ||
+    (section.titleSource === 'heading' ? section.chapterTitle : '');
+  const ordinal = '구간 ' + section.start;
+  return title ? title + ' · ' + ordinal : ordinal;
+}
 
 // Never combine different source segments. Offsets are Unicode code points
 // within the extracted segment, including preceding whitespace.

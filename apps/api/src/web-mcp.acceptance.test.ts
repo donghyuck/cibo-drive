@@ -1336,7 +1336,7 @@ test(
     );
     const books = [];
     for (const form of ['NFC', 'NFD'] as const) {
-      const name = '합성 한글 서적'.normalize(form) + '-' + form + '.epub';
+      const name = (form==='NFC'?'합성 한글 서적':'합성 한글서적').normalize(form) + '-' + form + '.epub';
       // Add a legal ZIP archive comment to distinguish the two EPUB byte streams.
       const bookBytes=Buffer.from(epub);
       assert.equal(bookBytes.readUInt32LE(bookBytes.length-22),0x06054b50);
@@ -1358,36 +1358,52 @@ test(
     await button(editor, '파일명 검색').click();
     const lookup = editor.getByRole('dialog', { name: '전체 공간 검색' });
     for (const form of ['NFC', 'NFD'] as const) {
-      const query = '한글 서적'.normalize(form);
-      await lookup.getByPlaceholder('모든 폴더에서 파일 찾기').fill(query);
-      const webRows = await (
-        await editor.request.get(
-          origin + '/api/search?' + new URLSearchParams({ q: query }),
-        )
-      ).json();
-      const mcpRows = (await read('search_files', { query, folderId: shelf }))
-        .entries;
-      for (const book of books) {
-        assert.ok(
-          webRows.some(
-            (row: { id: string; name: string }) =>
-              row.id === book.id && row.name === book.name,
-          ),
+      for (const [keyword, first] of [
+        ['한글 서적', books[0]],
+        ['한글서적', books[1]],
+      ] as const) {
+        const query = keyword.normalize(form);
+        await lookup.getByPlaceholder('모든 폴더에서 파일 찾기').fill(query);
+        const webRows = await (
+          await editor.request.get(
+            origin + '/api/search?' + new URLSearchParams({ q: query }),
+          )
+        ).json();
+        const mcpRows = (await read('search_files', { query, folderId: shelf }))
+          .entries;
+        for (const rows of [webRows, mcpRows]) {
+          assert.equal(rows.length, 2);
+          assert.equal(rows[0].id, first.id);
+        }
+        const nextPage = await read('search_files', {
+          query,
+          folderId: shelf,
+          limit: 1,
+          offset: 1,
+        });
+        assert.equal(nextPage.entries[0].id, mcpRows[1].id);
+        for (const book of books) {
+          assert.ok(
+            webRows.some(
+              (row: { id: string; name: string }) =>
+                row.id === book.id && row.name === book.name,
+            ),
+          );
+          assert.ok(
+            mcpRows.some(
+              (row: { id: string; name: string }) =>
+                row.id === book.id && row.name === book.name,
+            ),
+          );
+          await lookup
+            .getByRole('button', { name: book.name, exact: true })
+            .waitFor();
+        }
+        assert.deepEqual(
+          (await read('search_files', { query, folderId: emptyShelf })).entries,
+          [],
         );
-        assert.ok(
-          mcpRows.some(
-            (row: { id: string; name: string }) =>
-              row.id === book.id && row.name === book.name,
-          ),
-        );
-        await lookup
-          .getByRole('button', { name: book.name, exact: true })
-          .waitFor();
       }
-      assert.deepEqual(
-        (await read('search_files', { query, folderId: emptyShelf })).entries,
-        [],
-      );
     }
     await lookup.getByRole('button', { name: '닫기' }).click();
     while (
@@ -1398,6 +1414,49 @@ test(
             .Body as Readable,
       )
     ) {}
+    // Existing caches have titles but no provenance; preserve file, segment and offsets.
+    const legacyParts = (
+      await db.query(
+        'SELECT src_sctn_list FROM doc_artcl_txt WHERE artcl_idntfr=$1',
+        [books[0].id],
+      )
+    ).rows[0].src_sctn_list;
+    const legacy = legacyParts.map(({ titleSource, tocPath, ...p }: any) => ({
+      ...p,
+      chapterTitle: '합성 책 제목',
+    }));
+    await db.query(
+      'UPDATE doc_artcl_txt SET src_sctn_list=$1 WHERE artcl_idntfr=$2',
+      [JSON.stringify(legacy), books[0].id],
+    );
+    const legacyMeta = await read('get_file_metadata', { fileId: books[0].id });
+    assert.deepEqual(
+      legacyMeta.chapters.map((c: any) => [c.title, c.offset, c.titleSource]),
+      [
+        ['구간 1', 0, 'section'],
+        ['구간 2', 1, 'section'],
+        ['구간 3', 2, 'section'],
+      ],
+    );
+    const old = await editor.context().newPage();
+    const legacyText = legacy[2].text as string;
+    const phrase = '🧭 한글';
+    const charOffset = Array.from(
+      legacyText.slice(0, legacyText.indexOf(phrase)),
+    ).length;
+    await old.goto(
+      origin +
+        '/?file=' +
+        books[0].id +
+        '&segment=2&offset=' +
+        charOffset +
+        '&length=' +
+        Array.from(phrase).length,
+    );
+    const oldBook = old.getByRole('region', { name: '책 본문' });
+    await oldBook.getByRole('heading', { name: '구간 3' }).waitFor();
+    await oldBook.locator('mark').getByText(phrase, { exact: true }).waitFor();
+    await old.close();
     const chapterRead = await read('read_file_text', {
       fileId: books[1].id,
       range: { unit: 'chapter', start: 3, end: 3 },
@@ -1414,7 +1473,7 @@ test(
     const reader = await editor.context().newPage();
     await reader.goto(citation.href);
     const chapter = reader.getByRole('region', { name: '책 본문' });
-    await chapter.getByText('제 3 장', { exact: true }).waitFor();
+    await chapter.getByText('구간 3', { exact: true }).waitFor();
     await chapter.locator('mark').getByText(quote, { exact: true }).waitFor();
     await button(reader, '어두운 배경').click();
     await reader.reload();
@@ -1422,7 +1481,7 @@ test(
     await button(reader, '목차 열기').click();
     await reader.getByRole('navigation', { name: '챕터 목차' })
       .getByRole('button', { name: /Part Two/ }).click();
-    await chapter.getByText('제 2 장', { exact: true }).waitFor();
+    await chapter.getByText('구간 2', { exact: true }).waitFor();
     await chapter.focus();
     await chapter.press('ArrowRight');
     await chapter.locator('mark').getByText(quote, { exact: true }).waitFor();
@@ -1459,7 +1518,7 @@ test(
       .getByRole('navigation', { name: '전자책 본문 이동' })
       .getByRole('status');
     await reader.locator('.ebook[data-layout="single"] .book-flow').waitFor();
-    await leafStatus.filter({ hasText: /이 장 (?:[2-9]\d*|1\d+) / }).waitFor();
+    await leafStatus.filter({ hasText: /현재 구간 (?:[2-9]\d*|1\d+) / }).waitFor();
     // The first fragment of a long citation is on the visible page.
     assert.ok(
       await chapter.locator('mark').evaluate((mark) => {
@@ -1470,9 +1529,9 @@ test(
     );
     await reader.setViewportSize({ width: 1440, height: 900 });
     await reader.locator('.ebook[data-layout="spread"]').waitFor();
-    await leafStatus.filter({ hasText: /이 장 \d+–\d+ / }).waitFor();
+    await leafStatus.filter({ hasText: /현재 구간 \d+–\d+ / }).waitFor();
     const readPage = async () =>
-      Number((await leafStatus.innerText()).match(/이 장 (\d+)/)![1]);
+      Number((await leafStatus.innerText()).match(/현재 구간 (\d+)/)![1]);
     const before = await readPage();
     await button(reader, '이전').click();
     assert.equal(await readPage(), before - 2);
@@ -1485,6 +1544,8 @@ test(
     await chapter.press('ArrowLeft');
     assert.equal(await readPage(), mobile - 1);
     await setAccess('active', false);
+    assert.equal((await editor.request.get(origin+'/api/search?q='+encodeURIComponent('한글서적'))).status(),403);
+    await assert.rejects(call('search_files',{query:'한글서적'}),{code:403});
     await reader.reload();
     assert.equal(
       (

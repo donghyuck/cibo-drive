@@ -301,16 +301,20 @@ export function FileBrowser({
       }
     });
   }
+  const term = query.trim().normalize().toLocaleLowerCase();
+  const compact = /[가-힣]/u.test(term) ? term.replace(/\s+/gu, '') : '';
+  function nameRank(name: string) {
+    const n = name.normalize().toLocaleLowerCase();
+    if (!term || n === term) return 0;
+    if (n.replace(/\.[^.]+$/, '') === term) return 1;
+    if (n.includes(term)) return 2;
+    return compact && n.replace(/\s+/gu, '').includes(compact) ? 3 : 4;
+  }
   const visible = folder.entries
-    .filter(
-      (item) =>
-        (filter === '전체' || (filter === '폴더') === item.folder) &&
-        item.name
-          .normalize()
-          .toLocaleLowerCase()
-          .includes(query.trim().normalize().toLocaleLowerCase()),
-    )
+    .filter(item => (filter === '전체' || (filter === '폴더') === item.folder) && nameRank(item.name)<4)
     .sort((a, b) => {
+      const relevance = nameRank(a.name)-nameRank(b.name);
+      if (relevance) return relevance;
       if (a.folder !== b.folder) return Number(b.folder) - Number(a.folder);
       let order = 0;
       if (sortKey === 'date') order = (a.registered_at ?? '').localeCompare(b.registered_at ?? '');

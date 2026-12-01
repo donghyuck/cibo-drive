@@ -21,7 +21,7 @@ export function EvidenceSearch({
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
   const [question, setQuestion] = useState('');
-  const [results, setResults] = useState<EvidenceHit[] | null>(null);
+  const [results, setResults] = useState<EvidenceHit[][] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -47,7 +47,11 @@ export function EvidenceSearch({
         body: JSON.stringify({ question: question.trim() }),
         signal: controller.signal,
       });
-      if (!controller.signal.aborted) setResults(data.results);
+      if (!controller.signal.aborted) {
+        const groups: number[][] =
+          data.groups ?? data.results.map((_: EvidenceHit, i: number) => [i]);
+        setResults(groups.map((group) => group.map((i) => data.results[i])));
+      }
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message);
     } finally {
@@ -96,23 +100,41 @@ export function EvidenceSearch({
         <>
           <p role="status">
             {results.length
-              ? '관련 문단 ' + results.length + '개'
+              ? '관련 문단 ' +
+                results.reduce((n, group) => n + group.length, 0) +
+                '개'
               : '검색할 수 있는 문단이 없습니다.'}
           </p>
           <ul>
-            {results.map((hit) => (
-              <li key={[hit.fileId, hit.segment, hit.offset].join(':')}>
-                <button className="evidence-hit" onClick={() => open(hit)}>
-                  <span className="evidence-title-row">
-                    <strong>{hit.name}</strong>
-                    <ArrowUpRight size={16} aria-hidden="true" />
-                  </span>
-                  <small className="evidence-location">
-                    <span>{sourceLocation(hit)}</span>
-                    {hit.path.slice(0, -1).join(' / ')}
-                  </small>
-                  <span className="evidence-excerpt">{hit.text}</span>
-                </button>
+            {results.map((group) => (
+              <li
+                className="evidence-source-group"
+                key={[group[0].fileId, group[0].segment, group[0].offset].join(
+                  ':',
+                )}
+              >
+                <strong>{group[0].name}</strong>
+                <small>{group[0].path.slice(0, -1).join(' / ')}</small>
+                {group.map((hit) => (
+                  <button
+                    key={[hit.fileId, hit.segment, hit.offset].join(':')}
+                    className="evidence-hit"
+                    onClick={() => open(hit)}
+                    aria-label={
+                      hit.name +
+                      ' · ' +
+                      sourceLocation(hit) +
+                      ' · ' +
+                      hit.text.slice(0, 60)
+                    }
+                  >
+                    <span className="evidence-title-row">
+                      {sourceLocation(hit)}
+                      <ArrowUpRight size={16} aria-hidden="true" />
+                    </span>
+                    <span className="evidence-excerpt">{hit.text}</span>
+                  </button>
+                ))}
               </li>
             ))}
           </ul>

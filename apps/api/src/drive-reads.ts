@@ -58,13 +58,21 @@ export async function searchFiles(
   folderId?: string,
 ) {
   if (folderId) await folder(db, folderId, space);
+  const query = q.normalize('NFC');
+  const compact = /[가-힣]/u.test(query) ? query.replace(/\s+/gu, '') : null;
   const { rows } = await db.query(
     tree +
       ` SELECT ${fields},path[1:cardinality(path)-1] AS location,
     (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at FROM tree
-    WHERE s3_objt_key IS NOT NULL AND strpos(lower(normalize(artcl_nm, NFC)),lower(normalize($2::text, NFC)))>0 AND ($5::uuid IS NULL OR $5=ANY(ids))
-    ORDER BY path, artcl_idntfr LIMIT $3 OFFSET $4`,
-    [space, q, limit, offset, folderId ?? null],
+    CROSS JOIN LATERAL (SELECT lower(normalize(artcl_nm, NFC)) AS filename) n
+    WHERE s3_objt_key IS NOT NULL AND ($5::uuid IS NULL OR $5=ANY(ids))
+      AND (strpos(n.filename,lower($2))>0 OR
+           ($6::text IS NOT NULL AND strpos(regexp_replace(n.filename,'[[:space:]]+','','g'),lower($6))>0))
+    ORDER BY CASE WHEN n.filename=lower($2) THEN 0
+                  WHEN regexp_replace(n.filename,'[.][^.]+$','')=lower($2) THEN 1
+                  WHEN strpos(n.filename,lower($2))>0 THEN 2 ELSE 3 END,
+             path, artcl_idntfr LIMIT $3 OFFSET $4`,
+    [space, query, limit, offset, folderId ?? null, compact],
   );
   return rows;
 }
@@ -117,14 +125,24 @@ export async function bookContents(db: pg.Pool, space: number, id: string) {
     rows: [book],
   } = await db.query(
     `SELECT a.cn_ver_no AS revision,t.prcs_stts_cd AS status,t.fail_rsn AS reason,
-    ARRAY(SELECT jsonb_build_object('number',n,'title',title,'href',href,'offset',first,'count',cnt)
-      FROM (SELECT (s->>'start')::int n,s->>'chapterTitle' title,s->>'href' href,min(ord)-1 first,count(*) cnt
+    ARRAY(SELECT jsonb_build_object('number',n,'title',title,'href',href,'offset',first,'count',cnt,'titleSource',title_source,'tocPath',toc)
+      FROM (SELECT (s->>'start')::int n,s->>'chapterTitle' title,s->>'href' href,s->>'titleSource' title_source,s->'tocPath' toc,min(ord)-1 first,count(*) cnt
         FROM jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY AS sections(s,ord)
-        WHERE s->>'unit'='chapter' GROUP BY 1,2,3) chapters ORDER BY n) AS chapters
+        WHERE s->>'unit'='chapter' GROUP BY 1,2,3,4,5) chapters ORDER BY n) AS chapters
     FROM doc_artcl a JOIN doc_artcl_txt t USING(artcl_idntfr)
     WHERE a.artcl_idntfr=$1 AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL AND lower(a.artcl_nm) LIKE '%.epub'`,
     [id, space],
   );
   if (!book) throw new HttpError(404, '책을 찾을 수 없습니다.');
+  const seen = new Map<string, number>();
+  for (const ch of book.chapters) seen.set(ch.title, (seen.get(ch.title) ?? 0) + 1);
+  for (const ch of book.chapters) {
+    if (!ch.titleSource) {
+      if (!ch.title || (seen.get(ch.title) ?? 0) > 1) {
+        ch.title = '구간 ' + ch.number;
+        ch.titleSource = 'section';
+      } else ch.titleSource = 'legacy';
+    }
+  }
   return book;
 }

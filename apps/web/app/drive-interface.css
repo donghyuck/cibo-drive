@@ -965,3 +965,7 @@ dialog.preview::backdrop {
   border-radius: inherit;
   object-fit: cover;
 }
+
+.evidence .evidence-source-group { display:grid; gap:4px; }
+.evidence-source-group > small {color:var(--muted);}
+.evidence-source-group .evidence-hit {width:100%;text-align:start;}

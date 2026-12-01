@@ -8,6 +8,8 @@ export type Section = {
   end: number;
   text: string;
   chapterTitle?: string;
+  titleSource?: string;
+  tocPath?: string[];
 };
 type TextPage = {
   status: 'processing' | 'failed' | 'empty' | 'ready';
@@ -19,7 +21,10 @@ type TextPage = {
 };
 export function sourceLocation(s: Section) {
   const n = s.start === s.end ? String(s.start) : s.start + '–' + s.end;
-  if (s.unit === 'chapter') return n + '장 · ' + s.chapterTitle;
+  if (s.unit === 'chapter') {
+    const title = s.tocPath?.join(' › ') || (s.titleSource === 'heading' ? s.chapterTitle : '');
+    return title ? title + ' · 구간 ' + n : '구간 ' + n;
+  }
   return n + { page: '페이지', paragraph: '문단', line: '줄' }[s.unit];
 }
 export function DocumentSources({
