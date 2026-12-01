@@ -89,7 +89,8 @@ test('team approval, space access and original file lifecycle', async (t) => {
     masterSubject: 'master',
     verify: async (credential) => {
       if (!['master', 'member'].includes(credential)) throw new Error();
-      return { subject: credential, email: credential + '@example.com' };
+      return { subject: credential, email: credential + '@example.com',
+        picture: credential === 'member' ? 'https://untrusted.example/avatar.jpg' : undefined };
     },
   };
   app.use('/api/bootstrap', driveRouter({ ...settings, masterSubject: '' }));
@@ -141,6 +142,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const member = await login('member');
   const me = await (await request('me', member)).json();
   assert.equal(me.status, 'pending');
+  assert.equal(me.picture, null);
   assert.equal(
     (await (await request('me', await login('member'))).json()).id,
     me.id,

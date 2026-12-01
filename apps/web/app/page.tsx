@@ -18,6 +18,7 @@ type Status = 'pending' | 'active' | 'suspended';
 type Account = {
   id: string;
   email: string;
+  picture?: string | null;
   role: Role;
   status: Status;
   space_id: number | null;

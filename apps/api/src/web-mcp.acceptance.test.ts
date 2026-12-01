@@ -130,6 +130,7 @@ test(
             throw Error('Unknown fixture identity');
           return {
             subject: credential,
+            picture: credential === 'owner' ? 'https://lh3.googleusercontent.com/fixture-avatar' : undefined,
             email: credential + '@example.invalid',
           };
         },
@@ -158,14 +159,26 @@ test(
           }
         } } };
       ` }));
+    const avatar = 'https://lh3.googleusercontent.com/fixture-avatar';
+    await signInContext.route(avatar, route => route.fulfill({contentType:'image/png',
+      body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWO8AAAAASUVORK5CYII=','base64')}));
     const landing = await signInContext.newPage();
     await landing.goto(origin);
     await landing.getByRole('button', {name:'로그인',exact:true}).click();
     await landing.getByRole('dialog', {name:'Cibo Drive 로그인'}).getByRole('button', {name:'시험 계정 선택'}).click();
     await landing.getByRole('button', {name:'로그아웃'}).waitFor();
+    const accountImage = landing.locator('.desktop-rail .avatar img');
+    await accountImage.waitFor();
+    await accountImage.evaluate(async el => { await (el as HTMLImageElement).decode(); });
+    assert.equal(await accountImage.getAttribute('referrerpolicy'),'no-referrer');
+    assert.equal((await (await landing.request.get(origin+'/api/me')).json()).picture,avatar);
+    await signInContext.route(avatar, route => route.abort());
+    await landing.reload();
+    await landing.locator('.desktop-rail .avatar').getByText('O',{exact:true}).waitFor();
     await signInContext.close();
     const login = async (subject: string) => {
       const ctx = await browser.newContext();
+      await ctx.route(avatar, route => route.abort());
       const response = await ctx.request.post(origin + '/api/login', {
         headers: { Origin: origin },
         data: { credential: subject },

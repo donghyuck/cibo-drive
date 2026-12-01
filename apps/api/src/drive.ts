@@ -28,6 +28,7 @@ import type { Readable } from 'node:stream';
 import type { EmbeddingProvider } from './embeddings.js';
 
 export interface Identity {
+  picture?: string;
   subject: string;
   email: string;
 }
@@ -52,8 +53,16 @@ export function googleVerifier(clientId: string) {
     const claims = ticket.getPayload();
     if (!claims?.sub || !claims.email_verified || !claims.email)
       throw new Error('Invalid identity');
-    return { subject: claims.sub, email: claims.email };
+    return { subject: claims.sub, email: claims.email, picture: claims.picture };
   };
+}
+
+function profilePicture(value?: string) {
+  if (!value || value.length > 2048 || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+      !url.hostname.endsWith('.googleusercontent.com')) return null;
+  return url.href;
 }
 
 const cookieName = 'cibo_session';
@@ -114,8 +123,8 @@ export function driveRouter(settings: Settings) {
         ],
       );
       await client.query(
-        "INSERT INTO lgn_ssn VALUES ($1,$2,now()+interval '8 hours')",
-        [hash(token), account.rows[0].id],
+        "INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,prfl_img_url) VALUES ($1,$2,now()+interval '8 hours',$3)",
+        [hash(token), account.rows[0].id, profilePicture(identity.picture)],
       );
     });
     res
@@ -130,7 +139,7 @@ export function driveRouter(settings: Settings) {
   });
   router.use(async (req, res, next) => {
     const { rows } = await db.query(
-      `SELECT a.acnt_idntfr AS id,a.user_eml_addr AS email,a.acnt_stts_cd AS status,a.role_cd AS role,a.oidc_subject AS subject,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge FROM user_acnt a
+      `SELECT a.acnt_idntfr AS id,a.user_eml_addr AS email,a.acnt_stts_cd AS status,a.role_cd AS role,a.oidc_subject AS subject,s.prfl_img_url AS picture,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge FROM user_acnt a
       JOIN lgn_ssn s ON s.acnt_idntfr=a.acnt_idntfr LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr
       WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now()`,
       [digest(req)],

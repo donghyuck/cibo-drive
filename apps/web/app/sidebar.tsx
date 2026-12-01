@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 
 type SidebarProps = {
-  user: { email: string; role: 'admin' | 'editor' | 'viewer' } | null;
+  user: { email: string; picture?: string | null; role: 'admin' | 'editor' | 'viewer' } | null;
   view: 'files' | 'accounts' | 'mcp' | 'indexing' | 'backup';
   canManage: boolean;
   canViewIndex: boolean;
@@ -48,6 +48,7 @@ export function Sidebar({
   onMcp,
   onLogout,
 }: SidebarProps) {
+  const [failedPicture, setFailedPicture] = useState<string | null>(null);
   const [compact, setCompact] = useState(false);
   const [open, setOpen] = useState(false);
   const drawer = useRef<HTMLDialogElement>(null);
@@ -124,7 +125,10 @@ export function Sidebar({
   const profile = user && (
     <div className="profile">
       <span className="avatar" title={user.email} aria-hidden="true">
-        {user.email.slice(0, 1).toUpperCase()}
+        {user.picture && user.picture !== failedPicture ? (
+          <img src={user.picture} alt="" width={32} height={32} referrerPolicy="no-referrer"
+            onError={() => setFailedPicture(user.picture ?? null)} />
+        ) : user.email.slice(0, 1).toUpperCase()}
       </span>
       <div className="identity">
         <strong title={user.email}>{user.email}</strong>
