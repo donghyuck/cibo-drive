@@ -1103,6 +1103,14 @@ test(
         .getByText(/비용 미산정 1건/)
         .waitFor();
     }
+    const duplicateBytes = Buffer.from('중복 교체 독립 원본');
+    const otherOriginal = await owner.request.post(origin+'/api/files?'+new URLSearchParams({parent:rootId,name:'중복 교체 시험.txt'}),{
+      headers:{Origin:origin,'Content-Type':'application/octet-stream'},data:duplicateBytes,
+    });
+    assert.equal(otherOriginal.status(),201);
+    const beforeDuplicate = await read('list_file_versions',{fileId:id});
+    assert.equal((await put(await prepare(duplicateBytes,beforeDuplicate.currentRevision),duplicateBytes)).status(),409);
+    assert.deepEqual(await read('list_file_versions',{fileId:id}),beforeDuplicate);
     const otherSpace = randomUUID();
     await db.query("INSERT INTO doc_space VALUES (2,'다른 공간')");
     await db.query(
@@ -1316,6 +1324,10 @@ test(
     const books = [];
     for (const form of ['NFC', 'NFD'] as const) {
       const name = '합성 한글 서적'.normalize(form) + '-' + form + '.epub';
+      // Add a legal ZIP archive comment to distinguish the two EPUB byte streams.
+      const bookBytes=Buffer.from(epub);
+      assert.equal(bookBytes.readUInt32LE(bookBytes.length-22),0x06054b50);
+      bookBytes.writeUInt16LE(form.length,bookBytes.length-2);
       const uploaded = await owner.request.post(
         origin + '/api/files?' + new URLSearchParams({ parent: shelf, name }),
         {
@@ -1323,7 +1335,7 @@ test(
             Origin: origin,
             'Content-Type': 'application/octet-stream',
           },
-          data: epub,
+          data: Buffer.concat([bookBytes,Buffer.from(form)]),
         },
       );
       assert.equal(uploaded.status(), 201);

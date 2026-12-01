@@ -1081,6 +1081,24 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(stored.sha256,fileHash);
   assert.deepEqual(await (await put(payload)).json(),stored);
   assert.equal(await (await request('files/'+stored.id,member)).text(),payload);
+  // A new upload in a different folder must not repeat the current MCP original.
+  assert.equal((await upload('다른 이름.txt',payload)).status,409);
+  const second=await uploader.callTool({name:'prepare_file_upload',arguments:{name:'second.txt',parentId:root,size:payload.length,sha256:fileHash}});
+  const duplicatePut=await request('mcp-uploads','',{method:'PUT',body:payload,headers:{
+    'content-type':'application/octet-stream',authorization:'Bearer '+second.structuredContent!.uploadToken}});
+  assert.equal(duplicatePut.status,409);
+  assert.match((await duplicatePut.json()).error,/hello\.txt/);
+  await db.query('UPDATE doc_artcl SET file_sha256=NULL,file_sz=NULL WHERE artcl_idntfr=$1',[stored.id]);
+  assert.equal((await upload('이전 형식.txt',payload)).status,409);
+  assert.equal((await put(payload)).status,200);
+  await change(stored.id,'trash');
+  const fresh=await upload('재업로드.txt',payload);
+  assert.equal(fresh.status,201);
+  const freshId=(await fresh.json()).id;
+  await db.query('UPDATE doc_artcl SET doc_space_idntfr=2,up_artcl_idntfr=$1 WHERE artcl_idntfr=$2',[foreignRoot,freshId]);
+  assert.equal((await upload('공간 분리.txt',payload)).status,201);
+  const racing = await Promise.all([upload('동시 A.txt','duplicate-race'),upload('동시 B.txt','duplicate-race')]);
+  assert.deepEqual(racing.map(r=>r.status).sort(),[201,409]);
   await grant('active','viewer',true);
   assert.equal((await put(payload)).status,403);
   await grant('active','editor',true);

@@ -6,11 +6,17 @@ import {
   PutObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  type S3Client,
 } from '@aws-sdk/client-s3';
 import type { Settings } from './drive.js';
 import { HttpError, lockSpace, nameOf, transaction } from './drive-db.js';
 
-import {checkUploadSize,uploadLimit,maxUploadMiB,MiB} from './upload-policy.js';
+import {
+  checkUploadSize,
+  uploadLimit,
+  maxUploadMiB,
+  MiB,
+} from './upload-policy.js';
 export const sha256 = (data: Buffer | string) =>
   createHash('sha256').update(data).digest('hex');
 export function fileName(raw: unknown) {
@@ -22,6 +28,61 @@ export function fileName(raw: unknown) {
   )
     throw new HttpError(400, '지원하지 않는 확장자입니다.');
   return name;
+}
+
+type FingerprintRow = {
+  id: string;
+  s3_objt_key: string;
+  file_sha256: string | null;
+  file_sz: string | null;
+};
+
+async function fingerprint(
+  client: pg.PoolClient,
+  s3: S3Client,
+  bucket: string,
+  file: FingerprintRow,
+) {
+  if (file.file_sha256 !== null && file.file_sz !== null)
+    return file.file_sha256;
+  const original = await measureOriginal(s3, bucket, file.s3_objt_key);
+  if (
+    (file.file_sz !== null && Number(file.file_sz) !== original.size) ||
+    (file.file_sha256 !== null && file.file_sha256 !== original.checksum)
+  )
+    throw new HttpError(409, '기존 원본의 무결성을 확인할 수 없습니다.');
+  await client.query(
+    'UPDATE doc_artcl SET file_sha256=$2,file_sz=$3 WHERE artcl_idntfr=$1',
+    [file.id, original.checksum, original.size],
+  );
+  return original.checksum;
+}
+
+// The caller holds the space lock until the object and its row are committed.
+async function rejectDuplicate(
+  client: pg.PoolClient,
+  s3: S3Client,
+  bucket: string,
+  space: number,
+  checksum: string,
+  size: number,
+  exclude?: string,
+) {
+  const { rows } = await client.query<FingerprintRow & { name: string }>(
+    `SELECT artcl_idntfr id,artcl_nm name,s3_objt_key,file_sha256,file_sz FROM doc_artcl
+     WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL
+       AND artcl_idntfr IS DISTINCT FROM $4::uuid
+       AND (file_sha256=$2 OR (file_sha256 IS NULL AND (file_sz=$3 OR file_sz IS NULL)))
+     ORDER BY file_sha256 NULLS LAST, artcl_idntfr`,
+    [space, checksum, size, exclude ?? null],
+  );
+  for (const candidate of rows) {
+    if ((await fingerprint(client, s3, bucket, candidate)) === checksum)
+      throw new HttpError(
+        409,
+        `같은 내용의 파일이 이미 있습니다: ${candidate.name}`,
+      );
+  }
 }
 
 export async function createEntry(
@@ -41,7 +102,8 @@ export async function createEntry(
     return await transaction(db, async (client) => {
       await lockSpace(client, user.space_id);
       if (authorize) await authorize(client);
-      if (bytes) checkUploadSize(bytes.length, await uploadLimit(client,user.space_id));
+      if (bytes)
+        checkUploadSize(bytes.length, await uploadLimit(client, user.space_id));
       const live = await client.query(
         'SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL',
         [parent, user.space_id],
@@ -109,24 +171,7 @@ export async function createEntry(
           )
             throw new HttpError(502, '보관 원본의 체크섬이 일치하지 않습니다.');
         }
-        if (existing.file_sha256 === null || existing.file_sz === null) {
-          const prior = await measureOriginal(s3, bucket, existing.s3_objt_key);
-          if (
-            (existing.file_sz !== null &&
-              Number(existing.file_sz) !== prior.size) ||
-            (existing.file_sha256 !== null &&
-              existing.file_sha256 !== prior.checksum)
-          )
-            throw new HttpError(
-              409,
-              '이전 원본의 무결성을 확인할 수 없습니다.',
-            );
-          await client.query(
-            'UPDATE doc_artcl SET file_sha256=$2,file_sz=$3 WHERE artcl_idntfr=$1',
-            [existing.id, prior.checksum, prior.size],
-          );
-          existing.file_sha256 = prior.checksum;
-        }
+        existing.file_sha256 = await fingerprint(client, s3, bucket, existing);
         if (
           replacement.sourceRevision === undefined &&
           existing.file_sha256 === checksum &&
@@ -145,15 +190,31 @@ export async function createEntry(
             '원본이 이미 변경되었습니다. 최신 파일을 확인하세요.',
           );
       } else if (existing) {
-        if (
-          authorize &&
-          existing.folder === (bytes === null) &&
-          existing.file_sha256 === checksum
-        )
-          return { id: existing.id, size, sha256: checksum };
+        if (existing.folder === (bytes === null)) {
+          const sameContent =
+            existing.folder ||
+            (await fingerprint(client, s3, bucket, existing)) === checksum;
+          if (sameContent && authorize)
+            return { id: existing.id, size, sha256: checksum };
+          if (sameContent && bytes !== null)
+            throw new HttpError(
+              409,
+              `같은 내용의 파일이 이미 있습니다: ${name}`,
+            );
+        }
         throw new HttpError(409, '같은 이름의 항목이 있습니다.');
       }
       if (bytes !== null) {
+        if (replacement?.sourceRevision === undefined)
+          await rejectDuplicate(
+            client,
+            s3,
+            bucket,
+            user.space_id,
+            checksum!,
+            bytes.length,
+            replacement?.id,
+          );
         storedKey = randomUUID();
         await s3.send(
           new PutObjectCommand({ Bucket: bucket, Key: storedKey, Body: bytes }),
@@ -181,8 +242,14 @@ export async function createEntry(
           [replacement.id],
         );
         await client.query(
-          "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES ($1,$2,$3)",
-          [user.id, replacement.sourceRevision === undefined ? 'file.replace' : 'file.restore', replacement.id],
+          'INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES ($1,$2,$3)',
+          [
+            user.id,
+            replacement.sourceRevision === undefined
+              ? 'file.replace'
+              : 'file.restore',
+            replacement.id,
+          ],
         );
         return {
           id: replacement.id,
@@ -247,7 +314,10 @@ export async function disposeReplacedObject(
       await remove(row.s3_objt_key);
     } catch {
       // Keep a failing object retryable without starving the rest of the queue.
-      await client.query("UPDATE objt_del_wait SET del_after_dt=now()+interval '1 minute' WHERE s3_objt_key=$1", [row.s3_objt_key]);
+      await client.query(
+        "UPDATE objt_del_wait SET del_after_dt=now()+interval '1 minute' WHERE s3_objt_key=$1",
+        [row.s3_objt_key],
+      );
       console.warn('Object deletion deferred for retry');
       return true;
     }
