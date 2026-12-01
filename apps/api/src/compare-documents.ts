@@ -7,6 +7,7 @@ import { epubSourceLabel } from './passages.js';
 type Options = {
   question: string;
   topic?: string;
+  topicAliases?: string[];
   folderId?: string;
   fileIds?: string[];
   limit: number;
@@ -23,6 +24,20 @@ export async function compareDocuments(
   hash: string,
   options: Options,
 ) {
+  const topic = options.topic?.normalize('NFC').toLowerCase();
+  const pythonAliases =
+    topic && ['python', '파이썬', '파이선'].includes(topic)
+      ? ['python', '파이썬', '파이선']
+      : [];
+  const topics = [
+    ...new Set([
+      ...(topic ? [topic] : []),
+      ...pythonAliases,
+      ...(options.topicAliases ?? []).map((term) =>
+        term.normalize('NFC').toLowerCase(),
+      ),
+    ]),
+  ];
   const [vector] = await embeddings.embed([options.question], {
     space,
     purpose: 'mcp',
@@ -34,24 +49,42 @@ export async function compareDocuments(
       `,
     permitted AS (${tokenAccess('$5')}),
     candidates AS MATERIALIZED (
-      SELECT a.artcl_idntfr AS id,a.artcl_nm AS name,a.cn_ver_no AS revision
+      SELECT a.artcl_idntfr AS id,a.artcl_nm AS name,a.cn_ver_no AS revision,matched.rank
       FROM tree a LEFT JOIN doc_artcl_txt t USING (artcl_idntfr)
+      CROSS JOIN LATERAL (SELECT CASE
+        WHEN cardinality($6::text[])=0 THEN 3
+        WHEN EXISTS (SELECT FROM unnest($6::text[]) term WHERE
+          strpos(lower(normalize(concat_ws(' ',a.artcl_nm,t.src_sctn_list->0->>'documentTitle'),NFC)),term)>0) THEN 0
+        WHEN EXISTS (SELECT FROM jsonb_array_elements(t.src_sctn_list) s,unnest($6::text[]) term WHERE
+          strpos(lower(normalize(concat_ws(' ',s->>'chapterTitle',s->>'tocPath',s->>'documentOutline'),NFC)),term)>0) THEN 1
+        WHEN EXISTS (SELECT FROM jsonb_array_elements(t.src_sctn_list) s,unnest($6::text[]) term WHERE
+          strpos(lower(normalize(s->>'text',NFC)),term)>0) THEN 2
+        ELSE 3 END AS rank) matched
       WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
         AND a.s3_objt_key IS NOT NULL AND lower(a.artcl_nm) ~ '[.](pdf|epub)$'
         AND ($3::uuid IS NULL OR $3=ANY(a.ids))
         AND ($4::uuid[] IS NULL OR a.artcl_idntfr=ANY($4))
-        AND ($6::text IS NULL OR strpos(lower(normalize(a.artcl_nm,NFC)),$6)>0 OR EXISTS (
-          SELECT FROM jsonb_array_elements(t.src_sctn_list) s
-          WHERE strpos(lower(normalize(concat_ws(' ',s->>'documentTitle',s->>'chapterTitle',s->>'text'),NFC)),$6)>0))
+        AND (cardinality($6::text[])=0 OR matched.rank<3 OR $4 IS NOT NULL)
     ), selected AS (
-      SELECT * FROM candidates ORDER BY name,id LIMIT $7 OFFSET $8
+      SELECT * FROM candidates ORDER BY rank,name,id LIMIT $7 OFFSET $8
     ), books AS (
       SELECT f.*,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
         coalesce(jsonb_array_length(t.src_sctn_list),0) AS segments,
         t.src_sctn_list->0->>'author' AS author,t.src_sctn_list->0->>'documentTitle' AS title,
-        ARRAY(SELECT DISTINCT ON ((s->>'start')::int) left(s->>'chapterTitle',160)
-          FROM jsonb_array_elements(t.src_sctn_list) s WHERE s->>'unit'='chapter'
-          ORDER BY (s->>'start')::int LIMIT 8) AS contents,
+        ARRAY(SELECT DISTINCT ON ((s->>'start')::int)
+          json_build_object('label',left(coalesce(nullif(array_to_string(ARRAY(
+            SELECT jsonb_array_elements_text(s->'tocPath')
+          ),' › '),''),s->>'chapterTitle','구간 '||(s->>'start')),160),'segment',(ord-1)::int)
+          FROM jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY parts(s,ord)
+          WHERE s->>'unit'='chapter' AND coalesce(s->>'titleSource','legacy')<>'section'
+            AND coalesce(s->>'chapterTitle','') !~* '^part[0-9]+$'
+          ORDER BY (s->>'start')::int,ord LIMIT 8) AS contents,
+        ARRAY(SELECT json_build_object('label',item->>'label','segment',anchor.segment,'page',item->>'page')
+          FROM jsonb_array_elements(t.src_sctn_list->0->'documentOutline') WITH ORDINALITY outline(item,ord)
+          LEFT JOIN LATERAL (SELECT (n-1)::int AS segment
+            FROM jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY parts(s,n)
+            WHERE s->>'unit'='page' AND s->>'start'=item->>'page' ORDER BY n LIMIT 1) anchor ON true
+          ORDER BY ord LIMIT 8) AS outline,
         t.thmb_img IS NOT NULL AS cover,
         ARRAY(SELECT passage FROM (
           SELECT DISTINCT ON (p->>'unit',p->>'start') p AS passage,
@@ -68,14 +101,14 @@ export async function compareDocuments(
         ) diverse ORDER BY rank DESC,sctn_sn LIMIT 3) AS samples
       FROM selected f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
     ) SELECT (SELECT count(*)::int FROM candidates) AS total,
-      coalesce((SELECT json_agg(books ORDER BY name,id) FROM books),'[]') AS books`,
+      coalesce((SELECT json_agg(books ORDER BY rank,name,id) FROM books),'[]') AS books`,
     [
       space,
       vector,
       options.folderId ?? null,
       options.fileIds ?? null,
       hash,
-      options.topic?.normalize('NFC').toLowerCase() ?? null,
+      topics,
       options.limit,
       options.offset,
       embeddings.model,
@@ -89,7 +122,9 @@ export async function compareDocuments(
       name: string;
       revision: number;
       cover: boolean;
-      contents: string[];
+      rank: number;
+      contents: { label: string; segment: number }[];
+      outline: { label: string; segment: number | null; page: string }[];
       title: string | null;
       author: string | null;
       segments: number;
@@ -111,7 +146,7 @@ export async function compareDocuments(
           text: chars.join(''),
           location:
             s.unit === 'chapter' ? epubSourceLabel(s) : s.start + '페이지',
-          previewUrl: previewLink(
+          previewUrl: readerLink(
             origin,
             book.id,
             s.segment,
@@ -125,9 +160,26 @@ export async function compareDocuments(
         fileId: book.id,
         revision: book.revision,
         name: book.name,
-        title:book.title||book.name,
+        title: book.title || book.name,
         author: book.author,
-        contents: book.contents,
+        contents: [...book.contents, ...book.outline].map(
+          (entry) => entry.label,
+        ),
+        toc: [
+          ...book.contents,
+          ...book.outline.filter((entry) => entry.segment !== null),
+        ].map((entry) => ({
+          label: entry.label,
+          previewUrl: readerLink(
+            origin,
+            book.id,
+            entry.segment ?? undefined,
+            0,
+            0,
+            book.revision,
+          ),
+        })),
+        matchedIn: ['title', 'toc', 'body', 'selected'][book.rank],
         hasCover: Boolean(book.cover),
         evidence,
         totalSegments: book.segments,
@@ -138,7 +190,7 @@ export async function compareDocuments(
             ? 'different_model'
             : book.idx_stts_cd,
         readMore: { fileId: book.id, offset: 0 },
-        previewUrl: previewLink(origin, book.id, 0, 0, 0, book.revision),
+        previewUrl: readerLink(origin, book.id),
       };
     },
   );
@@ -150,6 +202,25 @@ export async function compareDocuments(
         ? options.offset + books.length
         : null,
   };
+}
+
+function readerLink(
+  origin: string,
+  fileId: string,
+  segment?: number,
+  offset = 0,
+  length = 0,
+  revision = 0,
+) {
+  const url = new URL(
+    segment === undefined
+      ? '/'
+      : previewLink(origin, fileId, segment, offset, length, revision),
+    origin,
+  );
+  url.searchParams.set('file', fileId);
+  url.searchParams.set('read', '1');
+  return url.href;
 }
 
 export async function comparisonCovers(

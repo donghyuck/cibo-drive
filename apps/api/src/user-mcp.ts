@@ -380,6 +380,7 @@ function userServer(
           'Compare accessible EPUBs and PDFs with one question embedding per page. For subject discovery pass a short topic found in title, contents or body (e.g. AI), and optionally folderId. For a selected set pass fileIds. Report every candidate, sampled coverage, missing evidence and nextOffset. Use excerpts to make a cited comparison table. For full-book requests continue read_file_text for every file until nextOffset is null.',
         inputSchema: {
           question: z.string().trim().min(1).max(2000),
+          topicAliases: z.array(z.string().trim().min(1).max(100)).max(8).optional().describe('Alternative spellings or translations of the topic'),
           topic: z.string().trim().min(1).max(100).optional(),
           folderId: z.uuid().optional(),
           fileIds: z.array(z.uuid()).min(1).max(30).optional(),

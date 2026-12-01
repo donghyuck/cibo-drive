@@ -92,6 +92,22 @@ class SourceTests(unittest.TestCase):
         self.assertEqual([(p["chapterTitle"],p["titleSource"]) for p in parts[2:]],
                          [("2장 연습","toc"),("후기","heading"),("구간 5","section")])
 
+    def test_image_only_toc_target_labels_following_text_without_moving_it(self):
+        book = io.BytesIO()
+        with zipfile.ZipFile(book, "w") as archive:
+            archive.writestr("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+            archive.writestr("book.opf", '<package><metadata/><manifest>'
+                '<item id="toc" href="toc.ncx"/><item id="plate" href="plate.xhtml" media-type="application/xhtml+xml"/>'
+                '<item id="body" href="body.xhtml" media-type="application/xhtml+xml"/>'
+                '</manifest><spine toc="toc"><itemref idref="plate"/><itemref idref="body"/></spine></package>')
+            archive.writestr("toc.ncx", '<ncx><navMap><navPoint><navLabel><text>1장 실습</text></navLabel>'
+                '<content src="plate.xhtml"/></navPoint></navMap></ncx>')
+            archive.writestr("plate.xhtml", '<html><body><img src="cover.png" alt="실습"/></body></html>')
+            archive.writestr("body.xhtml", '<html><body><p>🧭 기존 인용 구절</p></body></html>')
+        [part] = extract(book.getvalue(), ".epub")["segments"]
+        self.assertEqual((part["start"], part["href"], part["text"]), (1, "body.xhtml", "🧭 기존 인용 구절"))
+        self.assertEqual(part["tocPath"], ["1장 실습"])
+
     def test_text_and_markdown_line_ranges(self):
         for extension, encoding in [(".txt","utf-16"),(".md","utf-8-sig")]:
             sections = extract("\r\n# 제목\r\n한글\r\n\r\n끝".encode(encoding),extension)["segments"]

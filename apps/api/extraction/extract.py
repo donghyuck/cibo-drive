@@ -29,6 +29,20 @@ def locations(data, extension):
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             raise DocumentError("암호화된 PDF입니다.")
+        # PDF outlines are optional. Corrupt destinations must not hide the text.
+        try:
+            outline = []
+            pending = [iter(reader.outline)]
+            while pending and len(outline) < 8:
+                item = next(pending[-1], None)
+                if item is None:
+                    pending.pop()
+                elif isinstance(item, list):
+                    pending.append(iter(item))
+                elif item.title and (page_index := reader.get_destination_page_number(item)) >= 0:
+                    outline.append({"label": item.title[:160], "page": page_index + 1})
+        except Exception:
+            outline = []
         # Some ToUnicode streams inherit an Adobe character map with usecmap.
         # pypdf otherwise returns plausible nonempty text made of raw CID values.
         meta = reader.metadata or {}
@@ -59,7 +73,11 @@ def locations(data, extension):
                         text_page = rendered.get_textpage()
                         handles.callback(text_page.close)
                         value = text_page.get_text_bounded().replace("\r\n", "\n")
-                yield "page", number, value, attribution
+                if value.strip() and outline:
+                    yield "page", number, value, {**attribution, "documentOutline": outline}
+                    outline = []
+                else:
+                    yield "page", number, value, attribution
     elif extension == ".docx":
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             info = archive.getinfo("word/document.xml")

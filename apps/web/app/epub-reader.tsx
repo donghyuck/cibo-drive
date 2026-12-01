@@ -31,6 +31,7 @@ export function EpubReader({
   fileId,
   initialSource,
   writable,
+  readingAccount,
 }: {
   fileId: string;
   initialSource?: {
@@ -40,6 +41,7 @@ export function EpubReader({
     text: string;
   };
   writable: boolean;
+  readingAccount?: string;
 }) {
   const path = 'files/' + encodeURIComponent(fileId);
   const [book, setBook] = useState<Contents | null>(null),
@@ -96,6 +98,13 @@ export function EpubReader({
             setIndex(i);
           }
         }
+        if (!initialSource && readingAccount && b.status === 'ready') {
+          try {
+            const saved = Number(localStorage.getItem(`cibo.reader.${readingAccount}.${fileId}.${b.revision}`));
+            const i = b.chapters.findIndex(ch => ch.number === saved);
+            if (i >= 0) setIndex(i);
+          } catch {}
+        }
         setBook(b);
         if (b.status === 'processing') timer = setTimeout(load, 1500);
       } catch (e) {
@@ -108,7 +117,7 @@ export function EpubReader({
       c.abort();
       clearTimeout(timer);
     };
-  }, [path, attempt, initialSource]);
+  }, [path, attempt, initialSource, readingAccount, fileId]);
   useEffect(() => {
     if (!chapter) return;
     const c = new AbortController();
@@ -211,6 +220,11 @@ export function EpubReader({
     arrival.current = destination;
     setText(null);
     setIndex(i);
+    if (readingAccount && book) {
+      try {
+        localStorage.setItem(`cibo.reader.${readingAccount}.${fileId}.${book.revision}`, String(book.chapters[i].number));
+      } catch {}
+    }
   }
   if (error) return <p role="alert">{error}</p>;
   if (!book || book.status === 'processing')

@@ -119,6 +119,7 @@ class Book:
                     return names[-1], "toc", names
             return heading, "heading" if heading else "section", []
 
+        inherited = []
         for ref in self.spine.findall("{*}itemref"):
             item = self.items[ref.attrib["idref"]]
             if item.get("media-type") not in ("application/xhtml+xml","text/html"): continue
@@ -127,19 +128,25 @@ class Book:
             body = root.find(".//{*}body")
             if body is None: continue
             title, source, toc_path = label_for((path, ""), "")
+            if source == "toc":
+                inherited = []
+            projected = inherited
             parts = []
             anchor = ""
             def walk(n):
-                nonlocal title, anchor, parts, source, toc_path
+                nonlocal title, anchor, parts, source, toc_path, projected, inherited
                 kind = tag(n)
                 if kind in ("script","style","svg","iframe","object","nav","head","noscript") or "hidden" in n.attrib: return
                 ident = n.get("id")
                 if ident and (path,ident) in labels:
                     previous = "".join(parts).strip()
-                    if previous: yield title, path + ("#"+anchor if anchor else ""), previous, source, toc_path
+                    if previous:
+                        yield current(path + ("#" + anchor if anchor else ""), previous)
                     parts = []
                     anchor = ident
                     title, source, toc_path = label_for((path, ident), "")
+                    if source == "toc":
+                        inherited = projected = []
                 if source == "section" and kind in ("h1", "h2", "h3"):
                     heading = " ".join("".join(n.itertext()).split())[:300]
                     if heading and heading != book_title:
@@ -150,9 +157,22 @@ class Book:
                     yield from walk(child)
                     parts.append(child.tail or "")
                 if kind in ("p","li","tr","div","section"): parts.append("\n")
-            yield from walk(body)
+            def current(href, value):
+                if source == "section" and projected:
+                    return projected[-1], href, value, "toc", projected
+                return title, href, value, source, toc_path
+
+            emitted = False
+            for section in walk(body):
+                emitted = True
+                yield section
             value = "".join(parts).strip()
-            if value: yield title,path+("#"+anchor if anchor else ""),value,source,toc_path
+            if value:
+                yield current(path + ("#" + anchor if anchor else ""), value)
+            elif not emitted and source == "toc" and any(tag(n) in ("img", "image") for n in body.iter()):
+                # Some publishers put the TOC target on an image-only plate.
+                # Carry its label forward without inserting a new text segment.
+                inherited = toc_path
 
 def chapters(data):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
