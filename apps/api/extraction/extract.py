@@ -31,6 +31,9 @@ def locations(data, extension):
             raise DocumentError("암호화된 PDF입니다.")
         # Some ToUnicode streams inherit an Adobe character map with usecmap.
         # pypdf otherwise returns plausible nonempty text made of raw CID values.
+        meta = reader.metadata or {}
+        attribution = {key: meta[field].strip()[:300] for field, key in (("/Author","author"),("/Title","documentTitle"))
+                       if isinstance(meta.get(field), str) and meta[field].strip()}
         with ExitStack() as stack:
             pdfium_doc = None
             for number, page in enumerate(reader.pages, 1):
@@ -56,7 +59,7 @@ def locations(data, extension):
                         text_page = rendered.get_textpage()
                         handles.callback(text_page.close)
                         value = text_page.get_text_bounded().replace("\r\n", "\n")
-                yield "page", number, value
+                yield "page", number, value, attribution
     elif extension == ".docx":
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             info = archive.getinfo("word/document.xml")
