@@ -116,7 +116,7 @@ export async function bookContents(db: pg.Pool, space: number, id: string) {
   const {
     rows: [book],
   } = await db.query(
-    `SELECT t.prcs_stts_cd AS status,t.fail_rsn AS reason,
+    `SELECT a.cn_ver_no AS revision,t.prcs_stts_cd AS status,t.fail_rsn AS reason,
     ARRAY(SELECT jsonb_build_object('number',n,'title',title,'href',href,'offset',first,'count',cnt)
       FROM (SELECT (s->>'start')::int n,s->>'chapterTitle' title,s->>'href' href,min(ord)-1 first,count(*) cnt
         FROM jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY AS sections(s,ord)
