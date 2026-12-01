@@ -2,7 +2,7 @@ import {listFileVersions} from './file-versions.js';
 import {restoreFileVersion} from './drive-create.js';
 import {previewTrash,confirmTrash,listTrash} from './mcp-trash.js';
 import {createMcpFolder,prepareUpload,editEntry,writer} from './mcp-write.js';
-import {maxFileSize} from './drive-create.js';
+import {MiB,uploadLimit} from './upload-policy.js';
 import { accessDigest, oauthChallenge } from './mcp-oauth.js';
 import { searchPassages, tokenAccess, previewLink } from './evidence-search.js';
 import express from 'express';
@@ -143,6 +143,7 @@ function userServer(
   writable: boolean,
   editable:boolean,
   trashable:boolean,
+  limitMiB:number,
 ) {
   const {db,origin,s3,bucket,embeddings}=settings;
   const server = new McpServer(
@@ -234,7 +235,7 @@ function userServer(
           expectedName: z.string(),
           expectedParent: z.uuid(),
           revision: z.number().int().nonnegative(),
-          size: z.number().int().min(0).max(maxFileSize),
+          size: z.number().int().min(0).max(limitMiB*MiB),
           sha256: z.string().regex(/^[a-f0-9]{64}$/),
         },
         annotations: editHints,
@@ -249,8 +250,8 @@ function userServer(
       annotations:{...annotations,readOnlyHint:false},
     },args=>tool(()=>createMcpFolder(settings,tokenHash,args.parentId,args.name)));
     server.registerTool('prepare_file_upload',{
-      description:'Prepare a 10-minute upload of exact bytes (30 MiB max). Supply size and lowercase SHA-256. PUT the binary to uploadUrl with Authorization: Bearer <uploadToken> and the returned content type. Never display the upload token. The PUT returns id, size and SHA-256. Identical content at the same path is reused; different content is rejected.',
-      inputSchema:{parentId:z.uuid().optional(),name:z.string().min(1).max(200),size:z.number().int().min(0).max(maxFileSize),sha256:z.string().regex(/^[a-f0-9]{64}$/)},
+      description:`Prepare a 10-minute upload of exact bytes (${limitMiB} MiB max). Supply size and lowercase SHA-256. PUT the binary to uploadUrl with Authorization: Bearer <uploadToken> and the returned content type. Never display the upload token. The PUT returns id, size and SHA-256. Identical content at the same path is reused; different content is rejected.`,
+      inputSchema:{parentId:z.uuid().optional(),name:z.string().min(1).max(200),size:z.number().int().min(0).max(limitMiB*MiB),sha256:z.string().regex(/^[a-f0-9]{64}$/)},
       annotations:{...annotations,readOnlyHint:false,idempotentHint:false},
     },args=>tool(()=>prepareUpload(settings,tokenHash,args)));
   }
@@ -544,6 +545,7 @@ export function mcpEndpoint(settings: Settings) {
       res.locals.mcpSpace,
       res.locals.mcpTokenHash,
       res.locals.mcpWritable, res.locals.mcpEditable, res.locals.mcpTrashable,
+      await uploadLimit(settings.db,res.locals.mcpSpace),
     );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

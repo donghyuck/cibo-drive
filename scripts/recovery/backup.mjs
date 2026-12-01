@@ -72,7 +72,7 @@ try {
   const versions = state.doc_artcl_ver ? await versionObjects(db) : [];
   if (e.CIBO_BACKUP_DISK_CHECK === 'true') {
     const { rows: [dbSize] } = await db.query('SELECT pg_database_size(current_database()) AS bytes');
-    const objectBytes = [...files, ...versions].reduce((n, f) => n + Number(f.size ?? 30 * 1024 ** 2), 0);
+    const objectBytes = [...files, ...versions].reduce((n, f) => n + Number(f.size ?? 64 * 1024 ** 2), 0);
     const disk = await statfs(dir);
     // Staged originals and encrypted output coexist until publication.
     if (disk.bavail * disk.bsize < 2 * (Number(dbSize.bytes) + objectBytes) + 256 * 1024 ** 2)

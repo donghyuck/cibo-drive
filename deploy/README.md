@@ -130,11 +130,11 @@ docker compose -f compose.yml ps
 docker compose -f compose.yml exec -T api node apps/api/dist/check-infra.js
 ```
 
-마지막 명령에서 `PostgreSQL OK`와 `Object storage bucket OK`를 확인한다. 저장소 초기화 중이라면 잠시 뒤 다시 실행한다. 외부 브라우저에서 HTTPS 사이트를 열고 마스터 계정으로 로그인한다. 계정 관리에서 공간 접근을 부여한 뒤 폴더를 만들고 작은 TXT를 업로드한다. 다운로드한 파일이 원본과 일치하는지 확인한 다음, 실제 최대 크기(30 MiB) 파일도 한 건 시험한다.
+마지막 명령에서 `PostgreSQL OK`와 `Object storage bucket OK`를 확인한다. 저장소 초기화 중이라면 잠시 뒤 다시 실행한다. 외부 브라우저에서 HTTPS 사이트를 열고 마스터 계정으로 로그인한다. 계정 관리에서 공간 접근을 부여한 뒤 폴더를 만들고 작은 TXT를 업로드한다. 다운로드한 파일이 원본과 일치하는지 확인한 다음, 설정한 최대 크기(기본 35 MiB) 파일도 한 건 시험한다.
 
 ## 5. 메모리·디스크 운영과 업데이트
 
-`docker stats --no-stream`, `free -h`, `df -h`로 첫 업로드 전후를 비교한다. API는 업로드 본문을 메모리에 보관하므로 여러 30 MiB 파일이 동시에 들어오면 메모리 사용량이 증가한다. 컨테이너가 재시작되면 `docker inspect --format '{{.State.OOMKilled}} {{.RestartCount}}' "$(docker compose -f compose.yml ps -q api)"`와 해당 서비스 로그를 확인한다. 반복적으로 메모리가 부족하면 동시 사용량을 줄이거나 메모리 증설 후 상한을 조정한다. 가용 디스크와 동시 사용자 수를 확인한 후 팀 문서를 옮긴다.
+`docker stats --no-stream`, `free -h`, `df -h`로 첫 업로드 전후를 비교한다. API는 업로드 본문을 메모리에 보관하므로 여러 대용량 파일이 동시에 들어오면 메모리 사용량이 증가한다. 컨테이너가 재시작되면 `docker inspect --format '{{.State.OOMKilled}} {{.RestartCount}}' "$(docker compose -f compose.yml ps -q api)"`와 해당 서비스 로그를 확인한다. 반복적으로 메모리가 부족하면 동시 사용량을 줄이거나 메모리 증설 후 상한을 조정한다. 가용 디스크와 동시 사용자 수를 확인한 후 팀 문서를 옮긴다.
 
 기존 PostgreSQL·OCI 원본의 전체 복원 연습과 검증 결과는 [복구 가이드](recovery.md)에 있습니다.
 

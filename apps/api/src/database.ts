@@ -167,6 +167,8 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/018-trash-purge.sql', import.meta.url), 'utf8'));
     if (!(await client.query("SELECT to_regclass(current_schema() || '.embed_use_stats') AS id")).rows[0].id)
       await client.query(await readFile(new URL('../migrations/019-embedding-usage.sql', import.meta.url), 'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='doc_space'::regclass AND attname='file_upld_lmt_mib' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/020-upload-limit.sql', import.meta.url), 'utf8'));
     // Preserve account IDs, memberships and history from earlier M1 builds.
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);

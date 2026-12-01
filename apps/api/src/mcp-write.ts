@@ -1,10 +1,11 @@
+import {uploadBody,uploadLimit,checkUploadSize} from './upload-policy.js';
 import { changeEntry } from './entry-routes.js';
 import { tree } from './drive-reads.js';
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import type { Settings } from './drive.js';
-import { createEntry, fileName, maxFileSize, sha256 } from './drive-create.js';
+import { createEntry, fileName, sha256 } from './drive-create.js';
 import { HttpError, nameOf, transaction, lockSpace } from './drive-db.js';
 import { folder } from './drive-reads.js';
 
@@ -102,6 +103,7 @@ export async function prepareUpload(
       [user.token_id],
     );
     await writer(c, hash, true, replacement ? 'edit' : undefined);
+    checkUploadSize(input.size, await uploadLimit(c,user.space_id));
     let parentId: string, name: string;
     if ('fileId' in input) {
       const {
@@ -187,7 +189,7 @@ export function uploadEndpoint(settings: Settings) {
       };
       next();
     },
-    express.raw({ type: 'application/octet-stream', limit: maxFileSize }),
+    uploadBody(settings.db),
     async (req, res) => {
       const item = res.locals.item;
       const bytes = req.body;

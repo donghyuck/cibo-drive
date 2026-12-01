@@ -10,7 +10,7 @@ import {
 import type { Settings } from './drive.js';
 import { HttpError, lockSpace, nameOf, transaction } from './drive-db.js';
 
-export const maxFileSize = 30 * 1024 * 1024;
+import {checkUploadSize,uploadLimit,maxUploadMiB,MiB} from './upload-policy.js';
 export const sha256 = (data: Buffer | string) =>
   createHash('sha256').update(data).digest('hex');
 export function fileName(raw: unknown) {
@@ -41,6 +41,7 @@ export async function createEntry(
     return await transaction(db, async (client) => {
       await lockSpace(client, user.space_id);
       if (authorize) await authorize(client);
+      if (bytes) checkUploadSize(bytes.length, await uploadLimit(client,user.space_id));
       const live = await client.query(
         'SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL',
         [parent, user.space_id],
@@ -96,7 +97,7 @@ export async function createEntry(
           if (
             !obj.Body ||
             obj.ContentLength !== Number(source.file_sz) ||
-            obj.ContentLength > maxFileSize
+            obj.ContentLength > maxUploadMiB * MiB
           )
             throw new HttpError(502, '보관 원본의 크기가 일치하지 않습니다.');
           bytes = Buffer.from(await obj.Body.transformToByteArray());

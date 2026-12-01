@@ -384,7 +384,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
     });
   assert.equal((await upload('invalid.exe', 'sample')).status, 400);
   assert.equal(
-    (await upload('large.txt', 'x'.repeat(30 * 1024 * 1024 + 1))).status,
+    (await upload('large.txt', 'x'.repeat(35 * 1024 * 1024 + 1))).status,
     413,
   );
   s3.middlewareStack.add(
@@ -984,10 +984,37 @@ test('team approval, space access and original file lifecycle', async (t) => {
     true,
   );
   await change(bookId, 'restore');
-  const maxBytes = 30 * 1024 * 1024;
+  assert.equal(
+    (await post('admin/upload-policy', master, { limitMiB: 35 })).status,
+    403,
+  );
+  assert.equal(
+    (
+      await post('admin/accounts/' + activated.id, master, {
+        status: 'active',
+        role: 'admin',
+        access: true,
+      })
+    ).status,
+    204,
+  );
+  const policy = () => request('upload-policy', member).then((r) => r.json());
+  const updateLimit = (limitMiB: unknown) =>
+    post('admin/upload-policy', master, { limitMiB });
+  assert.equal((await policy()).limitMiB, 35);
+  assert.equal(
+    (await post('admin/upload-policy', member, { limitMiB: 8 })).status,
+    403,
+  );
+  for (const invalid of [0, 65, 1.5, '35', null])
+    assert.equal((await updateLimit(invalid)).status, 400);
+  const maxBytes = 35 * 1024 * 1024;
   const exact = await upload('boundary.txt', 'a'.repeat(maxBytes - 1) + 'Z');
   assert.equal(exact.status, 201);
   const boundary = await exact.json();
+  assert.equal((await updateLimit(1)).status,200);
+  assert.equal((await policy()).limitMiB,1);
+  assert.equal((await upload('over.txt','a'.repeat(1024*1024+1))).status,413);
   const lastByte = await request('files/' + boundary.id + '/preview', member, {
     headers: { Range: 'bytes=-1' },
   });
@@ -1019,6 +1046,31 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.deepEqual((await makeFolder()).structuredContent,created.structuredContent);
   const payload='MCP byte transfer';
   const fileHash=createHash('sha256').update(payload).digest('hex');
+  assert.equal((await updateLimit(40)).status, 200);
+  const largeTicket = await uploader.callTool({
+    name: 'prepare_file_upload',
+    arguments: {
+      name: 'oversize.txt',
+      size: 36 * 1024 * 1024,
+      sha256: fileHash,
+    },
+  });
+  assert.ok(!largeTicket.isError, JSON.stringify(largeTicket.content));
+  assert.equal((await updateLimit(1)).status, 200);
+  assert.equal(
+    (
+      await request('mcp-uploads', '', {
+        method: 'PUT',
+        body: 'x',
+        headers: {
+          'content-type': 'application/octet-stream',
+          authorization: 'Bearer ' + largeTicket.structuredContent!.uploadToken,
+        },
+      })
+    ).status,
+    413,
+  );
+  assert.equal((await updateLimit(35)).status, 200);
   const ticket=await uploader.callTool({name:'prepare_file_upload',arguments:{name:'hello.txt',parentId:created.structuredContent!.id,size:payload.length,sha256:fileHash}});
   assert.ok(!ticket.isError,JSON.stringify(ticket.content));
   const put=(data:string)=>request('mcp-uploads','',{method:'PUT',body:data,headers:{'content-type':'application/octet-stream',authorization:'Bearer '+ticket.structuredContent!.uploadToken}});

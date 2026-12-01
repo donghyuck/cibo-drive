@@ -268,6 +268,18 @@ test(
       "INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr) SELECT acnt_idntfr,1 FROM user_acnt WHERE oidc_subject='owner' ON CONFLICT DO NOTHING",
     );
     await owner.reload();
+    await button(owner, '계정 관리').click();
+    const limitField = owner.getByLabel('파일당 업로드 한도 (MiB)');
+    await owner.locator('input[type=number]:enabled').waitFor();
+    assert.equal(await limitField.inputValue(),'35');
+    await limitField.fill('36');
+    await button(owner, '한도 저장').click();
+    await owner.getByText('파일당 업로드 한도를 36 MiB로 저장했습니다.').waitFor();
+    await editor.reload();
+    await editor.getByText(/파일당 최대 36 MiB/).first().waitFor();
+    await limitField.fill('35');
+    await button(owner, '한도 저장').click();
+    await owner.getByText('파일당 업로드 한도를 35 MiB로 저장했습니다.').waitFor();
     await button(owner, '색인 관리').click();
     await owner.getByText('Embedding HTTP 429', { exact: true }).waitFor();
     await button(owner, existing + ' 재시도').click();
