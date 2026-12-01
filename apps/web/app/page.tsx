@@ -9,6 +9,7 @@ import { IndexOperations } from './index-operations';
 import { McpConnections } from './mcp-connections';
 import { Sidebar } from './sidebar';
 import { FileBrowser, type Folder } from './file-browser';
+import { ReadingRoom } from './reading-room';
 import { api, post } from './drive-api';
 import Script from 'next/script';
 import { useEffect, useRef, useState } from 'react';
@@ -139,11 +140,16 @@ export default function Drive() {
     if (params.get('cibo_oauth') === '1')
       setOAuthRequest(Object.fromEntries(params));
   }, []);
+  const [readingQuery, setReadingQuery] = useState('');
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get('read') === '1') setReadingQuery(location.search);
+  }, []);
   const [homeKey, setHomeKey] = useState(0);
   const login = useRef<HTMLDivElement>(null);
   async function refresh() {
     const me: Account = await api('me');
     setUser(me);
+    if (new URLSearchParams(location.search).get('read') === '1') return;
     setFolder(
       me.status === 'active' && me.space_id ? await api('folder') : null,
     );
@@ -194,12 +200,12 @@ export default function Drive() {
   }, [signingIn, user]);
   return (
     <DriveTheme.Provider value={{appearance, toggle:toggleTheme}}>
-    <div data-appearance={appearance} className={user ? 'shell drive-shell' : 'shell landing-shell'}>
+    <div data-appearance={appearance} className={user && readingQuery ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell'}>
       <header className="drive-masthead">
         <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
         <ThemeSwitch />
       </header>
-      {user && <Sidebar
+      {user && !readingQuery && <Sidebar
         user={user}
         view={view}
         canManage={accounts.length > 0}
@@ -229,7 +235,7 @@ export default function Drive() {
         }
       />}
       <main>
-        {user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setView('backup')} />}
+        {!readingQuery && user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setView('backup')} />}
         {message && <p role="alert">{message}</p>}
         {!user && (
           <section className="drive-landing">
@@ -252,7 +258,10 @@ export default function Drive() {
             </dialog>}
           </section>
         )}
-        {user && oauthRequest ? (
+        {user && readingQuery ? (
+          user.status === 'active' && user.space_id ? <ReadingRoom query={readingQuery} accountId={user.id}/> :
+            <p role="alert">문서 공간 접근 권한이 필요합니다.</p>
+        ) : user && oauthRequest ? (
           <section className="welcome">
             <h1>{({'cibo-chatgpt':'ChatGPT','cibo-claude':'Claude','cibo-gemini':'Gemini CLI','cibo-codex':'Codex'} as Record<string,string>)[oauthRequest.client_id] || 'MCP 앱'} {wantsWrite ? '읽기 및 쓰기' : '읽기'} 권한 승인</h1>
             <p>
@@ -356,9 +365,9 @@ export default function Drive() {
             </section>
           ))
         )}
-        <nav className="service-links" aria-label="서비스 안내">
+        {(!user || !readingQuery) && <nav className="service-links" aria-label="서비스 안내">
           <a href="/about">서비스 소개</a><a href="/terms">서비스 이용약관</a><a href="/privacy">개인정보 처리방침</a>
-        </nav>
+        </nav>}
       </main>
     </div>
     </DriveTheme.Provider>

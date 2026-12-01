@@ -63,6 +63,19 @@ export function bookCardsHtml(origin: string) {
     a {
       color: inherit;
     }
+    details {
+      margin-top: 8px;
+      overflow-wrap: anywhere;
+    }
+    details ul {
+      padding-inline-start: 1.25em;
+    }
+    details li + li {
+      margin-top: 6px;
+    }
+    details summary {
+      cursor: pointer;
+    }
     small {
       opacity: 0.8;
     }
@@ -76,6 +89,20 @@ export function bookCardsHtml(origin: string) {
       el.textContent = text;
       parent.append(el);
       return el;
+    }
+    function link(parent, label, url) {
+      const a = add(parent, 'a', label);
+      const target = new URL(url);
+      if (target.origin !== driveOrigin) return a;
+      a.href = target.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.onclick = (event) => {
+        if (!hostOpen) return;
+        event.preventDefault();
+        send({ id: ++seq, method: 'ui/open-link', params: { url: a.href } });
+      };
+      return a;
     }
     function render(result, covers) {
       shelf.replaceChildren();
@@ -99,28 +126,34 @@ export function bookCardsHtml(origin: string) {
           img.src = 'data:image/jpeg;base64,' + jpeg;
         }
         const info = add(card, 'div', '');
-        add(info, 'h2', book.title);
-        if (book.title !== book.name) add(info, 'small', book.name);
+        link(add(info, 'h2', ''), book.title, book.previewUrl);
+        const coverLink = link(card, '', book.previewUrl);
+        coverLink.setAttribute('aria-label', book.title + ' 읽기');
+        coverLink.append(cover);
+        card.prepend(coverLink);
         if (book.author) add(info, 'small', book.author);
         const first = book.evidence[0];
-        add(info, 'p', first ? first.text : '확인된 근거가 없습니다.');
-        add(
-          info,
-          'small',
-          '대표 근거 ' + book.evidence.length + '개 · 전체 본문 조각 ' + book.totalSegments + '개',
-        );
-        const target = new URL(first?.previewUrl || book.previewUrl);
-        if (target.origin === driveOrigin) {
-          const a = add(add(info, 'p', ''), 'a', first ? first.location + ' 열기' : '원문 열기');
-          a.href = target.href;
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-          a.onclick = (e) => {
-            if (hostOpen) {
-              e.preventDefault();
-              send({ id: ++seq, method: 'ui/open-link', params: { url: a.href } });
-            }
-          };
+        if (first) {
+          const excerpt = Array.from(first.text.trim().replaceAll('\\n', ' '));
+          add(info, 'p', excerpt.slice(0, 120).join('') + (excerpt.length > 120 ? '…' : ''));
+        }
+        add(info, 'small', book.evidence.length
+          ? book.evidence.length + '개 근거 · 전체 본문 조각 ' + book.totalSegments + '개'
+          : '확인된 근거가 없습니다.');
+        if (book.toc?.length) {
+          const toc = add(info, 'details', '');
+          add(toc, 'summary', '목차 보기');
+          const list = add(toc, 'ul', '');
+          for (const entry of book.toc)
+            link(add(list, 'li', ''), entry.label, entry.previewUrl);
+        }
+        if (book.evidence.length) {
+          const evidence = add(info, 'details', '');
+          add(evidence, 'summary', '근거 보기');
+          for (const hit of book.evidence) {
+            add(evidence, 'p', hit.text);
+            link(add(evidence, 'p', ''), hit.location + ' 원문 열기', hit.previewUrl);
+          }
         }
       }
     }

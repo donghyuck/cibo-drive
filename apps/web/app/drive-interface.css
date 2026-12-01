@@ -969,3 +969,29 @@ dialog.preview::backdrop {
 .evidence .evidence-source-group { display:grid; gap:4px; }
 .evidence-source-group > small {color:var(--muted);}
 .evidence-source-group .evidence-hit {width:100%;text-align:start;}
+
+.reading-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+.reading-shell > main, .reading-room {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.reading-room { height: calc(100dvh - 52px); }
+.reading-header, .pdf-reading-controls {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .65rem clamp(.75rem, 3vw, 2rem);
+  flex-wrap: wrap;
+}
+.reading-header h1 { flex: 1; min-width: 8rem; overflow-wrap: anywhere; font-size: 1rem; margin: 0; }
+.pdf-reading-controls input { width: 5rem; }
+.pdf-reading-controls details { max-width: 42rem; }
+.pdf-reading-controls details p { max-height: 12rem; overflow: auto; white-space: pre-wrap; }
+.reading-room > object { width: 100%; flex: 1 1 0; min-height: 12rem; }
+.reading-room > .ebook { flex: 1 1 0; min-height: 0; }

@@ -894,7 +894,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
       '가람 공방의 공급 일정이다.',
       '가람 공방의 신제품 행사다.',
       '가람 공방의 이번 분기 출하다.',
-      '가람 공방은 루멘에 장기 투자를 결정했다. 반복 실험 시간을 줄이기 위해서다.',
+      '가람 공방은 루멘 GPU 연구에 장기 투자를 결정했다. 반복 실험 시간을 줄이기 위해서다.',
       '은빛 패널의 냉각 방식을 변경했다. 온도 편차를 줄이기 위해서다.',
     ];
     const res = await upload('실험 회의록.txt', texts.join('\n'));
@@ -977,6 +977,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
           .some((r: { text: string }) => r.text === texts[3 + n]),
       );
     }
+    const identifierQuery = {question:'가람 공방의 GPU 투자 이유는?',fileId:fixtureId,limit:3};
+    const byIdentifier = await readTool('search_passages', identifierQuery);
+    assert.equal(byIdentifier.results[0].text,texts[3]);
     await change(fixtureId, 'trash');
   }
   // An indexed file in a different space must not appear even with an exact query.
@@ -1323,6 +1326,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
     const data = result.structuredContent as any;
     assert.equal(data.totalCandidates, 7);
     assert.equal(data.nextOffset, null);
+    const pdf = data.books.find((book: { fileId: string }) => book.fileId === ids[6]);
+    assert.equal(pdf.toc[0].label, 'Robotics reference');
+    assert.equal(new URL(pdf.toc[0].previewUrl).searchParams.get('segment'), '0');
     assert.deepEqual(
       new Set(data.books.map((b: any) => b.fileId)),
       new Set(ids),
@@ -1385,6 +1391,14 @@ test('team approval, space access and original file lifecycle', async (t) => {
       offset: 6,
     });
     assert.equal((partial.structuredContent as any).books.length, 1);
+    // All seven books mention Robotics in their body, but an English title match
+    // must lead a Korean query when the caller provides its translation.
+    assert.equal((await change(ids[5], 'rename', {name:'Robotics 입문.epub'})).status, 204);
+    const translated = await call('compare_documents', {...args,topic:'로봇공학',topicAliases:['Robotics'],limit:3});
+    assert.equal((translated.structuredContent as any).totalCandidates,7);
+    assert.deepEqual((translated.structuredContent as any).books.map((book:any)=>book.matchedIn),['title','toc','body']);
+    assert.equal((translated.structuredContent as any).books[0].fileId,ids[5]);
+    assert.ok(data.books.every((book:any)=>new URL(book.previewUrl).searchParams.get('read')==='1'));
     const selected = await call('compare_documents', {
       question: args.question,
       fileIds: [ids[0], ids[6]],
@@ -1466,7 +1480,12 @@ test('team approval, space access and original file lifecycle', async (t) => {
       await cards.locator('article img').nth(5).waitFor();
       assert.equal(await cards.locator('article').count(), 7);
       assert.equal(await cards.locator('article img').count(), 6);
-      assert.equal(await cards.getByRole('link').count(), 7);
+      assert.equal(await cards.getByRole('link').count(), 14);
+      await cards.getByText('목차 보기',{exact:true}).first().click();
+      const firstToc = cards.locator('details[open] a').first();
+      assert.equal(new URL((await firstToc.getAttribute('href'))!).searchParams.get('read'),'1');
+      await cards.getByText('근거 보기',{exact:true}).first().click();
+      assert.ok(await cards.getByRole('link',{name:/원문 열기/}).count()>0);
       corruptCover = true;
       await page.evaluate(
         (result) =>
@@ -1484,7 +1503,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
       );
       await cards
         .locator('article')
-        .filter({ hasText: '합성 자료 0.epub' })
+        .filter({has:cards.locator('a[href*="'+ids[0]+'"]')})
         .getByText('EPUB', { exact: true })
         .waitFor();
       assert.equal((await change(shelf, 'trash')).status, 204);

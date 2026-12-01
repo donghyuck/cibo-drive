@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { recordUsage } from './embedding-usage.js';
 // Exercise file links and evidence search through the web UI and MCP transport.
 import assert from 'node:assert/strict';
@@ -1406,6 +1407,14 @@ test(
       }
     }
     await lookup.getByRole('button', { name: '닫기' }).click();
+    const fixture = (file:string) => fileURLToPath(new URL(file,import.meta.url));
+    const pdfBytes = JSON.parse(execFileSync(fixture('../extraction/.venv/bin/python'),
+      [fixture('../fixtures/comparison.py')],{encoding:'utf8'})).at(-1);
+    const pdfUpload = await owner.request.post(origin+'/api/files?'+new URLSearchParams({parent:shelf,name:'로봇 안내서.pdf'}),{
+      headers:{Origin:origin,'Content-Type':'application/octet-stream'},data:Buffer.from(pdfBytes,'base64')
+    });
+    assert.equal(pdfUpload.status(),201);
+    const pdfId = (await pdfUpload.json()).id;
     while (
       await extractNext(
         db,
@@ -1414,6 +1423,21 @@ test(
             .Body as Readable,
       )
     ) {}
+    const pdfSource = await read('read_file_text',{fileId:pdfId,limit:1});
+    const pdfLink = new URL(pdfSource.citations[0]);
+    pdfLink.searchParams.set('read','1');
+    const pdfReader = await editor.context().newPage();
+    await pdfReader.goto(pdfLink.href);
+    const pdf = pdfReader.getByRole('region',{name:'독서 뷰어'});
+    assert.match((await pdf.locator('object').getAttribute('data'))!, /#page=1&zoom=page-width$/);
+    await pdf.getByText('인용 구절',{exact:true}).click();
+    await pdf.locator('mark').getByText('Robotics reference guide',{exact:true}).waitFor();
+    await pdf.getByRole('spinbutton',{name:'페이지'}).fill('2');
+    await pdf.getByRole('button',{name:'이동',exact:true}).click();
+    pdfLink.searchParams.delete('segment');
+    await pdfReader.goto(pdfLink.href);
+    assert.match((await pdf.locator('object').getAttribute('data'))!, /#page=2&zoom=page-width$/);
+    await pdfReader.close();
     // Existing caches have titles but no provenance; preserve file, segment and offsets.
     const legacyParts = (
       await db.query(
@@ -1470,6 +1494,18 @@ test(
       citation.searchParams.get('length'),
       String(Array.from(quote).length),
     );
+    const standalone = await editor.context().newPage();
+    const readingUrl = new URL(citation);
+    readingUrl.searchParams.set('read','1');
+    await standalone.goto(readingUrl.href);
+    const reading = standalone.getByRole('region',{name:'독서 뷰어'});
+    await reading.locator('mark').getByText(quote,{exact:true}).waitFor();
+    assert.equal(await standalone.locator('dialog.preview').count(),0);
+    await standalone.getByRole('button',{name:'목차 열기'}).click();
+    await standalone.getByRole('navigation',{name:'챕터 목차'}).getByRole('button',{name:/Part Two/}).click();
+    readingUrl.searchParams.delete('segment');
+    await standalone.goto(readingUrl.href);
+    await reading.getByRole('heading',{name:'Part Two'}).waitFor();
     const reader = await editor.context().newPage();
     await reader.goto(citation.href);
     const chapter = reader.getByRole('region', { name: '책 본문' });
@@ -1544,6 +1580,10 @@ test(
     await chapter.press('ArrowLeft');
     assert.equal(await readPage(), mobile - 1);
     await setAccess('active', false);
+    await standalone.reload();
+    await standalone.getByRole('alert').filter({hasText:'문서 공간 접근 권한이 필요합니다.'}).waitFor();
+    assert.equal(await reading.count(),0);
+    await standalone.close();
     assert.equal((await editor.request.get(origin+'/api/search?q='+encodeURIComponent('한글서적'))).status(),403);
     await assert.rejects(call('search_files',{query:'한글서적'}),{code:403});
     await reader.reload();

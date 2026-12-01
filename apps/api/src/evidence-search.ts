@@ -98,7 +98,8 @@ export async function searchPassages(
         permitted AS (${access}), ranked AS (
           SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path, i.sctn_sn, sim.score,
             CASE WHEN cardinality($10::text[])=0 THEN sim.score
-              ELSE 0.7*sim.score + 0.3*lex.matches/cardinality($10::text[]) END AS relevance
+              ELSE 0.7*sim.score + 0.3*lex.matches/cardinality($10::text[]) END
+              + CASE WHEN lex.identifier THEN 0.25 ELSE 0 END AS relevance
           FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr)
           JOIN doc_sctn_idx i USING(artcl_idntfr)
           CROSS JOIN LATERAL (
@@ -106,8 +107,10 @@ export async function searchPassages(
             FROM unnest(i.emb_vctr,$2::real[]) AS v(x,y)
           ) sim
           CROSS JOIN LATERAL (
-            SELECT count(*)::float8 AS matches FROM unnest($10::text[]) AS terms(term)
-            WHERE strpos(lower(normalize(t.srch_sctn_list->i.sctn_sn->>'text', NFC)),term)>0
+            SELECT count(*) FILTER (WHERE strpos(lower(body),term)>0)::float8 AS matches,
+              bool_or(term=ANY($11::text[]) AND term=ANY(regexp_split_to_array(lower(body),'[^a-z0-9]+'))) AS identifier
+            FROM unnest($10::text[]) AS terms(term),
+              LATERAL (SELECT normalize(t.srch_sctn_list->i.sctn_sn->>'text',NFC) AS body) source
           ) lex
           WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
           AND t.idx_stts_cd='ready' AND t.prcs_stts_cd='ready' AND t.idx_mdl_nm=$3
@@ -131,6 +134,7 @@ export async function searchPassages(
       range?.start ?? null,
       range?.end ?? null,
       questionTerms(question),
+      [...new Set((question.match(/\b[A-Z][A-Z0-9]{2,}\b/g) ?? []).map(term=>term.toLowerCase()))].slice(0, 16),
     ],
   );
   const results = rows.map(({ passage, ...file }) => ({
