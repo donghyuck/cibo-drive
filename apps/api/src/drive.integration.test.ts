@@ -5,6 +5,9 @@ import { extractNext, thumbnailNext } from './document-text.js';
 import { embeddingProvider, indexNext, retryIndex } from './embeddings.js';
 import { rebuildPassages } from './passages.js';
 import { Readable } from 'node:stream';
+import { chromium } from 'playwright-core';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -69,6 +72,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   );
   const app = express();
   const origin = 'http://127.0.0.1:3000';
+  let embedCalls = 0;
   const provider = env.CIBO_TEST_EMBED_URL
     ? embeddingProvider({
         CIBO_EMBED_URL: env.CIBO_TEST_EMBED_URL,
@@ -77,7 +81,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
       })!
     : {
         model: 'fixture@2',
-        embed: async (texts: string[]) => texts.map((text) => [text.length, 1]),
+        embed: async (texts: string[]) => { embedCalls++; return texts.map((text) => [text.length, 1]); },
       };
   const settings: Settings = {
     embeddings: provider,
@@ -356,7 +360,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
   );
   t.after(() => client.close());
   assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), [
+    'compare_documents',
     'connection_status',
+    'get_comparison_covers',
     'get_file_metadata',
     'list_file_versions',
     'list_folder',
@@ -1049,6 +1055,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
       unit: 'chapter',
       start: 2,
       end: 2,
+      documentTitle: 'Sample',
       chapterTitle: 'Part Two',
       titleSource: 'toc',
       tocPath: ['Part Two'],
@@ -1204,6 +1211,309 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const writeGrant=(await (await request('mcp-tokens',member)).json()).find((row:{name:string})=>row.name.includes('쓰기'));
   assert.equal((await request('mcp-tokens/'+writeGrant.id,member,{method:'DELETE'})).status,204);
   assert.equal((await put(payload)).status,403);
+  if (!env.CIBO_TEST_EMBED_URL) {
+    const shelf = (
+      await (
+        await post('folders', member, { parent: root, name: '비교 서가' })
+      ).json()
+    ).id;
+    const fixture = (file: string) =>
+      fileURLToPath(new URL(file, import.meta.url));
+    const documents: string[] = JSON.parse(
+      execFileSync(
+        fixture('../extraction/.venv/bin/python'),
+        [fixture('../fixtures/comparison.py')],
+        { encoding: 'utf8' },
+      ),
+    );
+    const ids: string[] = [];
+    for (const [i, bytes] of documents.entries()) {
+      const name = '합성 자료 ' + i + (i === 6 ? '.pdf' : '.epub');
+      const response = await request(
+        'files?' + new URLSearchParams({ parent: shelf, name }),
+        member,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: Buffer.from(bytes, 'base64'),
+        },
+      );
+      assert.equal(response.status, 201);
+      ids.push((await response.json()).id);
+    }
+    while (await extractOne()) {}
+    while (await indexNext(db, provider)) {}
+    while (
+      await thumbnailNext(
+        db,
+        async (key) =>
+          (
+            await s3.send(
+              new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
+            )
+          ).Body as Readable,
+      )
+    ) {}
+    const args = {
+      question: 'Robotics 실험의 핵심은?',
+      topic: 'Robotics',
+      folderId: shelf,
+    };
+    let dbMs = 0,
+      embeddingMs = 0;
+    const queryDb = db.query.bind(db);
+    const queryTimer = t.mock.method(db, 'query', async (...args: any[]) => {
+      const started = performance.now();
+      try {
+        return await queryDb(...args);
+      } finally {
+        dbMs += performance.now() - started;
+      }
+    });
+    const embed = provider.embed.bind(provider);
+    const embedTimer = t.mock.method(
+      provider,
+      'embed',
+      async (...args: any[]) => {
+        const started = performance.now();
+        try {
+          return await embed(...args);
+        } finally {
+          embeddingMs += performance.now() - started;
+        }
+      },
+    );
+    let start = performance.now(),
+      baselineBytes = 0,
+      baselineCalls = 0;
+    for (const fileId of ids) {
+      for (const [name, input] of [
+        ['search_passages', { fileId, question: args.question }],
+        ['read_file_text', { fileId, limit: 10 }],
+      ] as const) {
+        const result = await call(name, input);
+        assert.ok(!result.isError);
+        baselineCalls++;
+        baselineBytes += Buffer.byteLength(JSON.stringify(result));
+      }
+    }
+    const baselineMs = performance.now() - start,
+      baselineDb = dbMs,
+      baselineEmbedding = embeddingMs;
+    dbMs = 0;
+    embeddingMs = 0;
+    start = performance.now();
+    const before = embedCalls;
+    const result = await call('compare_documents', args);
+    assert.ok(!result.isError, JSON.stringify(result.content));
+    assert.equal(embedCalls - before, 1);
+    const comparisonMs = performance.now() - start;
+    queryTimer.mock.restore();
+    embedTimer.mock.restore();
+    t.diagnostic(
+      'fixture DB ms ' +
+        baselineDb.toFixed(1) +
+        ' → ' +
+        dbMs.toFixed(1) +
+        '; local embedding ms ' +
+        baselineEmbedding.toFixed(2) +
+        ' → ' +
+        embeddingMs.toFixed(2),
+    );
+    const data = result.structuredContent as any;
+    assert.equal(data.totalCandidates, 7);
+    assert.equal(data.nextOffset, null);
+    assert.deepEqual(
+      new Set(data.books.map((b: any) => b.fileId)),
+      new Set(ids),
+    );
+    for (const book of data.books) {
+      assert.equal(book.coverage, 'sampled');
+      assert.ok(book.evidence.length > 0 && book.evidence.length <= 3);
+      assert.equal(book.author, 'Cibo QA');
+      if(book.name.endsWith('.epub'))assert.equal(book.title,'Sample');
+      for (const hit of book.evidence) {
+        const url = new URL(hit.previewUrl);
+        assert.equal(url.searchParams.get('file'), book.fileId);
+        const at = Number(url.searchParams.get('offset')),
+          segment = Number(url.searchParams.get('segment'));
+        const text = (
+          await db.query(
+            'SELECT src_sctn_list->$2::int AS part FROM doc_artcl_txt WHERE artcl_idntfr=$1',
+            [book.fileId, segment],
+          )
+        ).rows[0].part.text;
+        assert.equal(
+          Array.from(text)
+            .slice(at, at + Number(url.searchParams.get('length')))
+            .join(''),
+          hit.text,
+        );
+      }
+    }
+    assert.equal(data.books.filter((b: any) => b.hasCover).length, 6);
+    assert.ok(!JSON.stringify(result.content).includes('/9j/'));
+    const items = data.books.map((b: any) => ({
+      fileId: b.fileId,
+      revision: b.revision,
+    }));
+    const coverResponse = await call('get_comparison_covers', { items });
+    assert.equal(
+      Object.values(coverResponse._meta!.covers as object).filter(Boolean)
+        .length,
+      6,
+    );
+    assert.ok(!JSON.stringify(coverResponse.content).includes('/9j/'));
+    t.diagnostic(
+      'comparison fixture: baseline calls=' +
+        baselineCalls +
+        ' bytes=' +
+        baselineBytes +
+        ' ms=' +
+        Math.round(baselineMs) +
+        '; comparison calls=1 bytes=' +
+        Buffer.byteLength(JSON.stringify(result)) +
+        ' ms=' +
+        Math.round(comparisonMs),
+    );
+    assert.ok(
+      (result.content[0] as { text: string }).text.startsWith('| 도서 |'),
+    );
+    const partial = await call('compare_documents', {
+      ...args,
+      limit: 2,
+      offset: 6,
+    });
+    assert.equal((partial.structuredContent as any).books.length, 1);
+    const selected = await call('compare_documents', {
+      question: args.question,
+      fileIds: [ids[0], ids[6]],
+    });
+    assert.equal((selected.structuredContent as any).totalCandidates, 2);
+    const wrongFolder = await call('compare_documents', {
+      ...args,
+      folderId: child,
+      fileIds: ids,
+    });
+    assert.equal((wrongFolder.structuredContent as any).totalCandidates, 0);
+    await grant('active', 'editor', false);
+    await assert.rejects(call('get_comparison_covers', { items }), /403|Forbidden/);
+    await assert.rejects(call('compare_documents', args), /403|Forbidden/);
+    await grant('suspended', 'editor', true);
+    await assert.rejects(call('get_comparison_covers', { items }), /403|Forbidden/);
+    await grant('active', 'editor', true);
+    const resource = await client.readResource({
+      uri: 'ui://cibo-drive/book-comparison-v1.html',
+    });
+    const widget = resource.contents[0].text as string;
+    const browser = await chromium.launch({
+      channel: 'chrome',
+      headless: true,
+    });
+    try {
+      const page = await browser.newPage();
+      let corruptCover = false;
+      await page.exposeFunction(
+        'getCards',
+        async (args: Record<string, unknown>) => {
+          const response = await call('get_comparison_covers', args);
+          if (corruptCover && Object.hasOwn(response._meta?.covers ?? {}, ids[0]))
+            (response._meta.covers as Record<string, string>)[ids[0]] =
+              'invalid-image';
+          return response;
+        },
+      );
+      await page.setContent('<main></main>');
+      await page.evaluate(
+        ({ widget, result }) => {
+          const frame = document.createElement('iframe');
+          window.addEventListener('message', async (event) => {
+            const msg = event.data;
+            const host = frame.contentWindow!;
+            if (msg.method === 'ui/initialize')
+              host.postMessage(
+                {
+                  jsonrpc: '2.0',
+                  id: msg.id,
+                  result: { hostCapabilities: {} },
+                },
+                '*',
+              );
+            if (msg.method === 'ui/notifications/initialized')
+              host.postMessage(
+                {
+                  jsonrpc: '2.0',
+                  method: 'ui/notifications/tool-result',
+                  params: result,
+                },
+                '*',
+              );
+            if (msg.method === 'tools/call') {
+              const data = await (window as any).getCards(msg.params.arguments);
+              host.postMessage(
+                { jsonrpc: '2.0', id: msg.id, result: data },
+                '*',
+              );
+            }
+          });
+          frame.srcdoc = widget;
+          document.body.append(frame);
+        },
+        { widget, result },
+      );
+      const cards = page.frameLocator('iframe');
+      await cards.getByRole('heading', { name: '합성 자료 6.pdf' }).waitFor();
+      await cards.locator('article img').nth(5).waitFor();
+      assert.equal(await cards.locator('article').count(), 7);
+      assert.equal(await cards.locator('article img').count(), 6);
+      assert.equal(await cards.getByRole('link').count(), 7);
+      corruptCover = true;
+      await page.evaluate(
+        (result) =>
+          document
+            .querySelector('iframe')!
+            .contentWindow!.postMessage(
+              {
+                jsonrpc: '2.0',
+                method: 'ui/notifications/tool-result',
+                params: result,
+              },
+              '*',
+            ),
+        result,
+      );
+      await cards
+        .locator('article')
+        .filter({ hasText: '합성 자료 0.epub' })
+        .getByText('EPUB', { exact: true })
+        .waitFor();
+      assert.equal((await change(shelf, 'trash')).status, 204);
+      await page.evaluate(
+        (result) =>
+          document
+            .querySelector('iframe')!
+            .contentWindow!.postMessage(
+              {
+                jsonrpc: '2.0',
+                method: 'ui/notifications/tool-result',
+                params: result,
+              },
+              '*',
+            ),
+        result,
+      );
+      await cards.getByText('표시할 도서가 없습니다.').waitFor();
+      assert.equal(await cards.getByRole('heading').count(), 0);
+    } finally {
+      await browser.close();
+    }
+    const hidden = await call('compare_documents', args);
+    assert.equal((hidden.structuredContent as any).totalCandidates, 0);
+    assert.deepEqual(
+      (await call('get_comparison_covers', { items }))._meta!.covers,
+      {},
+    );
+  }
   await grant('active', 'editor', false);
   assert.equal((await request(bookPath + '/chapters', member)).status, 403);
   assert.equal((await request(bookPath + '/thumbnail', member)).status, 403);

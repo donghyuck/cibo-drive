@@ -156,6 +156,11 @@ class Book:
 
 def chapters(data):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        for number,(title,href,content,source,toc_path) in enumerate(Book(archive).sections(),1):
+        book = Book(archive)
+        creators = book.meta.findall("{http://purl.org/dc/elements/1.1/}creator") if book.meta is not None else []
+        authors = ", ".join(" ".join((c.text or "").split()) for c in creators if c.text)[:300]
+        book_title = (book.meta.findtext("{http://purl.org/dc/elements/1.1/}title") or "").strip()[:300] if book.meta is not None else ""
+        attribution = {key: value for key, value in (("author", authors), ("documentTitle", book_title)) if value}
+        for number,(title,href,content,source,toc_path) in enumerate(book.sections(),1):
             text = "\n".join(line.strip() for line in content.splitlines() if line.strip())
-            yield "chapter",number,text,{"chapterTitle":title or f"구간 {number}", "titleSource":source, "tocPath":toc_path, "href":href[:1024]}
+            yield "chapter",number,text,{**attribution, "chapterTitle":title or f"구간 {number}", "titleSource":source, "tocPath":toc_path, "href":href[:1024]}
