@@ -1,20 +1,14 @@
-import {
-  BookOpen,
-  ChevronLeft,
-  ChevronRight,
-  Columns2,
-  Moon,
-  Sun,
-} from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
 import {
   useContext,
   useEffect,
   useId,
   useRef,
   useState,
-  type ReactNode,
+  useLayoutEffect,
 } from 'react';
 import { DriveTheme } from './drive-theme';
+import { leafAt, firstTextOnLeaf } from './book-pagination';
 import { CitedText } from './cited-text';
 import { api, post } from './drive-api';
 
@@ -26,6 +20,7 @@ type Chapter = {
   count: number;
 };
 type Contents = {
+  revision?: number;
   status: 'processing' | 'ready' | 'failed' | 'empty';
   reason: string | null;
   chapters: Chapter[];
@@ -47,37 +42,34 @@ export function EpubReader({
 }) {
   const path = 'files/' + encodeURIComponent(fileId);
   const [book, setBook] = useState<Contents | null>(null),
-    [index, setIndex] = useState(0),
-    [page, setPage] = useState(0);
-  const [text, setText] = useState<ReactNode>(null),
+    [index, setIndex] = useState(0);
+  const [text, setText] = useState<string[] | null>(null),
     [error, setError] = useState(''),
     [attempt, setAttempt] = useState(0);
   const { appearance, toggle: toggleTheme } = useContext(DriveTheme);
   const night = appearance === 'night';
   const tocId = useId();
   const tocButton = useRef<HTMLButtonElement>(null);
-  const scroll = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    scroll.current?.scrollTo(0, 0);
-  }, [index, page]);
-
-  const [spread, setSpread] = useState(true);
+  const stage = useRef<HTMLDivElement>(null);
+  const flow = useRef<HTMLElement>(null);
+  const anchor = useRef<Range | null>(null);
+  const arrival = useRef<'start' | 'end' | 'citation'>('start');
+  const [pages, setPages] = useState({
+    first: 0,
+    count: 1,
+    visible: 1,
+    stride: 0,
+  });
+  const touch = useRef<{ x: number; y: number } | null>(null);
   const [fontSize, setFontSize] = useState(20);
   useEffect(() => {
     try {
-      setSpread(localStorage.getItem('cibo.reader.layout') !== 'single');
       const saved = Number(localStorage.getItem('cibo.reader.fontSize'));
       if ([16, 18, 20, 22, 24, 26].includes(saved)) setFontSize(saved);
     } catch {
       // The reader also works when browser storage is unavailable.
     }
   }, []);
-  function toggleSpread() {
-    setSpread(!spread);
-    try {
-      localStorage.setItem('cibo.reader.layout', spread ? 'single' : 'spread');
-    } catch {}
-  }
   function resize(size: number) {
     setFontSize(size);
     try {
@@ -99,19 +91,8 @@ export function EpubReader({
             (ch) => ch.number === initialSource.start,
           );
           if (i >= 0) {
-            const chapter = b.chapters[i];
+            arrival.current = 'citation';
             setIndex(i);
-            setPage(
-              Math.floor(
-                Math.max(
-                  0,
-                  Math.min(
-                    chapter.count - 1,
-                    initialSource.segment - chapter.offset,
-                  ),
-                ) / 10,
-              ),
-            );
           }
         }
         setBook(b);
@@ -132,34 +113,103 @@ export function EpubReader({
     const c = new AbortController();
     setText(null);
     setError('');
-    api(path + '/text?offset=' + (chapter.offset + page * 10), {
-      signal: c.signal,
-    })
-      .then((data) => {
-        if (!c.signal.aborted)
-          setText(
-            data.segments
-              .filter((s: { start: number }) => s.start === chapter.number)
-              .map((s: { text: string }, i: number) => (
-                <CitedText
-                  key={i}
-                  text={s.text}
-                  source={initialSource}
-                  segment={chapter.offset + page * 10 + i}
-                />
-              )),
+    async function loadChapter(ch: Chapter) {
+      const segments: string[] = [];
+      while (segments.length < ch.count) {
+        const offset = ch.offset + segments.length;
+        const result = await api(path + '/text?offset=' + offset, {
+          signal: c.signal,
+        });
+        if (book?.revision !== undefined && result.revision !== book.revision)
+          throw new Error(
+            '책의 내용이 변경되었습니다. 최신 원본을 다시 열어 주세요.',
           );
-      })
-      .catch((e) => {
-        if (!c.signal.aborted) setError(e.message);
-      });
+        const batch = result.segments.slice(0, ch.count - segments.length);
+        if (
+          !batch.length ||
+          batch.some((s: { start: number }) => s.start !== ch.number)
+        )
+          throw new Error('목차가 변경되었습니다. 책을 다시 열어 주세요.');
+        segments.push(...batch.map((s: { text: string }) => s.text));
+      }
+      if (!c.signal.aborted) setText(segments);
+    }
+    void loadChapter(chapter).catch((e) => {
+      if (!c.signal.aborted) setError(e.message);
+    });
     return () => c.abort();
-  }, [chapter, page, path, initialSource]);
-  function go(i: number, p = 0) {
-    if (i === index && p === page) return;
+  }, [book?.revision, chapter, path]);
+
+  useLayoutEffect(() => {
+    const box = stage.current,
+      article = flow.current;
+    if (!box || !article || !text) return;
+    function layout(box: HTMLDivElement, article: HTMLElement) {
+      const width = box.clientWidth,
+        height = box.clientHeight;
+      if (!width || !height) return;
+      const margin = Math.min(40, Math.max(16, Math.round(width * 0.037)));
+      const gap = 2 * margin;
+      const visible =
+        width >= 2 * (fontSize * 22 + gap) && height >= 260 ? 2 : 1;
+      const sheetWidth = Math.min(width, visible * (fontSize * 34 + gap));
+      const stride = sheetWidth / visible;
+      box.style.setProperty('--sheet-width', sheetWidth + 'px');
+      box.style.setProperty('--sheet-margin', margin + 'px');
+      article.style.columnCount = String(visible);
+      article.style.columnGap = gap + 'px';
+      const tail = article.lastElementChild?.getClientRects();
+      const count = tail?.length
+        ? leafAt(tail[tail.length - 1].left, article, stride) + 1
+        : 1;
+      const reference = anchor.current?.startContainer.isConnected
+        ? anchor.current.getClientRects()[0]
+        : null;
+      const citation =
+        arrival.current === 'citation'
+          ? article.querySelector('mark')?.getClientRects()[0]
+          : null;
+      const rect = citation ?? reference;
+      const leaf =
+        arrival.current === 'end'
+          ? count - 1
+          : rect
+            ? leafAt(rect.left, article, stride)
+            : 0;
+      const first = Math.floor(Math.min(count - 1, leaf) / visible) * visible;
+      if (citation) {
+        const mark = article.querySelector('mark')!;
+        const range = document.createRange();
+        const start = mark.firstChild!;
+        range.setStart(start, 0);
+        range.setEnd(start, Math.min(1, start.textContent?.length ?? 0));
+        anchor.current = range;
+      } else if (arrival.current === 'end')
+        anchor.current = firstTextOnLeaf(article, first, stride);
+      arrival.current = 'start';
+      setPages({ first, count, visible, stride });
+    }
+    const recalculate = () => layout(box, article);
+    recalculate();
+    const observer = new ResizeObserver(recalculate);
+    observer.observe(box);
+    document.fonts.addEventListener('loadingdone', recalculate);
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener('loadingdone', recalculate);
+    };
+  }, [text, fontSize]);
+
+  function go(i: number, destination: 'start' | 'end' = 'start') {
+    if (i === index) {
+      anchor.current = null;
+      setPages((p) => ({ ...p, first: 0 }));
+      return;
+    }
+    anchor.current = null;
+    arrival.current = destination;
     setText(null);
     setIndex(i);
-    setPage(p);
   }
   if (error) return <p role="alert">{error}</p>;
   if (!book || book.status === 'processing')
@@ -190,20 +240,19 @@ export function EpubReader({
       <p>읽을 수 있는 텍스트가 없습니다. 원본을 전자책 리더에서 확인하세요.</p>
     );
   function turn(direction: number) {
-    if (!book || !chapter) return;
-    const lastPage = Math.ceil(chapter.count / 10) - 1;
-    if (direction < 0 && page > 0) go(index, page - 1);
-    else if (direction < 0 && index > 0)
-      go(index - 1, Math.ceil(book.chapters[index - 1].count / 10) - 1);
-    else if (direction > 0 && page < lastPage) go(index, page + 1);
-    else if (direction > 0 && index + 1 < book.chapters.length)
-      go(index + 1, 0);
+    if (!book || !chapter || !text || !flow.current) return;
+    const first = pages.first + direction * pages.visible;
+    if (first >= 0 && first < pages.count) {
+      anchor.current = firstTextOnLeaf(flow.current, first, pages.stride);
+      setPages({ ...pages, first });
+    } else if (direction < 0 && index > 0) go(index - 1, 'end');
+    else if (direction > 0 && index + 1 < book.chapters.length) go(index + 1);
   }
   return (
     <section
       className="ebook"
       data-theme={night ? 'night' : 'paper'}
-      data-layout={spread ? 'spread' : 'single'}
+      data-layout={pages.visible === 2 ? 'spread' : 'single'}
       onKeyDown={(e) => {
         if (
           e.altKey ||
@@ -258,7 +307,7 @@ export function EpubReader({
                 key={ch.number}
                 aria-current={i === index ? 'location' : undefined}
                 onClick={(e) => {
-                  go(i, 0);
+                  go(i);
                   e.currentTarget
                     .closest<HTMLElement>('[popover]')
                     ?.hidePopover();
@@ -271,15 +320,6 @@ export function EpubReader({
           </nav>
         </div>
         <div className="reader-preferences">
-          <button
-            className="reader-spread"
-            aria-label="두 단으로 읽기"
-            aria-pressed={spread}
-            title="두 단으로 읽기"
-            onClick={toggleSpread}
-          >
-            <Columns2 size={17} />
-          </button>
           <button
             aria-label="어두운 배경"
             aria-pressed={night}
@@ -307,35 +347,94 @@ export function EpubReader({
         </div>
       </div>
       <div
-        className="ebook-scroll"
-        ref={scroll}
+        className="book-stage"
+        ref={stage}
         tabIndex={0}
         role="region"
         aria-label="책 본문"
+        onTouchStart={(e) => {
+          touch.current =
+            e.touches.length === 1
+              ? { x: e.touches[0].clientX, y: e.touches[0].clientY }
+              : null;
+        }}
+        onTouchCancel={() => {
+          touch.current = null;
+        }}
+        onTouchEnd={(e) => {
+          const start = touch.current;
+          touch.current = null;
+          if (
+            !start ||
+            !e.changedTouches.length ||
+            window.getSelection()?.toString()
+          )
+            return;
+          const dx = e.changedTouches[0].clientX - start.x,
+            dy = e.changedTouches[0].clientY - start.y;
+          if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy))
+            turn(dx < 0 ? 1 : -1);
+        }}
       >
-        <article className="ebook-page" style={{ fontSize }}>
-          <small>제 {chapter.number} 장</small>
-          <h3>{chapter.title}</h3>
+        <div className="book-sheet">
           {text === null ? (
-            <p role="status">불러오는 중…</p>
+            <p role="status">챕터를 불러오는 중…</p>
           ) : (
-            <div className="ebook-prose">{text}</div>
+            <div className="book-clip">
+              <article
+                ref={flow}
+                className="book-flow"
+                style={{
+                  fontSize,
+                  transform: `translateX(-${pages.first * pages.stride}px)`,
+                }}
+              >
+                <header className="book-opening">
+                  <small>제 {chapter.number} 장</small>
+                  <h3>{chapter.title}</h3>
+                </header>
+                {text.map((part, i) => (
+                  <span className="book-segment" key={i}>
+                    <CitedText
+                      text={part}
+                      segment={chapter.offset + i}
+                      source={initialSource}
+                      scrollToMark={false}
+                    />
+                  </span>
+                ))}
+              </article>
+            </div>
           )}
-        </article>
+          {text && (
+            <div aria-hidden="true" className="book-folios">
+              <span>{pages.first + 1}</span>
+              {pages.visible === 2 && (
+                <span>
+                  {pages.first + 2 <= pages.count ? pages.first + 2 : ''}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
       <nav className="ebook-turn" aria-label="전자책 본문 이동">
-        <button disabled={index === 0 && page === 0} onClick={() => turn(-1)}>
+        <button
+          disabled={!text || (index === 0 && pages.first === 0)}
+          onClick={() => turn(-1)}
+        >
           <ChevronLeft size={16} aria-hidden="true" /> 이전
         </button>
         <span role="status">
           {index + 1} / {book.chapters.length}장
-          {chapter.count > 10 &&
-            ` · 구간 ${page + 1} / ${Math.ceil(chapter.count / 10)}`}
+          {text &&
+            ` · 이 장 ${pages.first + 1}${pages.visible === 2 && pages.first + 1 < pages.count ? '–' + Math.min(pages.first + 2, pages.count) : ''} / ${pages.count}쪽`}
         </span>
         <button
           disabled={
-            index === book.chapters.length - 1 &&
-            (page + 1) * 10 >= chapter.count
+            !text ||
+            (index === book.chapters.length - 1 &&
+              pages.first + pages.visible >= pages.count)
           }
           onClick={() => turn(1)}
         >

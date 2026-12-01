@@ -1426,6 +1426,64 @@ test(
     await chapter.focus();
     await chapter.press('ArrowRight');
     await chapter.locator('mark').getByText(quote, { exact: true }).waitFor();
+    // A long synthetic chapter spans API batches and many physical pages.
+    const parts = Array.from({ length: 12 }, (_, i) => ({
+      ...chapterRead.segments[0],
+      text: ('산책길 ' + (i + 1) + ' 🧭 한글 문장입니다. ').repeat(85),
+    }));
+    const originalSections = (
+      await db.query(
+        'SELECT src_sctn_list FROM doc_artcl_txt WHERE artcl_idntfr=$1',
+        [books[1].id],
+      )
+    ).rows[0].src_sctn_list;
+    await db.query(
+      'UPDATE doc_artcl_txt SET src_sctn_list=$1 WHERE artcl_idntfr=$2',
+      [
+        JSON.stringify([
+          ...originalSections.filter((p: { start: number }) => p.start < 3),
+          ...parts,
+        ]),
+        books[1].id,
+      ],
+    );
+    const later = await read('read_file_text', {
+      fileId: books[1].id,
+      range: { unit: 'chapter', start: 3, end: 3 },
+      offset: 10,
+      limit: 1,
+    });
+    await reader.setViewportSize({ width: 890, height: 800 });
+    await reader.goto(later.citations[0]);
+    const leafStatus = reader
+      .getByRole('navigation', { name: '전자책 본문 이동' })
+      .getByRole('status');
+    await reader.locator('.ebook[data-layout="single"] .book-flow').waitFor();
+    await leafStatus.filter({ hasText: /이 장 (?:[2-9]\d*|1\d+) / }).waitFor();
+    // The first fragment of a long citation is on the visible page.
+    assert.ok(
+      await chapter.locator('mark').evaluate((mark) => {
+        const first = mark.getClientRects()[0],
+          bounds = mark.closest('.book-clip')!.getBoundingClientRect();
+        return first.left >= bounds.left - 1 && first.left < bounds.right;
+      }),
+    );
+    await reader.setViewportSize({ width: 1440, height: 900 });
+    await reader.locator('.ebook[data-layout="spread"]').waitFor();
+    await leafStatus.filter({ hasText: /이 장 \d+–\d+ / }).waitFor();
+    const readPage = async () =>
+      Number((await leafStatus.innerText()).match(/이 장 (\d+)/)![1]);
+    const before = await readPage();
+    await button(reader, '이전').click();
+    assert.equal(await readPage(), before - 2);
+    await button(reader, '다음').click();
+    assert.equal(await readPage(), before);
+    await reader.setViewportSize({ width: 390, height: 844 });
+    await reader.locator('.ebook[data-layout="single"]').waitFor();
+    const mobile = await readPage();
+    await chapter.focus();
+    await chapter.press('ArrowLeft');
+    assert.equal(await readPage(), mobile - 1);
     await setAccess('active', false);
     await reader.reload();
     assert.equal(

@@ -5,15 +5,17 @@ export function CitedText({
   text,
   source,
   segment,
+  scrollToMark = true,
 }: {
   text: string;
   source?: Citation;
   segment: number;
+  scrollToMark?: boolean;
 }) {
   const mark = useRef<HTMLElement>(null);
   useEffect(() => {
-    mark.current?.scrollIntoView({ block: 'center' });
-  }, [text, source, segment]);
+    if (scrollToMark) mark.current?.scrollIntoView({ block: 'center' });
+  }, [text, source, segment, scrollToMark]);
   if (!source || source.segment !== segment || !source.text) return <>{text}</>;
   const chars = Array.from(text);
   const end = source.offset + Array.from(source.text).length;
