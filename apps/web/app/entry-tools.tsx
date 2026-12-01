@@ -28,12 +28,14 @@ const titles = {
 
 export function EntryTools({
   item,
+  initialAction,
   restore,
   moveFrom,
   close,
   changed,
 }: {
   item: DriveItem;
+  initialAction?: 'rename' | 'move' | 'trash';
   restore: boolean;
   moveFrom: string | null;
   close: () => void;
@@ -41,7 +43,7 @@ export function EntryTools({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [action, setAction] = useState<Action>(
-    restore ? 'restore' : moveFrom ? 'move' : 'rename',
+    restore ? 'restore' : initialAction ?? (moveFrom ? 'move' : 'rename'),
   );
   const [name, setName] = useState(item.name),
     [parent, setParent] = useState('');

@@ -1,0 +1,901 @@
+/* Shared appearance for the drive shell and its modal reading surface. */
+.shell[data-appearance] {
+  --canvas: #101113;
+  --surface: #1c1e21;
+  --toolbar: #141517;
+  --bar: #202124;
+  --rail: #17181b;
+  --field: #151619;
+  --active: #313539;
+  --hover: #24282c;
+  --line: #35383d;
+  --muted: #afb5bd;
+  --ink: #f4f5f7;
+  --accent: #88dfc9;
+  --green: var(--accent);
+  color: var(--ink);
+  color-scheme: dark;
+}
+.shell[data-appearance="day"] {
+  --canvas: #f8f9fb;
+  --surface: #fff;
+  --toolbar: #fff;
+  --bar: #edeff2;
+  --rail: #f0f2f4;
+  --field: #f5f6f8;
+  --active: #dce9e5;
+  --hover: #e8ecee;
+  --line: #cfd4d9;
+  --muted: #525d66;
+  --ink: #20262b;
+  --accent: #176a54;
+  color-scheme: light;
+}
+.drive-masthead {
+  grid-column: 1/-1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 22px;
+  height: 48px;
+  background: var(--bar);
+  border-bottom: 1px solid var(--line);
+}
+.product-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 19px;
+  letter-spacing: -0.045em;
+  font-weight: 700;
+}
+.product-wordmark img {
+  margin-right: 5px;
+  border-radius: 6px;
+}
+.product-wordmark b {
+  color: var(--accent);
+}
+.drive-masthead a,
+.drive-landing a {
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: none;
+  font-size: 13px;
+}
+.drive-masthead a:hover,
+.drive-landing a:hover {
+  color: white;
+  background: transparent;
+  text-decoration: underline;
+}
+.landing-shell {
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+}
+.landing-shell .drive-masthead {
+  background: transparent;
+  border: 0;
+}
+.landing-shell main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  background: transparent;
+}
+.drive-landing {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(36px, 7vh, 80px) 20px 60px;
+  flex: 1;
+}
+.landing-logo {
+  border-radius: 24%;
+  margin-bottom: 30px;
+  box-shadow: 0 10px 36px #0005;
+}
+.drive-landing h1 {
+  font-size: clamp(52px, 7vw, 86px);
+  line-height: 1.08;
+  letter-spacing: -0.06em;
+  font-weight: 720;
+}
+.drive-landing > p {
+  margin: 18px 0 clamp(36px, 8vh, 78px);
+  color: var(--ink);
+  font-size: clamp(17px, 2vw, 23px);
+  line-height: 1.5;
+  letter-spacing: -0.035em;
+}
+.landing-login {
+  border: 0;
+  background: #f8f9fa;
+  color: #17181a;
+  border-radius: 100px;
+  min-width: 154px;
+  height: 46px;
+}
+.drive-landing > a {
+  margin-top: 26px;
+  font-size: 15px;
+  color: var(--accent);
+}
+.landing-shell .service-links {
+  justify-content: center;
+  margin: 0;
+  padding: 15px;
+}
+.landing-shell .service-links a {
+  color: var(--muted);
+}
+.login-dialog {
+  color-scheme: light;
+  background: white;
+  color: #202529;
+  width: min(370px, 92vw);
+  padding: 24px;
+}
+.login-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.login-dialog h2 {
+  font-size: 20px;
+}
+.login-dialog p {
+  font-size: 14px;
+  margin: 16px 0;
+}
+.login-dialog::backdrop,
+dialog.preview::backdrop {
+  background: #08090dbb;
+}
+.drive-shell {
+  grid-template-rows: 48px minmax(0, 1fr);
+  background: var(--canvas);
+}
+.drive-shell .rail {
+  background: var(--rail);
+  border-color: var(--line);
+  gap: 22px;
+  padding: 17px 12px;
+}
+.drive-shell .rail .brand {
+  font-size: 13px;
+  color: var(--muted);
+  letter-spacing: 0;
+}
+.drive-shell .rail .brand-mark {
+  display: none;
+}
+.drive-shell .rail nav button {
+  color: var(--ink);
+  min-height: 39px;
+  border-radius: 8px;
+}
+.drive-shell .rail nav button svg {
+  color: var(--accent);
+}
+.drive-shell .rail nav button[aria-current="page"],
+.drive-shell .rail nav button:hover {
+  background: var(--active);
+  color: white;
+}
+.drive-shell .profile {
+  border-color: var(--line);
+}
+.drive-shell .workspace {
+  background: var(--canvas);
+  min-height: calc(100dvh - 110px);
+  color-scheme: inherit;
+}
+.drive-shell main:has(.workspace),
+.drive-shell main:has(.workspace) > .service-links {
+  background: var(--canvas);
+}
+.drive-shell main:has(.workspace) > .service-links {
+  margin: 0;
+  padding: 12px 24px;
+}
+.drive-shell main:has(.workspace) > .service-links a {
+  color: var(--muted);
+}
+.workspace .topbar {
+  background: var(--toolbar);
+  border-color: var(--line);
+  padding: 10px clamp(16px, 2.4vw, 36px);
+  justify-content: space-between;
+}
+.workspace .topbar .search {
+  order: 1;
+  max-width: 300px;
+  background: var(--field);
+  border-color: var(--line);
+  border-radius: 8px;
+  padding: 5px 10px;
+}
+.workspace .topbar input::placeholder {
+  color: var(--muted);
+}
+.workspace :is(.topbar, .content) button {
+  background: transparent;
+  color: inherit;
+  border-color: var(--line);
+}
+.workspace .space-tools button {
+  color: var(--green);
+  border-color: transparent;
+}
+.workspace .content {
+  padding: 20px clamp(16px, 2.4vw, 36px) 40px;
+}
+.workspace .crumbs {
+  margin-bottom: 18px;
+}
+.workspace .crumbs button {
+  color: var(--muted);
+}
+.workspace .cover {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.workspace .cover .heading {
+  padding: 0;
+}
+.workspace .folder-heading-icon {
+  background: transparent;
+  color: var(--green);
+  flex-basis: 26px;
+  height: 32px;
+}
+.workspace .folder-heading {
+  gap: 10px;
+}
+.workspace .cover h1 {
+  font-size: clamp(22px, 2.3vw, 32px);
+}
+.workspace .actions button.primary {
+  background: #a3e4d1;
+  color: #102f28;
+  border-color: transparent;
+}
+.workspace .tools {
+  margin: 24px 0 12px;
+}
+.workspace .filters button[aria-pressed="true"],
+.workspace .switch button[aria-pressed="true"] {
+  background: var(--active);
+  color: white;
+}
+.file-sort-label select {
+  background: var(--field);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+.workspace .list-head {
+  background: transparent;
+  border-top: 0;
+}
+.workspace .items:not(.grid) li > button {
+  min-height: 49px;
+  padding-block: 7px;
+}
+.workspace .items .file-icon {
+  background: #2a3238;
+  color: #92c9e6;
+}
+.workspace .items .file-icon.folder {
+  background: transparent;
+  color: #86d7c6;
+}
+.workspace .items .file-icon.pdf {
+  background: #392d30;
+  color: #efb9ae;
+}
+.workspace .items .file-icon.folder svg {
+  fill: #305e53;
+}
+.workspace .items li:focus-within > button,
+.workspace .items li > button:hover,
+.workspace .content button:hover {
+  background: var(--hover);
+}
+.workspace .item-menu button {
+  color: var(--muted);
+}
+.workspace .items.grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr));
+  gap: 22px 18px;
+}
+.workspace .grid li > button {
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+  border-radius: 8px;
+  padding: 6px 6px 34px;
+}
+.workspace .grid .file-icon {
+  height: auto;
+  aspect-ratio: 3/4;
+  border-radius: 5px;
+  background: var(--surface);
+}
+.workspace .grid .file-icon::before {
+  display: none;
+}
+.workspace .grid .art-thumbnail {
+  object-fit: contain;
+  border-radius: 3px;
+}
+.workspace .grid .kind {
+  color: var(--muted);
+}
+.workspace .grid .entry-meta {
+  padding-bottom: 5px;
+}
+.workspace .grid .item-menu {
+  bottom: 2px;
+}
+.workspace .grid .upload-tile > button,
+.workspace .empty,
+.workspace .drop {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--muted);
+}
+.workspace .grid .upload-tile > button {
+  height: 100%;
+  border-style: dashed;
+}
+.workspace .cover-glyph .excerpt-thumb {
+  color: #253039;
+  background: #e6e5df;
+}
+/* Native dialogs keep legible paper, forms and review details above the dark canvas. */
+.workspace dialog {
+  color: var(--ink);
+}
+.workspace dialog.preview {
+  border: 1px solid #414449;
+  border-radius: 15px;
+  background: #212327;
+  box-shadow: 0 18px 80px #0008;
+}
+.workspace dialog.preview.expanded {
+  border-radius: 0;
+}
+.preview header,
+.preview-modes {
+  background: #222428;
+  color: #f9fafb;
+  border-color: var(--line);
+}
+.preview header {
+  gap: 10px;
+  padding: 9px 14px;
+}
+.preview-filename {
+  min-width: 0;
+  flex: 1;
+}
+.preview header small {
+  color: #b8bec6;
+}
+.preview-actions a,
+.preview header .icon {
+  color: #9bdccf;
+}
+.preview header :is(button, a):hover {
+  background: var(--active);
+}
+.preview .preview-modes {
+  padding: 6px 14px;
+  gap: 4px;
+}
+.preview-modes button {
+  background: transparent;
+  color: #c8cdd2;
+  border-color: transparent;
+}
+.preview-modes button[aria-pressed="true"] {
+  color: white;
+  background: #40444b;
+}
+.preview-body {
+  background: #303238;
+}
+.preview-paper,
+.version-panel,
+.document-sources {
+  color: #25302e;
+}
+.preview-paper {
+  max-width: 76ch;
+  margin-inline: auto;
+  line-height: 1.8;
+}
+.preview-body:has(.version-panel),
+.preview-body:has(.source-sections) {
+  background: #f2f5f2;
+}
+.preview-body > p {
+  color: #e6e8ec;
+}
+.reader-preferences {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ebook {
+  --reader-bg: #ece9e1;
+  --page: #fffdf7;
+  --ink: #292722;
+  --faint: #686359;
+  --rule: #d8d3c8;
+  background: var(--reader-bg);
+  color: var(--ink);
+}
+.ebook[data-theme="night"] {
+  --reader-bg: #151619;
+  --page: #111215;
+  --ink: #f0efea;
+  --faint: #b5b3ad;
+  --rule: #37383c;
+  color-scheme: inherit;
+}
+.ebook-controls,
+.ebook-turn {
+  color: var(--ink);
+  background: var(--page);
+  border-color: var(--rule);
+}
+.ebook-controls select,
+.ebook-controls button,
+.ebook-turn button {
+  color: var(--ink);
+  border-color: var(--rule);
+  background: var(--page);
+}
+.ebook-controls [aria-pressed="true"] {
+  color: var(--ink);
+  border-color: var(--faint);
+}
+.ebook-page {
+  background: var(--page);
+  color: var(--ink);
+  box-shadow: none;
+  border-radius: 4px;
+  padding: clamp(22px, 4vw, 52px);
+  width: min(100%, 41em);
+}
+.ebook-page small {
+  color: var(--faint);
+}
+.ebook-turn span {
+  color: var(--faint);
+}
+.ebook-prose {
+  line-height: 1.85;
+  word-break: normal;
+}
+.ebook mark {
+  background: #f2d878;
+  color: #201c11;
+}
+@media (min-width: 761px) {
+  .drive-shell .desktop-rail {
+    top: 0;
+    height: calc(100dvh - 48px);
+  }
+  .ebook[data-layout="spread"] .ebook-page {
+    width: min(100%, 65em);
+  }
+  .ebook[data-layout="spread"] .ebook-prose {
+    columns: 2;
+    column-gap: clamp(22px, 4vw, 58px);
+    column-rule: 1px solid var(--rule);
+  }
+}
+@media (max-width: 760px) {
+  .drive-shell .drive-masthead {
+    display: none;
+  }
+  .drive-shell {
+    grid-template-rows: auto 1fr;
+  }
+  .drive-shell .mobile-bar {
+    background: var(--bar);
+    color: white;
+  }
+  .drive-shell .mobile-bar .brand span:last-child {
+    font-size: 15px;
+  }
+  .workspace .topbar .search {
+    order: 0;
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .workspace .space-tools {
+    flex-wrap: wrap;
+  }
+  .workspace .tools {
+    gap: 7px;
+  }
+  .workspace .items.grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .ebook-controls {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .ebook-controls label {
+    flex: 1 1 140px;
+  }
+  .reader-spread {
+    display: none;
+  }
+  .reader-preferences button,
+  .ebook-turn button {
+    min-height: 40px;
+  }
+  .workspace dialog.preview {
+    width: 100%;
+    height: 100dvh;
+    border-radius: 0;
+    margin: 0;
+  }
+}
+
+.shell .theme-switch {
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 18px;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--line);
+}
+.mobile-bar .theme-switch {
+  margin-left: auto;
+}
+.landing-login {
+  background: var(--ink);
+  color: var(--canvas);
+}
+.landing-login:hover {
+  background: var(--muted);
+}
+.drive-shell .workspace,
+.shell .rail,
+.drive-shell .mobile-bar,
+.drive-shell main {
+  color: var(--ink);
+}
+.drive-shell main {
+  background: var(--canvas);
+}
+.drive-shell .rail nav button[aria-current="page"],
+.drive-shell .rail nav button:hover,
+.workspace .filters button[aria-pressed="true"],
+.workspace .switch button[aria-pressed="true"] {
+  color: var(--ink);
+}
+.drive-shell .rail-toggle,
+.drive-shell .identity small {
+  color: var(--muted);
+}
+.drive-shell .service-links a,
+.landing-shell .drive-landing a {
+  color: var(--accent);
+}
+.drive-shell .service-links a:hover,
+.landing-shell .service-links a:hover {
+  background: var(--hover);
+}
+.landing-shell .service-links a {
+  font-size: 12px;
+}
+.shell .login-dialog {
+  background: var(--surface);
+  color: var(--ink);
+  color-scheme: inherit;
+}
+.login-dialog header button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.workspace .grid .file-icon.folder {
+  background: var(--surface);
+}
+.workspace .grid .entry-meta {
+  color: var(--muted);
+}
+.workspace .grid .upload-tile,
+.workspace .drop {
+  color: var(--ink);
+}
+.drive-shell .folder-count {
+  color: var(--muted);
+}
+.drive-shell .file-icon .art-thumbnail {
+  object-fit: contain;
+}
+.shell[data-appearance="day"] .folder-heading-icon,
+.shell[data-appearance="day"] .file-icon.folder {
+  color: #21775f;
+}
+.shell[data-appearance="day"] .file-icon.folder svg {
+  fill: #bbded2;
+}
+.shell[data-appearance="day"] .file-icon.doc {
+  background: #deebf4;
+  color: #325e82;
+}
+.shell[data-appearance="day"] .file-icon.pdf {
+  background: #f6e1dc;
+  color: #873f31;
+}
+.shell[data-appearance="night"]
+  :is(.admin, .mcp-connections, .welcome, dialog)
+  :is(button, input, select, textarea) {
+  background-color: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.shell[data-appearance="night"]
+  :is(
+    .mcp-card,
+    .mcp-steps > li,
+    .mcp-steps form,
+    .mcp-codex,
+    .version-card,
+    .source-sections article
+  ) {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.shell[data-appearance="night"] .version-current {
+  border-left-color: var(--accent);
+}
+.shell[data-appearance="night"] .version-title {
+  color: var(--accent);
+}
+.shell[data-appearance="night"] .version-confirm,
+.shell[data-appearance="night"] .mcp-card-heading > span {
+  background: var(--hover);
+  color: var(--ink);
+}
+.shell[data-appearance="night"] .preview-body:has(.version-panel),
+.shell[data-appearance="night"] .preview-body:has(.source-sections) {
+  background: var(--canvas);
+}
+.shell[data-appearance="night"] .version-panel,
+.shell[data-appearance="night"] .source-sections {
+  color: var(--ink);
+}
+.drive-shell dialog:not(.preview):not(.drawer) {
+  background: var(--surface);
+  color: var(--ink);
+}
+.shell[data-appearance="night"] :is(.admin, dialog) button.primary {
+  background: #a3e4d1;
+  color: #102f28;
+}
+.shell[data-appearance="night"] :is(.admin, dialog) button:hover:enabled {
+  background: var(--active);
+  color: var(--ink);
+}
+.shell[data-appearance="night"] .lookup li:hover,
+.shell[data-appearance="night"] .result-name:hover {
+  background: var(--hover);
+}
+.preview header,
+.preview .preview-modes {
+  background: var(--bar);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.preview header small {
+  color: var(--muted);
+}
+.preview header :is(.icon, a) {
+  color: var(--accent);
+}
+.preview .preview-modes button {
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+}
+.preview .preview-modes button[aria-pressed="true"] {
+  background: var(--active);
+  color: var(--ink);
+}
+.preview-body {
+  background: var(--field);
+}
+.preview-body > p {
+  color: var(--ink);
+}
+.preview-body .preview-paper {
+  background: #fff;
+  color: #202629;
+}
+.reader-toc {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+}
+.reader-toc button {
+  white-space: nowrap;
+}
+.current-chapter {
+  font-size: 13px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--faint);
+}
+.reader-toc-panel {
+  position: fixed;
+  inset: auto;
+  width: min(340px, 88vw);
+  max-height: min(55dvh, 480px);
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--page);
+  color: var(--ink);
+  box-shadow: 0 10px 40px #0004;
+}
+.reader-toc-panel h3 {
+  font-size: 14px;
+  margin: 4px 10px 8px;
+}
+.reader-toc-panel button {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  text-align: start;
+  width: 100%;
+  border: 0;
+  color: inherit;
+  background: transparent;
+}
+.reader-toc-panel button[aria-current="location"] {
+  background: var(--active);
+  color: var(--ink);
+}
+.reader-toc-panel small {
+  white-space: nowrap;
+}
+.ebook-turn span[role="status"] {
+  background: transparent;
+  color: var(--faint);
+  margin: 0;
+  padding: 4px;
+}
+.ebook[data-theme="night"] {
+  --reader-bg: #0a0b0c;
+  --page: #101113;
+  --ink: #f0efea;
+  color-scheme: dark;
+}
+.ebook[data-theme="paper"] {
+  color-scheme: light;
+}
+.ebook-controls .reader-preferences {
+  flex: none;
+}
+@media (max-width: 760px) {
+  .reader-toc {
+    flex: 1;
+    min-width: min(130px, 100%);
+  }
+  .current-chapter {
+    display: none;
+  }
+  .drive-shell .mobile-bar .product-wordmark {
+    font-size: 18px;
+  }
+}
+.workspace .items li[data-selected] > button {
+  background: var(--active);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.workspace .file-actions {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  width: 195px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  border-radius: 12px;
+  box-shadow: 0 8px 32px #0005;
+}
+.file-actions::backdrop {
+  background: transparent;
+}
+.workspace .file-actions :is(button, a) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  padding: 7px 10px;
+  gap: 10px;
+  text-decoration: none;
+  font-weight: 500;
+  font-size: 14px;
+}
+.workspace .file-actions svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+.workspace .file-actions .trash-action,
+.workspace .file-actions .trash-action svg {
+  color: #cf5355;
+}
+.shell[data-appearance="night"] .file-actions .trash-action,
+.shell[data-appearance="night"] .file-actions .trash-action svg {
+  color: #ff9294;
+}
+.workspace .file-actions hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 2px;
+}
+.shell[data-appearance="night"] .version-card-top button,
+.shell[data-appearance="night"] .version-integrity summary {
+  color: var(--accent);
+}
+.workspace .items li[data-drop-active] > button {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--active);
+}
+.ebook .reader-toc-panel {
+  overscroll-behavior: contain;
+}
+.reader-toc-panel button span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .preview .preview-actions .icon[aria-label="전체 화면으로 확대"],
+  .preview .preview-actions .icon[aria-label="기본 크기로 복원"] {
+    display: none;
+  }
+}
+.shell[data-appearance="night"] .preview-paper {
+  background: #181a1c;
+  color: var(--ink);
+}
+.shell[data-appearance="night"] .preview-paper a {
+  color: var(--accent);
+}
+.preview-paper pre {
+  font-family: inherit;
+  font-size: 1rem;
+  line-height: 1.85;
+}

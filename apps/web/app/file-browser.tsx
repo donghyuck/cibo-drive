@@ -19,6 +19,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { FileActions, type FileAction } from './file-actions';
 import { EntryTools, SpaceLookup, type DriveItem } from './entry-tools';
 import { MoveConfirmation, type MoveRequest } from './move-confirmation';
 import { EvidenceSearch, type EvidenceHit } from './evidence-search';
@@ -77,15 +78,18 @@ export function FileBrowser({
     null,
   );
   const [moveFrom, setMoveFrom] = useState<string | null>(null);
+  const [context, setContext] = useState<{item:DriveItem;point:{x:number;y:number}}|null>(null);
+  const [initialAction, setInitialAction] = useState<Exclude<FileAction,'open'>>();
   const [managed, setManaged] = useState<DriveItem | null>(null);
   const [revision, setRevision] = useState(0);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('전체');
   const [descending, setDescending] = useState(false);
-  const [grid, setGrid] = useState(true);
+  const [grid, setGrid] = useState(false);
+  const [sortKey, setSortKey] = useState('name');
   useEffect(() => {
     try {
-      setGrid(localStorage.getItem('cibo-view') !== 'list');
+      setGrid(localStorage.getItem('cibo-view') === 'grid');
     } catch {}
   }, []);
   function chooseView(cards: boolean) {
@@ -304,12 +308,13 @@ export function FileBrowser({
           .toLocaleLowerCase()
           .includes(query.trim().normalize().toLocaleLowerCase()),
     )
-    .sort(
-      (a, b) =>
-        Number(b.folder) - Number(a.folder) ||
-        (descending ? -1 : 1) *
-          a.name.localeCompare(b.name, 'ko', { numeric: true }),
-    );
+    .sort((a, b) => {
+      if (a.folder !== b.folder) return Number(b.folder) - Number(a.folder);
+      let order = 0;
+      if (sortKey === 'date') order = (a.registered_at ?? '').localeCompare(b.registered_at ?? '');
+      if (sortKey === 'size') order = (a.size ?? -1) - (b.size ?? -1);
+      return (descending ? -1 : 1) * (order || a.name.localeCompare(b.name, 'ko', {numeric:true}));
+    });
   return (
     <section
       className="workspace"
@@ -483,14 +488,22 @@ export function FileBrowser({
             ))}
           </div>
           <div className="display">
+            <label className="file-sort-label">
+              <select aria-label="정렬 기준" value={sortKey} onChange={e => {
+                setSortKey(e.target.value); setDescending(e.target.value !== 'name');
+              }}>
+                <option value="name">이름순</option><option value="date">등록일순</option><option value="size">크기순</option>
+              </select>
+            </label>
             <button
               className="sort"
               aria-label={
-                descending ? '이름 오름차순으로 정렬' : '이름 내림차순으로 정렬'
+                (sortKey === 'date' ? '등록일' : sortKey === 'size' ? '크기' : '이름') +
+                (descending ? ' 오름차순으로 정렬' : ' 내림차순으로 정렬')
               }
               onClick={() => setDescending(!descending)}
             >
-              {descending ? <ArrowUpZA /> : <ArrowDownAZ />}이름순
+              {descending ? <ArrowUpZA /> : <ArrowDownAZ />}
             </button>
             <div className="switch">
               <button
@@ -614,6 +627,17 @@ export function FileBrowser({
                 return (
                   <li
                     key={item.id}
+                    data-selected={context?.item.id === item.id || undefined}
+                    onContextMenu={e => {
+                      e.preventDefault();
+                      setContext({item, point:{x:e.clientX,y:e.clientY}});
+                    }}
+                    onKeyDown={e=>{
+                      if(e.key!=='ContextMenu' && !(e.shiftKey && e.key==='F10'))return;
+                      e.preventDefault();
+                      const box=e.currentTarget.getBoundingClientRect();
+                      setContext({item,point:{x:box.left+24,y:box.top+12}});
+                    }}
                     {...(item.folder
                       ? dropTarget(
                           item.id,
@@ -743,18 +767,34 @@ export function FileBrowser({
           preview={setPreview}
         />
       )}
+      {context && <FileActions item={context.item} point={context.point} writable={writable}
+        close={()=>setContext(null)} choose={action=>{
+          const {item} = context;
+          setContext(null);
+          if(action==='open'){
+            if(item.folder) void navigate(item.id);
+            else setPreview(item);
+            return;
+          }
+          setInitialAction(action);
+          if(action==='move')setMoveFrom(current.id);
+          setManaged(item);
+        }}/>}
       {managed && (
         <EntryTools
           item={managed}
+          initialAction={initialAction}
           moveFrom={moveFrom}
           restore={lookup === 'trash'}
           close={() => {
             setManaged(null);
+            setInitialAction(undefined);
             setMoveFrom(null);
           }}
           changed={() => {
             setMoveFrom(null);
             setManaged(null);
+            setInitialAction(undefined);
             setRevision((n) => n + 1);
             void perform(async () => {
               try {

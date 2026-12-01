@@ -1,5 +1,20 @@
-import { BookOpen, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import {
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Columns2,
+  Moon,
+  Sun,
+} from 'lucide-react';
+import {
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { DriveTheme } from './drive-theme';
 import { CitedText } from './cited-text';
 import { api, post } from './drive-api';
 
@@ -37,15 +52,32 @@ export function EpubReader({
   const [text, setText] = useState<ReactNode>(null),
     [error, setError] = useState(''),
     [attempt, setAttempt] = useState(0);
+  const { appearance, toggle: toggleTheme } = useContext(DriveTheme);
+  const night = appearance === 'night';
+  const tocId = useId();
+  const tocButton = useRef<HTMLButtonElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    scroll.current?.scrollTo(0, 0);
+  }, [index, page]);
+
+  const [spread, setSpread] = useState(true);
   const [fontSize, setFontSize] = useState(20);
   useEffect(() => {
     try {
+      setSpread(localStorage.getItem('cibo.reader.layout') !== 'single');
       const saved = Number(localStorage.getItem('cibo.reader.fontSize'));
       if ([16, 18, 20, 22, 24, 26].includes(saved)) setFontSize(saved);
     } catch {
       // The reader also works when browser storage is unavailable.
     }
   }, []);
+  function toggleSpread() {
+    setSpread(!spread);
+    try {
+      localStorage.setItem('cibo.reader.layout', spread ? 'single' : 'spread');
+    } catch {}
+  }
   function resize(size: number) {
     setFontSize(size);
     try {
@@ -124,6 +156,7 @@ export function EpubReader({
     return () => c.abort();
   }, [chapter, page, path, initialSource]);
   function go(i: number, p = 0) {
+    if (i === index && p === page) return;
     setText(null);
     setIndex(i);
     setPage(p);
@@ -156,39 +189,126 @@ export function EpubReader({
     return (
       <p>읽을 수 있는 텍스트가 없습니다. 원본을 전자책 리더에서 확인하세요.</p>
     );
+  function turn(direction: number) {
+    if (!book || !chapter) return;
+    const lastPage = Math.ceil(chapter.count / 10) - 1;
+    if (direction < 0 && page > 0) go(index, page - 1);
+    else if (direction < 0 && index > 0)
+      go(index - 1, Math.ceil(book.chapters[index - 1].count / 10) - 1);
+    else if (direction > 0 && page < lastPage) go(index, page + 1);
+    else if (direction > 0 && index + 1 < book.chapters.length)
+      go(index + 1, 0);
+  }
   return (
-    <section className="ebook">
+    <section
+      className="ebook"
+      data-theme={night ? 'night' : 'paper'}
+      data-layout={spread ? 'spread' : 'single'}
+      onKeyDown={(e) => {
+        if (
+          e.altKey ||
+          e.ctrlKey ||
+          e.metaKey ||
+          e.shiftKey ||
+          (e.target instanceof Element && e.target.closest('[popover]'))
+        )
+          return;
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          turn(e.key === 'ArrowLeft' ? -1 : 1);
+        }
+      }}
+    >
       <div className="ebook-controls">
-        <label>
-          <BookOpen size={17} aria-hidden="true" /> 목차
-          <select value={index} onChange={(e) => go(Number(e.target.value))}>
+        <div className="reader-toc">
+          <button ref={tocButton} popoverTarget={tocId} aria-label="목차 열기">
+            <BookOpen size={17} /> 목차
+          </button>
+          <span className="current-chapter">{chapter.title}</span>
+          <nav
+            id={tocId}
+            popover="auto"
+            className="reader-toc-panel"
+            aria-label="챕터 목차"
+            onToggle={(e) => {
+              const panel = e.currentTarget,
+                anchor = tocButton.current?.getBoundingClientRect();
+              if (!anchor || !panel.matches(':popover-open')) return;
+              panel.style.left =
+                Math.max(
+                  8,
+                  Math.min(
+                    anchor.left,
+                    window.innerWidth - panel.offsetWidth - 8,
+                  ),
+                ) + 'px';
+              panel.style.top =
+                Math.max(
+                  8,
+                  Math.min(
+                    anchor.bottom + 6,
+                    window.innerHeight - panel.offsetHeight - 8,
+                  ),
+                ) + 'px';
+            }}
+          >
+            <h3>목차</h3>
             {book.chapters.map((ch, i) => (
-              <option key={ch.number} value={i}>
-                {ch.number}장 · {ch.title}
-              </option>
+              <button
+                key={ch.number}
+                aria-current={i === index ? 'location' : undefined}
+                onClick={(e) => {
+                  go(i, 0);
+                  e.currentTarget
+                    .closest<HTMLElement>('[popover]')
+                    ?.hidePopover();
+                }}
+              >
+                <span>{ch.title}</span>
+                <small>{ch.number}장</small>
+              </button>
             ))}
-          </select>
-        </label>
-        <div className="ebook-size" role="group" aria-label="본문 글자 크기">
+          </nav>
+        </div>
+        <div className="reader-preferences">
           <button
-            aria-label="글자 작게"
-            disabled={fontSize <= 16}
-            onClick={() => resize(fontSize - 2)}
+            className="reader-spread"
+            aria-label="두 단으로 읽기"
+            aria-pressed={spread}
+            title="두 단으로 읽기"
+            onClick={toggleSpread}
           >
-            가−
+            <Columns2 size={17} />
           </button>
           <button
-            aria-label="글자 크게"
-            disabled={fontSize >= 26}
-            onClick={() => resize(fontSize + 2)}
+            aria-label="어두운 배경"
+            aria-pressed={night}
+            title="읽기 배경 전환"
+            onClick={toggleTheme}
           >
-            가＋
+            {night ? <Moon size={17} /> : <Sun size={17} />}
           </button>
+          <div className="ebook-size" role="group" aria-label="본문 글자 크기">
+            <button
+              aria-label="글자 작게"
+              disabled={fontSize <= 16}
+              onClick={() => resize(fontSize - 2)}
+            >
+              가−
+            </button>
+            <button
+              aria-label="글자 크게"
+              disabled={fontSize >= 26}
+              onClick={() => resize(fontSize + 2)}
+            >
+              가＋
+            </button>
+          </div>
         </div>
       </div>
       <div
         className="ebook-scroll"
-        key={index + '-' + page}
+        ref={scroll}
         tabIndex={0}
         role="region"
         aria-label="책 본문"
@@ -204,17 +324,7 @@ export function EpubReader({
         </article>
       </div>
       <nav className="ebook-turn" aria-label="전자책 본문 이동">
-        <button
-          disabled={index === 0 && page === 0}
-          onClick={() =>
-            page
-              ? go(index, page - 1)
-              : go(
-                  index - 1,
-                  Math.floor((book.chapters[index - 1].count - 1) / 10),
-                )
-          }
-        >
+        <button disabled={index === 0 && page === 0} onClick={() => turn(-1)}>
           <ChevronLeft size={16} aria-hidden="true" /> 이전
         </button>
         <span role="status">
@@ -227,11 +337,7 @@ export function EpubReader({
             index === book.chapters.length - 1 &&
             (page + 1) * 10 >= chapter.count
           }
-          onClick={() =>
-            (page + 1) * 10 < chapter.count
-              ? go(index, page + 1)
-              : go(index + 1)
-          }
+          onClick={() => turn(1)}
         >
           다음 <ChevronRight size={16} aria-hidden="true" />
         </button>

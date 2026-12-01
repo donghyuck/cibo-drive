@@ -1,6 +1,7 @@
 'use client';
 
-import { Layers3 } from 'lucide-react';
+import { DriveTheme, ThemeSwitch, type Appearance } from './drive-theme';
+import { ArrowUpRight, X } from 'lucide-react';
 import { BackupAlert } from './backup-alert';
 import { BackupSettings } from './backup-settings';
 import { IndexOperations } from './index-operations';
@@ -98,7 +99,19 @@ export default function Drive() {
   const [user, setUser] = useState<Account | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [folder, setFolder] = useState<Folder | null>(null);
+  const [appearance, setAppearance] = useState<Appearance>('night');
+  useEffect(() => {
+    try { if (localStorage.getItem('cibo.appearance') === 'day') setAppearance('day'); } catch {}
+  }, []);
+  function toggleTheme() {
+    const next = appearance === 'night' ? 'day' : 'night';
+    setAppearance(next);
+    try { localStorage.setItem('cibo.appearance', next); } catch {}
+  }
+  const [signingIn, setSigningIn] = useState(false);
+  const signInDialog = useRef<HTMLDialogElement>(null);
   const [clientId, setClientId] = useState('');
+  const [loginError, setLoginError] = useState(false);
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState('');
   const [view, setView] = useState<'files' | 'accounts' | 'mcp' | 'indexing' | 'backup'>(
@@ -150,7 +163,6 @@ export default function Drive() {
     void act(async () => {
       const config = await api('config');
       setClientId(config.clientId);
-      if (!config.clientId) setMessage('Google 로그인 설정이 필요합니다.');
       try {
         await refresh();
       } catch (e) {
@@ -159,7 +171,7 @@ export default function Drive() {
     });
   }, []);
   useEffect(() => {
-    if (user || !clientId || !ready || !login.current || !window.google) return;
+    if (!signingIn || user || !clientId || !ready || !login.current || !window.google) return;
     window.google.accounts.id.initialize({
       client_id: clientId,
       callback: ({ credential }) =>
@@ -170,12 +182,22 @@ export default function Drive() {
     });
     window.google.accounts.id.renderButton(login.current, {
       theme: 'outline',
+      shape: 'pill',
       size: 'large',
     });
-  }, [clientId, ready, user]);
+  }, [clientId, ready, user, signingIn]);
+  useEffect(() => {
+    if (signingIn && !user) signInDialog.current?.showModal();
+    if (user) setSigningIn(false);
+  }, [signingIn, user]);
   return (
-    <div className="shell">
-      <Sidebar
+    <DriveTheme.Provider value={{appearance, toggle:toggleTheme}}>
+    <div data-appearance={appearance} className={user ? 'shell drive-shell' : 'shell landing-shell'}>
+      <header className="drive-masthead">
+        <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
+        <ThemeSwitch />
+      </header>
+      {user && <Sidebar
         user={user}
         view={view}
         canManage={accounts.length > 0}
@@ -203,25 +225,29 @@ export default function Drive() {
             setView('files');
           })
         }
-      />
+      />}
       <main>
         {user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setView('backup')} />}
         {message && <p role="alert">{message}</p>}
         {!user && (
-          <section className="welcome">
-            <span className="brand-mark">
-              <Layers3 />
-            </span>
-            <h1>팀 문서 공간</h1>
-            <p>Google 계정으로 로그인하세요.</p>
-            <Script
+          <section className="drive-landing">
+            <img src="/icon.png" alt="" className="landing-logo" width="100" height="100"/>
+            <h1>Cibo Drive</h1>
+            <p>팀 문서를 한곳에 보관하고,<br/>질문으로 원문의 페이지까지 찾아보세요.</p>
+            <button className="landing-login" onClick={() => setSigningIn(true)}>로그인</button>
+            <a href="/about">Cibo Drive에 대해 알아보기 <ArrowUpRight size={16}/></a>
+            {signingIn && <Script
               src="https://accounts.google.com/gsi/client"
-              onReady={() => setReady(true)}
-              onError={() =>
-                setMessage('Google 로그인 화면을 불러올 수 없습니다.')
-              }
-            />
-            <div ref={login} />
+              onReady={() => { setLoginError(false); setReady(true); }}
+              onError={() => setLoginError(true)}
+            />}
+            {signingIn && <dialog className="login-dialog" ref={signInDialog} aria-labelledby="login-title"
+              onClose={() => setSigningIn(false)}>
+              <header><h2 id="login-title">Cibo Drive 로그인</h2>
+                <button aria-label="닫기" onClick={() => signInDialog.current?.close()}><X size={18}/></button></header>
+              <p>{!clientId ? 'Google 로그인 설정을 확인해 주세요.' : loginError ? 'Google 로그인 화면을 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.' : !ready ? 'Google 로그인을 불러오는 중…' : '팀 공간에 등록할 Google 계정을 선택하세요.'}</p>
+              <div ref={login} />
+            </dialog>}
           </section>
         )}
         {user && oauthRequest ? (
@@ -332,5 +358,6 @@ export default function Drive() {
         </nav>
       </main>
     </div>
+    </DriveTheme.Provider>
   );
 }

@@ -1,10 +1,11 @@
+import { ThemeSwitch } from './drive-theme';
 import { useEffect, useRef, useState } from 'react';
 import {
   DatabaseBackup,
   Files,
   ListChecks,
   Plug,
-  Layers3,
+  FolderOpen,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -29,9 +30,9 @@ function Brand() {
   return (
     <div className="brand">
       <span className="brand-mark">
-        <Layers3 />
+        <FolderOpen />
       </span>
-      <span>Cibo Drive</span>
+      <span>워크스페이스</span>
     </div>
   );
 }
@@ -176,7 +177,8 @@ export function Sidebar({
         >
           <Menu />
         </button>
-        <Brand />
+        <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
+        <ThemeSwitch />
       </header>
       <dialog
         id="mobile-sidebar"
