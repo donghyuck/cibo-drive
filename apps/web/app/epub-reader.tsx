@@ -16,6 +16,7 @@ type Chapter = {
   number: number;
   title: string;
   href: string;
+  tocPath?: string[] | null;
   offset: number;
   count: number;
 };
@@ -313,8 +314,8 @@ export function EpubReader({
                     ?.hidePopover();
                 }}
               >
-                <span>{ch.title}</span>
-                <small>{ch.number}장</small>
+                <span>{ch.tocPath?.join(' › ') || ch.title}</span>
+                <small>{ch.title !== '구간 '+ch.number ? '구간 '+ch.number : ''}</small>
               </button>
             ))}
           </nav>
@@ -390,7 +391,7 @@ export function EpubReader({
                 }}
               >
                 <header className="book-opening">
-                  <small>제 {chapter.number} 장</small>
+                  <small>{chapter.title !== '구간 '+chapter.number ? '구간 '+chapter.number : ''}</small>
                   <h3>{chapter.title}</h3>
                 </header>
                 {text.map((part, i) => (
@@ -426,9 +427,9 @@ export function EpubReader({
           <ChevronLeft size={16} aria-hidden="true" /> 이전
         </button>
         <span role="status">
-          {index + 1} / {book.chapters.length}장
+          구간 {index + 1} / {book.chapters.length}
           {text &&
-            ` · 이 장 ${pages.first + 1}${pages.visible === 2 && pages.first + 1 < pages.count ? '–' + Math.min(pages.first + 2, pages.count) : ''} / ${pages.count}쪽`}
+            ` · 현재 구간 ${pages.first + 1}${pages.visible === 2 && pages.first + 1 < pages.count ? '–' + Math.min(pages.first + 2, pages.count) : ''} / ${pages.count}쪽`}
         </span>
         <button
           disabled={

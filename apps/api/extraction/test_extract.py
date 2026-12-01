@@ -73,6 +73,25 @@ class SourceTests(unittest.TestCase):
         self.assertEqual([(s["start"],s["chapterTitle"],s["href"]) for s in parts], [(1,"첫 장","OPS/b.xhtml#one"),(2,"다음","OPS/a.xhtml")])
         self.assertEqual(parts[0]["text"], "첫\xa0본문")
 
+    def test_toc_provenance_and_legacy_link_coordinates(self):
+        book = io.BytesIO()
+        with zipfile.ZipFile(book, "w") as archive:
+            archive.writestr("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+            archive.writestr("book.opf", '<package><metadata><title>합성 책</title></metadata><manifest><item id="nav" href="nav.xhtml" properties="nav"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/><item id="d" href="d.xhtml" media-type="application/xhtml+xml"/><item id="ncx" href="old.ncx"/></manifest><spine toc="ncx"><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/><itemref idref="d"/></spine></package>')
+            archive.writestr("nav.xhtml", '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol><li><a href="a.xhtml">1장 준비</a><ol><li><a href="a.xhtml#s">도구 선택</a></li></ol></li></ol></nav></html>')
+            archive.writestr("old.ncx", '<ncx><navPoint><navLabel><text>2장 연습</text></navLabel><content src="b.xhtml"/></navPoint></ncx>')
+            archive.writestr("a.xhtml", '<html><body><p>준비물</p><p id="s">🧭 한글 근거</p></body></html>')
+            archive.writestr("b.xhtml", '<html><head><title>합성 책</title></head><body><p>연습문제</p></body></html>')
+            archive.writestr("c.xhtml", '<html><head><title>합성 책</title></head><body><h1>합성 책</h1><h2>후기</h2><p>끝</p></body></html>')
+            archive.writestr("d.xhtml", '<html><head><title>합성 책</title></head><body><p>판권</p></body></html>')
+        parts = extract(book.getvalue(), ".epub")["segments"]
+        self.assertEqual([(p["start"],p["href"]) for p in parts], list(enumerate(
+            ["a.xhtml","a.xhtml#s","b.xhtml","c.xhtml","d.xhtml"], 1)))
+        self.assertEqual(parts[1]["text"], "🧭 한글 근거")
+        self.assertEqual(parts[1]["tocPath"], ["1장 준비","도구 선택"])
+        self.assertEqual([(p["chapterTitle"],p["titleSource"]) for p in parts[2:]],
+                         [("2장 연습","toc"),("후기","heading"),("구간 5","section")])
+
     def test_text_and_markdown_line_ranges(self):
         for extension, encoding in [(".txt","utf-16"),(".md","utf-8-sig")]:
             sections = extract("\r\n# 제목\r\n한글\r\n\r\n끝".encode(encoding),extension)["segments"]

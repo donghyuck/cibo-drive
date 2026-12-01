@@ -879,6 +879,100 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(top.results.length, 1);
   assert.equal(top.results[0].fileId, bookId);
   assert.equal(top.results[0].unit, 'chapter');
+  if (!env.CIBO_TEST_EMBED_URL) {
+    const questions = [
+      '가람 공방이 루멘에 장기 투자한 이유는?',
+      '은빛 패널의 냉각 방식을 변경한 이유는?',
+    ];
+    const texts = [
+      '가람 공방의 공급 일정이다.',
+      '가람 공방의 신제품 행사다.',
+      '가람 공방의 이번 분기 출하다.',
+      '가람 공방은 루멘에 장기 투자를 결정했다. 반복 실험 시간을 줄이기 위해서다.',
+      '은빛 패널의 냉각 방식을 변경했다. 온도 편차를 줄이기 위해서다.',
+    ];
+    const res = await upload('실험 회의록.txt', texts.join('\n'));
+    assert.equal(res.status, 201);
+    const fixtureId = (await res.json()).id;
+    const source = texts.join('\n');
+    let pos = 0;
+    const snippets = texts.map((text) => {
+      const passage = {
+        unit: 'line',
+        start: 1,
+        end: 1,
+        segment: 0,
+        offset: pos,
+        text,
+      };
+      pos += Array.from(text).length + 1;
+      return passage;
+    });
+    await db.query(
+      `UPDATE doc_artcl_txt SET prcs_stts_cd='ready',src_sctn_list=$2,srch_sctn_list=$3
+      WHERE artcl_idntfr=$1`,
+      [
+        fixtureId,
+        JSON.stringify([{ unit: 'line', start: 1, end: 1, text: source }]),
+        JSON.stringify(snippets),
+      ],
+    );
+    await db.query(
+      "UPDATE doc_artcl_txt SET idx_stts_cd='ready',idx_mdl_nm=$2 WHERE artcl_idntfr=$1",
+      [fixtureId, provider.model],
+    );
+    // All three event passages outrank the direct answers by cosine alone.
+    for (let n = 0; n < texts.length; n++)
+      await db.query('INSERT INTO doc_sctn_idx VALUES ($1,$2,$3::real[])', [
+        fixtureId,
+        n,
+        n < 3 ? [25, 1] : [2, 1],
+      ]);
+    for (let n = 0; n < questions.length; n++) {
+      const ranked = await readTool('search_passages', {
+        question: questions[n],
+        limit: 10,
+      });
+      const direct = ranked.results.findIndex(
+        (r: { text: string }) => r.text === texts[3 + n],
+      );
+      assert.ok(direct >= 0 && direct < 3);
+      const local = ranked.results.filter(
+        (r: { fileId: string }) => r.fileId === fixtureId,
+      );
+      assert.equal(local.length, 5);
+      assert.ok(
+        local.filter(
+          (r: { score: number }) => r.score > ranked.results[direct].score,
+        ).length >= 3,
+      );
+      const indexes = ranked.groups.find((g: number[]) => g.includes(direct));
+      assert.equal(indexes.length, 5);
+      assert.equal(
+        new Set(indexes.map((i: number) => ranked.results[i].previewUrl)).size,
+        5,
+      );
+      for (const hit of local) {
+        const u = new URL(hit.previewUrl),
+          offset = Number(u.searchParams.get('offset'));
+        assert.equal(
+          Array.from(source)
+            .slice(offset, offset + Number(u.searchParams.get('length')))
+            .join(''),
+          hit.text,
+        );
+      }
+      const web = await (
+        await post('search/passages', member, { question: questions[n] })
+      ).json();
+      assert.ok(
+        web.results
+          .slice(0, 3)
+          .some((r: { text: string }) => r.text === texts[3 + n]),
+      );
+    }
+    await change(fixtureId, 'trash');
+  }
   // An indexed file in a different space must not appear even with an exact query.
   await db.query("INSERT INTO doc_space VALUES (2,'분리된 공간')");
   const foreignRoot = (
@@ -905,7 +999,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(contents.status, 'ready');
   assert.deepEqual(
     contents.chapters.map((c: { title: string }) => c.title),
-    ['Sample', 'Part Two', 'Part Three'],
+    ['구간 1', 'Part Two', 'Part Three'],
   );
   assert.deepEqual(
     (await readTool('get_file_metadata', { fileId: bookId })).chapters,
@@ -930,6 +1024,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const report = JSON.parse((scopedText.content as { text: string }[])[0].text);
   assert.deepEqual(report, scopedText.structuredContent);
   assert.deepEqual(report.segments, bookText.segments);
+  assert.deepEqual(report.sourceLabels, ['Part Two · 구간 2']);
   assert.equal(report.remaining, 0);
   assert.equal(
     new URL(report.citations[0]).searchParams.get('segment'),
@@ -955,6 +1050,8 @@ test('team approval, space access and original file lifecycle', async (t) => {
       start: 2,
       end: 2,
       chapterTitle: 'Part Two',
+      titleSource: 'toc',
+      tocPath: ['Part Two'],
       href: 'page.xhtml#end',
       text: 'Second chapter',
     },
