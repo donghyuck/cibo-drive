@@ -89,7 +89,8 @@ test('team approval, space access and original file lifecycle', async (t) => {
     masterSubject: 'master',
     verify: async (credential) => {
       if (!['master', 'member'].includes(credential)) throw new Error();
-      return { subject: credential, email: credential + '@example.com' };
+      return { subject: credential, email: credential + '@example.com',
+        picture: credential === 'member' ? 'https://untrusted.example/avatar.jpg' : undefined };
     },
   };
   app.use('/api/bootstrap', driveRouter({ ...settings, masterSubject: '' }));
@@ -141,6 +142,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const member = await login('member');
   const me = await (await request('me', member)).json();
   assert.equal(me.status, 'pending');
+  assert.equal(me.picture, null);
   assert.equal(
     (await (await request('me', await login('member'))).json()).id,
     me.id,
@@ -384,7 +386,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
     });
   assert.equal((await upload('invalid.exe', 'sample')).status, 400);
   assert.equal(
-    (await upload('large.txt', 'x'.repeat(30 * 1024 * 1024 + 1))).status,
+    (await upload('large.txt', 'x'.repeat(35 * 1024 * 1024 + 1))).status,
     413,
   );
   s3.middlewareStack.add(
@@ -984,10 +986,37 @@ test('team approval, space access and original file lifecycle', async (t) => {
     true,
   );
   await change(bookId, 'restore');
-  const maxBytes = 30 * 1024 * 1024;
+  assert.equal(
+    (await post('admin/upload-policy', master, { limitMiB: 35 })).status,
+    403,
+  );
+  assert.equal(
+    (
+      await post('admin/accounts/' + activated.id, master, {
+        status: 'active',
+        role: 'admin',
+        access: true,
+      })
+    ).status,
+    204,
+  );
+  const policy = () => request('upload-policy', member).then((r) => r.json());
+  const updateLimit = (limitMiB: unknown) =>
+    post('admin/upload-policy', master, { limitMiB });
+  assert.equal((await policy()).limitMiB, 35);
+  assert.equal(
+    (await post('admin/upload-policy', member, { limitMiB: 8 })).status,
+    403,
+  );
+  for (const invalid of [0, 65, 1.5, '35', null])
+    assert.equal((await updateLimit(invalid)).status, 400);
+  const maxBytes = 35 * 1024 * 1024;
   const exact = await upload('boundary.txt', 'a'.repeat(maxBytes - 1) + 'Z');
   assert.equal(exact.status, 201);
   const boundary = await exact.json();
+  assert.equal((await updateLimit(1)).status,200);
+  assert.equal((await policy()).limitMiB,1);
+  assert.equal((await upload('over.txt','a'.repeat(1024*1024+1))).status,413);
   const lastByte = await request('files/' + boundary.id + '/preview', member, {
     headers: { Range: 'bytes=-1' },
   });
@@ -1019,6 +1048,31 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.deepEqual((await makeFolder()).structuredContent,created.structuredContent);
   const payload='MCP byte transfer';
   const fileHash=createHash('sha256').update(payload).digest('hex');
+  assert.equal((await updateLimit(40)).status, 200);
+  const largeTicket = await uploader.callTool({
+    name: 'prepare_file_upload',
+    arguments: {
+      name: 'oversize.txt',
+      size: 36 * 1024 * 1024,
+      sha256: fileHash,
+    },
+  });
+  assert.ok(!largeTicket.isError, JSON.stringify(largeTicket.content));
+  assert.equal((await updateLimit(1)).status, 200);
+  assert.equal(
+    (
+      await request('mcp-uploads', '', {
+        method: 'PUT',
+        body: 'x',
+        headers: {
+          'content-type': 'application/octet-stream',
+          authorization: 'Bearer ' + largeTicket.structuredContent!.uploadToken,
+        },
+      })
+    ).status,
+    413,
+  );
+  assert.equal((await updateLimit(35)).status, 200);
   const ticket=await uploader.callTool({name:'prepare_file_upload',arguments:{name:'hello.txt',parentId:created.structuredContent!.id,size:payload.length,sha256:fileHash}});
   assert.ok(!ticket.isError,JSON.stringify(ticket.content));
   const put=(data:string)=>request('mcp-uploads','',{method:'PUT',body:data,headers:{'content-type':'application/octet-stream',authorization:'Bearer '+ticket.structuredContent!.uploadToken}});
@@ -1029,6 +1083,24 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(stored.sha256,fileHash);
   assert.deepEqual(await (await put(payload)).json(),stored);
   assert.equal(await (await request('files/'+stored.id,member)).text(),payload);
+  // A new upload in a different folder must not repeat the current MCP original.
+  assert.equal((await upload('다른 이름.txt',payload)).status,409);
+  const second=await uploader.callTool({name:'prepare_file_upload',arguments:{name:'second.txt',parentId:root,size:payload.length,sha256:fileHash}});
+  const duplicatePut=await request('mcp-uploads','',{method:'PUT',body:payload,headers:{
+    'content-type':'application/octet-stream',authorization:'Bearer '+second.structuredContent!.uploadToken}});
+  assert.equal(duplicatePut.status,409);
+  assert.match((await duplicatePut.json()).error,/hello\.txt/);
+  await db.query('UPDATE doc_artcl SET file_sha256=NULL,file_sz=NULL WHERE artcl_idntfr=$1',[stored.id]);
+  assert.equal((await upload('이전 형식.txt',payload)).status,409);
+  assert.equal((await put(payload)).status,200);
+  await change(stored.id,'trash');
+  const fresh=await upload('재업로드.txt',payload);
+  assert.equal(fresh.status,201);
+  const freshId=(await fresh.json()).id;
+  await db.query('UPDATE doc_artcl SET doc_space_idntfr=2,up_artcl_idntfr=$1 WHERE artcl_idntfr=$2',[foreignRoot,freshId]);
+  assert.equal((await upload('공간 분리.txt',payload)).status,201);
+  const racing = await Promise.all([upload('동시 A.txt','duplicate-race'),upload('동시 B.txt','duplicate-race')]);
+  assert.deepEqual(racing.map(r=>r.status).sort(),[201,409]);
   await grant('active','viewer',true);
   assert.equal((await put(payload)).status,403);
   await grant('active','editor',true);

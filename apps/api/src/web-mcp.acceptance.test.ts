@@ -130,6 +130,7 @@ test(
             throw Error('Unknown fixture identity');
           return {
             subject: credential,
+            picture: credential === 'owner' ? 'https://lh3.googleusercontent.com/fixture-avatar' : undefined,
             email: credential + '@example.invalid',
           };
         },
@@ -158,14 +159,26 @@ test(
           }
         } } };
       ` }));
+    const avatar = 'https://lh3.googleusercontent.com/fixture-avatar';
+    await signInContext.route(avatar, route => route.fulfill({contentType:'image/png',
+      body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWO8AAAAASUVORK5CYII=','base64')}));
     const landing = await signInContext.newPage();
     await landing.goto(origin);
     await landing.getByRole('button', {name:'로그인',exact:true}).click();
     await landing.getByRole('dialog', {name:'Cibo Drive 로그인'}).getByRole('button', {name:'시험 계정 선택'}).click();
     await landing.getByRole('button', {name:'로그아웃'}).waitFor();
+    const accountImage = landing.locator('.desktop-rail .avatar img');
+    await accountImage.waitFor();
+    await accountImage.evaluate(async el => { await (el as HTMLImageElement).decode(); });
+    assert.equal(await accountImage.getAttribute('referrerpolicy'),'no-referrer');
+    assert.equal((await (await landing.request.get(origin+'/api/me')).json()).picture,avatar);
+    await signInContext.route(avatar, route => route.abort());
+    await landing.reload();
+    await landing.locator('.desktop-rail .avatar').getByText('O',{exact:true}).waitFor();
     await signInContext.close();
     const login = async (subject: string) => {
       const ctx = await browser.newContext();
+      await ctx.route(avatar, route => route.abort());
       const response = await ctx.request.post(origin + '/api/login', {
         headers: { Origin: origin },
         data: { credential: subject },
@@ -268,6 +281,18 @@ test(
       "INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr) SELECT acnt_idntfr,1 FROM user_acnt WHERE oidc_subject='owner' ON CONFLICT DO NOTHING",
     );
     await owner.reload();
+    await button(owner, '계정 관리').click();
+    const limitField = owner.getByLabel('파일당 업로드 한도 (MiB)');
+    await owner.locator('input[type=number]:enabled').waitFor();
+    assert.equal(await limitField.inputValue(),'35');
+    await limitField.fill('36');
+    await button(owner, '한도 저장').click();
+    await owner.getByText('파일당 업로드 한도를 36 MiB로 저장했습니다.').waitFor();
+    await editor.reload();
+    await editor.getByText(/파일당 최대 36 MiB/).first().waitFor();
+    await limitField.fill('35');
+    await button(owner, '한도 저장').click();
+    await owner.getByText('파일당 업로드 한도를 35 MiB로 저장했습니다.').waitFor();
     await button(owner, '색인 관리').click();
     await owner.getByText('Embedding HTTP 429', { exact: true }).waitFor();
     await button(owner, existing + ' 재시도').click();
@@ -1091,6 +1116,14 @@ test(
         .getByText(/비용 미산정 1건/)
         .waitFor();
     }
+    const duplicateBytes = Buffer.from('중복 교체 독립 원본');
+    const otherOriginal = await owner.request.post(origin+'/api/files?'+new URLSearchParams({parent:rootId,name:'중복 교체 시험.txt'}),{
+      headers:{Origin:origin,'Content-Type':'application/octet-stream'},data:duplicateBytes,
+    });
+    assert.equal(otherOriginal.status(),201);
+    const beforeDuplicate = await read('list_file_versions',{fileId:id});
+    assert.equal((await put(await prepare(duplicateBytes,beforeDuplicate.currentRevision),duplicateBytes)).status(),409);
+    assert.deepEqual(await read('list_file_versions',{fileId:id}),beforeDuplicate);
     const otherSpace = randomUUID();
     await db.query("INSERT INTO doc_space VALUES (2,'다른 공간')");
     await db.query(
@@ -1304,6 +1337,10 @@ test(
     const books = [];
     for (const form of ['NFC', 'NFD'] as const) {
       const name = '합성 한글 서적'.normalize(form) + '-' + form + '.epub';
+      // Add a legal ZIP archive comment to distinguish the two EPUB byte streams.
+      const bookBytes=Buffer.from(epub);
+      assert.equal(bookBytes.readUInt32LE(bookBytes.length-22),0x06054b50);
+      bookBytes.writeUInt16LE(form.length,bookBytes.length-2);
       const uploaded = await owner.request.post(
         origin + '/api/files?' + new URLSearchParams({ parent: shelf, name }),
         {
@@ -1311,7 +1348,7 @@ test(
             Origin: origin,
             'Content-Type': 'application/octet-stream',
           },
-          data: epub,
+          data: Buffer.concat([bookBytes,Buffer.from(form)]),
         },
       );
       assert.equal(uploaded.status(), 201);

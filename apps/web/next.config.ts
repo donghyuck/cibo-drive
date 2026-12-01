@@ -6,7 +6,7 @@ const config: NextConfig = {
   output: staticExport ? 'export' : 'standalone',
   poweredByHeader: false,
   devIndicators: { position: 'bottom-right' },
-  experimental: { proxyClientMaxBodySize: '32mb' },
+  experimental: { proxyClientMaxBodySize: '65mb' },
   rewrites: staticExport
     ? undefined
     : async () => {

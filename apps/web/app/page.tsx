@@ -3,6 +3,7 @@
 import { DriveTheme, ThemeSwitch, type Appearance } from './drive-theme';
 import { ArrowUpRight, X } from 'lucide-react';
 import { BackupAlert } from './backup-alert';
+import { UploadSettings } from './upload-settings';
 import { BackupSettings } from './backup-settings';
 import { IndexOperations } from './index-operations';
 import { McpConnections } from './mcp-connections';
@@ -17,6 +18,7 @@ type Status = 'pending' | 'active' | 'suspended';
 type Account = {
   id: string;
   email: string;
+  picture?: string | null;
   role: Role;
   status: Status;
   space_id: number | null;
@@ -304,6 +306,7 @@ export default function Drive() {
         ) : user && view === 'accounts' && accounts.length > 0 ? (
           <section className="admin">
             <h1>계정 관리</h1>
+            {!!user.space_id && <UploadSettings />}
             {accounts.map((a) => (
               <AccountForm
                 key={JSON.stringify([

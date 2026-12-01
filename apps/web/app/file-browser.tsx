@@ -26,10 +26,9 @@ import { EvidenceSearch, type EvidenceHit } from './evidence-search';
 import { FilePreview } from './file-preview';
 import { api, post } from './drive-api';
 
-const maxFileMiB = 30;
-const uploadHint = `파일당 최대 ${maxFileMiB} MiB · PDF, DOCX, TXT, MD, EPUB`;
 
 export type Folder = {
+  uploadLimitMiB: number;
   current: { id: string; name: string; parent_id: string | null };
   entries: {
     id: string;
@@ -70,6 +69,7 @@ export function FileBrowser({
   writable: boolean;
 }) {
   const [folder, setFolder] = useState(initial);
+  const uploadHint = `파일당 최대 ${folder.uploadLimitMiB} MiB · PDF, DOCX, TXT, MD, EPUB`;
   const [trail, setTrail] = useState([initial.current]);
   const [preview, setPreview] = useState<
     (Pick<DriveItem, 'id' | 'name'> & { source?: EvidenceHit; replaced?: boolean }) | null
@@ -268,6 +268,8 @@ export function FileBrowser({
     void perform(async () => {
       let count = 0;
       try {
+        const {limitMiB:maxFileMiB} = await api('upload-policy');
+        setFolder(previous => ({...previous, uploadLimitMiB:maxFileMiB}));
         for (const file of files) {
           if (file.size > maxFileMiB * 1024 * 1024)
             throw new Error(

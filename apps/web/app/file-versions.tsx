@@ -80,8 +80,8 @@ function VersionChecksum({
                 );
                 return;
               }
-              if (file.size > 30 * 1024 * 1024) {
-                setResult('파일당 최대 크기는 30 MiB입니다.');
+              if (file.size > 64 * 1024 * 1024) {
+                setResult('비교할 파일은 최대 64 MiB까지 지원합니다.');
                 return;
               }
               void compare(() => file.arrayBuffer(), file.name);

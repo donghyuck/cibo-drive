@@ -1,8 +1,9 @@
+import {maxUploadMiB,uploadBody,uploadLimit} from './upload-policy.js';
 import { purgeRoutes } from './trash-purge.js';
 import { backupAdmin } from './backup-admin.js';
 import {listFileVersions} from './file-versions.js';
 import {restoreFileVersion} from './drive-create.js';
-import {createEntry,fileName,maxFileSize} from './drive-create.js';
+import {createEntry,fileName} from './drive-create.js';
 import {uploadEndpoint} from './mcp-write.js';
 import { indexOperations } from './index-operations.js';
 import { oauthProtocolRoutes, oauthConsentRoutes } from './mcp-oauth.js';
@@ -27,6 +28,7 @@ import type { Readable } from 'node:stream';
 import type { EmbeddingProvider } from './embeddings.js';
 
 export interface Identity {
+  picture?: string;
   subject: string;
   email: string;
 }
@@ -51,8 +53,16 @@ export function googleVerifier(clientId: string) {
     const claims = ticket.getPayload();
     if (!claims?.sub || !claims.email_verified || !claims.email)
       throw new Error('Invalid identity');
-    return { subject: claims.sub, email: claims.email };
+    return { subject: claims.sub, email: claims.email, picture: claims.picture };
   };
+}
+
+function profilePicture(value?: string) {
+  if (!value || value.length > 2048 || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+      !url.hostname.endsWith('.googleusercontent.com')) return null;
+  return url.href;
 }
 
 const cookieName = 'cibo_session';
@@ -113,8 +123,8 @@ export function driveRouter(settings: Settings) {
         ],
       );
       await client.query(
-        "INSERT INTO lgn_ssn VALUES ($1,$2,now()+interval '8 hours')",
-        [hash(token), account.rows[0].id],
+        "INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,prfl_img_url) VALUES ($1,$2,now()+interval '8 hours',$3)",
+        [hash(token), account.rows[0].id, profilePicture(identity.picture)],
       );
     });
     res
@@ -129,7 +139,7 @@ export function driveRouter(settings: Settings) {
   });
   router.use(async (req, res, next) => {
     const { rows } = await db.query(
-      `SELECT a.acnt_idntfr AS id,a.user_eml_addr AS email,a.acnt_stts_cd AS status,a.role_cd AS role,a.oidc_subject AS subject,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge FROM user_acnt a
+      `SELECT a.acnt_idntfr AS id,a.user_eml_addr AS email,a.acnt_stts_cd AS status,a.role_cd AS role,a.oidc_subject AS subject,s.prfl_img_url AS picture,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge FROM user_acnt a
       JOIN lgn_ssn s ON s.acnt_idntfr=a.acnt_idntfr LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr
       WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now()`,
       [digest(req)],
@@ -146,6 +156,21 @@ export function driveRouter(settings: Settings) {
     if (u.role !== 'admin' || u.status !== 'active')
       throw new HttpError(403, '관리 권한이 필요합니다.');
     next();
+  });
+  router.post('/admin/upload-policy', async (req, res) => {
+    const space = res.locals.user.space_id;
+    if (!space) throw new HttpError(403, '문서 공간 권한이 필요합니다.');
+    const limit = req.body?.limitMiB;
+    if (!Number.isInteger(limit) || limit < 1 || limit > maxUploadMiB)
+      throw new HttpError(
+        400,
+        `1~${maxUploadMiB} MiB 사이의 정수를 입력하세요.`,
+      );
+    await db.query(
+      'UPDATE doc_space SET file_upld_lmt_mib=$1 WHERE doc_space_idntfr=$2',
+      [limit, space],
+    );
+    res.json({ limitMiB: limit });
   });
   router.use('/admin/backup', backupAdmin(settings.backupDirectory));
   router.use('/admin/indexing', indexOperations(settings));
@@ -209,6 +234,12 @@ export function driveRouter(settings: Settings) {
       throw new HttpError(403, '문서 공간 권한이 필요합니다.');
     next();
   });
+  router.get('/upload-policy', async (_req, res) =>
+    res.json({
+      limitMiB: await uploadLimit(db, res.locals.user.space_id),
+      maxMiB: maxUploadMiB,
+    }),
+  );
   router.post('/search/passages', async (req, res) => {
     const question = req.body?.question;
     if (
@@ -246,23 +277,16 @@ export function driveRouter(settings: Settings) {
   });
   router.use(entryRoutes(db));
   router.get('/folder', async (req, res) => {
-    res.json(
-      await listFolder(
-        db,
-        res.locals.user.space_id,
-        req.query.id,
-        null,
-        0,
-        true,
-      ),
-    );
+    const space = res.locals.user.space_id;
+    const folder = await listFolder(db, space, req.query.id, null, 0, true);
+    res.json({ ...folder, uploadLimitMiB: await uploadLimit(db, space) });
   });
   router.post('/folders', async (req, res) => {
     const name = nameOf(req.body?.name);
     const parent = await folder(db, req.body?.parent, res.locals.user.space_id);
     res.status(201).json(await createEntry(settings,res.locals.user,parent.id,name,null));
   });
-  router.post('/files', express.raw({type:'application/octet-stream',limit:maxFileSize}), async(req,res)=>{
+  router.post('/files', uploadBody(db), async(req,res)=>{
     const name=fileName(req.query.name);
     if (!Buffer.isBuffer(req.body)) throw new HttpError(400,'원본 파일이 필요합니다.');
     const parent=await folder(db,req.query.parent,res.locals.user.space_id);
@@ -422,7 +446,7 @@ export function driveRouter(settings: Settings) {
           : status === 409
             ? '같은 이름이 있습니다.'
             : status === 413
-              ? '30 MiB 이하 파일을 선택하세요.'
+              ? '요청 크기가 허용 한도를 초과했습니다.'
               : '요청을 처리할 수 없습니다.',
     });
   }) satisfies express.ErrorRequestHandler);

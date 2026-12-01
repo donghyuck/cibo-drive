@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 
-const maxBytes = 30 * 1024 * 1024;
+import {maxUploadMiB,MiB} from './upload-policy.js';
+const maxBytes = maxUploadMiB * MiB;
 const lifetimeMs = 5 * 60_000;
 type DiskFile = { handle: FileHandle; size: number };
 type Entry = {
