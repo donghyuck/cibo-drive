@@ -6,7 +6,8 @@ import { embeddingProvider, indexNext, retryIndex } from './embeddings.js';
 import { rebuildPassages } from './passages.js';
 import { Readable } from 'node:stream';
 import { chromium } from 'playwright-core';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1423,6 +1424,22 @@ test('team approval, space access and original file lifecycle', async (t) => {
     const coverPath = new URL(coverBook.books[0].coverUrl).pathname.slice(5)+'?revision='+coverBook.books[0].revision;
     assert.equal((await request(coverPath,member)).status,200);
     assert.equal((await request(coverPath.replace(/revision=\d+/,'revision=2147483647'),member)).status,404);
+    const { stdout: benchmarkOutput } = await promisify(execFile)(
+      process.execPath,
+      ['scripts/benchmark-mcp-compare.mjs'],
+      {
+        env: { ...process.env, CIBO_BENCH_ORIGIN: mcpEndpoint.origin,
+          CIBO_BENCH_TOKEN: issued.token, CIBO_BENCH_MODE: 'compact',
+          CIBO_BENCH_REPETITIONS: '1' },
+      },
+    );
+    const benchmarkEvents = benchmarkOutput.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(benchmarkEvents.slice(0, 4).map(sample => sample.scenario),
+      ['criticism','python','ai','absent']);
+    assert.ok(benchmarkEvents.slice(0, 4).every(sample =>
+      sample.id.startsWith('bench-') && sample.bytes > 0 && sample.bytes <= 5000));
+    assert.equal(benchmarkEvents.at(-1).failures, 0);
+    assert.equal(benchmarkEvents.at(-1).complete, false);
     const wrongFolder = await call('compare_documents', {
       ...args,
       folderId: child,

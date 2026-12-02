@@ -15,7 +15,7 @@ type Trace = {
   start: number;
   stages: Partial<Record<Phase, number>>;
   tool?: string;
-  bytes?: number;
+  benchmarkRequestId?: string;
   vectorCache?: 'hit' | 'miss';
   resultReady?: number;
 };

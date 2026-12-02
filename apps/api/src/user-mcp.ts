@@ -635,7 +635,7 @@ export function mcpEndpoint(settings: Settings) {
       if(trace.resultReady!==undefined) trace.stages.transport_after_tool=performance.now()-trace.resultReady;
       console.info(JSON.stringify({event:'mcp_timing',tool:trace.tool,status:res.statusCode,
         ms:performance.now()-trace.start,stages:trace.stages,bytes:bodyBytes,
-        vectorCache:trace.vectorCache}));
+        vectorCache:trace.vectorCache,requestId:trace.benchmarkRequestId}));
     });
     mcpTrace.run(trace,next);
   });
@@ -668,6 +668,12 @@ export function mcpEndpoint(settings: Settings) {
     next();
   });
   r.post('/', express.json({ limit: '32kb' }), async (req, res, next) => {
+    const trace = mcpTrace.getStore();
+    const requestId = req.body?.id;
+    if (trace && typeof requestId === 'string' &&
+        /^bench-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,3}$/.test(requestId)) {
+      trace.benchmarkRequestId = requestId;
+    }
     const server = userServer(
       settings,
       res.locals.mcpSpace,

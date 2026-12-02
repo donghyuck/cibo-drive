@@ -18,7 +18,11 @@ export async function comparisonEmbedding(
         provider.embed([question], { space, purpose: 'mcp' }),
       )
     )[0];
-  if (process.env.CIBO_COMPARE_CACHE === 'false') return embed();
+  const trace = mcpTrace.getStore();
+  if (process.env.CIBO_COMPARE_CACHE === 'false') {
+    if (trace) trace.vectorCache = 'miss';
+    return embed();
+  }
   let cache = caches.get(provider);
   if (!cache) {
     cache = new Map();
@@ -29,7 +33,6 @@ export async function comparisonEmbedding(
   const key = createHash('sha256')
     .update(space + '\0' + question)
     .digest('hex');
-  const trace = mcpTrace.getStore();
   const previous = cache.get(key);
   cache.delete(key);
   if (previous && previous.expires > Date.now()) {
