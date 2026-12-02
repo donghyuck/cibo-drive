@@ -112,6 +112,12 @@ export async function compareDocuments(
   if (topics.has('한국사'))
     ['한국현대사', '한국근현대사'].forEach((name) => topics.add(name));
   const pattern = termPattern(topics);
+  // Korean literals have no case variants and need no word-boundary checks.
+  const topicTerms = [...topics];
+  const literalMatches =
+    topicTerms.length > 0 && topicTerms.every((term) => /^[가-힣 ]+$/u.test(term))
+      ? topicTerms.flatMap((term) => [term, term.normalize('NFD')])
+      : null;
   const contentsRequested = asksForContents.test(options.question);
   const compact = options.responseMode === 'compact';
   const includeToc = options.includeToc ?? (!compact || contentsRequested);
@@ -133,6 +139,10 @@ export async function compareDocuments(
       return sum + value * value;
     }, 0),
   );
+  const cosine = process.env.CIBO_PGVECTOR === 'true'
+    ? `SELECT nullif(1 - (i.emb_vctr::public.vector OPERATOR(public.<=>) ($2::real[])::public.vector), 'NaN'::float8) AS sim WHERE $14::float8 > 0`
+    : `SELECT sum(x::float8*($2::real[])[n])/nullif(sqrt(sum(x::float8*x))*$14::float8,0) AS sim
+        FROM unnest(i.emb_vctr) WITH ORDINALITY v(x,n)`;
   const {
     rows: [page],
   } = await timed('database_search', () =>
@@ -155,16 +165,22 @@ export async function compareDocuments(
     ), metadata AS MATERIALIZED (
       SELECT f.*,t.srch_sctn_list,t.cmp_sctn_ready,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
         CASE WHEN $6::text IS NOT NULL AND
-          concat_ws(' ',f.name,t.src_sctn_list->0->>'documentTitle') COLLATE "C" ~* $6 THEN 0
+          concat_ws(' ',f.name,t.cmp_src_meta->>'title') COLLATE "C" ~* $6 THEN 0
           WHEN $6::text IS NOT NULL AND CASE WHEN lower(f.name) LIKE '%.pdf' THEN
-            (t.src_sctn_list->0->>'documentOutline') COLLATE "C" ~* $6
-            ELSE EXISTS (SELECT FROM jsonb_array_elements(t.src_sctn_list) s
-              WHERE concat_ws(' ',s->>'chapterTitle',s->>'tocPath',s->>'documentOutline') COLLATE "C" ~* $6)
+            (t.cmp_src_meta->>'outline') COLLATE "C" ~* $6
+            ELSE EXISTS (SELECT FROM jsonb_array_elements_text(t.cmp_src_meta->'headings') AS s(heading)
+              WHERE s.heading COLLATE "C" ~* $6)
             END THEN 1 ELSE 4 END AS metadata_rank
       FROM scoped f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
     ), passage_rows AS MATERIALIZED (
       SELECT f.id,p.ordinal,p.unit,p.start_pos,
-        ($6::text IS NOT NULL AND p.body COLLATE "C" ~* $6) AS topical
+        CASE WHEN $22::text[] IS NOT NULL AND p.body IS NOT NULL THEN
+          EXISTS (
+            SELECT FROM unnest($22::text[]) AS topic(term)
+            WHERE strpos(p.body,topic.term)>0
+          )
+        ELSE ($6::text IS NOT NULL AND p.body COLLATE "C" ~* $6)
+        END AS topical
       FROM metadata f CROSS JOIN LATERAL (
         SELECT s.sctn_sn AS ordinal,s.unit,s.start_pos,s.passage->>'text' AS body
         FROM doc_cmp_sctn s WHERE f.cmp_sctn_ready AND s.artcl_idntfr=f.id
@@ -213,8 +229,7 @@ export async function compareDocuments(
     ), scores AS MATERIALIZED (
       SELECT f.*,cosine.sim FROM samples f
       JOIN doc_sctn_idx i ON i.artcl_idntfr=f.id AND i.sctn_sn=f.ordinal
-      CROSS JOIN LATERAL (SELECT sum(x::float8*($2::real[])[n])/nullif(sqrt(sum(x::float8*x))*$14::float8,0) AS sim
-        FROM unnest(i.emb_vctr) WITH ORDINALITY v(x,n)) cosine
+      CROSS JOIN LATERAL (${cosine}) cosine
       WHERE cardinality(i.emb_vctr)=cardinality($2::real[]) AND cosine.sim IS NOT NULL
     ), thematic AS MATERIALIZED (
       SELECT id,avg(strongest) AS strength FROM (
@@ -241,11 +256,11 @@ export async function compareDocuments(
         AND ($6::text IS NULL OR $4 IS NOT NULL OR f.rank<2 OR i.sim>=0.42 OR i.topical)
     ), books AS (
       SELECT f.*,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
-        coalesce(jsonb_array_length(t.src_sctn_list),0) AS segments,
+        coalesce((t.cmp_src_meta->>'segments')::int,0) AS segments,
         CASE WHEN $15::boolean AND t.catalog_rev_no=f.revision THEN
           CASE WHEN (t.catalog_json->'extracts'->0->>'text') COLLATE "C" ~* $19
             THEN jsonb_set(t.catalog_json,'{extracts}','[]'::jsonb) ELSE t.catalog_json END END AS catalog,
-        t.src_sctn_list->0->>'author' AS author,t.src_sctn_list->0->>'documentTitle' AS title,
+        t.cmp_src_meta->>'author' AS author,t.cmp_src_meta->>'title' AS title,
         CASE WHEN $11::boolean THEN ARRAY(SELECT DISTINCT ON ((s->>'start')::int)
           json_build_object('label',left(coalesce(nullif(array_to_string(ARRAY(
             SELECT jsonb_array_elements_text(s->'tocPath')
@@ -255,7 +270,7 @@ export async function compareDocuments(
             AND coalesce(s->>'chapterTitle','') !~* '^part[0-9]+$'
           ORDER BY (s->>'start')::int,ord LIMIT 8) ELSE '{}'::json[] END AS contents,
         CASE WHEN $11::boolean THEN ARRAY(SELECT json_build_object('label',item->>'label','segment',anchor.segment,'page',item->>'page')
-          FROM jsonb_array_elements(t.src_sctn_list->0->'documentOutline') WITH ORDINALITY outline(item,ord)
+          FROM jsonb_array_elements(nullif(t.cmp_src_meta->'outline','null'::jsonb)) WITH ORDINALITY outline(item,ord)
           LEFT JOIN LATERAL (SELECT (n-1)::int AS segment
             FROM jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY parts(s,n)
             WHERE s->>'unit'='page' AND s->>'start'=item->>'page' ORDER BY n LIMIT 1) anchor ON true
@@ -296,6 +311,7 @@ export async function compareDocuments(
         navigationPattern,
         termPattern(terms),
         prosePattern,
+        literalMatches,
       ],
     ),
   );

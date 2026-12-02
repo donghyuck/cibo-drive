@@ -181,6 +181,8 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/025-passage-search-body.sql', import.meta.url), 'utf8'));
     if (!(await client.query("SELECT to_regclass(current_schema() || '.doc_sctn_prefix') AS id")).rows[0].id)
       await client.query(await readFile(new URL('../migrations/026-space-candidates.sql', import.meta.url), 'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='doc_artcl_txt'::regclass AND attname='cmp_src_meta' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/027-comparison-metadata.sql', import.meta.url), 'utf8'));
     // Preserve account IDs, memberships and history from earlier M1 builds.
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);
