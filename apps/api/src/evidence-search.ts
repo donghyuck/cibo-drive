@@ -85,6 +85,14 @@ export function questionTerms(question: string) {
   return [...new Set(terms)].slice(0, 16);
 }
 
+const discoveryStopWords = new Set(
+  ('how what when why where does do is are should would might can could which ' +
+    'the and for this that with about from into between versus many much more ' +
+    'most of an than before after use using often 팀 문서 내용 자료 어떤 경우 무엇 ' +
+    '무엇인가요 방법 어떻게 하는 정하나요 있나요 여부 알려 이유 세운 기준 얼마인가요 언제인가요'
+  ).split(' '),
+);
+
 // Only decision questions need this extra ranking signal. A passage that
 // explicitly states a selection criterion can be more useful than an overview.
 const asksForDecision =
@@ -149,13 +157,13 @@ export async function searchPassages(
   // candidate stages, replacing only the cosine calculation when enabled.
   const nativeCosine = process.env.CIBO_PGVECTOR === 'true';
   const spaceSearch = Boolean(nativeCosine && coarseVector && !fileId && !range);
-  // Calibrated for discovery with the full-size OpenAI small embedding.
-  // Explicit document and source-range searches keep their existing recall.
-  const minimumSimilarity =
+  // Only unscoped discovery with the calibrated model uses the evidence gate.
+  const supportTerms =
     !fileId && !range && embeddings.model === 'text-embedding-3-small@1536'
-      ? 0.30
+      ? terms.filter((term) => !discoveryStopWords.has(term))
       : null;
-  const floorParam = nativeCosine ? '$16' : '$18';
+  const supportParam = nativeCosine ? '$16' : '$18';
+  const supportMaterialization = supportTerms ? 'MATERIALIZED' : 'NOT MATERIALIZED';
   const storedPrefix = spaceSearch ? 'i.prefix' : 'i.emb_vctr[1:cardinality($14::real[])]';
   const prefixScore = nativeCosine
     ? `SELECT nullif(1 - (${storedPrefix}::public.vector OPERATOR(public.<=>) ($14::real[])::public.vector), 'NaN'::float8) AS sim`
@@ -229,7 +237,7 @@ export async function searchPassages(
             FROM unnest($10::text[]) AS terms(term)
           ) terms
         ), shortlist AS MATERIALIZED (
-          SELECT p.artcl_idntfr,p.cn_ver_no,p.artcl_nm,p.path,p.sctn_sn,p.passage,p.matches,p.identifier_boost
+          SELECT p.artcl_idntfr,p.cn_ver_no,p.artcl_nm,p.path,p.sctn_sn,p.passage,${supportTerms ? 'p.body' : 'NULL::text AS body'},p.matches,p.identifier_boost
           FROM lexical p JOIN ${spaceSearch ? 'doc_sctn_prefix' : 'doc_sctn_idx'} i USING(artcl_idntfr,sctn_sn)
           WHERE ${spaceSearch ? 'i.dims' : 'cardinality(i.emb_vctr)'}=cardinality($2::real[])
           ORDER BY CASE WHEN $14::real[] IS NOT NULL AND p.total>$15 THEN
@@ -240,15 +248,30 @@ export async function searchPassages(
             ), coalesce(p.matches,0)) + p.identifier_boost
             END DESC NULLS LAST, p.artcl_idntfr, p.sctn_sn
           LIMIT $15
-        ), ranked AS (
-          SELECT p.*,sim.score,coalesce(0.7*sim.score + p.matches,sim.score) + p.identifier_boost AS relevance
+        ), scored AS ${supportMaterialization} (
+          SELECT p.*,sim.score
           FROM shortlist p JOIN doc_sctn_idx i USING(artcl_idntfr,sctn_sn)
           CROSS JOIN LATERAL (
             ${fullScore}
           ) sim
-          WHERE (sim.score > 0 OR (sim.score IS NOT NULL AND coalesce(p.matches,0) > 0))
-          AND (${floorParam}::float8 IS NULL OR sim.score >= ${floorParam})
-          ORDER BY relevance DESC,sim.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
+        ), support AS ${supportMaterialization} (
+          SELECT p.*, CASE WHEN ${supportParam}::text[] IS NOT NULL
+            AND p.score >= 0.30 AND p.score < 0.45
+            THEN regexp_split_to_array(p.body COLLATE "C",'[^a-z0-9]+')
+            END AS words
+          FROM scored p
+        ), ranked AS (
+          SELECT p.*,coalesce(0.7*p.score + p.matches,p.score) + p.identifier_boost AS relevance
+          FROM support p
+          WHERE (p.score > 0 OR (p.score IS NOT NULL AND coalesce(p.matches,0) > 0))
+          AND (${supportParam}::text[] IS NULL OR p.score >= 0.45 OR (
+            p.score >= 0.30 AND cardinality(${supportParam}) > 0 AND
+            (SELECT count(*) FROM unnest(${supportParam}) term WHERE
+              CASE WHEN term ~ '^[a-z0-9]+$' THEN term=ANY(p.words)
+              ELSE strpos(p.body,term)>0 END
+            ) >= least(cardinality(${supportParam}),2)
+          ))
+          ORDER BY relevance DESC,p.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
         )
         SELECT r.artcl_idntfr AS "fileId",r.artcl_nm AS name,r.path,r.score,r.relevance AS "rankScore",
           r.cn_ver_no AS revision,r.passage
@@ -271,7 +294,7 @@ export async function searchPassages(
           coarseVector,
           shortlistSize,
           ...(nativeCosine ? [] : [queryNorm, coarseNorm]),
-          minimumSimilarity,
+          supportTerms,
         ],
       );
     }),

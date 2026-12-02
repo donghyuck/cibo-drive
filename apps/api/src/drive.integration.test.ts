@@ -1744,7 +1744,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
       assert.equal((await discover(goldenId)).results[0].segment, 1);
       await db.query(
         `UPDATE doc_sctn_idx
-         SET emb_vctr=ARRAY[0.5,0.866]::real[]||array_fill(0::real,ARRAY[1534])
+         SET emb_vctr=ARRAY[0.35,0.937]::real[]||array_fill(0::real,ARRAY[1534])
          WHERE artcl_idntfr=$1 AND sctn_sn=1`, [goldenId],
       );
       const supported = await discover();
