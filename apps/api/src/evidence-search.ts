@@ -266,13 +266,19 @@ export async function searchPassages(
           WHERE (p.score > 0 OR (p.score IS NOT NULL AND coalesce(p.matches,0) > 0))
           AND (${supportParam}::text[] IS NULL OR p.score >= 0.45 OR (
             p.score >= 0.30 AND cardinality(${supportParam}) > 0 AND
-            (SELECT count(*) FROM unnest(${supportParam}) term WHERE
-              CASE WHEN term ~ '^[a-z0-9]+$' THEN term=ANY(p.words)
-              ELSE strpos(p.body,term)>0 END
-            ) >= least(
-              4,
-              greatest(2, ceil(cardinality(${supportParam}) * 0.4)),
-              cardinality(${supportParam})
+            (SELECT count(*) >= least(
+                4,
+                greatest(2, ceil(cardinality(${supportParam}) * 0.4)),
+                cardinality(${supportParam})
+              )
+              AND (
+                cardinality(${supportParam}) < 6 OR
+                coalesce(bool_or(term_order > cardinality(${supportParam})
+                  - greatest(2, cardinality(${supportParam}) / 3)), false)
+              )
+              FROM unnest(${supportParam}) WITH ORDINALITY AS terms(term,term_order)
+              WHERE CASE WHEN term ~ '^[a-z0-9]+$' THEN term=ANY(p.words)
+                ELSE strpos(p.body,term)>0 END
             )
           ))
           ORDER BY relevance DESC,p.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
