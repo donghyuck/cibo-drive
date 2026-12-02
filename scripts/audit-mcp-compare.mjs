@@ -17,19 +17,22 @@ function records(path) {
   });
 }
 const client = records(clientFile);
-const server = new Map();
-for (const row of records(serverFile)) {
-  if (row.event !== 'mcp_timing' || row.tool !== 'compare_documents' || !row.requestId) continue;
-  if (!server.has(row.requestId)) server.set(row.requestId, []);
-  server.get(row.requestId).push(row);
-}
 const summaries = client.filter(row => typeof row.runId === 'string');
 if (summaries.length !== 1) throw new Error('Expected one benchmark run in the client log');
 const [summary] = summaries;
+const tool = summary.tool ?? 'compare_documents';
+const passages = tool === 'search_passages';
+if (!passages && tool !== 'compare_documents') throw new Error('Unknown benchmark tool');
+const server = new Map();
+for (const row of records(serverFile)) {
+  if (row.event !== 'mcp_timing' || row.tool !== tool || !row.requestId) continue;
+  if (!server.has(row.requestId)) server.set(row.requestId, []);
+  server.get(row.requestId).push(row);
+}
 const scenarios = ['criticism', 'python', 'ai', 'absent'];
 const samples = client.filter(row => Object.hasOwn(row, 'elapsedMs'));
 const problems = new Set();
-if (summary.mode !== 'compact') problems.add('expected_compact_mode');
+if (!passages && summary.mode !== 'compact') problems.add('expected_compact_mode');
 if (!summary.complete || summary.failures !== 0 || summary.samples !== samples.length) {
   problems.add('incomplete_client_run');
 }
@@ -41,14 +44,15 @@ const matched = [];
 const finite = n => Number.isFinite(n) && n >= 0;
 for (const row of samples) {
   if (typeof row.id !== 'string' || !row.id.startsWith(summary.runId + '-') ||
-      seen.has(row.id) || !scenarios.includes(row.scenario) ||
-      !Number.isInteger(row.trial) || row.trial < 1 || row.trial > 10 ||
+      seen.has(row.id) ||
+      (passages ? !/^[a-z0-9-]{1,40}$/.test(row.scenario ?? '') :
+        !scenarios.includes(row.scenario) || !Number.isInteger(row.trial) || row.trial < 1 || row.trial > 10) ||
       !finite(row.elapsedMs) || !Number.isSafeInteger(row.bytes) || row.bytes < 1) {
     problems.add('invalid_client_sample');
     continue;
   }
   seen.add(row.id);
-  const trial = row.scenario + ':' + row.trial;
+  const trial = passages ? row.scenario : row.scenario + ':' + row.trial;
   if (trials.has(trial)) problems.add('duplicate_scenario_trial');
   trials.add(trial);
   const logs = server.get(row.id) ?? [];
@@ -62,17 +66,19 @@ for (const row of samples) {
     continue;
   }
   if (log.vectorCache !== 'miss' || !finite(log.stages?.embedding_http) ||
-      !finite(log.stages?.authentication) || !finite(log.stages?.transport_after_tool)) {
+      !finite(log.stages?.authentication) ||
+      (passages ? !finite(log.stages?.database_search) : !finite(log.stages?.transport_after_tool))) {
     problems.add('missing_cold_path_evidence');
     continue;
   }
   matched.push({ row, log });
 }
 const repetitionCount = samples.length / scenarios.length;
-if (!Number.isInteger(repetitionCount) || repetitionCount < 5 || repetitionCount > 10 ||
-    trials.size !== samples.length ||
-    scenarios.some(scenario => Array.from({length:repetitionCount}, (_, i) => i + 1)
-      .some(trial => !trials.has(scenario + ':' + trial)))) {
+const coversScenarios = passages ? samples.length >= 20 && samples.length <= 100 :
+  Number.isInteger(repetitionCount) && repetitionCount >= 5 && repetitionCount <= 10 &&
+  scenarios.every(scenario => Array.from({length:repetitionCount}, (_, i) => i + 1)
+    .every(trial => trials.has(scenario + ':' + trial)));
+if (!coversScenarios || trials.size !== samples.length) {
   problems.add('incomplete_scenario_coverage');
 }
 
@@ -87,6 +93,9 @@ const serverP95Ms = percentile(serverMs, .95);
 const clientP95Ms = percentile(clientMs, .95);
 const maxBytes = matched.length ? Math.max(...matched.map(({ row }) => row.bytes)) : null;
 const complete = !problems.size && matched.length === samples.length;
+const meetsPassageQuality = passages
+  ? complete && summary.rankingFailures === 0 && summary.citationFailures === 0
+  : null;
 console.log(JSON.stringify({
   runId: summary.runId,
   checkedColdSamples: matched.length,
@@ -98,9 +107,14 @@ console.log(JSON.stringify({
   maxBytes,
   meetsServerP95Target: complete && serverP95Ms <= 1000,
   meetsHttpP95Target: complete && clientP95Ms <= 1000,
-  meetsCompactBudget: complete && maxBytes <= 5000,
+  meetsCompactBudget: passages ? null : complete && maxBytes <= 5000,
+  ...(passages ? {
+    rankingFailures: summary.rankingFailures,
+    citationFailures: summary.citationFailures,
+    meetsPassageQuality,
+  } : {}),
   problems: [...problems],
 }, null, 2));
-if (!complete || serverP95Ms > 1000 || clientP95Ms > 1000 || maxBytes > 5000) {
+if (!complete || serverP95Ms > 1000 || clientP95Ms > 1000 || (!passages && maxBytes > 5000) || meetsPassageQuality === false) {
   process.exitCode = 1;
 }
