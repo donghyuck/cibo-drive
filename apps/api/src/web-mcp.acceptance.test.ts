@@ -1,3 +1,4 @@
+import { materializeComparisonPassages } from './comparison-passages.js';
 import { execFileSync } from 'node:child_process';
 import { recordUsage } from './embedding-usage.js';
 // Exercise file links and evidence search through the web UI and MCP transport.
@@ -1833,10 +1834,12 @@ test(
       ]);
       return { book: books[0], bytes };
     };
+    const originalComparisons = new Map<string, Awaited<ReturnType<typeof compare>>>();
     for (const sample of workSamples) {
       const embed = t.mock.method(embeddings, 'embed');
       const start = performance.now();
       const cold = await compare(sample, sample.question);
+      originalComparisons.set(sample.type, cold);
       const coldMs = Math.round(performance.now() - start);
       assert.equal(embed.mock.callCount(), 1);
       const warmStart = performance.now();
@@ -1879,6 +1882,31 @@ test(
     }
     const outline = await compare(workSamples[0], '복구 제안서의 목차를 보여줘');
     assert.equal(outline.book.evidence[0]?.text, contents);
+    const mixedQuery = () => ownerClient.callTool({ name: 'compare_documents', arguments: {
+      question: '복구 유형별 자료를 비교해 주세요.',
+      includeWorkDocuments: true,
+      responseMode: 'compact',
+    }});
+    const initialMixed = await mixedQuery();
+    assert.ok(!initialMixed.isError);
+    assert.equal(await materializeComparisonPassages(db), true);
+    assert.deepEqual(await mixedQuery(), initialMixed);
+    while (await materializeComparisonPassages(db)) {}
+    assert.deepEqual(await mixedQuery(), initialMixed);
+    for (const sample of workSamples) {
+      assert.deepEqual(await compare(sample, sample.question), originalComparisons.get(sample.type));
+    }
+    assert.deepEqual(await compare(workSamples[0], '복구 제안서의 목차를 보여줘'), outline);
+
+    const proposal = originalComparisons.get('proposal')!.book.fileId;
+    const changed = await db.query(
+      "UPDATE doc_artcl_txt SET srch_sctn_list='[]'::jsonb WHERE artcl_idntfr=$1 RETURNING cmp_sctn_ready, idx_stts_cd",
+      [proposal],
+    );
+    assert.deepEqual(changed.rows[0], { cmp_sctn_ready: false, idx_stts_cd: 'pending' });
+    assert.equal((await db.query('SELECT 1 FROM doc_cmp_sctn WHERE artcl_idntfr=$1', [proposal])).rowCount, 0);
+    const updated = await compare(workSamples[0], workSamples[0].question);
+    assert.deepEqual(updated.book.evidence, []);
     await rootPage.close();
   },
 );

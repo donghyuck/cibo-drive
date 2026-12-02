@@ -1,3 +1,4 @@
+import { materializeComparisonPassages } from './comparison-passages.js';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { extname } from 'node:path';
@@ -174,7 +175,10 @@ export async function runExtraction(
         if (signal?.aborted) return;
         if (await job()) more = true;
       }
-      if (!more && !signal?.aborted) await catalogNext(db);
+      if (!more && !signal?.aborted) {
+        await catalogNext(db);
+        if (!signal?.aborted) await materializeComparisonPassages(db);
+      }
     } catch {
       console.error('Document extraction queue unavailable');
     }
