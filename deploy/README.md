@@ -1,6 +1,6 @@
 # OCI 1코어·1GB 서버에 Cibo Drive 설치
 
-기존 PostgreSQL 서버에 전용 DB를 만들고, 유휴 Linux VM에서 Caddy, Cibo API, SeaweedFS를 실행한다. 브라우저는 HTTPS 한 주소를 사용한다. Caddy가 미리 빌드한 웹 파일을 제공하고 `/api/*`를 내부 API로 전달한다. API는 기존 DB에 메타데이터를, SeaweedFS의 비공개 버킷에 파일 원본을 저장한다.
+기존 PostgreSQL 서버에 전용 DB를 만들고, 유휴 Linux VM에서 Caddy, Cibo API, 문서 추출 워커와 필요한 경우 SeaweedFS를 실행한다. 브라우저는 HTTPS 한 주소를 사용한다. Caddy가 미리 빌드한 웹 파일을 제공하고 `/api/*`를 내부 API로 전달한다. API는 기존 DB에 메타데이터를, SeaweedFS의 비공개 버킷에 파일 원본을 저장한다.
 
 로컬에서 앱을 실행하고 유휴 서버에는 원본만 보관하려면 [SeaweedFS 단독 배포](storage/README.md)를 사용한다.
 
@@ -12,11 +12,11 @@
 
 ### HTTPS 시험 배포에서 OCI 사용
 
-이미 사용 중인 OCI Object Storage의 경우 서버 배포 설정에 `S3_ENDPOINT`와 `S3_REGION`을 설정하고 다음처럼 웹과 API만 시작한다. `SITE_DOMAIN`은 DNS를 연결하고 Google OAuth 클라이언트에 승인된 JavaScript 원본으로 등록한 실제 HTTPS 주소의 호스트명이다. 시험 데이터가 운영 DB와 섞이지 않도록 시험용 DB와 버킷을 지정한다.
+이미 사용 중인 OCI Object Storage의 경우 서버 배포 설정에 `S3_ENDPOINT`와 `S3_REGION`을 설정하고 다음처럼 웹·API·추출 워커를 시작한다. `SITE_DOMAIN`은 DNS를 연결하고 Google OAuth 클라이언트에 승인된 JavaScript 원본으로 등록한 실제 HTTPS 주소의 호스트명이다. 시험 데이터가 운영 DB와 섞이지 않도록 시험용 DB와 버킷을 지정한다.
 
 ```sh
 docker compose -f compose.yml config --quiet
-docker compose -f compose.yml up -d --wait web api
+docker compose -f compose.yml up -d --wait web api extraction
 docker compose -f compose.yml exec -T api node apps/api/dist/check-infra.js
 ```
 
@@ -28,7 +28,7 @@ DNS-01로 발급한 인증서를 사용하려면 같은 배포 디렉터리의 `
 
 ```sh
 docker compose -f compose.yml -f compose.tls.yml config --quiet
-docker compose -f compose.yml -f compose.tls.yml up -d --wait web api
+docker compose -f compose.yml -f compose.tls.yml up -d --wait web api extraction
 ```
 
 갱신된 인증서와 개인키 파일을 배포한 뒤 같은 Compose 설정으로 웹 컨테이너를 다시 생성한다. 컨테이너가 새 파일을 읽고 외부 HTTPS 접속에서 새 만료일이 반환되는지 확인한다.
@@ -53,7 +53,7 @@ npm run dev
 
 ## 1. 서버와 도메인 준비
 
-- 유휴 서버에서 `uname -m`, `free -h`, `df -h`, `swapon --show`, `docker compose version`을 확인한다. Docker Engine과 Compose 플러그인이 필요하다. 컨테이너 상한은 웹 64 MiB, API 232 MiB, 저장소 352 MiB로 합계 648 MiB다. 나머지는 OS와 Docker가 사용한다. 소수 사용자의 파일럿을 가정한 시작값이다. CPU 한 개를 세 서비스가 공유한다.
+- 유휴 서버에서 `uname -m`, `free -h`, `df -h`, `swapon --show`, `docker compose version`을 확인한다. Docker Engine과 Compose 플러그인이 필요하다. 컨테이너 상한은 웹 64 MiB, API 232 MiB, 추출 워커 256 MiB다. 외부 S3를 사용하는 경우 합계는 552 MiB이며 180 MiB 한도의 백업 서비스까지 포함하면 732 MiB다. SeaweedFS를 같은 서버에 두면 352 MiB가 추가되므로, 1GB 서버에서 원격 백업 작업까지 운영하는 구성은 외부 S3를 사용한다. 추출 워커는 CPU를 공유하며 API와 웹이 동시에 실행될 때 더 낮은 우선순위를 사용한다.
 - 도메인의 A 레코드를 유휴 서버의 공인 IP에 연결한다. AAAA 레코드가 있으면 IPv6도 올바르게 연결한다. OCI 보안 규칙과 OS 방화벽에서 TCP 80·443을 허용하고, SSH는 관리자의 접속 경로로 제한한다. Caddy가 인증서 발급·갱신을 담당하므로 서버에서 외부 HTTPS로 접속할 수 있어야 한다.
 - 파일을 저장할 볼륨을 마운트하고 재부팅 후에도 같은 경로가 되도록 설정한다. 예를 들어 `/srv/cibo-volume`이 마운트 지점이라면 `mountpoint /srv/cibo-volume && sudo install -d -m 700 /srv/cibo-volume/objects`로 데이터 디렉터리를 만든다. `.env`의 `OBJECT_DATA_DIR`에 이 절대경로를 입력한다. OS 디스크의 빈 디렉터리로 잘못 기동하지 않도록 마운트 후 Docker를 시작한다.
 - Google 웹 OAuth 클라이언트의 승인된 JavaScript 원본에 실제 주소(예: `https://drive.example.org`)를 등록한다. 클라이언트 ID와 마스터 관리자의 검증된 Google `sub`를 준비한다.
@@ -81,6 +81,9 @@ hostssl  cibo  cibo  10.0.1.25/32  scram-sha-256
 ```yaml
 services:
   api:
+    volumes:
+      - ./db-ca.pem:/etc/cibo/db-ca.pem:ro
+  extraction:
     volumes:
       - ./db-ca.pem:/etc/cibo/db-ca.pem:ro
 ```
@@ -138,10 +141,16 @@ docker compose -f compose.yml exec -T api node apps/api/dist/check-infra.js
 
 기존 PostgreSQL·OCI 원본의 전체 복원 연습과 검증 결과는 [복구 가이드](recovery.md)에 있습니다.
 
-업데이트 전 쓰기를 멈추려면 앱 서버에서 `docker compose -f compose.yml stop web api objects`를 실행한다. DB 서버에서 전용 DB의 `pg_dump -Fc` 백업을 만들고, 같은 시점의 SeaweedFS 데이터 디렉터리 전체를 백업한다. 자격증명과 Caddy 인증서 볼륨도 별도로 보호한다. 사본은 서버 밖에 보관하고 별도 환경에서 DB와 원본을 함께 복원해 파일 다운로드를 확인한다.
+업데이트 전 쓰기를 멈추려면 앱 서버에서 `docker compose -f compose.yml stop web api extraction objects`를 실행한다. DB 서버에서 전용 DB의 `pg_dump -Fc` 백업을 만들고, 같은 시점의 SeaweedFS 데이터 디렉터리 전체를 백업한다. 자격증명과 Caddy 인증서 볼륨도 별도로 보호한다. 사본은 서버 밖에 보관하고 별도 환경에서 DB와 원본을 함께 복원해 파일 다운로드를 확인한다.
 
-새 버전은 3단계에서 새 태그로 빌드해 전송한 뒤 서버에서 `docker load`하고, 기존 `.env`의 이미지 태그만 바꿔 4단계의 기동·검증 명령을 실행한다. DB 마이그레이션이 있는 버전을 되돌릴 때는 구버전과 호환되는 DB·원본 백업 시점을 맞춘다.
+새 버전은 3단계에서 새 태그로 빌드해 전송한 뒤 서버에서 `docker load`하고, 서버의 Compose에 `extraction` 서비스와 `CIBO_INLINE_EXTRACTION=false` 설정을 반영하고 기존 `.env`의 이미지 태그를 바꾼다. 기존 운영 설정의 저장소·백업·TLS 항목을 보존한 뒤 4단계의 기동·검증 명령을 실행한다. 기존 API에서 추출을 분리하는 첫 배포에서는 새 API가 시작된 뒤 Compose가 워커를 시작한다. 이전 Compose로 되돌릴 때는 먼저 `docker compose stop extraction`으로 새 워커를 중지한다. DB 마이그레이션이 있는 버전을 되돌릴 때는 구버전과 호환되는 DB·원본 백업 시점을 맞춘다.
 
+
+### 문서 추출 워커 운영
+
+추출 워커는 API 이미지를 재사용하고 별도 컨테이너에서 한 번에 파일 하나의 본문이나 썸네일을 처리한다. 원본은 기존 S3에서 읽고 결과는 같은 PostgreSQL에 기록한다. API는 검색·인증·임베딩을 계속 처리하며, 로컬에서 `npm run dev`로 실행하는 경우에는 API 프로세스에서 추출도 함께 실행한다.
+
+`docker compose ps extraction`과 `docker compose logs --tail 50 extraction`으로 워커 상태를 확인한다. API가 동작 중이어도 워커가 멈춰 있으면 새 본문 추출은 대기한다. 워커를 다시 시작하면 대기 중인 파일부터 이어서 처리한다. 작업 중 프로세스가 종료되면 처리 중이던 DB 트랜잭션이 롤백되고 재시작 후 해당 대기 작업을 다시 잡는다. 기존에 실패로 기록된 파일은 관리 화면의 **색인 관리 → 재시도**에서 개별적으로 다시 등록한다.
 
 ### 문단 임베딩 운영
 
