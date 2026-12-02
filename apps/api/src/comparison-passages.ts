@@ -22,7 +22,19 @@ export async function materializeComparisonPassages(db: pg.Pool) {
         AND t.srch_sctn_list IS NOT NULL AND a.del_grp_idntfr IS NULL
       ORDER BY t.artcl_idntfr LIMIT 1 FOR UPDATE OF t SKIP LOCKED
     `);
-    if (!job) return false;
+    if (!job) {
+      // Backfill earlier installations in small batches alongside the extraction worker.
+      const backfill = await client.query(`
+        WITH batch AS (
+          SELECT artcl_idntfr,sctn_sn FROM doc_cmp_sctn
+          WHERE search_body IS NULL AND passage->>'text' IS NOT NULL
+          ORDER BY artcl_idntfr,sctn_sn LIMIT 128 FOR UPDATE SKIP LOCKED
+        )
+        UPDATE doc_cmp_sctn s SET search_body=lower(normalize(s.passage->>'text',NFC))
+        FROM batch WHERE (s.artcl_idntfr,s.sctn_sn)=(batch.artcl_idntfr,batch.sctn_sn)
+      `);
+      return Boolean(backfill.rowCount);
+    }
     await client.query(
       `
       INSERT INTO doc_cmp_sctn (artcl_idntfr,sctn_sn,unit,start_pos,passage,navigation)

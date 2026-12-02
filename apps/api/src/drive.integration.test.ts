@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { catalogNext } from './document-catalog.js';
 import { extractNext, thumbnailNext } from './document-text.js';
 import { embeddingProvider, indexNext, retryIndex } from './embeddings.js';
+import { materializeComparisonPassages } from './comparison-passages.js';
 import { rebuildPassages } from './passages.js';
 import { questionTerms, searchPassages } from './evidence-search.js';
 import { Readable } from 'node:stream';
@@ -986,6 +987,20 @@ test('team approval, space access and original file lifecycle', async (t) => {
     const identifierQuery = {question:'가람 공방의 GPU 투자 이유는?',fileId:fixtureId,limit:3};
     const byIdentifier = await readTool('search_passages', identifierQuery);
     assert.equal(byIdentifier.results[0].text,texts[3]);
+    const unscopedQuery = {question:identifierQuery.question,limit:3};
+    const unscopedBefore = await readTool('search_passages', unscopedQuery);
+    while (await materializeComparisonPassages(db)) {}
+    const prepared = await db.query(
+      `SELECT count(*)::int AS total,bool_and(search_body=lower(normalize(passage->>'text',NFC))) AS exact
+       FROM doc_cmp_sctn WHERE artcl_idntfr=$1`, [fixtureId],
+    );
+    assert.ok(prepared.rows[0].total > 0 && prepared.rows[0].exact);
+    assert.deepEqual(await readTool('search_passages',identifierQuery), byIdentifier);
+    assert.deepEqual(await readTool('search_passages',unscopedQuery), unscopedBefore);
+    await db.query('UPDATE doc_cmp_sctn SET search_body=NULL WHERE artcl_idntfr=$1',[fixtureId]);
+    assert.deepEqual(await readTool('search_passages',identifierQuery), byIdentifier);
+    assert.equal(await materializeComparisonPassages(db),true);
+    assert.deepEqual(await readTool('search_passages',identifierQuery), byIdentifier);
     await change(fixtureId, 'trash');
   }
   // An indexed file in a different space must not appear even with an exact query.
@@ -1698,6 +1713,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
         }
       }
       const args = {fileId:goldenId, question:goldenQuestions[0].question, limit:5};
+      while (await materializeComparisonPassages(db)) {}
       const beforeWarm = meter.mock.callCount();
       assert.ok((await readTool('search_passages',args)).results.length);
       if (env.CIBO_SEARCH_CACHE !== 'false') assert.equal(meter.mock.callCount(),beforeWarm);
