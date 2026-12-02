@@ -1749,10 +1749,10 @@ test('team approval, space access and original file lifecycle', async (t) => {
          SET emb_vctr=ARRAY[0.2,0.98]::real[]||array_fill(0::real,ARRAY[1534])
          WHERE artcl_idntfr=$1`, [goldenId],
       );
-      const discover = (fileId?: string) => searchPassages(
+      const discover = (fileId?: string, question = 'recovery deadline minutes') => searchPassages(
         db, calibratedProvider, origin, space,
         {kind:'mcp',hash:createHash('sha256').update(issued.token).digest('hex')},
-        'recovery deadline minutes', 5, fileId,
+        question, 5, fileId,
       );
       // Low positive cosine and incidental lexical matches are insufficient
       // for discovery. The caller can still search inside a chosen source.
@@ -1766,6 +1766,14 @@ test('team approval, space access and original file lifecycle', async (t) => {
       const supported = await discover();
       assert.deepEqual(supported.results.map(({segment}) => segment), [1]);
       assert.equal(new URL(supported.results[0].previewUrl).searchParams.get('segment'), '1');
+      const mixedTopic = 'recovery deadline glacier volcano avalanche penguin nautical';
+      assert.deepEqual((await discover(undefined, mixedTopic)).results, []);
+      assert.equal((await discover(goldenId, mixedTopic)).results[0].segment, 1);
+      const detailedQuestion = 'recovery deadline restore service within 37 minutes';
+      assert.deepEqual(
+        (await discover(undefined, detailedQuestion)).results.map(({segment}) => segment),
+        [1],
+      );
       await db.query('UPDATE doc_artcl_txt SET idx_mdl_nm=$2 WHERE artcl_idntfr=$1',
         [goldenId, provider.model]);
       for (const [index, passage] of goldenPassages.entries()) {
