@@ -1,3 +1,4 @@
+import { passages as goldenPassages, questions as goldenQuestions, qualityMetrics, fusionBaseline } from '../fixtures/search-quality.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import assert from 'node:assert/strict';
@@ -5,7 +6,7 @@ import { catalogNext } from './document-catalog.js';
 import { extractNext, thumbnailNext } from './document-text.js';
 import { embeddingProvider, indexNext, retryIndex } from './embeddings.js';
 import { rebuildPassages } from './passages.js';
-import { searchPassages } from './evidence-search.js';
+import { questionTerms, searchPassages } from './evidence-search.js';
 import { Readable } from 'node:stream';
 import { chromium } from 'playwright-core';
 import { execFile, execFileSync } from 'node:child_process';
@@ -1659,6 +1660,57 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.deepEqual((development.structuredContent as any).books.map((item: any)=>item.fileId), [design]);
   assert.equal((await change(proposal, 'trash')).status, 204);
   assert.equal((await request(path, member)).status, 404);
+  if (!env.CIBO_TEST_EMBED_URL) {
+    const goldenId = await workFile('Synthetic evidence.txt', goldenPassages.map(p=>p.text).join('\n'));
+    const sources = goldenPassages.map((p,i)=>({unit:'line', start:i+1, end:i+1, text:p.text}));
+    await db.query(`UPDATE doc_artcl_txt SET prcs_stts_cd='ready',src_sctn_list=$2,srch_sctn_list=$3 WHERE artcl_idntfr=$1`,
+      [goldenId, JSON.stringify(sources), JSON.stringify(sources.map((s,i)=>({...s,segment:i,offset:0})))]);
+    await db.query("UPDATE doc_artcl_txt SET idx_stts_cd='ready',idx_mdl_nm=$2 WHERE artcl_idntfr=$1",[goldenId,provider.model]);
+    for (const [i,p] of goldenPassages.entries())
+      await db.query('INSERT INTO doc_sctn_idx VALUES ($1,$2,$3::real[])',[goldenId,i,p.vector]);
+    const meter = t.mock.method(provider, 'embed', async (inputs:string[]) => inputs.map(q =>
+      goldenQuestions.find(sample=>sample.question===q)!.vector));
+    try {
+      for (const sample of goldenQuestions) {
+        const args = {fileId:goldenId, question:sample.question, limit:5};
+        const {results} = await readTool('search_passages',args);
+        const ids = results.map((hit:{segment:number})=>hit.segment);
+        const fusion = fusionBaseline(questionTerms(sample.question),sample.vector);
+        if (sample.grades.includes(2)) {
+          const metrics = qualityMetrics(ids,sample.grades);
+          assert.equal(metrics.top1,1);
+          assert.equal(metrics.recall,1);
+          assert.ok(metrics.ndcg>=0.95);
+          t.diagnostic(JSON.stringify({question:sample.question,hybrid:metrics,rrf:qualityMetrics(fusion,sample.grades)}));
+          for (const hit of results) {
+            const url = new URL(hit.previewUrl);
+            assert.equal(url.searchParams.get('file'),goldenId);
+            assert.equal(url.searchParams.get('revision') ?? '0','0');
+            assert.equal(url.searchParams.get('segment'), String(hit.segment));
+            assert.equal(url.searchParams.get('offset'),'0');
+            assert.equal(hit.start, hit.segment+1);
+            assert.equal(hit.text,sources[hit.segment].text);
+            assert.equal(url.searchParams.get('length'),String(Array.from(hit.text).length));
+          }
+        } else {
+          assert.deepEqual(ids,[]);
+          t.diagnostic('Unanswerable fixture: zero results');
+        }
+      }
+      const args = {fileId:goldenId, question:goldenQuestions[0].question, limit:5};
+      const beforeWarm = meter.mock.callCount();
+      assert.ok((await readTool('search_passages',args)).results.length);
+      if (env.CIBO_SEARCH_CACHE !== 'false') assert.equal(meter.mock.callCount(),beforeWarm);
+      await grant('active','editor',false);
+      await assert.rejects(call('search_passages',args), /403|Forbidden/);
+      assert.equal((await request('files/'+goldenId+'/text',member)).status,403);
+      assert.equal((await request('files/'+goldenId+'/preview',member)).status,403);
+      await grant('active','editor',true);
+      assert.equal((await change(goldenId,'trash')).status,204);
+      assert.deepEqual((await readTool('search_passages',args)).results,[]);
+      assert.equal((await request('files/'+goldenId+'/preview',member)).status,404);
+    } finally { meter.mock.restore(); }
+  }
   if (!env.CIBO_TEST_EMBED_URL) {
     const largePdf = await workFile('합성 대용량 운영 매뉴얼.pdf', 'synthetic PDF metadata fixture');
     const answer = 'RAG retrieves fresh policy facts from the document store. 🧭';
