@@ -75,6 +75,7 @@ function termPattern(terms: Iterable<string>) {
 
 // Select the page of books first. One authorized database snapshot supplies
 // the titles, samples and cover availability after remote embedding latency.
+// Sort compact passage identifiers, then fetch full text for the bounded evidence pool.
 export async function compareDocuments(
   db: pg.Pool,
   embeddings: EmbeddingProvider,
@@ -164,12 +165,14 @@ export async function compareDocuments(
       SELECT f.*,t.srch_sctn_list,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
         CASE WHEN $6::text IS NOT NULL AND
           concat_ws(' ',f.name,t.src_sctn_list->0->>'documentTitle') COLLATE "C" ~* $6 THEN 0
-          WHEN $6::text IS NOT NULL AND EXISTS (SELECT FROM jsonb_array_elements(t.src_sctn_list) s
-             WHERE concat_ws(' ',s->>'chapterTitle',s->>'tocPath',s->>'documentOutline') COLLATE "C" ~* $6)
-          THEN 1 ELSE 4 END AS metadata_rank
+          WHEN $6::text IS NOT NULL AND CASE WHEN lower(f.name) LIKE '%.pdf' THEN
+            (t.src_sctn_list->0->>'documentOutline') COLLATE "C" ~* $6
+            ELSE EXISTS (SELECT FROM jsonb_array_elements(t.src_sctn_list) s
+              WHERE concat_ws(' ',s->>'chapterTitle',s->>'tocPath',s->>'documentOutline') COLLATE "C" ~* $6)
+            END THEN 1 ELSE 4 END AS metadata_rank
       FROM scoped f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
     ), passage_rows AS MATERIALIZED (
-      SELECT f.id,(p.ordinality-1)::int AS ordinal,p.value AS passage,p.value->>'unit' AS unit,
+      SELECT f.id,(p.ordinality-1)::int AS ordinal,p.value->>'unit' AS unit,
         p.value->>'start' AS start_pos,
         ($6::text IS NOT NULL AND (p.value->>'text') COLLATE "C" ~* $6) AS topical
       FROM metadata f CROSS JOIN LATERAL jsonb_array_elements(f.srch_sctn_list) WITH ORDINALITY p
@@ -181,12 +184,22 @@ export async function compareDocuments(
       SELECT f.id FROM metadata f LEFT JOIN body_signals b ON b.id=f.id
       ORDER BY f.metadata_rank,b.sections DESC NULLS LAST,f.name,f.id
       LIMIT 40
-    ), ranked_passages AS MATERIALIZED (
-      SELECT r.*,
-        ((r.passage->>'text') COLLATE "C" ~* $19
-          AND (r.passage->>'text') COLLATE "C" !~ $21) AS navigation,
-        ($20::text IS NOT NULL AND (r.passage->>'text') COLLATE "C" ~* $20) AS question_match
-      FROM passage_rows r JOIN scored_scope f ON f.id=r.id
+    ), candidate_passages AS MATERIALIZED (
+      SELECT id,ordinal,unit,start_pos,topical FROM (
+        SELECT p.*,row_number() OVER (PARTITION BY p.id,p.topical
+          ORDER BY p.section_choice,mod(p.ordinal*997,1543),p.ordinal) AS n
+        FROM (SELECT r.*,row_number() OVER (PARTITION BY r.id,r.unit,r.start_pos
+          ORDER BY r.ordinal) AS section_choice
+          FROM passage_rows r JOIN scored_scope f ON f.id=r.id) p
+      ) ordered WHERE n<=CASE WHEN topical THEN 24 ELSE 16 END
+    ), cited_text AS MATERIALIZED (
+      SELECT r.*,p.value AS passage,
+        ((p.value->>'text') COLLATE "C" ~* $19
+          AND (p.value->>'text') COLLATE "C" !~ $21) AS navigation,
+        ($20::text IS NOT NULL AND (p.value->>'text') COLLATE "C" ~* $20) AS question_match
+      FROM scored_scope f JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
+      CROSS JOIN LATERAL jsonb_array_elements(t.srch_sctn_list) WITH ORDINALITY p
+      JOIN candidate_passages r ON r.id=f.id AND r.ordinal=p.ordinality-1
     ), samples AS MATERIALIZED (
       SELECT id,ordinal,unit,start_pos,topical,passage,navigation FROM (
         SELECT p.*,row_number() OVER (PARTITION BY p.id
@@ -194,15 +207,15 @@ export async function compareDocuments(
             p.section_choice,mod(p.ordinal*997,1543),p.ordinal) AS n
         FROM (SELECT r.*,row_number() OVER (PARTITION BY r.id,r.unit,r.start_pos
           ORDER BY (r.navigation=$18) DESC,r.question_match DESC,r.topical DESC,r.ordinal) AS section_choice
-          FROM ranked_passages r) p
+          FROM cited_text r) p
       ) ordered WHERE n<=8
     ), scores AS MATERIALIZED (
       SELECT f.*,cosine.sim FROM samples f
       JOIN doc_sctn_idx i ON i.artcl_idntfr=f.id AND i.sctn_sn=f.ordinal
-      CROSS JOIN LATERAL (SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$14::float8,0) AS sim
-        FROM unnest(i.emb_vctr,$2::real[]) v(x,y)) cosine
+      CROSS JOIN LATERAL (SELECT sum(x::float8*($2::real[])[n])/nullif(sqrt(sum(x::float8*x))*$14::float8,0) AS sim
+        FROM unnest(i.emb_vctr) WITH ORDINALITY v(x,n)) cosine
       WHERE cardinality(i.emb_vctr)=cardinality($2::real[]) AND cosine.sim IS NOT NULL
-    ), thematic AS (
+    ), thematic AS MATERIALIZED (
       SELECT id,avg(strongest) AS strength FROM (
         SELECT id,strongest,row_number() OVER(PARTITION BY id ORDER BY strongest DESC) AS position
         FROM (SELECT id,unit,start_pos,max(sim) AS strongest FROM scores GROUP BY 1,2,3) sections
@@ -220,6 +233,11 @@ export async function compareDocuments(
       WHERE $6::text IS NULL OR matched.rank<4 OR $4 IS NOT NULL
     ), selected AS (
       SELECT * FROM candidates ORDER BY least(rank,2),topical_sections DESC,strength DESC NULLS LAST,rank,name,id LIMIT $7 OFFSET $8
+    ), evidence_passages AS MATERIALIZED (
+      SELECT i.*,lower(normalize(i.passage->>'text',NFC)) AS body
+      FROM selected f JOIN scores i ON i.id=f.id
+      WHERE ($18::boolean OR NOT i.navigation)
+        AND ($6::text IS NULL OR $4 IS NOT NULL OR f.rank<2 OR i.sim>=0.42 OR i.topical)
     ), books AS (
       SELECT f.*,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
         coalesce(jsonb_array_length(t.src_sctn_list),0) AS segments,
@@ -245,11 +263,10 @@ export async function compareDocuments(
         ARRAY(SELECT passage FROM (
           SELECT DISTINCT ON (i.unit,i.start_pos) i.passage,
             coalesce(0.7*sim + 0.3*lex/nullif(cardinality($10::text[]),0),sim) + CASE WHEN i.topical THEN 0.10 ELSE 0 END AS rank,i.ordinal,i.navigation
-          FROM scores i
+          FROM evidence_passages i
           CROSS JOIN LATERAL (SELECT count(*)::float8 AS lex FROM unnest($10::text[]) term
-            WHERE strpos(lower(normalize(i.passage->>'text',NFC)),term)>0) keywords
-          WHERE i.id=f.id AND ($18::boolean OR NOT i.navigation)
-            AND ($6::text IS NULL OR $4 IS NOT NULL OR f.rank<2 OR i.sim>=0.42 OR i.topical)
+            WHERE strpos(i.body,term)>0) keywords
+          WHERE i.id=f.id
           ORDER BY i.unit,i.start_pos,(i.navigation=$18) DESC,rank DESC,i.ordinal
         ) diverse ORDER BY (navigation=$18) DESC,rank DESC,ordinal LIMIT $13) AS samples
       FROM selected f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
