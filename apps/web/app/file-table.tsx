@@ -19,15 +19,15 @@ type Entry = Folder['entries'][number];
 const columns = [
   { key: 'name', label: '이름', width: 290, min: 150 },
   { key: 'format', label: '형식', width: 74, min: 62 },
-  { key: 'category', label: '자료 유형', width: 144, min: 94 },
-  { key: 'project', label: '프로젝트', width: 132, min: 90 },
+  { key: 'category', label: '자료 유형', width: 144, min: 80 },
+  { key: 'project', label: '프로젝트', width: 132, min: 78 },
   { key: 'size', label: '크기', width: 82, min: 68 },
   { key: 'date', label: '등록일', width: 116, min: 82 },
 ] as const;
 export type FileSortKey = (typeof columns)[number]['key'];
 const widthKey = 'cibo-file-table-widths-v1';
 const maxWidth = 720;
-const actionsWidth = 100;
+const actionsWidth = 78;
 const bounded = (width: number, min: number) =>
   Math.max(min, Math.min(maxWidth, Math.round(width)));
 
@@ -70,6 +70,16 @@ export function FileTable({
     {},
   );
   const resize = useRef<{ start: number; width: number } | null>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const [available, setAvailable] = useState(0);
+  useEffect(() => {
+    const region = scroll.current!;
+    const measure = () => setAvailable(region.clientWidth);
+    const observer = new ResizeObserver(measure);
+    observer.observe(region);
+    measure();
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(widthKey) ?? '{}');
@@ -81,38 +91,67 @@ export function FileTable({
       setWidths(valid);
     } catch {}
   }, []);
-  function saveWidth(key: FileSortKey, width: number, min: number) {
-    const next = { ...widths, [key]: bounded(width, min) };
+  function saveWidth(
+    key: FileSortKey,
+    width: number,
+    min: number,
+    max: number,
+  ) {
+    const next = { ...widths, [key]: Math.min(max, bounded(width, min)) };
     setWidths(next);
     try {
       localStorage.setItem(widthKey, JSON.stringify(next));
     } catch {}
   }
-  const minWidth = columns.reduce(
-    (sum, column) => sum + (widths[column.key] ?? column.width),
+  const minimum = columns.reduce(
+    (sum, column) => sum + column.min,
     writable ? actionsWidth : 0,
+  );
+  const preferred = columns.map((column) => widths[column.key] ?? column.width);
+  const capacity = Math.max(
+    minimum,
+    available ||
+      preferred.reduce(
+        (sum, width) => sum + width,
+        writable ? actionsWidth : 0,
+      ),
+  );
+  const rightSlack = columns
+    .slice(1)
+    .reduce((sum, column, index) => sum + preferred[index + 1] - column.min, 0);
+  const title = Math.min(preferred[0], capacity - minimum + columns[0].min);
+  const availableSlack = capacity - minimum - (title - columns[0].min);
+  const rightScale =
+    rightSlack > 0 ? Math.min(1, availableSlack / rightSlack) : 1;
+  const rendered = columns.map((column, index) =>
+    index === 0
+      ? title
+      : column.min + Math.floor((preferred[index] - column.min) * rightScale),
   );
   return (
     <div
+      ref={scroll}
       className="file-table-scroll"
       tabIndex={0}
       role="region"
       aria-label="파일 목록 스크롤"
     >
-      <table className="file-table" aria-label="파일 목록" style={{ minWidth }}>
+      <table
+        className="file-table"
+        aria-label="파일 목록"
+        style={{ minWidth: minimum }}
+      >
         <colgroup>
-          {columns.map((column) => (
-            <col
-              key={column.key}
-              style={{ width: widths[column.key] ?? column.width }}
-            />
+          {columns.map((column, index) => (
+            <col key={column.key} style={{ width: rendered[index] }} />
           ))}
           {writable && <col style={{ width: actionsWidth }} />}
         </colgroup>
         <thead>
           <tr>
-            {columns.map(({ key, label, min, width: defaultWidth }) => {
-              const width = widths[key] ?? defaultWidth;
+            {columns.map(({ key, label, min, width: defaultWidth }, index) => {
+              const width = rendered[index];
+              const maximum = Math.min(maxWidth, capacity - minimum + min);
               return (
                 <th
                   key={key}
@@ -146,7 +185,7 @@ export function FileTable({
                     aria-orientation="vertical"
                     aria-label={label + ' 열 너비'}
                     aria-valuemin={min}
-                    aria-valuemax={maxWidth}
+                    aria-valuemax={maximum}
                     aria-valuenow={width}
                     className="file-table-resize"
                     title="끌거나 방향키로 열 너비 조절"
@@ -163,25 +202,27 @@ export function FileTable({
                           event.clientX -
                           resize.current.start,
                         min,
+                        maximum,
                       );
                       resize.current = null;
                     }}
                     onLostPointerCapture={() => {
                       resize.current = null;
                     }}
-                    onDoubleClick={() => saveWidth(key, defaultWidth, min)}
+                    onDoubleClick={() =>
+                      saveWidth(key, defaultWidth, min, maximum)
+                    }
                     onKeyDown={(event) => {
-                      if (
-                        event.key !== 'ArrowLeft' &&
-                        event.key !== 'ArrowRight'
-                      )
-                        return;
+                      const sizes: Partial<Record<string, number>> = {
+                        ArrowLeft: width - 16,
+                        ArrowRight: width + 16,
+                        Home: min,
+                        End: maximum,
+                      };
+                      const target = sizes[event.key];
+                      if (target === undefined) return;
                       event.preventDefault();
-                      saveWidth(
-                        key,
-                        width + (event.key === 'ArrowLeft' ? -16 : 16),
-                        min,
-                      );
+                      saveWidth(key, target, min, maximum);
                     }}
                   />
                 </th>
@@ -204,8 +245,24 @@ export function FileTable({
                       className="file-table-name"
                       data-folder={item.folder || undefined}
                     >
-                      {item.folder ? <FolderIcon /> : <FileText />}
-                      <span title={item.name}>{item.name}</span>
+                      <span className="file-table-thumb" aria-hidden="true">
+                        {item.folder ? <FolderIcon /> : <FileText />}
+                        {!item.folder && item.thumbnail?.image && (
+                          <img
+                            alt=""
+                            draggable={false}
+                            loading="lazy"
+                            decoding="async"
+                            src={'/api/files/' + item.id + '/thumbnail'}
+                            onError={(event) => {
+                              event.currentTarget.hidden = true;
+                            }}
+                          />
+                        )}
+                      </span>
+                      <span className="file-table-title" title={item.name}>
+                        {item.name}
+                      </span>
                       {item.folder && item.file_count !== undefined && (
                         <small
                           title={'하위 포함 파일 ' + item.file_count + '개'}

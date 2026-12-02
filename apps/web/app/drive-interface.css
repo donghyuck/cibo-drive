@@ -1132,12 +1132,36 @@ dialog.preview::backdrop {
 }
 .file-table .file-table-resize:is(:focus-visible, :hover)::after { border-color: var(--accent); }
 .file-table td:first-child > button { width: 100%; min-width: 0; padding: .45rem .1rem; text-align: start; }
-.file-table-name > svg { color: var(--muted); }
-.file-table-name[data-folder] > svg { color: var(--accent); }
+.file-table-name { gap: .65rem; }
+.file-table-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 42px;
+  flex: 0 0 32px;
+  color: var(--muted);
+}
+.file-table-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 3px;
+  object-fit: contain;
+  background: var(--field);
+}
+.file-table-name[data-folder] .file-table-thumb { color: var(--accent); }
 .file-table td:nth-child(5) { font-variant-numeric: tabular-nums; }
 .workspace .content .file-table .item-menu button:hover { background: var(--active); }
 .file-table-name { width: 100%; min-width: 0; }
-.file-table-name > span { overflow: hidden; text-overflow: ellipsis; }
+.file-table-title {
+  min-width: 0;
+  padding-block: .15rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
 .file-table-name > small { flex-shrink: 0; color: var(--muted); }
 .file-table .item-menu { position: static; opacity: 1; justify-content: flex-end; }
 .file-table .item-menu button { padding: .3rem; }
