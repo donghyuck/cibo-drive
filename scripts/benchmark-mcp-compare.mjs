@@ -25,6 +25,18 @@ if (!Number.isInteger(repetitions) || repetitions < 1 || repetitions > 10) {
   throw new Error('CIBO_BENCH_REPETITIONS must be between 1 and 10');
 }
 
+// The expected order is catalog-specific and is supplied by the operator.
+const expected = JSON.parse(process.env.CIBO_BENCH_EXPECTED_TITLES ?? '{}');
+if (!expected || typeof expected !== 'object' || Array.isArray(expected) ||
+    Object.entries(expected).some(([scenario, titles]) =>
+      !cases.some(([name]) => name === scenario) || !Array.isArray(titles) ||
+      titles.length > 5 || titles.some(title => typeof title !== 'string' || !title.trim()))) {
+  throw new Error('Expected a map of scenario names to ordered title fragments');
+}
+const verifyCitations = process.env.CIBO_BENCH_VERIFY_CITATIONS === 'true';
+const citationOrigin = new URL(process.env.CIBO_BENCH_CITATION_ORIGIN ?? origin.href).origin;
+const normalizeTitle = (value) => value.normalize('NFC').toLowerCase();
+
 const endpoint = new URL('/api/mcp', origin);
 const headers = {
   Authorization: 'Bearer ' + token,
@@ -62,7 +74,9 @@ headers['MCP-Protocol-Version'] = initialized.result.protocolVersion;
 await send('notifications/initialized', undefined, true);
 
 const samples = [];
+const citationSamples = new Map();
 let failures = 0;
+let rankingFailures = 0;
 for (let trial = 1; trial <= repetitions; trial++) {
   for (const [scenario, topic, question] of cases) {
     try {
@@ -72,7 +86,15 @@ for (let trial = 1; trial <= repetitions; trial++) {
       });
       const books = result?.structuredContent?.books;
       if (!Array.isArray(books)) throw new Error('Missing structured book results');
-      const sample = { scenario, trial, id, elapsedMs: elapsed, bytes, candidates: books.length };
+      const wanted = expected[scenario];
+      const orderMatches = wanted === undefined ? null : wanted.length === 0 ? books.length === 0 :
+        wanted.every((title, index) => typeof books[index]?.title === 'string' &&
+          normalizeTitle(books[index].title).includes(normalizeTitle(title)));
+      if (orderMatches === false) rankingFailures++;
+      if (verifyCitations && books.length && !citationSamples.has(scenario)) {
+        citationSamples.set(scenario, books.slice(0, 3));
+      }
+      const sample = { scenario, trial, id, elapsedMs: elapsed, bytes, candidates: books.length, orderMatches };
       samples.push(sample);
       console.log(JSON.stringify(sample));
     } catch (error) {
@@ -83,12 +105,48 @@ for (let trial = 1; trial <= repetitions; trial++) {
   }
 }
 
+let checkedCitations = 0;
+let citationFailures = 0;
+
+// These are acceptance-test reads, outside the latency and call-count sample.
+for (const [scenario, books] of citationSamples) {
+  for (const book of books) {
+    if (checkedCitations + citationFailures) await delay(1000);
+    try {
+      const excerpt = book.evidence?.[0];
+      const url = new URL(excerpt?.previewUrl);
+      const numbers = ['segment', 'offset', 'length'].map(name => url.searchParams.get(name));
+      if (url.origin !== citationOrigin || url.pathname !== '/' ||
+          url.searchParams.get('file') !== book.fileId || numbers.some(n => !n || !/^\d+$/.test(n))) {
+        throw new Error('invalid citation');
+      }
+      const [segment, offset, length] = numbers.map(Number);
+      if (![segment, offset, length].every(Number.isSafeInteger) || length <= 0 ||
+          [...excerpt.text].length !== length) throw new Error('invalid citation range');
+      const { result } = await send('tools/call', {
+        name: 'read_file_text',
+        arguments: { fileId: book.fileId, offset: segment, limit: 1 },
+      });
+      const page = result?.structuredContent;
+      const text = page?.segments?.[0]?.text;
+      if (!text || Number(url.searchParams.get('revision') ?? 0) !== page.revision ||
+          [...text].slice(offset, offset + length).join('') !== excerpt.text) {
+        throw new Error('citation content mismatch');
+      }
+      checkedCitations++;
+    } catch {
+      citationFailures++;
+      console.log(JSON.stringify({ scenario, citationVerified: false }));
+    }
+  }
+}
+
 const times = samples.map(sample => sample.elapsedMs).sort((a, b) => a - b);
 const percentile = (p) => times.length ? Math.ceil(times[Math.ceil(times.length * p) - 1]) : null;
 const maxBytes = samples.length ? Math.max(...samples.map(sample => sample.bytes)) : null;
 const p95 = percentile(.95);
 const complete = failures === 0 && samples.length >= 20;
 console.log(JSON.stringify({ runId, mode, samples: samples.length, failures, p50Ms: percentile(.5), p95Ms: p95,
-  maxBytes, complete, meetsMeasuredHttpTarget: complete && p95 <= 1000,
+  maxBytes, complete, rankingFailures, checkedCitations, citationFailures, meetsMeasuredHttpTarget: complete && p95 <= 1000,
   meetsMeasuredCompactBudget: mode === 'compact' ? complete && maxBytes <= 5000 : null }));
-if (failures) process.exitCode = 1;
+if (failures || rankingFailures || citationFailures) process.exitCode = 1;

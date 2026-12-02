@@ -1430,7 +1430,8 @@ test('team approval, space access and original file lifecycle', async (t) => {
       {
         env: { ...process.env, CIBO_BENCH_ORIGIN: mcpEndpoint.origin,
           CIBO_BENCH_TOKEN: issued.token, CIBO_BENCH_MODE: 'compact',
-          CIBO_BENCH_REPETITIONS: '1' },
+          CIBO_BENCH_REPETITIONS: '1', CIBO_BENCH_VERIFY_CITATIONS: 'true',
+          CIBO_BENCH_CITATION_ORIGIN: origin },
       },
     );
     const benchmarkEvents = benchmarkOutput.trim().split('\n').map(line => JSON.parse(line));
@@ -1440,6 +1441,8 @@ test('team approval, space access and original file lifecycle', async (t) => {
       sample.id.startsWith('bench-') && sample.bytes > 0 && sample.bytes <= 5000));
     assert.equal(benchmarkEvents.at(-1).failures, 0);
     assert.equal(benchmarkEvents.at(-1).complete, false);
+    assert.equal(benchmarkEvents.at(-1).citationFailures, 0);
+    assert.ok(benchmarkEvents.at(-1).checkedCitations > 0);
     const wrongFolder = await call('compare_documents', {
       ...args,
       folderId: child,
