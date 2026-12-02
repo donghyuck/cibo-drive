@@ -65,7 +65,7 @@ for (const row of samples) {
     problems.add('server_response_mismatch');
     continue;
   }
-  if (log.vectorCache !== 'miss' || !finite(log.stages?.embedding_http) ||
+  if (log.vectorCache !== 'miss' || !finite(log.stages?.embedding_http) || log.stages.embedding_http <= 0 ||
       !finite(log.stages?.authentication) ||
       (passages ? !finite(log.stages?.database_search) : !finite(log.stages?.transport_after_tool))) {
     problems.add('missing_cold_path_evidence');

@@ -1769,6 +1769,12 @@ test('team approval, space access and original file lifecycle', async (t) => {
       const mixedTopic = 'recovery deadline glacier volcano avalanche penguin nautical';
       assert.deepEqual((await discover(undefined, mixedTopic)).results, []);
       assert.equal((await discover(goldenId, mixedTopic)).results[0].segment, 1);
+      const unrelatedCondition = 'recovery deadline restore service glacier volcano';
+      assert.deepEqual((await discover(undefined, unrelatedCondition)).results, []);
+      assert.deepEqual(
+        (await discover(undefined, 'recovery deadline')).results.map(({segment}) => segment),
+        [1],
+      );
       const detailedQuestion = 'recovery deadline restore service within 37 minutes';
       assert.deepEqual(
         (await discover(undefined, detailedQuestion)).results.map(({segment}) => segment),
