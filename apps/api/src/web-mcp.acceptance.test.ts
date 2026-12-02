@@ -1621,6 +1621,12 @@ test(
       'UPDATE doc_artcl_txt SET src_sctn_list=$1 WHERE artcl_idntfr=$2',
       [JSON.stringify(legacy), books[0].id],
     );
+    const { rows: [projected] } = await db.query(
+      `SELECT (cmp_src_meta->>'segments')::int AS segments,
+        cmp_src_meta->'headings' AS headings FROM doc_artcl_txt WHERE artcl_idntfr=$1`,
+      [books[0].id],
+    );
+    assert.deepEqual(projected, { segments: legacy.length, headings: ['합성 책 제목'] });
     const legacyMeta = await read('get_file_metadata', { fileId: books[0].id });
     assert.deepEqual(
       legacyMeta.chapters.map((c: any) => [c.title, c.offset, c.titleSource]),

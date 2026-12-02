@@ -159,11 +159,11 @@ export async function compareDocuments(
     ), metadata AS MATERIALIZED (
       SELECT f.*,t.srch_sctn_list,t.cmp_sctn_ready,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
         CASE WHEN $6::text IS NOT NULL AND
-          concat_ws(' ',f.name,t.src_sctn_list->0->>'documentTitle') COLLATE "C" ~* $6 THEN 0
+          concat_ws(' ',f.name,t.cmp_src_meta->>'title') COLLATE "C" ~* $6 THEN 0
           WHEN $6::text IS NOT NULL AND CASE WHEN lower(f.name) LIKE '%.pdf' THEN
-            (t.src_sctn_list->0->>'documentOutline') COLLATE "C" ~* $6
-            ELSE EXISTS (SELECT FROM jsonb_array_elements(t.src_sctn_list) s
-              WHERE concat_ws(' ',s->>'chapterTitle',s->>'tocPath',s->>'documentOutline') COLLATE "C" ~* $6)
+            (t.cmp_src_meta->>'outline') COLLATE "C" ~* $6
+            ELSE EXISTS (SELECT FROM jsonb_array_elements_text(t.cmp_src_meta->'headings') AS s(heading)
+              WHERE s.heading COLLATE "C" ~* $6)
             END THEN 1 ELSE 4 END AS metadata_rank
       FROM scoped f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
     ), passage_rows AS MATERIALIZED (
@@ -244,11 +244,11 @@ export async function compareDocuments(
         AND ($6::text IS NULL OR $4 IS NOT NULL OR f.rank<2 OR i.sim>=0.42 OR i.topical)
     ), books AS (
       SELECT f.*,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
-        coalesce(jsonb_array_length(t.src_sctn_list),0) AS segments,
+        coalesce((t.cmp_src_meta->>'segments')::int,0) AS segments,
         CASE WHEN $15::boolean AND t.catalog_rev_no=f.revision THEN
           CASE WHEN (t.catalog_json->'extracts'->0->>'text') COLLATE "C" ~* $19
             THEN jsonb_set(t.catalog_json,'{extracts}','[]'::jsonb) ELSE t.catalog_json END END AS catalog,
-        t.src_sctn_list->0->>'author' AS author,t.src_sctn_list->0->>'documentTitle' AS title,
+        t.cmp_src_meta->>'author' AS author,t.cmp_src_meta->>'title' AS title,
         CASE WHEN $11::boolean THEN ARRAY(SELECT DISTINCT ON ((s->>'start')::int)
           json_build_object('label',left(coalesce(nullif(array_to_string(ARRAY(
             SELECT jsonb_array_elements_text(s->'tocPath')
@@ -258,7 +258,7 @@ export async function compareDocuments(
             AND coalesce(s->>'chapterTitle','') !~* '^part[0-9]+$'
           ORDER BY (s->>'start')::int,ord LIMIT 8) ELSE '{}'::json[] END AS contents,
         CASE WHEN $11::boolean THEN ARRAY(SELECT json_build_object('label',item->>'label','segment',anchor.segment,'page',item->>'page')
-          FROM jsonb_array_elements(t.src_sctn_list->0->'documentOutline') WITH ORDINALITY outline(item,ord)
+          FROM jsonb_array_elements(nullif(t.cmp_src_meta->'outline','null'::jsonb)) WITH ORDINALITY outline(item,ord)
           LEFT JOIN LATERAL (SELECT (n-1)::int AS segment
             FROM jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY parts(s,n)
             WHERE s->>'unit'='page' AND s->>'start'=item->>'page' ORDER BY n LIMIT 1) anchor ON true

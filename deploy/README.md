@@ -166,4 +166,6 @@ PostgreSQL 16의 `cibo` DB에 pgvector를 설치한 경우 `CIBO_PGVECTOR=true`�
 
 첫 배포의 마이그레이션 026은 기존 벡터에서 앞 128차원을 복사하고 검색 본문의 GIN 색인을 생성합니다. 기존 문서의 외부 임베딩을 다시 호출할 필요는 없습니다. 생성 중 색인 쓰기가 대기할 수 있어 문서 업로드가 적은 시간대에 배포하는 것이 좋습니다.
 
+도서 비교도 `CIBO_PGVECTOR=true`이면 대표 문단의 코사인 점수를 pgvector로 계산합니다. 마이그레이션 027은 저장된 원문 구간에서 제목, 저자, 목차 검색어와 구간 수를 준비합니다. 새 추출과 원문 교체에 맞춰 갱신하며 외부 임베딩을 호출하지 않습니다.
+
 DB 관리자 세션에서 `SELECT extversion, extnamespace::regnamespace FROM pg_extension WHERE extname='vector';`로 버전과 스키마를 확인합니다. 이 경로는 `public` 스키마에 설치된 확장을 사용합니다. 복원 대상에도 동일 버전의 확장 파일을 설치하고 DB에서 활성화한 뒤 설정을 켭니다. 설정을 끄고 API를 다시 생성하면 기존 SQL 경로를 사용합니다.
