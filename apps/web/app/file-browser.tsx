@@ -1,5 +1,5 @@
-import { CatalogOptions, matchesCatalog, type CatalogType } from './catalog-fields';
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { CatalogOptions, catalogLabels, matchesCatalog, type CatalogType } from './catalog-fields';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
 import {
   Eye,
   MessageCircleQuestion,
@@ -27,6 +27,7 @@ import { EvidenceSearch, type EvidenceHit } from './evidence-search';
 import { FirstQuestion } from './first-question';
 import { FilePreview } from './file-preview';
 import { api, post } from './drive-api';
+import { FileTable, fileSize, fileType, type FileSortKey } from './file-table';
 
 
 export type Folder = {
@@ -48,21 +49,6 @@ export type Folder = {
     } | null;
   }[];
 };
-function fileSize(bytes: number | null) {
-  if (bytes == null) return '—';
-  if (bytes < 1024) return bytes + ' B';
-  return bytes < 1024 ** 2
-    ? (bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) +
-        ' KiB'
-    : (bytes / 1024 ** 2).toLocaleString('ko-KR', {
-        maximumFractionDigits: 2,
-      }) + ' MiB';
-}
-function fileType(entry: Folder['entries'][number]) {
-  if (entry.folder) return '폴더';
-  return entry.name.split('.').pop()?.toUpperCase() || '파일';
-}
-
 export function FileBrowser({
   initial,
   accountId,
@@ -103,7 +89,19 @@ export function FileBrowser({
   const [filter, setFilter] = useState('전체');
   const [descending, setDescending] = useState(false);
   const [grid, setGrid] = useState(true);
-  const [sortKey, setSortKey] = useState('name');
+  const [sortKey, setSortKey] = useState<FileSortKey>('name');
+  const [desktopList, setDesktopList] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 900px)');
+    const update = () => setDesktopList(media.matches);
+    media.addEventListener('change', update);
+    update();
+    return () => media.removeEventListener('change', update);
+  }, []);
+  function setSort(key: FileSortKey) {
+    setDescending(key === sortKey ? !descending : key === 'date' || key === 'size');
+    setSortKey(key);
+  }
   useEffect(() => {
     try {
       setGrid(localStorage.getItem('cibo-view') !== 'list');
@@ -344,8 +342,67 @@ export function FileBrowser({
       let order = 0;
       if (sortKey === 'date') order = (a.registered_at ?? '').localeCompare(b.registered_at ?? '');
       if (sortKey === 'size') order = (a.size ?? -1) - (b.size ?? -1);
+      if (sortKey === 'format') order = fileType(a).localeCompare(fileType(b), 'ko');
+      if (sortKey === 'category') order = catalogLabels[a.document_type ?? 'unclassified'].localeCompare(catalogLabels[b.document_type ?? 'unclassified'], 'ko');
+      if (sortKey === 'project') order = (a.project ?? '').localeCompare(b.project ?? '', 'ko');
       return (descending ? -1 : 1) * (order || a.name.localeCompare(b.name, 'ko', {numeric:true}));
     });
+  function rowBindings(item: Folder['entries'][number]): HTMLAttributes<HTMLElement> {
+    return {
+      ...{ 'data-selected': context?.item.id === item.id || undefined },
+      onContextMenu: (event) => {
+        event.preventDefault();
+        setContext({item, point: {x: event.clientX, y: event.clientY}});
+      },
+      onKeyDown: (event) => {
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        event.preventDefault();
+        const box = event.currentTarget.getBoundingClientRect();
+        setContext({item, point: {x: box.left + 24, y: box.top + 12}});
+      },
+      ...(item.folder ? dropTarget(
+        item.id, [...trail.map((part) => part.name), item.name].join(' / '),
+      ) : {}),
+    };
+  }
+  function entryButton(item: Folder['entries'][number], body: ReactNode) {
+    return <button
+      draggable={writable && !busy}
+      onDragStart={(event) => dragStart(event, item)}
+      onDragEnd={endDrag}
+      disabled={item.folder && busy}
+      aria-label={item.folder ? undefined : item.name + ' 미리보기'}
+      onClick={() => item.folder ? navigate(item.id) : setPreview(item)}
+    >{body}</button>;
+  }
+  function entryActions(item: Folder['entries'][number]) {
+    return writable ? (
+      <span className="item-menu">
+        {!item.folder && (
+          <button
+            className="icon quick-move"
+            aria-label={item.name + ' 폴더로 이동'}
+            title="폴더로 이동"
+            onClick={() => {
+              setMoveFrom(current.id);
+              setManaged(item);
+            }}
+          >
+            <FolderInput />
+            <span>이동</span>
+          </button>
+        )}
+        <button
+          className="icon"
+          aria-label={item.name + ' 관리'}
+          title="항목 관리"
+          onClick={() => setManaged(item)}
+        >
+          <Ellipsis />
+        </button>
+      </span>
+    ) : null;
+  }
   return (
     <section
       className="workspace"
@@ -528,16 +585,15 @@ export function FileBrowser({
           </div>
           <div className="display">
             <label className="file-sort-label">
-              <select aria-label="정렬 기준" value={sortKey} onChange={e => {
-                setSortKey(e.target.value); setDescending(e.target.value !== 'name');
-              }}>
+              <select aria-label="정렬 기준" value={sortKey} onChange={event => setSort(event.target.value as FileSortKey)}>
                 <option value="name">이름순</option><option value="date">등록일순</option><option value="size">크기순</option>
+                <option value="format">형식순</option><option value="category">자료 유형순</option><option value="project">프로젝트순</option>
               </select>
             </label>
             <button
               className="sort"
               aria-label={
-                (sortKey === 'date' ? '등록일' : sortKey === 'size' ? '크기' : '이름') +
+                ({date:'등록일',size:'크기',name:'이름',format:'형식',category:'자료 유형',project:'프로젝트'}[sortKey]) +
                 (descending ? ' 오름차순으로 정렬' : ' 내림차순으로 정렬')
               }
               onClick={() => setDescending(!descending)}
@@ -566,7 +622,10 @@ export function FileBrowser({
         {(questionFile || current.id===initial.current.id) &&
           <FirstQuestion key={questionFile} fileId={questionFile} clear={()=>showQuestion('')}/>}
         {notice && <p role="status">{notice}</p>}
-        {visible.length > 0 ? (
+        {visible.length > 0 ? !grid && desktopList ? (
+          <FileTable rows={visible} sortKey={sortKey} descending={descending} writable={writable}
+            sort={setSort} rowProps={rowBindings} open={entryButton} actions={entryActions} />
+        ) : (
           <>
             <div className={'list-head' + (grid ? ' hide' : '')}>
               <span>이름</span>
@@ -668,72 +727,11 @@ export function FileBrowser({
                 return (
                   <li
                     key={item.id}
-                    data-selected={context?.item.id === item.id || undefined}
-                    onContextMenu={e => {
-                      e.preventDefault();
-                      setContext({item, point:{x:e.clientX,y:e.clientY}});
-                    }}
-                    onKeyDown={e=>{
-                      if(e.key!=='ContextMenu' && !(e.shiftKey && e.key==='F10'))return;
-                      e.preventDefault();
-                      const box=e.currentTarget.getBoundingClientRect();
-                      setContext({item,point:{x:box.left+24,y:box.top+12}});
-                    }}
-                    {...(item.folder
-                      ? dropTarget(
-                          item.id,
-                          [...trail.map((t) => t.name), item.name].join(' / '),
-                        )
-                      : {})}
+                    {...rowBindings(item)}
                     className={writable ? 'manageable' : undefined}
                   >
-                    {item.folder ? (
-                      <button
-                        draggable={writable && !busy}
-                        onDragStart={(e) => dragStart(e, item)}
-                        onDragEnd={endDrag}
-                        disabled={busy}
-                        onClick={() => navigate(item.id)}
-                      >
-                        {inside}
-                      </button>
-                    ) : (
-                      <button
-                        draggable={writable && !busy}
-                        onDragStart={(e) => dragStart(e, item)}
-                        onDragEnd={endDrag}
-                        aria-label={item.name + ' 미리보기'}
-                        onClick={() => setPreview(item)}
-                      >
-                        {inside}
-                      </button>
-                    )}
-                    {writable && (
-                      <span className="item-menu">
-                        {!item.folder && (
-                          <button
-                            className="icon quick-move"
-                            aria-label={item.name + ' 폴더로 이동'}
-                            title="폴더로 이동"
-                            onClick={() => {
-                              setMoveFrom(current.id);
-                              setManaged(item);
-                            }}
-                          >
-                            <FolderInput />
-                            <span>이동</span>
-                          </button>
-                        )}
-                        <button
-                          className="icon"
-                          aria-label={item.name + ' 관리'}
-                          title="항목 관리"
-                          onClick={() => setManaged(item)}
-                        >
-                          <Ellipsis />
-                        </button>
-                      </span>
-                    )}
+                    {entryButton(item, inside)}
+                    {entryActions(item)}
                   </li>
                 );
               })}
