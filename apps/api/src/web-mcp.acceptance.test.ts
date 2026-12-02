@@ -299,13 +299,19 @@ test(
     await editor.mouse.up();
     assert.equal(await sizer.getAttribute('aria-valuenow'), '338');
     await editor.reload();
-    await sizer.waitFor();
-    assert.equal(await sizer.getAttribute('aria-valuenow'), '338');
+    await desktopTable.locator('[aria-label="이름 열 너비"][aria-valuenow="338"]').waitFor();
     const wideMax = Number(await sizer.getAttribute('aria-valuemax'));
     await editor.setViewportSize({ width: 980, height: 844 });
     await editor.waitForFunction((max) => Number(document.querySelector(
       '[aria-label="이름 열 너비"]',
     )?.getAttribute('aria-valuemax')) < max, wideMax);
+    assert.equal(await desktopTable.getAttribute('data-layout'), 'compact');
+    assert.equal(await desktopTable.getByRole('button', { name: '형식 정렬' }).count(), 0);
+    await desktopTable.locator('.file-table-detail').filter({ hasText: 'TXT' }).first().waitFor();
+    await desktopTable.getByRole('button', { name: '크기 정렬' }).waitFor();
+    await desktopTable.getByRole('button', { name: '등록일 정렬' }).waitFor();
+    await editor.getByRole('combobox', { name: '정렬 기준' }).selectOption('format');
+    assert.equal(await editor.getByRole('combobox', { name: '정렬 기준' }).inputValue(), 'format');
     await sizer.press('End');
     assert.equal(await sizer.getAttribute('aria-valuenow'), await sizer.getAttribute('aria-valuemax'));
     const tableLayout = await desktopTable.evaluate((table) => {

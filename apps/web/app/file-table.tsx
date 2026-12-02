@@ -26,6 +26,10 @@ const columns = [
 ] as const;
 export type FileSortKey = (typeof columns)[number]['key'];
 const widthKey = 'cibo-file-table-widths-v1';
+const compactColumns = columns.filter(({ key }) =>
+  key === 'name' || key === 'size' || key === 'date',
+);
+const fullTableWidth = columns.reduce((total, column) => total + column.width, 0);
 const maxWidth = 720;
 const actionsWidth = 78;
 const bounded = (width: number, min: number) =>
@@ -103,11 +107,15 @@ export function FileTable({
       localStorage.setItem(widthKey, JSON.stringify(next));
     } catch {}
   }
-  const minimum = columns.reduce(
+  const compact = available > 0 &&
+    available < fullTableWidth + (writable ? actionsWidth : 0);
+  const visibleColumns: readonly (typeof columns)[number][] =
+    compact ? compactColumns : columns;
+  const minimum = visibleColumns.reduce(
     (sum, column) => sum + column.min,
     writable ? actionsWidth : 0,
   );
-  const preferred = columns.map((column) => widths[column.key] ?? column.width);
+  const preferred = visibleColumns.map((column) => widths[column.key] ?? column.width);
   const capacity = Math.max(
     minimum,
     available ||
@@ -116,14 +124,14 @@ export function FileTable({
         writable ? actionsWidth : 0,
       ),
   );
-  const rightSlack = columns
+  const rightSlack = visibleColumns
     .slice(1)
     .reduce((sum, column, index) => sum + preferred[index + 1] - column.min, 0);
   const title = Math.min(preferred[0], capacity - minimum + columns[0].min);
   const availableSlack = capacity - minimum - (title - columns[0].min);
   const rightScale =
     rightSlack > 0 ? Math.min(1, availableSlack / rightSlack) : 1;
-  const rendered = columns.map((column, index) =>
+  const rendered = visibleColumns.map((column, index) =>
     index === 0
       ? title
       : column.min + Math.floor((preferred[index] - column.min) * rightScale),
@@ -138,18 +146,19 @@ export function FileTable({
     >
       <table
         className="file-table"
+        data-layout={compact ? 'compact' : 'full'}
         aria-label="파일 목록"
         style={{ minWidth: minimum }}
       >
         <colgroup>
-          {columns.map((column, index) => (
+          {visibleColumns.map((column, index) => (
             <col key={column.key} style={{ width: rendered[index] }} />
           ))}
           {writable && <col style={{ width: actionsWidth }} />}
         </colgroup>
         <thead>
           <tr>
-            {columns.map(({ key, label, min, width: defaultWidth }, index) => {
+            {visibleColumns.map(({ key, label, min, width: defaultWidth }, index) => {
               const width = rendered[index];
               const maximum = Math.min(maxWidth, capacity - minimum + min);
               return (
@@ -236,6 +245,9 @@ export function FileTable({
             const category = item.folder
               ? '—'
               : catalogLabels[item.document_type ?? 'unclassified'];
+            const detail = [fileType(item), item.folder ? null : category, item.project]
+              .filter(Boolean)
+              .join(' · ');
             return (
               <tr key={item.id} {...rowProps(item)}>
                 <td>
@@ -260,8 +272,15 @@ export function FileTable({
                           />
                         )}
                       </span>
-                      <span className="file-table-title" title={item.name}>
-                        {item.name}
+                      <span className="file-table-label">
+                        <span className="file-table-title" title={item.name}>
+                          {item.name}
+                        </span>
+                        {compact && (
+                          <span className="file-table-detail" title={detail}>
+                            {detail}
+                          </span>
+                        )}
                       </span>
                       {item.folder && item.file_count !== undefined && (
                         <small
@@ -273,10 +292,15 @@ export function FileTable({
                     </span>,
                   )}
                 </td>
-                <td>{fileType(item)}</td>
-                <td title={category}>{category}</td>
-                <td title={item.project ?? undefined}>{item.project ?? '—'}</td>
+                {!compact && (
+                  <>
+                    <td>{fileType(item)}</td>
+                    <td title={category}>{category}</td>
+                    <td title={item.project ?? undefined}>{item.project ?? '—'}</td>
+                  </>
+                )}
                 <td
+                  className="file-table-size"
                   title={
                     item.size == null
                       ? undefined

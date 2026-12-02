@@ -1,36 +1,3 @@
-/* Shared appearance for the drive shell and its modal reading surface. */
-.shell[data-appearance] {
-  --canvas: #101113;
-  --surface: #1c1e21;
-  --toolbar: #141517;
-  --bar: #202124;
-  --rail: #17181b;
-  --field: #151619;
-  --active: #313539;
-  --hover: #24282c;
-  --line: #35383d;
-  --muted: #afb5bd;
-  --ink: #f4f5f7;
-  --accent: #88dfc9;
-  --green: var(--accent);
-  color: var(--ink);
-  color-scheme: dark;
-}
-.shell[data-appearance="day"] {
-  --canvas: #f8f9fb;
-  --surface: #fff;
-  --toolbar: #fff;
-  --bar: #edeff2;
-  --rail: #f0f2f4;
-  --field: #f5f6f8;
-  --active: #dce9e5;
-  --hover: #e8ecee;
-  --line: #cfd4d9;
-  --muted: #525d66;
-  --ink: #20262b;
-  --accent: #176a54;
-  color-scheme: light;
-}
 .drive-masthead {
   grid-column: 1/-1;
   display: flex;
@@ -262,8 +229,8 @@ dialog.preview::backdrop {
   font-size: clamp(22px, 2.3vw, 32px);
 }
 .workspace .actions button.primary {
-  background: #a3e4d1;
-  color: #102f28;
+  background: var(--accent);
+  color: var(--on-accent);
   border-color: transparent;
 }
 .workspace .tools {
@@ -469,7 +436,7 @@ dialog.preview::backdrop {
   height: 100%;
   column-fill: auto;
   color: var(--ink);
-  font-family: "Iowan Old Style", "AppleMyungjo", "Batang", "Noto Serif CJK KR", serif;
+  font-family: var(--font-reading);
   line-height: 1.8;
   overflow-wrap: anywhere;
   orphans: 2;
@@ -748,8 +715,8 @@ dialog.preview::backdrop {
   color: var(--ink);
 }
 .shell[data-appearance="night"] :is(.admin, dialog) button.primary {
-  background: #a3e4d1;
-  color: #102f28;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .shell[data-appearance="night"] :is(.admin, dialog) button:hover:enabled {
   background: var(--active);
@@ -928,7 +895,7 @@ dialog.preview::backdrop {
   color: var(--accent);
 }
 .workspace .items li[data-drop-active] > button {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
   background: var(--active);
 }
@@ -1100,7 +1067,7 @@ dialog.preview::backdrop {
   box-shadow: none;
 }
 .workspace .content .file-table button:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 .file-table th .file-table-sort {
@@ -1141,6 +1108,8 @@ dialog.preview::backdrop {
   height: 42px;
   flex: 0 0 32px;
   color: var(--muted);
+  border-radius: 4px;
+  background: var(--field);
 }
 .file-table-thumb img {
   position: absolute;
@@ -1152,15 +1121,29 @@ dialog.preview::backdrop {
   background: var(--field);
 }
 .file-table-name[data-folder] .file-table-thumb { color: var(--accent); }
-.file-table td:nth-child(5) { font-variant-numeric: tabular-nums; }
+.file-table-size { font-variant-numeric: tabular-nums; }
 .workspace .content .file-table .item-menu button:hover { background: var(--active); }
 .file-table-name { width: 100%; min-width: 0; }
-.file-table-title {
+.file-table-label {
+  display: grid;
+  gap: var(--space-inline);
   min-width: 0;
-  padding-block: .15rem;
+  flex: 1;
+}
+.file-table-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.4;
+}
+.file-table-detail {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: .75rem;
 }
 .file-table-name > small { flex-shrink: 0; color: var(--muted); }
 .file-table .item-menu { position: static; opacity: 1; justify-content: flex-end; }

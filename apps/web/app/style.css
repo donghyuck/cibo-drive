@@ -1,15 +1,3 @@
-:root {
-  color-scheme: light;
-  font:
-    15px/1.5 system-ui,
-    -apple-system,
-    sans-serif;
-  color: #172c27;
-  background: #fff;
-  --green: #14634e;
-  --line: #dce6e1;
-  --muted: #576e64;
-}
 * {
   box-sizing: border-box;
 }
@@ -32,12 +20,12 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 2px solid #167f64;
+  outline: 2px solid var(--focus-ring);
 }
 button {
   cursor: pointer;
   border: 1px solid var(--line);
-  background: white;
+  background: var(--surface);
   border-radius: 9px;
   min-height: 38px;
   padding: 7px 13px;
@@ -49,7 +37,7 @@ button {
 }
 button:hover,
 a:hover {
-  background: #f0f6f3;
+  background: var(--hover);
 }
 button:disabled {
   cursor: default;
@@ -93,8 +81,8 @@ button svg,
   width: 38px;
   height: 38px;
   border-radius: 12px;
-  background: var(--green);
-  color: #e1ffeb;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .brand-mark svg {
   width: 23px;
@@ -184,7 +172,7 @@ main {
   color: var(--muted);
 }
 .search:focus-within {
-  outline: 2px solid #167f64;
+  outline: 2px solid var(--focus-ring);
 }
 .search input {
   background: transparent;
@@ -300,12 +288,12 @@ h1 {
   min-height: 42px;
 }
 .primary {
-  background: var(--green);
-  border-color: var(--green);
-  color: white;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 .primary:hover {
-  background: #0e503c;
+  background: var(--accent-hover);
 }
 .tools {
   justify-content: space-between;
@@ -1363,7 +1351,7 @@ dialog.lookup {
   padding: clamp(30px, 6vw, 76px) clamp(20px, 6vw, 76px);
   background: linear-gradient(90deg, #ebe5d7, #fffcf3 14px);
   box-shadow: 0 1px 4px #453d2929, 2px 3px #f6f1e6, 3px 4px #cdc6b7;
-  font-family: "Iowan Old Style", "AppleMyungjo", "Batang", "Noto Serif CJK KR", serif;
+  font-family: var(--font-reading);
   overflow-wrap: anywhere;
 }
 .ebook-page small { font-size: .72em; color: #76664f; letter-spacing: .12em; }
