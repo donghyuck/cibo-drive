@@ -199,7 +199,7 @@ export async function searchPassages(
             SELECT sum(x::float8*y) / nullif(sqrt(sum(x::float8*x))*$16::float8,0) AS score
             FROM unnest(i.emb_vctr,$2::real[]) AS v(x,y)
           ) sim
-          WHERE sim.score IS NOT NULL
+          WHERE (sim.score > 0 OR (sim.score IS NOT NULL AND coalesce(p.matches,0) > 0))
           ORDER BY relevance DESC,sim.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
         )
         SELECT r.artcl_idntfr AS "fileId",r.artcl_nm AS name,r.path,r.score,r.relevance AS "rankScore",
