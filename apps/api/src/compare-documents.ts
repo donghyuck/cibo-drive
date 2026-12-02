@@ -1,3 +1,5 @@
+import { comparisonEmbedding } from './comparison-embedding.js';
+import { timed, timedSync } from './mcp-timing.js';
 import type pg from 'pg';
 import type { EmbeddingProvider } from './embeddings.js';
 import { tree } from './drive-reads.js';
@@ -12,6 +14,10 @@ type Options = {
   fileIds?: string[];
   limit: number;
   offset: number;
+  responseMode?: 'compact' | 'detailed';
+  includeCover?: boolean;
+  includeToc?: boolean;
+  evidencePerBook?: number;
 };
 
 // Select the page of books first. One authorized database snapshot supplies
@@ -52,20 +58,40 @@ export async function compareDocuments(
     ),
   );
   const pythonNames = ['python', '파이썬', '파이선'];
-  if (pythonNames.some(name=>topics.has(name))) pythonNames.forEach(name=>topics.add(name));
+  if (pythonNames.some((name) => topics.has(name)))
+    pythonNames.forEach((name) => topics.add(name));
   if (topics.has('역사') || topics.has('history'))
-    ['역사','history','한국사','현대사','근현대사','세계사'].forEach(name=>topics.add(name));
+    ['역사', 'history', '한국사', '현대사', '근현대사', '세계사'].forEach(
+      (name) => topics.add(name),
+    );
   if (topics.has('한국사'))
-    ['한국현대사','한국근현대사'].forEach(name=>topics.add(name));
-  const [vector] = await embeddings.embed([options.question], {
-    space,
-    purpose: 'mcp',
-  });
+    ['한국현대사', '한국근현대사'].forEach((name) => topics.add(name));
+  const pattern =
+    Array.from(topics)
+      .flatMap((term) => {
+        const escape = (value: string) =>
+          value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return /^[a-z0-9]+$/.test(term)
+          ? ['\\m' + escape(term) + '\\M']
+          : [...new Set([term, term.normalize('NFD')])].map(escape);
+      })
+      .join('|') || null;
+  const compact = options.responseMode === 'compact';
+  const includeToc = options.includeToc ?? !compact;
+  const includeCover = options.includeCover ?? !compact;
+  const vector = await comparisonEmbedding(embeddings, space, options.question);
+  // PostgreSQL stores real[] values. Use the same precision for the norm, which
+  // is independent of the passage and needs to be computed only once.
+  const queryNorm = Math.sqrt(vector.reduce((sum, component) => {
+    const value = Math.fround(component);
+    return sum + value * value;
+  }, 0));
   const {
     rows: [page],
-  } = await db.query(
-    tree +
-      `,
+  } = await timed('database_search', () =>
+    db.query(
+      tree +
+        `,
     permitted AS (${tokenAccess('$5')}),
     scoped AS MATERIALIZED (
       SELECT a.artcl_idntfr AS id,a.artcl_nm AS name,a.cn_ver_no AS revision
@@ -74,166 +100,213 @@ export async function compareDocuments(
         AND a.s3_objt_key IS NOT NULL AND lower(a.artcl_nm) ~ '[.](pdf|epub)$'
         AND ($3::uuid IS NULL OR $3=ANY(a.ids))
         AND ($4::uuid[] IS NULL OR a.artcl_idntfr=ANY($4))
+    ), metadata AS MATERIALIZED (
+      SELECT f.*,t.srch_sctn_list,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
+        CASE WHEN $6::text IS NOT NULL AND
+          concat_ws(' ',f.name,t.src_sctn_list->0->>'documentTitle') COLLATE "C" ~* $6 THEN 0
+          WHEN $6::text IS NOT NULL AND EXISTS (SELECT FROM jsonb_array_elements(t.src_sctn_list) s
+             WHERE concat_ws(' ',s->>'chapterTitle',s->>'tocPath',s->>'documentOutline') COLLATE "C" ~* $6)
+          THEN 1 ELSE 4 END AS metadata_rank
+      FROM scoped f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
+    ), passage_rows AS MATERIALIZED (
+      SELECT f.id,(p.ordinality-1)::int AS ordinal,p.value AS passage,p.value->>'unit' AS unit,
+        p.value->>'start' AS start_pos,
+        ($6::text IS NOT NULL AND (p.value->>'text') COLLATE "C" ~* $6) AS topical
+      FROM metadata f CROSS JOIN LATERAL jsonb_array_elements(f.srch_sctn_list) WITH ORDINALITY p
+      WHERE f.prcs_stts_cd='ready' AND f.idx_stts_cd='ready' AND f.idx_mdl_nm=$9
+    ), body_signals AS MATERIALIZED (
+      SELECT id,count(DISTINCT (unit,start_pos))::int AS sections
+      FROM passage_rows WHERE topical GROUP BY id
+    ), scored_scope AS MATERIALIZED (
+      SELECT f.id FROM metadata f LEFT JOIN body_signals b ON b.id=f.id
+      ORDER BY f.metadata_rank,b.sections DESC NULLS LAST,f.name,f.id
+      LIMIT 40
+    ), samples AS MATERIALIZED (
+      SELECT id,ordinal,unit,start_pos,topical,passage FROM (
+        SELECT p.*,row_number() OVER (PARTITION BY p.id ORDER BY p.topical DESC, p.section_choice, mod(p.ordinal*997,1543),p.ordinal) AS n
+        FROM (SELECT r.*,row_number() OVER (PARTITION BY r.id,r.unit,r.start_pos
+          ORDER BY r.topical DESC,r.ordinal) AS section_choice
+          FROM passage_rows r JOIN scored_scope f ON f.id=r.id) p
+      ) ordered WHERE n<=8
     ), scores AS MATERIALIZED (
-      SELECT f.id,i.sctn_sn,p->>'unit' AS unit,p->>'start' AS start_pos,cosine.sim
-      FROM scoped f JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
-      JOIN doc_sctn_idx i USING(artcl_idntfr)
-      CROSS JOIN LATERAL (SELECT t.srch_sctn_list->i.sctn_sn AS p) source
-      CROSS JOIN LATERAL (SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x)*sum(y::float8*y)),0) AS sim
+      SELECT f.*,cosine.sim FROM samples f
+      JOIN doc_sctn_idx i ON i.artcl_idntfr=f.id AND i.sctn_sn=f.ordinal
+      CROSS JOIN LATERAL (SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$14::float8,0) AS sim
         FROM unnest(i.emb_vctr,$2::real[]) v(x,y)) cosine
-      WHERE t.prcs_stts_cd='ready' AND t.idx_stts_cd='ready' AND t.idx_mdl_nm=$9
-        AND cardinality(i.emb_vctr)=cardinality($2::real[]) AND cosine.sim IS NOT NULL
-    ), sections AS (
-      SELECT id,unit,start_pos,max(sim) AS strongest
-      FROM scores WHERE cardinality($6::text[])>0 GROUP BY 1,2,3
+      WHERE cardinality(i.emb_vctr)=cardinality($2::real[]) AND cosine.sim IS NOT NULL
     ), thematic AS (
       SELECT id,avg(strongest) AS strength FROM (
-        SELECT *,row_number() OVER(PARTITION BY id ORDER BY strongest DESC) AS position
-        FROM sections WHERE strongest>=0.42
+        SELECT id,strongest,row_number() OVER(PARTITION BY id ORDER BY strongest DESC) AS position
+        FROM (SELECT id,unit,start_pos,max(sim) AS strongest FROM scores GROUP BY 1,2,3) sections
+        WHERE strongest>=0.42
       ) hits WHERE position<=3 GROUP BY id HAVING count(*)>=2
     ), candidates AS MATERIALIZED (
-      SELECT a.*,matched.rank,theme.strength
-      FROM scoped a LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=a.id
-      LEFT JOIN thematic theme ON theme.id=a.id
+      SELECT a.id,a.name,a.revision,matched.rank,theme.strength,coalesce(body.sections,0) AS topical_sections
+      FROM metadata a LEFT JOIN thematic theme ON theme.id=a.id
+      LEFT JOIN body_signals body ON body.id=a.id
       CROSS JOIN LATERAL (SELECT CASE
-        WHEN cardinality($6::text[])=0 THEN 4
-        WHEN EXISTS (SELECT FROM unnest($6::text[]) term WHERE
-          strpos(lower(normalize(concat_ws(' ',a.name,t.src_sctn_list->0->>'documentTitle'),NFC)),term)>0) THEN 0
-        WHEN EXISTS (SELECT FROM jsonb_array_elements(t.src_sctn_list) s,unnest($6::text[]) term WHERE
-          strpos(lower(normalize(concat_ws(' ',s->>'chapterTitle',s->>'tocPath',s->>'documentOutline'),NFC)),term)>0) THEN 1
-        WHEN EXISTS (SELECT FROM jsonb_array_elements(t.src_sctn_list) s,unnest($6::text[]) term WHERE
-          strpos(lower(normalize(s->>'text',NFC)),term)>0) THEN 2
+        WHEN $6::text IS NULL THEN 4
+        WHEN a.metadata_rank<2 THEN a.metadata_rank
+        WHEN body.sections>=2 OR (body.sections>=1 AND theme.strength IS NOT NULL) THEN 2
         WHEN theme.strength IS NOT NULL THEN 3 ELSE 4 END AS rank) matched
-      WHERE cardinality($6::text[])=0 OR matched.rank<4 OR $4 IS NOT NULL
+      WHERE $6::text IS NULL OR matched.rank<4 OR $4 IS NOT NULL
     ), selected AS (
-      SELECT * FROM candidates ORDER BY least(rank,2),strength DESC NULLS LAST,rank,name,id LIMIT $7 OFFSET $8
+      SELECT * FROM candidates ORDER BY least(rank,2),topical_sections DESC,strength DESC NULLS LAST,rank,name,id LIMIT $7 OFFSET $8
     ), books AS (
       SELECT f.*,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
         coalesce(jsonb_array_length(t.src_sctn_list),0) AS segments,
         t.src_sctn_list->0->>'author' AS author,t.src_sctn_list->0->>'documentTitle' AS title,
-        ARRAY(SELECT DISTINCT ON ((s->>'start')::int)
+        CASE WHEN $11::boolean THEN ARRAY(SELECT DISTINCT ON ((s->>'start')::int)
           json_build_object('label',left(coalesce(nullif(array_to_string(ARRAY(
             SELECT jsonb_array_elements_text(s->'tocPath')
           ),' › '),''),s->>'chapterTitle','구간 '||(s->>'start')),160),'segment',(ord-1)::int)
           FROM jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY parts(s,ord)
           WHERE s->>'unit'='chapter' AND coalesce(s->>'titleSource','legacy')<>'section'
             AND coalesce(s->>'chapterTitle','') !~* '^part[0-9]+$'
-          ORDER BY (s->>'start')::int,ord LIMIT 8) AS contents,
-        ARRAY(SELECT json_build_object('label',item->>'label','segment',anchor.segment,'page',item->>'page')
+          ORDER BY (s->>'start')::int,ord LIMIT 8) ELSE '{}'::json[] END AS contents,
+        CASE WHEN $11::boolean THEN ARRAY(SELECT json_build_object('label',item->>'label','segment',anchor.segment,'page',item->>'page')
           FROM jsonb_array_elements(t.src_sctn_list->0->'documentOutline') WITH ORDINALITY outline(item,ord)
           LEFT JOIN LATERAL (SELECT (n-1)::int AS segment
             FROM jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY parts(s,n)
             WHERE s->>'unit'='page' AND s->>'start'=item->>'page' ORDER BY n LIMIT 1) anchor ON true
-          ORDER BY ord LIMIT 8) AS outline,
-        t.thmb_img IS NOT NULL AS cover,
+          ORDER BY ord LIMIT 8) ELSE '{}'::json[] END AS outline,
+        ($12::boolean AND t.thmb_img IS NOT NULL) AS cover,
         ARRAY(SELECT passage FROM (
-          SELECT DISTINCT ON (p->>'unit',p->>'start') p AS passage,
-            coalesce(0.7*sim + 0.3*lex/nullif(cardinality($10::text[]),0),sim) AS rank,i.sctn_sn
+          SELECT DISTINCT ON (i.unit,i.start_pos) i.passage,
+            coalesce(0.7*sim + 0.3*lex/nullif(cardinality($10::text[]),0),sim) + CASE WHEN i.topical THEN 0.25 ELSE 0 END AS rank,i.ordinal
           FROM scores i
-          CROSS JOIN LATERAL (SELECT t.srch_sctn_list->i.sctn_sn AS p) source
           CROSS JOIN LATERAL (SELECT count(*)::float8 AS lex FROM unnest($10::text[]) term
-            WHERE strpos(lower(normalize(p->>'text',NFC)),term)>0) keywords
-          WHERE i.id=f.id
-          ORDER BY p->>'unit',p->>'start',rank DESC,i.sctn_sn
-        ) diverse ORDER BY rank DESC,sctn_sn LIMIT 3) AS samples
+            WHERE strpos(lower(normalize(i.passage->>'text',NFC)),term)>0) keywords
+          WHERE i.id=f.id AND ($6::text IS NULL OR $4 IS NOT NULL OR f.rank<2 OR i.sim>=0.42 OR i.topical)
+          ORDER BY i.unit,i.start_pos,rank DESC,i.ordinal
+        ) diverse ORDER BY rank DESC,ordinal LIMIT $13) AS samples
       FROM selected f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
-    ) SELECT (SELECT count(*)::int FROM candidates) AS total,
-      coalesce((SELECT json_agg(books ORDER BY least(rank,2),strength DESC NULLS LAST,rank,name,id) FROM books),'[]') AS books`,
-    [
-      space,
-      vector,
-      options.folderId ?? null,
-      options.fileIds ?? null,
-      hash,
-      [...topics],
-      options.limit,
-      options.offset,
-      embeddings.model,
-      terms,
-    ],
+    ) SELECT (SELECT count(*)::int FROM candidates) AS total, (SELECT count(*) FROM scoped)>40 AS limited,
+      EXISTS(SELECT 1 FROM candidates WHERE rank<2) AS direct_metadata,
+      coalesce((SELECT json_agg(books ORDER BY least(rank,2),topical_sections DESC,strength DESC NULLS LAST,rank,name,id) FROM books),'[]') AS books`,
+      [
+        space,
+        vector,
+        options.folderId ?? null,
+        options.fileIds ?? null,
+        hash,
+        pattern,
+        options.limit,
+        options.offset,
+        embeddings.model,
+        terms,
+        includeToc,
+        includeCover,
+        options.evidencePerBook ?? (compact ? 1 : 3),
+        queryNorm,
+      ],
+    ),
   );
 
-  const books = page.books.map(
-    (book: {
-      id: string;
-      name: string;
-      revision: number;
-      cover: boolean;
-      rank: number;
-      contents: { label: string; segment: number }[];
-      outline: { label: string; segment: number | null; page: string }[];
-      title: string | null;
-      author: string | null;
-      segments: number;
-      idx_stts_cd: string;
-      idx_mdl_nm: string;
-      prcs_stts_cd: string;
-      samples: Array<
-        Parameters<typeof epubSourceLabel>[0] & {
-          unit: string;
-          segment: number;
-          offset: number;
-          text: string;
-        }
-      >;
-    }) => {
-      const evidence = book.samples.map((s) => {
-        const chars = Array.from(s.text).slice(0, 320);
-        return {
-          text: chars.join(''),
-          location:
-            s.unit === 'chapter' ? epubSourceLabel(s) : s.start + '페이지',
-          previewUrl: readerLink(
-            origin,
-            book.id,
-            s.segment,
-            s.offset,
-            chars.length,
-            book.revision,
-          ),
-        };
-      });
+  const toBook = (book: {
+    id: string;
+    name: string;
+    revision: number;
+    cover: boolean;
+    rank: number;
+    topical_sections: number;
+    contents: { label: string; segment: number }[];
+    outline: { label: string; segment: number | null; page: string }[];
+    title: string | null;
+    author: string | null;
+    segments: number;
+    idx_stts_cd: string;
+    idx_mdl_nm: string;
+    prcs_stts_cd: string;
+    samples: Array<
+      Parameters<typeof epubSourceLabel>[0] & {
+        unit: string;
+        segment: number;
+        offset: number;
+        text: string;
+      }
+    >;
+  }) => {
+    const evidence = book.samples.map((s) => {
+      const chars = Array.from(s.text).slice(0, compact ? 160 : 320);
       return {
-        fileId: book.id,
-        revision: book.revision,
-        name: book.name,
-        title: book.title || book.name,
-        author: book.author,
-        contents: [...book.contents, ...book.outline].map(
-          (entry) => entry.label,
+        text: chars.join(''),
+        location:
+          s.unit === 'chapter' ? epubSourceLabel(s) : s.start + '페이지',
+        previewUrl: readerLink(
+          origin,
+          book.id,
+          s.segment,
+          s.offset,
+          chars.length,
+          book.revision,
         ),
-        toc: [
-          ...book.contents,
-          ...book.outline.filter((entry) => entry.segment !== null),
-        ].map((entry) => ({
-          label: entry.label,
-          previewUrl: readerLink(
-            origin,
-            book.id,
-            entry.segment ?? undefined,
-            0,
-            0,
-            book.revision,
-          ),
-        })),
-        matchedIn: ['title', 'toc', 'body', 'semantic', 'selected'][book.rank],
-        hasCover: Boolean(book.cover),
-        evidence,
-        totalSegments: book.segments,
-        coverage: evidence.length ? 'sampled' : 'no_evidence',
-        extractionStatus: book.prcs_stts_cd,
-        indexStatus:
-          book.idx_stts_cd === 'ready' && book.idx_mdl_nm !== embeddings.model
-            ? 'different_model'
-            : book.idx_stts_cd,
-        readMore: { fileId: book.id, offset: 0 },
-        previewUrl: readerLink(origin, book.id),
       };
-    },
+    });
+    return {
+      fileId: book.id,
+      revision: book.revision,
+      name: book.name,
+      title: book.title || book.name,
+      author: book.author,
+      contents: [...book.contents, ...book.outline].map((entry) => entry.label),
+      toc: [
+        ...book.contents,
+        ...book.outline.filter((entry) => entry.segment !== null),
+      ].map((entry) => ({
+        label: entry.label,
+        previewUrl: readerLink(
+          origin,
+          book.id,
+          entry.segment ?? undefined,
+          0,
+          0,
+          book.revision,
+        ),
+      })),
+      matchedIn: ['title', 'toc', 'body', 'semantic', 'selected'][book.rank],
+      hasCover: Boolean(book.cover),
+      ...(options.includeCover === true && book.cover
+        ? {
+            coverUrl: new URL(
+              '/api/files/' + book.id + '/thumbnail?revision=' + book.revision,
+              origin,
+            ).href,
+          }
+        : {}),
+      ...(compact
+        ? {
+            relevance:
+              book.rank < 2 ||
+              (!page.direct_metadata &&
+                book.rank === 2 &&
+                book.topical_sections >= 4)
+                ? 'direct'
+                : book.rank < 4
+                  ? 'adjacent'
+                  : 'selected',
+          }
+        : {}),
+
+      evidence,
+      totalSegments: book.segments,
+      coverage: evidence.length ? 'sampled' : 'no_evidence',
+      extractionStatus: book.prcs_stts_cd,
+      indexStatus:
+        book.idx_stts_cd === 'ready' && book.idx_mdl_nm !== embeddings.model
+          ? 'different_model'
+          : book.idx_stts_cd,
+      readMore: { fileId: book.id, offset: 0 },
+      previewUrl: readerLink(origin, book.id),
+    };
+  };
+  const books = timedSync('evidence_projection', () =>
+    (page.books as Parameters<typeof toBook>[0][]).map(toBook),
   );
   return {
     books,
     totalCandidates: page.total,
+    ...(page.limited ? { semanticScopeLimited: true } : {}),
     nextOffset:
       options.offset + books.length < page.total
         ? options.offset + books.length
@@ -265,22 +338,93 @@ export async function comparisonCovers(
   space: number,
   hash: string,
   items: { fileId: string; revision: number }[],
+  includeImages = true,
 ) {
   const { rows } = await db.query(
     tree +
       `,
     permitted AS (${tokenAccess('$4')})
-    SELECT a.artcl_idntfr AS id,encode(t.thmb_img,'base64') AS cover
+    SELECT a.artcl_idntfr AS id,CASE WHEN $5::boolean THEN encode(t.thmb_img,'base64') END AS cover
     FROM tree a JOIN unnest($2::uuid[],$3::int[]) requested(id,rev)
       ON a.artcl_idntfr=requested.id AND a.cn_ver_no=requested.rev
     LEFT JOIN doc_artcl_txt t USING (artcl_idntfr)
     WHERE a.s3_objt_key IS NOT NULL AND lower(a.artcl_nm) ~ '[.](pdf|epub)$'
       AND EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)`,
-    [space, items.map((x) => x.fileId), items.map((x) => x.revision), hash],
+    [
+      space,
+      items.map((x) => x.fileId),
+      items.map((x) => x.revision),
+      hash,
+      includeImages,
+    ],
   );
   return Object.fromEntries(
     rows.map((row) => [row.id, row.cover?.replace(/\s/g, '') ?? null]),
   );
+}
+
+type Comparison = Awaited<ReturnType<typeof compareDocuments>>;
+
+export function compactComparison(result: Comparison, offset: number) {
+  const short = (value: string, size: number) =>
+    Array.from(value).slice(0, size).join('');
+  const books = result.books.map((book) => ({
+    fileId: book.fileId,
+    revision: book.revision,
+    title: short(book.title, 160),
+    author: book.author ? short(book.author, 80) : null,
+    format: book.name.split('.').at(-1)?.toUpperCase(),
+    relevance: book.relevance,
+    matchedIn: book.matchedIn,
+    hasCover: book.hasCover,
+    coverUrl: book.coverUrl,
+    previewUrl: book.previewUrl,
+    evidence: book.evidence.map((hit) => ({
+      ...hit,
+      location: short(hit.location, 100),
+    })),
+    ...(book.toc.length ? { toc: book.toc } : {}),
+    coverage: book.coverage,
+    totalSegments: book.totalSegments,
+    indexStatus: book.indexStatus,
+  }));
+  const summary =
+    '도서 ' +
+    result.totalCandidates +
+    '권 후보. 각 자료의 확인 범위와 원문 링크는 구조화된 결과에 있습니다.';
+  const data = {
+    books,
+    totalCandidates: result.totalCandidates,
+    nextOffset: result.nextOffset,
+    semanticScopeLimited: result.semanticScopeLimited,
+    outlineOmitted: undefined as boolean | undefined,
+    evidenceLimited: undefined as boolean | undefined,
+  };
+  const size = () =>
+    Buffer.byteLength(
+      JSON.stringify({
+        structuredContent: data,
+        content: [{ type: 'text', text: summary }],
+      }),
+    );
+  // Preserve complete book entries and stable paging when a long multilingual result
+  // would exceed the wire budget. Reserve room for the JSON-RPC envelope.
+  while (data.books.length > 1 && size() > 4800) {
+    data.books.pop();
+    data.nextOffset = offset + data.books.length;
+  }
+  if (data.books.length === 1 && size() > 4800) {
+    const first = data.books[0];
+    if (first.toc) {
+      delete first.toc;
+      data.outlineOmitted = true;
+    }
+    while (first.evidence.length > 1 && size() > 4800) {
+      first.evidence.pop();
+      data.evidenceLimited = true;
+    }
+  }
+  return { data, summary };
 }
 
 export function comparisonTable(

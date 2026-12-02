@@ -6,7 +6,8 @@ import { embeddingProvider, indexNext, retryIndex } from './embeddings.js';
 import { rebuildPassages } from './passages.js';
 import { Readable } from 'node:stream';
 import { chromium } from 'playwright-core';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1404,6 +1405,44 @@ test('team approval, space access and original file lifecycle', async (t) => {
       fileIds: [ids[0], ids[6]],
     });
     assert.equal((selected.structuredContent as any).totalCandidates, 2);
+    const compact = { ...args, question: args.question + ' 빠른 비교', responseMode:'compact' };
+    const callsBeforeCompact = embedCalls;
+    const firstCompact = await call('compare_documents',compact);
+    assert.ok(!firstCompact.isError);
+    const compactResult = firstCompact.structuredContent as typeof data;
+    assert.equal(embedCalls-callsBeforeCompact,1);
+    assert.ok(Buffer.byteLength(JSON.stringify(firstCompact)) <= 5000);
+    assert.ok(compactResult.books.length>0);
+    assert.ok(compactResult.books.every((book:any)=>book.evidence.length===1&&!book.toc&&!book.coverUrl));
+    assert.ok(!(firstCompact.content[0] as {text:string}).text.includes(compactResult.books[0].evidence[0].text));
+    const compactAgain = await call('compare_documents',compact);
+    assert.deepEqual(compactAgain.structuredContent,firstCompact.structuredContent);
+    assert.equal(embedCalls-callsBeforeCompact,1);
+    const coverBook = (await call('compare_documents',{...compact,limit:1,fileIds:[ids[0]],includeToc:true,includeCover:true,evidencePerBook:2})).structuredContent as typeof data;
+    assert.ok(coverBook.books[0].toc.length>0 && coverBook.books[0].hasCover);
+    assert.equal(coverBook.books[0].evidence.length,2);
+    const coverPath = new URL(coverBook.books[0].coverUrl).pathname.slice(5)+'?revision='+coverBook.books[0].revision;
+    assert.equal((await request(coverPath,member)).status,200);
+    assert.equal((await request(coverPath.replace(/revision=\d+/,'revision=2147483647'),member)).status,404);
+    const { stdout: benchmarkOutput } = await promisify(execFile)(
+      process.execPath,
+      ['scripts/benchmark-mcp-compare.mjs'],
+      {
+        env: { ...process.env, CIBO_BENCH_ORIGIN: mcpEndpoint.origin,
+          CIBO_BENCH_TOKEN: issued.token, CIBO_BENCH_MODE: 'compact',
+          CIBO_BENCH_REPETITIONS: '1', CIBO_BENCH_VERIFY_CITATIONS: 'true',
+          CIBO_BENCH_CITATION_ORIGIN: origin },
+      },
+    );
+    const benchmarkEvents = benchmarkOutput.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(benchmarkEvents.slice(0, 4).map(sample => sample.scenario),
+      ['criticism','python','ai','absent']);
+    assert.ok(benchmarkEvents.slice(0, 4).every(sample =>
+      sample.id.startsWith('bench-') && sample.bytes > 0 && sample.bytes <= 5000));
+    assert.equal(benchmarkEvents.at(-1).failures, 0);
+    assert.equal(benchmarkEvents.at(-1).complete, false);
+    assert.equal(benchmarkEvents.at(-1).citationFailures, 0);
+    assert.ok(benchmarkEvents.at(-1).checkedCitations > 0);
     const wrongFolder = await call('compare_documents', {
       ...args,
       folderId: child,
@@ -1414,6 +1453,8 @@ test('team approval, space access and original file lifecycle', async (t) => {
     // Two independent sections support it. One isolated hit does not qualify.
     await db.query('UPDATE doc_sctn_idx SET emb_vctr=ARRAY[-1,0]::real[] WHERE artcl_idntfr=ANY($1::uuid[])',[ids]);
     await db.query('UPDATE doc_sctn_idx SET emb_vctr=ARRAY[1,0]::real[] WHERE artcl_idntfr=$1 OR (artcl_idntfr=$2 AND sctn_sn=0)',[ids[2],ids[4]]);
+    const absent = await call('compare_documents',{folderId:shelf,topic:'송진 관리',question:'바이올린 활',responseMode:'compact'});
+    assert.equal((absent.structuredContent as typeof data).books.some((book:any)=>book.fileId===ids[4]),false);
     const beforeHistory=embedCalls;
     const history=await call('compare_documents',{folderId:shelf,topic:'역사',question:'역사 관련 서적을 보여줘'});
     const candidates=(history.structuredContent as typeof data).books;
@@ -1422,6 +1463,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
     assert.equal(candidates[0].fileId,ids[2]);
     assert.equal(candidates[0].matchedIn,'semantic');
     assert.ok(candidates[0].evidence.some((hit:{text:string})=>hit.text.includes('5·18')));
+    await db.query('UPDATE doc_sctn_idx SET emb_vctr=ARRAY[-1,0]::real[] WHERE artcl_idntfr=ANY($1::uuid[])',[ids]);
+    const noResults=await call('compare_documents',{folderId:shelf,topic:'바이올린 송진',question:'해당 서적을 찾습니다',responseMode:'compact'});
+    assert.deepEqual((noResults.structuredContent as typeof data).books,[]);
     await grant('active', 'editor', false);
     await assert.rejects(call('get_comparison_covers', { items }), /403|Forbidden/);
     await assert.rejects(call('compare_documents', args), /403|Forbidden/);
@@ -1518,21 +1562,28 @@ test('team approval, space access and original file lifecycle', async (t) => {
         .filter({has:cards.locator('a[href*="'+ids[0]+'"]')})
         .getByText('EPUB', { exact: true })
         .waitFor();
-      assert.equal((await change(shelf, 'trash')).status, 204);
-      await page.evaluate(
-        (result) =>
-          document
-            .querySelector('iframe')!
-            .contentWindow!.postMessage(
-              {
-                jsonrpc: '2.0',
-                method: 'ui/notifications/tool-result',
-                params: result,
-              },
-              '*',
-            ),
-        result,
+      corruptCover = false;
+      const compactCards = (includeCover: boolean) => call('compare_documents', {
+        question: args.question, fileIds: [ids[0]], responseMode: 'compact', includeCover,
+      });
+      const showCards = async (payload: typeof result) => page.evaluate(
+        data => document.querySelector('iframe')!.contentWindow!.postMessage(
+          { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: data }, '*',
+        ), payload,
       );
+      const withCover = await compactCards(true);
+      await showCards(withCover);
+      await cards.locator('article img').first().waitFor();
+      assert.equal(await cards.locator('article').count(), 1);
+      await cards.getByText('근거 보기',{exact:true}).click();
+      const citation = await cards.getByRole('link',{name:/원문 열기/}).getAttribute('href');
+      assert.equal(new URL(citation!).searchParams.get('file'),ids[0]);
+      const withoutCover = await compactCards(false);
+      await showCards(withoutCover);
+      await cards.getByText('EPUB',{exact:true}).waitFor();
+      assert.equal(await cards.locator('article img').count(), 0);
+      assert.equal((await change(shelf, 'trash')).status, 204);
+      await showCards(withCover);
       await cards.getByText('표시할 도서가 없습니다.').waitFor();
       assert.equal(await cards.getByRole('heading').count(), 0);
     } finally {

@@ -1,4 +1,5 @@
-import { compareDocuments, comparisonTable, comparisonCovers } from './compare-documents.js';
+import { mcpTrace, timed, timedSync, traceEnabled } from './mcp-timing.js';
+import { compareDocuments, comparisonTable, comparisonCovers, compactComparison } from './compare-documents.js';
 import { bookCardsHtml, bookCardsMime, bookCardsUri } from './book-cards.js';
 import {listFileVersions} from './file-versions.js';
 import {restoreFileVersion} from './drive-create.js';
@@ -108,12 +109,15 @@ function page(rows: unknown[], limit: number, offset: number) {
     nextOffset: rows.length > limit ? offset + limit : null,
   };
 }
-async function tool(work: () => Promise<Record<string, unknown>>) {
+async function tool(
+  work: () => Promise<Record<string, unknown>>,
+  present: (value: Record<string,unknown>) => string = JSON.stringify,
+) {
   try {
     const value = await work();
     return {
       structuredContent: value,
-      content: [{ type: 'text' as const, text: JSON.stringify(value) }],
+      content: [{ type: 'text' as const, text: timedSync('response_encoding',()=>present(value)) }],
     };
   } catch (error) {
     const missing = error instanceof HttpError && error.status === 404;
@@ -147,11 +151,13 @@ function userServer(
   editable:boolean,
   trashable:boolean,
   limitMiB:number,
+  firstChatRead: boolean,
 ) {
   const {db,origin,s3,bucket,embeddings}=settings;
   async function recordChatRead() {
-    await db.query(`UPDATE mcp_acs_tkn SET frst_inq_dt=now()
-      WHERE tkn_sha256=$1 AND oauth_clnt_id='cibo-chatgpt' AND frst_inq_dt IS NULL`,[tokenHash]);
+    if (!firstChatRead) return;
+    await timed('first_read',()=>db.query(`UPDATE mcp_acs_tkn SET frst_inq_dt=now()
+      WHERE tkn_sha256=$1 AND oauth_clnt_id='cibo-chatgpt' AND frst_inq_dt IS NULL`,[tokenHash]));
   }
   const server = new McpServer(
     {
@@ -381,9 +387,13 @@ function userServer(
       'compare_documents',
       {
         description:
-          'Compare accessible EPUBs and PDFs with one question embedding per page. For subject discovery pass a short topic and optionally folderId. Title and contents matches lead. Documents can also qualify through semantically related evidence in multiple sections. Explain which passages justify each suggestion. For a selected set pass fileIds. Report every candidate, sampled coverage, missing evidence and nextOffset. Use excerpts to make a cited comparison table. For full-book requests continue read_file_text for every file until nextOffset is null.',
+          'Request responseMode=compact for ordinary ChatGPT book discovery and cited summaries in one call. Compare accessible EPUBs and PDFs with one question embedding per page. For subject discovery pass a short topic and optionally folderId. Title and contents matches lead. Documents can also qualify through semantically related evidence in multiple sections. Explain which passages justify each suggestion. For a selected set pass fileIds. Report every candidate, sampled coverage, missing evidence and nextOffset. Use excerpts to make a cited comparison table. For full-book requests continue read_file_text for every file until nextOffset is null.',
         inputSchema: {
           question: z.string().trim().min(1).max(2000),
+          responseMode: z.enum(['compact','detailed']).optional(),
+          includeCover: z.boolean().optional(),
+          includeToc: z.boolean().optional(),
+          evidencePerBook: z.number().int().min(1).max(3).optional(),
           topicAliases: z.array(z.string().trim().min(1).max(100)).max(8).optional().describe('Alternative spellings or translations of the topic'),
           topic: z.string().trim().min(1).max(100).optional(),
           folderId: z.uuid().optional(),
@@ -395,23 +405,22 @@ function userServer(
         _meta: { ui: { resourceUri: bookCardsUri } },
       },
       async (args) => {
-        let table = '';
-        const result = await tool(async () => {
-          const value = await compareDocuments(
-            db,
-            embeddings,
-            origin,
-            space,
-            tokenHash,
-            args,
-          );
+        const trace=mcpTrace.getStore();
+        if(trace) trace.tool='compare_documents';
+        let summary='';
+        const result=await tool(async()=>{
+          const value=await compareDocuments(db,embeddings,origin,space,tokenHash,args);
           if (value.books.length) await recordChatRead();
-          table = comparisonTable(value);
+          if(args.responseMode==='compact') {
+            const compact=timedSync('response_encoding',()=>compactComparison(value,args.offset));
+            summary=compact.summary;
+            return compact.data;
+          }
+          summary=timedSync('response_encoding',()=>comparisonTable(value));
           return value;
-        });
-        return table
-          ? { ...result, content: [{ type: 'text' as const, text: table }] }
-          : result;
+        },()=>summary);
+        if(trace) trace.resultReady=performance.now();
+        return result;
       },
     );
     server.registerTool(
@@ -420,6 +429,7 @@ function userServer(
         description:
           'Revalidate comparison cards and load their covers together for the user interface.',
         inputSchema: {
+          includeImages: z.boolean().optional(),
           items: z
             .array(
               z.object({
@@ -433,10 +443,10 @@ function userServer(
         annotations,
         _meta: { ui: { visibility: ['app'] } },
       },
-      async ({ items }) => {
+      async ({ items, includeImages }) => {
         let covers = {};
         const result = await tool(async () => {
-          covers = await comparisonCovers(db, space, tokenHash, items);
+          covers = await comparisonCovers(db, space, tokenHash, items, includeImages);
           return { available: Object.keys(covers).length };
         });
         return { ...result, _meta: { covers } };
@@ -610,6 +620,25 @@ function userServer(
 }
 export function mcpEndpoint(settings: Settings) {
   const r = express.Router();
+  if (traceEnabled()) r.use((_req,res,next)=>{
+    const trace: NonNullable<ReturnType<typeof mcpTrace.getStore>>={start:performance.now(),stages:{}};
+    const write=res.write,end=res.end;
+    let bodyBytes=0;
+    const count=(chunk:unknown)=>{
+      if(typeof chunk==='string') bodyBytes+=Buffer.byteLength(chunk);
+      else if(chunk instanceof Uint8Array)bodyBytes+=chunk.byteLength;
+    };
+    res.write=function(...args:unknown[]){count(args[0]);return Reflect.apply(write,this,args);};
+    res.end=function(...args:unknown[]){count(args[0]);return Reflect.apply(end,this,args);};
+    res.once('finish',()=>{
+      if (!trace.tool) return;
+      if(trace.resultReady!==undefined) trace.stages.transport_after_tool=performance.now()-trace.resultReady;
+      console.info(JSON.stringify({event:'mcp_timing',tool:trace.tool,status:res.statusCode,
+        ms:performance.now()-trace.start,stages:trace.stages,bytes:bodyBytes,
+        vectorCache:trace.vectorCache,requestId:trace.benchmarkRequestId}));
+    });
+    mcpTrace.run(trace,next);
+  });
   r.all('/', async (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     if (
@@ -622,7 +651,7 @@ export function mcpEndpoint(settings: Settings) {
     );
     const tokenHash = match ? accessDigest(match[1], settings.origin) : null;
     const row = tokenHash
-      ? (await settings.db.query(tokenAccess('$1'), [tokenHash])).rows[0]
+      ? (await timed('authentication',()=>settings.db.query(tokenAccess('$1'), [tokenHash]))).rows[0]
       : null;
     if (!row)
       return res
@@ -630,6 +659,7 @@ export function mcpEndpoint(settings: Settings) {
         .sendStatus(401);
     if (row.status !== 'active' || !row.member) return res.sendStatus(403);
     if (req.method !== 'POST') return res.set('Allow', 'POST').sendStatus(405);
+    res.locals.mcpFirstRead = row.first_chat_read;
     res.locals.mcpSpace = row.space;
     res.locals.mcpTokenHash = tokenHash;
     res.locals.mcpWritable = row.writable;
@@ -638,12 +668,19 @@ export function mcpEndpoint(settings: Settings) {
     next();
   });
   r.post('/', express.json({ limit: '32kb' }), async (req, res, next) => {
+    const trace = mcpTrace.getStore();
+    const requestId = req.body?.id;
+    if (trace && typeof requestId === 'string' &&
+        /^bench-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,3}$/.test(requestId)) {
+      trace.benchmarkRequestId = requestId;
+    }
     const server = userServer(
       settings,
       res.locals.mcpSpace,
       res.locals.mcpTokenHash,
       res.locals.mcpWritable, res.locals.mcpEditable, res.locals.mcpTrashable,
-      await uploadLimit(settings.db,res.locals.mcpSpace),
+      res.locals.mcpWritable ? await timed('upload_policy',()=>uploadLimit(settings.db,res.locals.mcpSpace)) : 0,
+      res.locals.mcpFirstRead,
     );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
