@@ -269,7 +269,11 @@ export async function searchPassages(
             (SELECT count(*) FROM unnest(${supportParam}) term WHERE
               CASE WHEN term ~ '^[a-z0-9]+$' THEN term=ANY(p.words)
               ELSE strpos(p.body,term)>0 END
-            ) >= least(cardinality(${supportParam}),2)
+            ) >= least(
+              4,
+              greatest(2, ceil(cardinality(${supportParam}) * 0.4)),
+              cardinality(${supportParam})
+            )
           ))
           ORDER BY relevance DESC,p.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
         )
