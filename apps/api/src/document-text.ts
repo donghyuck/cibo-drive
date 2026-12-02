@@ -4,6 +4,7 @@ import { extname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
 import type pg from 'pg';
+import { catalogNext } from './document-catalog.js';
 import { transaction } from './drive-db.js';
 
 import { rebuildPassages, splitPassages, type Segment } from './passages.js';
@@ -146,6 +147,7 @@ export function startExtraction(
       if (await rebuildPassages(db)) more = true;
       if (await thumbnailNext(db, read)) more = true;
       if (await dispose()) more = true;
+      if (!more) await catalogNext(db);
     } catch {
       console.error('Document extraction queue unavailable');
     }

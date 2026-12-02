@@ -1,3 +1,4 @@
+import { documentTypes } from './document-catalog.js';
 import { mcpTrace, timed, timedSync, traceEnabled } from './mcp-timing.js';
 import { compareDocuments, comparisonTable, comparisonCovers, compactComparison } from './compare-documents.js';
 import { bookCardsHtml, bookCardsMime, bookCardsUri } from './book-cards.js';
@@ -387,9 +388,12 @@ function userServer(
       'compare_documents',
       {
         description:
-          'Request responseMode=compact for ordinary ChatGPT book discovery and cited summaries in one call. Compare accessible EPUBs and PDFs with one question embedding per page. For subject discovery pass a short topic and optionally folderId. Title and contents matches lead. Documents can also qualify through semantically related evidence in multiple sections. Explain which passages justify each suggestion. For a selected set pass fileIds. Report every candidate, sampled coverage, missing evidence and nextOffset. Use excerpts to make a cited comparison table. For full-book requests continue read_file_text for every file until nextOffset is null.',
+          'Request responseMode=compact for ordinary ChatGPT book discovery and cited summaries in one call. Compare accessible materials with one question embedding per page. For work documents including DOCX, Markdown and text, use includeWorkDocuments=true or filter by documentType or project. The default is EPUB and PDF. For subject discovery pass a short topic and optionally folderId. Title and contents matches lead. Documents can also qualify through semantically related evidence in multiple sections. Explain which passages justify each suggestion. For a selected set pass fileIds. Report every candidate, sampled coverage, missing evidence and nextOffset. Use excerpts to make a cited comparison table. For full-book requests continue read_file_text for every file until nextOffset is null.',
         inputSchema: {
           question: z.string().trim().min(1).max(2000),
+          documentType: z.enum(documentTypes).optional(),
+          includeWorkDocuments: z.boolean().optional(),
+          project: z.string().trim().min(1).max(80).transform(value=>value.normalize('NFC')).optional(),
           responseMode: z.enum(['compact','detailed']).optional(),
           includeCover: z.boolean().optional(),
           includeToc: z.boolean().optional(),

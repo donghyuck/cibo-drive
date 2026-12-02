@@ -1,3 +1,4 @@
+import { catalogType, typesForFilter, type DocumentType } from './document-catalog.js';
 import { epubSourceLabel } from './passages.js';
 import type pg from 'pg';
 import type { EmbeddingProvider } from './embeddings.js';
@@ -87,6 +88,7 @@ export async function searchPassages(
   limit: number,
   fileId?: string,
   range?: SourceRange,
+  filters: {documentType?:DocumentType;project?:string} = {},
 ) {
   const [vector] = await embeddings.embed([question], {
     space,
@@ -117,6 +119,8 @@ export async function searchPassages(
           WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
           AND t.idx_stts_cd='ready' AND t.prcs_stts_cd='ready' AND t.idx_mdl_nm=$3
           AND ($6::uuid IS NULL OR f.artcl_idntfr=$6)
+          AND ($12::text[] IS NULL OR ${catalogType('f')}=ANY($12))
+          AND ($13::text IS NULL OR lower(f.project_nm)=lower($13))
           AND ($7::text IS NULL OR (t.srch_sctn_list->i.sctn_sn->>'unit'=$7
             AND (t.srch_sctn_list->i.sctn_sn->>'start')::int BETWEEN $8 AND $9))
           AND f.s3_objt_key IS NOT NULL AND cardinality(i.emb_vctr)=cardinality($2::real[]) AND sim.score IS NOT NULL
@@ -137,6 +141,8 @@ export async function searchPassages(
       range?.end ?? null,
       questionTerms(question),
       [...new Set((question.match(/\b[A-Z][A-Z0-9]{2,}\b/g) ?? []).map(term=>term.toLowerCase()))].slice(0, 16),
+      typesForFilter(filters.documentType),
+      filters.project ?? null,
     ],
   );
   const results = rows.map(({ passage, ...file }) => ({

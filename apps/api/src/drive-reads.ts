@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { catalogType } from './document-catalog.js';
 import { HttpError } from './drive-db.js';
 export const tree = `WITH RECURSIVE tree AS (
  SELECT a.*, ARRAY[a.artcl_nm] AS path, ARRAY[a.artcl_idntfr] AS ids FROM doc_artcl a
@@ -29,8 +30,15 @@ export async function listFolder(
   cards = false,
 ) {
   const current = await folder(db, id, space);
+  const cardFields = cards ? `,(SELECT jsonb_build_object('image',t.thmb_img IS NOT NULL,'excerpt',t.thmb_cn,'pending',NOT t.thmb_prcs_yn)
+       FROM doc_artcl_txt t WHERE t.artcl_idntfr=doc_artcl.artcl_idntfr) AS thumbnail,
+    CASE WHEN s3_objt_key IS NOT NULL THEN coalesce(manual_doc_type,
+      (SELECT ${catalogType('doc_artcl')} FROM doc_artcl_txt t WHERE t.artcl_idntfr=doc_artcl.artcl_idntfr),
+      'unclassified') END AS document_type, project_nm AS project` : '';
   const { rows: entries } = await db.query(
-    `SELECT ${fields} ${cards ? ",(SELECT jsonb_build_object('image',t.thmb_img IS NOT NULL,'excerpt',t.thmb_cn,'pending',NOT t.thmb_prcs_yn) FROM doc_artcl_txt t WHERE t.artcl_idntfr=doc_artcl.artcl_idntfr) AS thumbnail" : ''} FROM doc_artcl WHERE up_artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL ORDER BY folder DESC,artcl_nm,artcl_idntfr LIMIT $3 OFFSET $4`,
+    `SELECT ${fields} ${cardFields} FROM doc_artcl
+     WHERE up_artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL
+     ORDER BY folder DESC,artcl_nm,artcl_idntfr LIMIT $3 OFFSET $4`,
     [current.id, space, limit, offset],
   );
   const folders = entries.filter((item) => item.folder);
