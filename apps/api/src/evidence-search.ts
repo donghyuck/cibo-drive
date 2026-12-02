@@ -1,8 +1,14 @@
-import { catalogType, typesForFilter, type DocumentType } from './document-catalog.js';
+import {
+  catalogType,
+  typesForFilter,
+  type DocumentType,
+} from './document-catalog.js';
 import { epubSourceLabel } from './passages.js';
 import type pg from 'pg';
 import type { EmbeddingProvider } from './embeddings.js';
 import { tree } from './drive-reads.js';
+import { HttpError, transaction } from './drive-db.js';
+import { timed } from './mcp-timing.js';
 
 export const tokenAccess = (
   parameter: '$1' | '$4' | '$5',
@@ -39,7 +45,7 @@ export function previewLink(
     length: String(length),
   }).toString();
   if (revision || reader) url.searchParams.set('revision', String(revision));
-  if (reader) url.searchParams.set('read','1');
+  if (reader) url.searchParams.set('read', '1');
   return url.href;
 }
 
@@ -88,63 +94,104 @@ export async function searchPassages(
   limit: number,
   fileId?: string,
   range?: SourceRange,
-  filters: {documentType?:DocumentType;project?:string} = {},
+  filters: { documentType?: DocumentType; project?: string } = {},
 ) {
-  const [vector] = await embeddings.embed([question], {
-    space,
-    purpose: credential.kind,
-  });
+  const [vector] = await timed('embedding', () =>
+    embeddings.embed([question], {
+      space,
+      purpose: credential.kind,
+    }),
+  );
   // Recheck the token after remote inference, in the same snapshot as the passages.
+  const terms = questionTerms(question);
+  const identifiers = [
+    ...new Set(
+      (question.match(/\b[A-Z][A-Z0-9]{2,}\b/g) ?? []).map((term) =>
+        term.toLowerCase(),
+      ),
+    ),
+  ]
+    .slice(0, 16)
+    .filter((term) => terms.includes(term));
   const access = credential.kind === 'mcp' ? tokenAccess('$5') : sessionAccess;
-  const { rows } = await db.query(
-    tree +
-      `,
-        permitted AS (${access}), ranked AS (
-          SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path, i.sctn_sn, sim.score,
+  // Expand each authorized passage array once. Per-vector JSON subscripts can
+  // repeatedly decompress a large document and dominate search time.
+  const { rows } = await timed('database_search', () =>
+    transaction(db, async (client) => {
+      await client.query("SET LOCAL statement_timeout = '8s'");
+      return client.query(
+        tree +
+          `,
+        permitted AS (${access}), eligible AS MATERIALIZED (
+          SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path, t.srch_sctn_list
+          FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr)
+          WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
+            AND t.idx_stts_cd='ready' AND t.prcs_stts_cd='ready' AND t.idx_mdl_nm=$3
+            AND f.s3_objt_key IS NOT NULL AND ($6::uuid IS NULL OR f.artcl_idntfr=$6)
+            AND ($12::text[] IS NULL OR ${catalogType('f')}=ANY($12))
+            AND ($13::text IS NULL OR lower(f.project_nm)=lower($13))
+        ), passages AS MATERIALIZED (
+          SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path,
+            (p.ordinality-1)::int AS sctn_sn, p.value AS passage,
+            lower(normalize(p.value->>'text',NFC)) AS body
+          FROM eligible f CROSS JOIN LATERAL jsonb_array_elements(f.srch_sctn_list) WITH ORDINALITY p
+          WHERE $7::text IS NULL OR (p.value->>'unit'=$7 AND (p.value->>'start')::int BETWEEN $8 AND $9)
+        ), ranked AS (
+          SELECT p.artcl_idntfr, p.cn_ver_no, p.artcl_nm, p.path, p.sctn_sn, p.passage, sim.score,
             CASE WHEN cardinality($10::text[])=0 THEN sim.score
               ELSE 0.7*sim.score + 0.3*lex.matches/cardinality($10::text[]) END
-              + CASE WHEN lex.identifier THEN 0.25 ELSE 0 END AS relevance
-          FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr)
-          JOIN doc_sctn_idx i USING(artcl_idntfr)
+              + CASE WHEN lexical.identifier THEN 0.25 ELSE 0 END AS relevance
+          FROM passages p JOIN doc_sctn_idx i USING(artcl_idntfr,sctn_sn)
           CROSS JOIN LATERAL (
             SELECT sum(x::float8*y) / nullif(sqrt(sum(x::float8*x)*sum(y::float8*y)),0) AS score
             FROM unnest(i.emb_vctr,$2::real[]) AS v(x,y)
           ) sim
           CROSS JOIN LATERAL (
-            SELECT count(*) FILTER (WHERE strpos(lower(body),term)>0)::float8 AS matches,
-              bool_or(term=ANY($11::text[]) AND term=ANY(regexp_split_to_array(lower(body),'[^a-z0-9]+'))) AS identifier
-            FROM unnest($10::text[]) AS terms(term),
-              LATERAL (SELECT normalize(t.srch_sctn_list->i.sctn_sn->>'text',NFC) AS body) source
+            SELECT count(*) FILTER (WHERE strpos(p.body,term)>0)::float8 AS matches
+            FROM unnest($10::text[]) AS terms(term)
           ) lex
-          WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
-          AND t.idx_stts_cd='ready' AND t.prcs_stts_cd='ready' AND t.idx_mdl_nm=$3
-          AND ($6::uuid IS NULL OR f.artcl_idntfr=$6)
-          AND ($12::text[] IS NULL OR ${catalogType('f')}=ANY($12))
-          AND ($13::text IS NULL OR lower(f.project_nm)=lower($13))
-          AND ($7::text IS NULL OR (t.srch_sctn_list->i.sctn_sn->>'unit'=$7
-            AND (t.srch_sctn_list->i.sctn_sn->>'start')::int BETWEEN $8 AND $9))
-          AND f.s3_objt_key IS NOT NULL AND cardinality(i.emb_vctr)=cardinality($2::real[]) AND sim.score IS NOT NULL
-          ORDER BY relevance DESC,sim.score DESC,f.artcl_idntfr,i.sctn_sn LIMIT $4
+          CROSS JOIN LATERAL (
+            SELECT CASE WHEN cardinality($11::text[])>0 THEN
+              regexp_split_to_array(p.body,'[^a-z0-9]+') && $11::text[]
+              ELSE false END AS identifier
+          ) lexical
+          WHERE cardinality(i.emb_vctr)=cardinality($2::real[]) AND sim.score IS NOT NULL
+          ORDER BY relevance DESC,sim.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
         )
-        SELECT r.artcl_idntfr AS "fileId",r.artcl_nm AS name,r.path,r.score,r.relevance AS "rankScore",r.cn_ver_no AS revision,t.srch_sctn_list->r.sctn_sn AS passage
-        FROM ranked r JOIN doc_artcl_txt t USING(artcl_idntfr)
+        SELECT r.artcl_idntfr AS "fileId",r.artcl_nm AS name,r.path,r.score,r.relevance AS "rankScore",
+          r.cn_ver_no AS revision,r.passage
+        FROM ranked r
         ORDER BY r.relevance DESC,r.score DESC,r.artcl_idntfr,r.sctn_sn`,
-    [
-      space,
-      vector,
-      embeddings.model,
-      limit,
-      credential.hash,
-      fileId ?? null,
-      range?.unit ?? null,
-      range?.start ?? null,
-      range?.end ?? null,
-      questionTerms(question),
-      [...new Set((question.match(/\b[A-Z][A-Z0-9]{2,}\b/g) ?? []).map(term=>term.toLowerCase()))].slice(0, 16),
-      typesForFilter(filters.documentType),
-      filters.project ?? null,
-    ],
-  );
+        [
+          space,
+          vector,
+          embeddings.model,
+          limit,
+          credential.hash,
+          fileId ?? null,
+          range?.unit ?? null,
+          range?.start ?? null,
+          range?.end ?? null,
+          terms,
+          identifiers,
+          typesForFilter(filters.documentType),
+          filters.project ?? null,
+        ],
+      );
+    }),
+  ).catch((error: unknown) => {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      error.code === '57014'
+    )
+      throw new HttpError(
+        504,
+        '본문 검색 시간이 초과됐습니다. 파일이나 페이지 범위를 좁혀 다시 검색하세요.',
+      );
+    throw error;
+  });
   const results = rows.map(({ passage, ...file }) => ({
     ...file,
     ...passage,
@@ -158,7 +205,7 @@ export async function searchPassages(
       passage.offset,
       Array.from(passage.text).length,
       file.revision,
-      /\.md$/i.test(file.name),
+      /\.(pdf|md)$/i.test(file.name),
     ),
     downloadUrl: new URL('/api/files/' + file.fileId, origin).href,
   }));
