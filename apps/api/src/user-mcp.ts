@@ -600,6 +600,7 @@ function userServer(
               0,
               Array.from(segment.text).length,
               page.revision,
+              /\.md$/i.test(page.name),
             ),
           ),
         };

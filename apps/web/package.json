@@ -5,16 +5,18 @@
     "dev": "next dev --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "build": "next build",
-    "predev": "python3 ../../scripts/package-chatgpt-plugin.py --website",
-    "prebuild": "python3 ../../scripts/package-chatgpt-plugin.py --website"
+    "predev": "python3 ../../scripts/package-chatgpt-plugin.py --website && node scripts/pdf-assets.mjs",
+    "prebuild": "python3 ../../scripts/package-chatgpt-plugin.py --website && node scripts/pdf-assets.mjs"
   },
   "dependencies": {
     "@zip.js/zip.js": "^2.25.0",
     "lucide-react": "^1.82.0",
     "next": "16.4.6",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-markdown": "^10.1.0"
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@types/node": "^24",

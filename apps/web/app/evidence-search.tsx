@@ -8,6 +8,7 @@ export type EvidenceHit = Section & {
   name: string;
   path: string[];
   segment: number;
+  revision?: number;
   offset: number;
 };
 

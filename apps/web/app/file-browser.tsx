@@ -97,11 +97,11 @@ export function FileBrowser({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('전체');
   const [descending, setDescending] = useState(false);
-  const [grid, setGrid] = useState(false);
+  const [grid, setGrid] = useState(true);
   const [sortKey, setSortKey] = useState('name');
   useEffect(() => {
     try {
-      setGrid(localStorage.getItem('cibo-view') === 'grid');
+      setGrid(localStorage.getItem('cibo-view') !== 'list');
     } catch {}
   }, []);
   function chooseView(cards: boolean) {
@@ -155,6 +155,7 @@ export function FileBrowser({
           name: data.name,
           source: {
             ...part,
+            revision: data.revision,
             segment,
             offset,
             fileId: id,

@@ -8,7 +8,7 @@ import {
   useLayoutEffect,
 } from 'react';
 import { DriveTheme } from './drive-theme';
-import { leafAt, firstTextOnLeaf } from './book-pagination';
+import { leafAt, firstTextOnLeaf, textPosition, rangeAtPosition, type TextPosition } from './book-pagination';
 import { CitedText } from './cited-text';
 import { api, post } from './drive-api';
 
@@ -56,6 +56,23 @@ export function EpubReader({
   const stage = useRef<HTMLDivElement>(null);
   const flow = useRef<HTMLElement>(null);
   const anchor = useRef<Range | null>(null);
+  const resume = useRef<TextPosition | null>(null);
+  function readingKey(revision = 0) {
+    return `cibo.reader.${readingAccount}.${fileId}.${revision}`;
+  }
+  function saveReading(
+    revision: number | undefined,
+    chapter: number,
+    point?: TextPosition,
+  ) {
+    if (!readingAccount) return;
+    try {
+      localStorage.setItem(
+        readingKey(revision),
+        JSON.stringify({ chapter, point }),
+      );
+    } catch {}
+  }
   const arrival = useRef<'start' | 'end' | 'citation'>('start');
   const [pages, setPages] = useState({
     first: 0,
@@ -100,9 +117,14 @@ export function EpubReader({
         }
         if (!initialSource && readingAccount && b.status === 'ready') {
           try {
-            const saved = Number(localStorage.getItem(`cibo.reader.${readingAccount}.${fileId}.${b.revision}`));
-            const i = b.chapters.findIndex(ch => ch.number === saved);
-            if (i >= 0) setIndex(i);
+            const saved = JSON.parse(localStorage.getItem(readingKey(b.revision)) ?? 'null');
+            const number = typeof saved === 'number' ? saved : saved?.chapter;
+            const i = b.chapters.findIndex(ch => ch.number === number);
+            if (i >= 0) {
+              setIndex(i);
+              if (Number.isSafeInteger(saved?.point?.segment) && saved.point.segment>=0 &&
+                Number.isSafeInteger(saved.point.offset) && saved.point.offset>=0) resume.current=saved.point;
+            }
           } catch {}
         }
         setBook(b);
@@ -172,6 +194,10 @@ export function EpubReader({
       const count = tail?.length
         ? leafAt(tail[tail.length - 1].left, article, stride) + 1
         : 1;
+      if (resume.current) {
+        anchor.current = rangeAtPosition(article,resume.current);
+        resume.current = null;
+      }
       const reference = anchor.current?.startContainer.isConnected
         ? anchor.current.getClientRects()[0]
         : null;
@@ -212,6 +238,7 @@ export function EpubReader({
 
   function go(i: number, destination: 'start' | 'end' = 'start') {
     if (i === index) {
+      if (book) saveReading(book.revision, book.chapters[i].number);
       anchor.current = null;
       setPages((p) => ({ ...p, first: 0 }));
       return;
@@ -220,11 +247,7 @@ export function EpubReader({
     arrival.current = destination;
     setText(null);
     setIndex(i);
-    if (readingAccount && book) {
-      try {
-        localStorage.setItem(`cibo.reader.${readingAccount}.${fileId}.${book.revision}`, String(book.chapters[i].number));
-      } catch {}
-    }
+    if (book) saveReading(book.revision, book.chapters[i].number);
   }
   if (error) return <p role="alert">{error}</p>;
   if (!book || book.status === 'processing')
@@ -259,6 +282,7 @@ export function EpubReader({
     const first = pages.first + direction * pages.visible;
     if (first >= 0 && first < pages.count) {
       anchor.current = firstTextOnLeaf(flow.current, first, pages.stride);
+      saveReading(book.revision, chapter.number, textPosition(anchor.current));
       setPages({ ...pages, first });
     } else if (direction < 0 && index > 0) go(index - 1, 'end');
     else if (direction > 0 && index + 1 < book.chapters.length) go(index + 1);
@@ -409,7 +433,7 @@ export function EpubReader({
                   <h3>{chapter.title}</h3>
                 </header>
                 {text.map((part, i) => (
-                  <span className="book-segment" key={i}>
+                  <span className="book-segment" key={i} data-book-segment={chapter.offset+i}>
                     <CitedText
                       text={part}
                       segment={chapter.offset + i}

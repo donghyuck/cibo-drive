@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
 import { api } from './drive-api';
+import { MarkdownReader } from './markdown-reader';
 import { EpubReader } from './epub-reader';
-import { CitedText, type Citation } from './cited-text';
+import type { Citation } from './cited-text';
+import dynamic from 'next/dynamic';
+
+const PdfReader = dynamic(
+  () => import('./pdf-reader').then((mod) => mod.PdfReader),
+  { ssr: false },
+);
 
 type Source = Citation & { start: number; unit: string; fullText: string };
 type ReadingFile = {
@@ -42,7 +49,9 @@ export function ReadingRoom({
     })
       .then((data) => {
         if (controller.signal.aborted) return;
-        const replaced = params.has('revision') && revision !== data.revision;
+        const replaced =
+          (params.has('revision') || params.has('segment')) &&
+          revision !== data.revision;
         const part = data.segments[0];
         if (!replaced && params.has('segment') && !part)
           throw new Error(
@@ -96,88 +105,21 @@ export function ReadingRoom({
           readingAccount={accountId}
         />
       ) : file.name.toLowerCase().endsWith('.pdf') ? (
-        <PdfReading path={path} file={file} accountId={accountId} />
+        <PdfReader
+          key={file.id}
+          url={path + '/preview'}
+          source={file.source}
+          bookmark={`cibo.pdf.${accountId}.${file.id}.${file.revision}`}
+        />
+      ) : file.name.toLowerCase().endsWith('.md') ? (
+        <MarkdownReader
+          url={path + '/preview'}
+          source={file.source}
+          bookmark={`cibo.md.${accountId}.${file.id}.${file.revision}`}
+        />
       ) : (
-        <p role="alert">독서 뷰어는 PDF와 EPUB을 지원합니다.</p>
+        <p role="alert">독서 뷰어는 PDF, EPUB, Markdown을 지원합니다.</p>
       )}
     </section>
-  );
-}
-
-function PdfReading({
-  path,
-  file,
-  accountId,
-}: {
-  path: string;
-  file: ReadingFile;
-  accountId: string;
-}) {
-  const bookmark = `cibo.pdf.${accountId}.${file.id}.${file.revision}`;
-  const [page, setPage] = useState(() => {
-    if (file.source?.unit === 'page') return file.source.start;
-    try {
-      const saved = Number(localStorage.getItem(bookmark));
-      if (Number.isSafeInteger(saved) && saved > 0 && saved <= 100000)
-        return saved;
-    } catch {}
-    return 1;
-  });
-  const [target, setTarget] = useState(page);
-  const [fitWidth, setFitWidth] = useState(true);
-  const citation = file.source?.unit === 'page' ? file.source : undefined;
-  const fragment = '#page=' + target + (fitWidth ? '&zoom=page-width' : '');
-  return (
-    <>
-      <form
-        className="pdf-reading-controls"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setTarget(page);
-          try {
-            localStorage.setItem(bookmark, String(page));
-          } catch {}
-        }}
-      >
-        <label>
-          페이지{' '}
-          <input
-            type="number"
-            min="1"
-            max="100000"
-            value={page}
-            onChange={(e) => setPage(e.currentTarget.valueAsNumber || 1)}
-          />
-        </label>
-        <button type="submit">이동</button>
-        <button
-          type="button"
-          aria-pressed={fitWidth}
-          onClick={() => setFitWidth((v) => !v)}
-        >
-          폭 맞춤
-        </button>
-        {citation?.text && (
-          <details>
-            <summary>인용 구절</summary>
-            <p>
-              <CitedText
-                text={citation.fullText}
-                source={citation}
-                segment={citation.segment}
-                scrollToMark={false}
-              />
-            </p>
-          </details>
-        )}
-      </form>
-      <object
-        data={path + '/preview' + fragment}
-        type="application/pdf"
-        aria-label="PDF 원본"
-      >
-        <a href={path}>PDF 다운로드</a>
-      </object>
-    </>
   );
 }
