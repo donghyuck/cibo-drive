@@ -112,6 +112,12 @@ export async function compareDocuments(
   if (topics.has('한국사'))
     ['한국현대사', '한국근현대사'].forEach((name) => topics.add(name));
   const pattern = termPattern(topics);
+  // Korean literals have no case variants and need no word-boundary checks.
+  const topicTerms = [...topics];
+  const literalMatches =
+    topicTerms.length > 0 && topicTerms.every((term) => /^[가-힣 ]+$/u.test(term))
+      ? topicTerms.flatMap((term) => [term, term.normalize('NFD')])
+      : null;
   const contentsRequested = asksForContents.test(options.question);
   const compact = options.responseMode === 'compact';
   const includeToc = options.includeToc ?? (!compact || contentsRequested);
@@ -168,7 +174,13 @@ export async function compareDocuments(
       FROM scoped f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
     ), passage_rows AS MATERIALIZED (
       SELECT f.id,p.ordinal,p.unit,p.start_pos,
-        ($6::text IS NOT NULL AND p.body COLLATE "C" ~* $6) AS topical
+        CASE WHEN $22::text[] IS NOT NULL AND p.body IS NOT NULL THEN
+          EXISTS (
+            SELECT FROM unnest($22::text[]) AS topic(term)
+            WHERE strpos(p.body,topic.term)>0
+          )
+        ELSE ($6::text IS NOT NULL AND p.body COLLATE "C" ~* $6)
+        END AS topical
       FROM metadata f CROSS JOIN LATERAL (
         SELECT s.sctn_sn AS ordinal,s.unit,s.start_pos,s.passage->>'text' AS body
         FROM doc_cmp_sctn s WHERE f.cmp_sctn_ready AND s.artcl_idntfr=f.id
@@ -299,6 +311,7 @@ export async function compareDocuments(
         navigationPattern,
         termPattern(terms),
         prosePattern,
+        literalMatches,
       ],
     ),
   );
