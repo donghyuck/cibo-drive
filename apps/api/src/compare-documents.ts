@@ -80,6 +80,12 @@ export async function compareDocuments(
   const includeToc = options.includeToc ?? !compact;
   const includeCover = options.includeCover ?? !compact;
   const vector = await comparisonEmbedding(embeddings, space, options.question);
+  // PostgreSQL stores real[] values. Use the same precision for the norm, which
+  // is independent of the passage and needs to be computed only once.
+  const queryNorm = Math.sqrt(vector.reduce((sum, component) => {
+    const value = Math.fround(component);
+    return sum + value * value;
+  }, 0));
   const {
     rows: [page],
   } = await timed('database_search', () =>
@@ -125,7 +131,7 @@ export async function compareDocuments(
     ), scores AS MATERIALIZED (
       SELECT f.*,cosine.sim FROM samples f
       JOIN doc_sctn_idx i ON i.artcl_idntfr=f.id AND i.sctn_sn=f.ordinal
-      CROSS JOIN LATERAL (SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x)*sum(y::float8*y)),0) AS sim
+      CROSS JOIN LATERAL (SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$14::float8,0) AS sim
         FROM unnest(i.emb_vctr,$2::real[]) v(x,y)) cosine
       WHERE cardinality(i.emb_vctr)=cardinality($2::real[]) AND cosine.sim IS NOT NULL
     ), thematic AS (
@@ -192,6 +198,7 @@ export async function compareDocuments(
         includeToc,
         includeCover,
         options.evidencePerBook ?? (compact ? 1 : 3),
+        queryNorm,
       ],
     ),
   );
