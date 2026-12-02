@@ -120,14 +120,14 @@ export function FilePreview({
       }}
     >
       <header>
-          <button
-            autoFocus
-            className="icon"
-            onClick={close}
-            aria-label="미리보기 닫기"
-          >
-            <X />
-          </button>
+        <button
+          autoFocus
+          className="icon"
+          onClick={close}
+          aria-label="미리보기 닫기"
+        >
+          <X />
+        </button>
         <div className="preview-filename">
           <small>
             {ext?.toUpperCase()} ·{' '}
@@ -136,6 +136,29 @@ export function FilePreview({
           <h2 id="preview-title">{file.name}</h2>
         </div>
         <div className="preview-actions">
+          {ext && ['pdf', 'epub', 'md'].includes(ext) && (
+            <a
+              href={
+                '/?' +
+                new URLSearchParams({
+                  read: '1',
+                  file: file.id,
+                  ...(source
+                    ? {
+                        segment: String(source.segment),
+                        offset: String(source.offset),
+                        length: String(Array.from(source.text).length),
+                        revision: String(source.revision ?? 0),
+                      }
+                    : {}),
+                })
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              전용 뷰어
+            </a>
+          )}
           <a href={src} download aria-label="원본 다운로드">
             <ArrowDownToLine size={17} />
             <span>다운로드</span>
@@ -149,21 +172,47 @@ export function FilePreview({
           >
             {expanded ? <Minimize2 /> : <Maximize2 />}
           </button>
-
         </div>
       </header>
-      {file.replaced && <p role="status">파일 내용이 교체되어 최신 원본을 열었습니다. 새 근거 위치는 다시 검색하세요.</p>}
+      {file.replaced && (
+        <p role="status">
+          파일 내용이 교체되어 최신 원본을 열었습니다. 새 근거 위치는 다시
+          검색하세요.
+        </p>
+      )}
       <div className="preview-modes" aria-label="문서 보기 방식">
-          <button aria-pressed={!versions && !sources} onClick={() => {setVersions(false);setSources(false)}}>
-            원본 보기
-          </button>
-          {ext!=='epub' && <button aria-pressed={!versions && sources} onClick={() => {setVersions(false);setSources(true)}}>
+        <button
+          aria-pressed={!versions && !sources}
+          onClick={() => {
+            setVersions(false);
+            setSources(false);
+          }}
+        >
+          원본 보기
+        </button>
+        {ext !== 'epub' && (
+          <button
+            aria-pressed={!versions && sources}
+            onClick={() => {
+              setVersions(false);
+              setSources(true);
+            }}
+          >
             본문·출처
-          </button>}
-          <button aria-pressed={versions} onClick={()=>setVersions(true)}>버전 기록</button>
+          </button>
+        )}
+        <button aria-pressed={versions} onClick={() => setVersions(true)}>
+          버전 기록
+        </button>
       </div>
       <div className="preview-body" key={String(sources)}>
-        {versions ? <FileVersions fileId={file.id} writable={writable} onRestored={onRestored}/> : sources ? (
+        {versions ? (
+          <FileVersions
+            fileId={file.id}
+            writable={writable}
+            onRestored={onRestored}
+          />
+        ) : sources ? (
           <DocumentSources
             source={source}
             fileId={file.id}

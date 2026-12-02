@@ -255,6 +255,11 @@ test(
     assert.equal((await editor.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: deletion })).status(), 403);
     assert.equal((await editor.request.post(backupUrl, { headers: { Origin: origin }, data: persisted })).status(), 403);
     await editor.reload();
+    assert.equal(await button(editor,'격자 보기').getAttribute('aria-pressed'),'true');
+    await button(editor,'목록 보기').click();
+    await editor.reload();
+    assert.equal(await button(editor,'목록 보기').getAttribute('aria-pressed'),'true');
+    await button(editor,'격자 보기').click();
     const existing = '기존 파일.txt',
       renamed = '변경된 파일.txt',
       destination = '보관 폴더',
@@ -305,6 +310,8 @@ test(
     assert.equal(await indexNext(db, embeddings), true);
     await button(owner, '새로고침').click();
     await owner.getByText(/색인 완료/).waitFor();
+    await owner.getByRole('region',{name:'전체 문서 색인 상태'}).getByText('완료',{exact:true}).waitFor();
+    await owner.getByRole('region',{name:'용도별 요청'}).getByText('문서 색인',{exact:true}).waitFor();
     await editor.reload();
     await guide.getByText('질문 가능',{exact:true}).waitFor();
     assert.match((await guide.innerText()),/파일 ID .*핵심 세 가지/);
@@ -1453,15 +1460,43 @@ test(
     const pdfReader = await editor.context().newPage();
     await pdfReader.goto(pdfLink.href);
     const pdf = pdfReader.getByRole('region',{name:'독서 뷰어'});
-    assert.match((await pdf.locator('object').getAttribute('data'))!, /#page=1&zoom=page-width$/);
+    await pdf.locator('.pdf-sheet[data-page="1"] .pdf-hit').first().waitFor();
     await pdf.getByText('인용 구절',{exact:true}).click();
     await pdf.locator('mark').getByText('Robotics reference guide',{exact:true}).waitFor();
     await pdf.getByRole('spinbutton',{name:'페이지'}).fill('2');
     await pdf.getByRole('button',{name:'이동',exact:true}).click();
     pdfLink.searchParams.delete('segment');
     await pdfReader.goto(pdfLink.href);
-    assert.match((await pdf.locator('object').getAttribute('data'))!, /#page=2&zoom=page-width$/);
+    await pdf.locator('.pdf-sheet[data-page="2"] canvas').waitFor();
+    assert.equal(await pdf.getByRole('spinbutton',{name:'페이지'}).inputValue(),'2');
+    await pdfReader.setViewportSize({width:390,height:844});
+    await pdf.getByRole('searchbox',{name:'PDF 문서 내 검색'}).fill('Robotics reference guide');
+    await pdf.getByRole('button',{name:'찾기',exact:true}).click();
+    await pdf.locator('.pdf-sheet[data-page="1"] .pdf-hit').first().waitFor();
+    const mobilePdf = await pdf.locator('canvas').boundingBox();
+    assert.ok(mobilePdf && mobilePdf.width<=390);
     await pdfReader.close();
+    const markdownUpload = await owner.request.post(origin+'/api/files?'+new URLSearchParams({parent:shelf,name:'독서 시험.md'}),{
+      headers:{Origin:origin,'Content-Type':'application/octet-stream'},
+      data:Buffer.from('# 첫 주제\n\n가상 기록\n\n## 두 번째 주제\n\n별솔 도서관 점검 코드 DALBIT-8047\n')
+    });
+    assert.equal(markdownUpload.status(),201);
+    const mdId=(await markdownUpload.json()).id;
+    while(await extractNext(db,async key=>(await s3.send(new GetObjectCommand({Bucket:bucket,Key:key}))).Body as Readable)) {}
+    const mdText = await read('read_file_text',{fileId:mdId,limit:10});
+    const target = mdText.segments.findIndex((part:{text:string})=>part.text.includes('DALBIT-8047'));
+    assert.ok(target>=0);
+    const mdReader=await editor.context().newPage();
+    await mdReader.goto(mdText.citations[target]);
+    const mdPanel=mdReader.getByRole('region',{name:'독서 뷰어'});
+    await mdPanel.locator('[data-citation]').filter({hasText:'DALBIT-8047'}).waitFor();
+    await mdPanel.getByText('목차',{exact:true}).click();
+    await mdPanel.getByRole('navigation',{name:'Markdown 목차'}).getByRole('button',{name:'첫 주제'}).click();
+    await mdPanel.getByRole('searchbox',{name:'Markdown 문서 내 검색'}).fill('DALBIT-8047');
+    await mdPanel.getByRole('button',{name:'다음 결과'}).click();
+    await mdPanel.locator('[data-search-hit]').waitFor();
+    await mdReader.close();
+
     // Existing caches have titles but no provenance; preserve file, segment and offsets.
     const legacyParts = (
       await db.query(
@@ -1603,6 +1638,19 @@ test(
     await chapter.focus();
     await chapter.press('ArrowLeft');
     assert.equal(await readPage(), mobile - 1);
+    const resumeLink = new URL(later.citations[0]);
+    resumeLink.searchParams.set('read','1');
+    await standalone.setViewportSize({width:1440,height:900});
+    await standalone.goto(resumeLink.href);
+    const readingStatus=reading.getByRole('navigation',{name:'전자책 본문 이동'}).getByRole('status');
+    await readingStatus.filter({hasText:/현재 구간 (?:[2-9]|[1-9]\d+)(?:–\d+)? /}).waitFor();
+    await button(standalone,'이전').click();
+    for(const key of ['segment','offset','length']) resumeLink.searchParams.delete(key);
+    await standalone.setViewportSize({width:390,height:844});
+    await standalone.goto(resumeLink.href);
+    await reading.locator('.ebook[data-layout="single"]').waitFor();
+    await readingStatus.filter({hasText:/현재 구간 (?:[2-9]\d*|1\d+) /}).waitFor();
+    assert.equal(await reading.locator('mark').count(),0);
     await setAccess('active', false);
     await standalone.reload();
     await standalone.getByRole('alert').filter({hasText:'문서 공간 접근 권한이 필요합니다.'}).waitFor();

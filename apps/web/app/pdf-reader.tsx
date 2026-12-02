@@ -1,0 +1,337 @@
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  getDocument,
+  GlobalWorkerOptions,
+  TextLayer,
+  version,
+  type PDFDocumentProxy,
+  type RenderTask,
+} from 'pdfjs-dist';
+import { fold, uniqueQuoteRange } from './rendered-text-range';
+import { CitedText, type Citation } from './cited-text';
+
+const assets = '/pdfjs/' + version + '/';
+GlobalWorkerOptions.workerSrc = assets + 'pdf.worker.min.mjs';
+GlobalWorkerOptions.rendererSrc = assets + 'pdf.renderer.min.mjs';
+
+type PdfCitation = Citation & { start: number; unit: string; fullText: string };
+type Box = { left: number; top: number; width: number; height: number };
+function locate(layer: HTMLElement, quote: string): Box[] {
+  const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+  const nodes: Node[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  const range = uniqueQuoteRange(nodes, quote);
+  if (!range) return [];
+  const base = layer.getBoundingClientRect();
+  return Array.from(range.getClientRects())
+    .filter(
+      (rect) =>
+        rect.width > 0 && rect.height > 0 && rect.width <= base.width + 1,
+    )
+    .map((rect) => ({
+      left: rect.left - base.left,
+      top: rect.top - base.top,
+      width: rect.width,
+      height: rect.height,
+    }));
+}
+
+export function PdfReader({
+  url,
+  source,
+  bookmark,
+}: {
+  url: string;
+  source?: PdfCitation;
+  bookmark: string;
+}) {
+  const citation = source?.unit === 'page' ? source : undefined;
+  const [document, setDocument] = useState<PDFDocumentProxy>();
+  const [page, setPage] = useState(1);
+  const [input, setInput] = useState('1');
+  const [fit, setFit] = useState(true);
+  const [zoom, setZoom] = useState(1);
+  const [width, setWidth] = useState(0);
+  const [size, setSize] = useState<{
+    width: number;
+    height: number;
+    scale: number;
+  }>();
+  const [boxes, setBoxes] = useState<Box[]>([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [query, setQuery] = useState('');
+  const [activeQuery, setActiveQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [painted, setPainted] = useState(false);
+  const viewport = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
+  const findRun = useRef(0);
+  const maxPage = document?.numPages ?? 1;
+
+  useEffect(() => {
+    let alive = true;
+    const task = getDocument({
+      url,
+      cMapUrl: assets + 'cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: assets + 'standard_fonts/',
+      iccUrl: assets + 'iccs/',
+      wasmUrl: assets + 'wasm/',
+      enableXfa: false,
+    });
+    void task.promise
+      .then((pdf) => {
+        if (!alive) return;
+        let saved = 0;
+        try {
+          saved = Number(localStorage.getItem(bookmark));
+        } catch {}
+        const target = Math.max(
+          1,
+          Math.min(
+            pdf.numPages,
+            citation?.start || (Number.isSafeInteger(saved) ? saved : 1),
+          ),
+        );
+        setDocument(pdf);
+        setPage(target);
+        setInput(String(target));
+      })
+      .catch(() => {
+        if (alive)
+          setError('PDF를 열 수 없습니다. 원본 다운로드를 사용하세요.');
+      });
+    return () => {
+      alive = false;
+      findRun.current++;
+      void task.destroy().catch(() => {});
+    };
+  }, [url, bookmark, citation]);
+
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
+    observer.observe(el);
+    setWidth(el.clientWidth);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const target = canvas.current,
+      text = layer.current;
+    if (!document || !target || !text || !width) return;
+    let canceled = false;
+    let rendering: RenderTask | undefined;
+    let textLayer: TextLayer | undefined;
+    setBoxes([]);
+    setPainted(false);
+    void (async () => {
+      const sheet = await document.getPage(page);
+      if (canceled) return;
+      const natural = sheet.getViewport({ scale: 1 });
+      const scale = fit ? Math.max(0.1, (width - 28) / natural.width) : zoom;
+      const view = sheet.getViewport({ scale });
+      // Bound the rendering buffer on high-DPI mobile screens and oversized pages.
+      const ratio = Math.min(
+        window.devicePixelRatio || 1,
+        2,
+        Math.sqrt(8_000_000 / (view.width * view.height)),
+      );
+      target.width = Math.ceil(view.width * ratio);
+      target.height = Math.ceil(view.height * ratio);
+      target.style.width = view.width + 'px';
+      target.style.height = view.height + 'px';
+      text.style.setProperty(
+        '--total-scale-factor',
+        String(scale * sheet.userUnit),
+      );
+      setSize({ width: view.width, height: view.height, scale });
+      rendering = sheet.render({
+        canvas: target,
+        viewport: view,
+        transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined,
+      });
+      await rendering.promise;
+      if (canceled) return;
+      textLayer = new TextLayer({
+        textContentSource: sheet.streamTextContent(),
+        container: text,
+        viewport: view,
+      });
+      await textLayer.render().catch(() => {});
+      if (canceled) return;
+      setPainted(true);
+      const quote =
+        activeQuery || (citation?.start === page ? citation.text : '');
+      if (quote) setBoxes(locate(text, quote));
+    })().catch(() => {
+      if (!canceled) setError('이 페이지를 표시할 수 없습니다.');
+    });
+    return () => {
+      canceled = true;
+      rendering?.cancel();
+      textLayer?.cancel();
+      text.replaceChildren();
+    };
+  }, [document, page, width, fit, zoom, activeQuery, citation]);
+
+  function go(target: number) {
+    if (!Number.isSafeInteger(target)) return;
+    const next = Math.max(1, Math.min(maxPage, target));
+    setPage(next);
+    setInput(String(next));
+    viewport.current?.scrollTo(0, 0);
+    try {
+      localStorage.setItem(bookmark, String(next));
+    } catch {}
+  }
+
+  async function search() {
+    const term = fold(query);
+    if (!document || !term) return;
+    const run = ++findRun.current;
+    setSearching(true);
+    setNotice('');
+    try {
+      for (let n = 0; n < maxPage; n++) {
+        const next =
+          ((page + (activeQuery === query ? n : n - 1)) % maxPage) + 1;
+        const sheet = await document.getPage(next);
+        const text = await sheet.getTextContent();
+        if (run !== findRun.current) return;
+        if (
+          fold(
+            text.items.map((item) => ('str' in item ? item.str : '')).join(''),
+          ).includes(term)
+        ) {
+          setActiveQuery(query);
+          go(next);
+          setNotice(next + '페이지에서 찾았습니다.');
+          return;
+        }
+      }
+      setActiveQuery('');
+      setNotice('일치하는 문구가 없습니다.');
+    } catch {
+      if (run === findRun.current) setNotice('검색을 완료하지 못했습니다.');
+    } finally {
+      if (run === findRun.current) setSearching(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="reading-tools">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            go(Number(input));
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => go(page - 1)}
+            disabled={page <= 1}
+          >
+            이전 페이지
+          </button>
+          <label>
+            페이지{' '}
+            <input
+              type="number"
+              min="1"
+              max={maxPage}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+            />
+          </label>
+          <span> / {maxPage}</span>
+          <button disabled={!document}>이동</button>
+          <button
+            type="button"
+            onClick={() => go(page + 1)}
+            disabled={page >= maxPage}
+          >
+            다음 페이지
+          </button>
+          <button type="button" aria-pressed={fit} onClick={() => setFit(true)}>
+            폭 맞춤
+          </button>
+          <button
+            type="button"
+            aria-label="PDF 축소"
+            onClick={() => {
+              setZoom(Math.max(0.25, (fit ? (size?.scale ?? 1) : zoom) - 0.25));
+              setFit(false);
+            }}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            aria-label="PDF 확대"
+            onClick={() => {
+              setZoom(Math.min(4, (fit ? (size?.scale ?? 1) : zoom) + 0.25));
+              setFit(false);
+            }}
+          >
+            +
+          </button>
+        </form>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void search();
+          }}
+        >
+          <input
+            type="search"
+            aria-label="PDF 문서 내 검색"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button disabled={!document || searching || !query.trim()}>
+            찾기
+          </button>
+          <span role="status">{notice}</span>
+        </form>
+        {citation?.text && (
+          <details
+            open={painted && !boxes.length && !activeQuery ? true : undefined}
+          >
+            <summary>인용 구절</summary>
+            <p>
+              <CitedText
+                text={citation.fullText}
+                source={citation}
+                segment={citation.segment}
+                scrollToMark={false}
+              />
+            </p>
+          </details>
+        )}
+      </div>
+      <div ref={viewport} className="pdf-scroll">
+        {error && <p role="alert">{error}</p>}
+        {!painted && !error && <p role="status">PDF 페이지를 불러오는 중…</p>}
+        <div
+          className="pdf-sheet"
+          style={
+            size &&
+            ({ width: size.width, height: size.height } as CSSProperties)
+          }
+          data-page={page}
+        >
+          <canvas ref={canvas} aria-label={'PDF ' + page + '페이지'} />
+          <div className="textLayer" ref={layer} />
+          {boxes.map((box, i) => (
+            <span key={i} aria-hidden="true" className="pdf-hit" style={box} />
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}

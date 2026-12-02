@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import {
   ArrowDownToLine,
+  BookOpen,
   Eye,
   FolderInput,
   FolderOpen,
@@ -72,7 +73,22 @@ export function FileActions({
         {item.folder ? <FolderOpen /> : <Eye />}
         {item.folder ? '폴더 열기' : '미리보기'}
       </button>
-      {!item.folder && <button onClick={()=>choose('question')}><MessageCircleQuestion/>이 문서에 질문하기</button>}
+      {!item.folder && /\.(pdf|epub|md)$/i.test(item.name) && (
+        <a
+          href={'/?' + new URLSearchParams({ read: '1', file: item.id })}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={close}
+        >
+          <BookOpen />
+          전용 뷰어
+        </a>
+      )}
+      {!item.folder && (
+        <button onClick={() => choose('question')}>
+          <MessageCircleQuestion />이 문서에 질문하기
+        </button>
+      )}
       {!item.folder && (
         <a
           href={'/api/files/' + encodeURIComponent(item.id)}

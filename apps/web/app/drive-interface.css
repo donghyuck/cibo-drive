@@ -982,7 +982,7 @@ dialog.preview::backdrop {
   min-height: 0;
 }
 .reading-room { height: calc(100dvh - 52px); }
-.reading-header, .pdf-reading-controls {
+.reading-header {
   display: flex;
   align-items: center;
   gap: .75rem;
@@ -990,13 +990,62 @@ dialog.preview::backdrop {
   flex-wrap: wrap;
 }
 .reading-header h1 { flex: 1; min-width: 8rem; overflow-wrap: anywhere; font-size: 1rem; margin: 0; }
-.pdf-reading-controls input { width: 5rem; }
-.pdf-reading-controls details { max-width: 42rem; }
-.pdf-reading-controls details p { max-height: 12rem; overflow: auto; white-space: pre-wrap; }
-.reading-room > object { width: 100%; flex: 1 1 0; min-height: 12rem; }
 .reading-room > .ebook { flex: 1 1 0; min-height: 0; }
 
 .first-question { margin: 1rem 0; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 1rem; }
 .first-question > div:first-child, .first-question details { flex-basis: 100%; overflow-wrap: anywhere; }
 .first-question p { margin: .35rem 0; }
 .first-question a { font-weight: 600; }
+
+.reading-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem 1rem;
+  padding: .6rem clamp(.6rem, 2vw, 1.4rem);
+  border-block: 1px solid var(--line);
+}
+.reading-tools form { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.reading-tools input[type=number] { width: 4.5rem; }
+.reading-tools input[type=search] { min-width: 0; max-width: 54vw; }
+.reading-tools details { max-width: min(100%, 46rem); }
+.reading-tools details p, .reading-tools nav { max-height: 9rem; overflow: auto; }
+.reading-tools nav { display: flex; flex-direction: column; align-items: start; }
+.pdf-scroll, .markdown-scroll { flex: 1 1 0; min-height: 0; overflow: auto; padding: 12px; }
+.pdf-sheet { position: relative; margin: 0 auto; isolation: isolate; }
+.pdf-sheet canvas { display: block; background: #fff; }
+.pdf-sheet .textLayer {
+  position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial;
+  transform-origin: 0 0; text-size-adjust: none;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+}
+.pdf-sheet .textLayer :is(span,br) {
+  position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0;
+}
+.pdf-sheet .textLayer > :not(.markedContent), .pdf-sheet .markedContent span:not(.markedContent) {
+  font-size: calc(var(--text-scale-factor) * var(--font-height, 0));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.pdf-sheet .markedContent { display: contents; }
+.pdf-hit { position: absolute; pointer-events: none; background: #ffbc37; opacity: .43; }
+.markdown-paper { max-width: 76ch; margin: 0 auto; padding: clamp(.75rem, 4vw, 2.5rem); line-height: 1.75; overflow-wrap: anywhere; }
+.markdown-paper pre, .markdown-table { overflow: auto; max-width: 100%; }
+.markdown-paper pre { padding: .85rem; border: 1px solid var(--line); }
+.markdown-paper table { width: 100%; border-collapse: collapse; }
+.markdown-paper :is(td,th) { padding: .45rem .65rem; text-align: start; border: 1px solid var(--line); }
+.markdown-paper [data-citation], .markdown-paper [data-search-hit] { outline: 2px solid #c7891a; outline-offset: 4px; }
+.markdown-paper [data-search-hit] { outline-style: dashed; }
+.metric-grid, .index-list.index-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 17rem),1fr)); gap: .85rem; }
+.metric-panel { padding: .85rem; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.metric-panel dt { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem; }
+.metric-panel dd { margin: .2rem 0 .55rem; }
+.metric-track { background: color-mix(in srgb, currentColor 11%, transparent); height: .55rem; border-radius: 12px; overflow: hidden; }
+.metric-track span { display: block; height: 100%; background: #289479; }
+.metric-track[data-tone="failed"] span { background: #bf4e47; }
+.metric-track[data-tone="pending"] span { background: #b78222; }
+.index-list.index-grid > li { min-width: 0; overflow-wrap: anywhere; }
+.markdown-paper::highlight(cibo-citation) { background: #ffdb73; color: #201800; }
+.pdf-sheet .textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.pdf-sheet .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdf-sheet .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }

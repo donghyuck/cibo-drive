@@ -28,6 +28,7 @@ export function previewLink(
   offset = 0,
   length = 0,
   revision = 0,
+  reader = false,
 ) {
   const url = new URL('/', origin);
   url.search = new URLSearchParams({
@@ -36,7 +37,8 @@ export function previewLink(
     offset: String(offset),
     length: String(length),
   }).toString();
-  if (revision) url.searchParams.set('revision', String(revision));
+  if (revision || reader) url.searchParams.set('revision', String(revision));
+  if (reader) url.searchParams.set('read','1');
   return url.href;
 }
 
@@ -150,6 +152,7 @@ export async function searchPassages(
       passage.offset,
       Array.from(passage.text).length,
       file.revision,
+      /\.md$/i.test(file.name),
     ),
     downloadUrl: new URL('/api/files/' + file.fileId, origin).href,
   }));

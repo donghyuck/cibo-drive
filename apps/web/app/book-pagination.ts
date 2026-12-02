@@ -41,3 +41,39 @@ export function firstTextOnLeaf(
   }
   return null;
 }
+
+export type TextPosition = { segment: number; offset: number };
+
+export function textPosition(point: Range | null): TextPosition | undefined {
+  if (!point) return;
+  const node = point.startContainer;
+  const block = node.parentElement?.closest<HTMLElement>('[data-book-segment]');
+  if (!block) return;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(block);
+  prefix.setEnd(node, point.startOffset);
+  return {
+    segment: Number(block.dataset.bookSegment),
+    offset: prefix.toString().length,
+  };
+}
+
+export function rangeAtPosition(flow: HTMLElement, point: TextPosition) {
+  const block = flow.querySelector(
+    '[data-book-segment="' + point.segment + '"]',
+  );
+  if (!block) return null;
+  let remaining = point.offset;
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const length = node.textContent?.length ?? 0;
+    if (remaining < length) {
+      const range = document.createRange();
+      range.setStart(node, remaining);
+      range.setEnd(node, remaining + 1);
+      return range;
+    }
+    remaining -= length;
+  }
+  return null;
+}

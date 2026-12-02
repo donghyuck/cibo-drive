@@ -18,9 +18,9 @@ export function indexOperations({ db, embeddings }: Settings) {
     const offset = Number(req.query.offset ?? 0);
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 2147483597)
       throw new HttpError(400, '목록 위치를 확인하세요.');
-    const { rows } = await db.query(
+    const { rows: [snapshot] } = await db.query(
       tree +
-        ` SELECT a.artcl_idntfr AS id,a.artcl_nm AS name,a.path[1:cardinality(a.path)-1] AS location,
+        `, current_files AS MATERIALIZED (SELECT a.artcl_idntfr AS id,a.artcl_nm AS name,a.path[1:cardinality(a.path)-1] AS location,
         CASE
           WHEN t.prcs_stts_cd='failed' THEN 'extraction_failed'
           WHEN t.prcs_stts_cd='empty' THEN 'empty'
@@ -34,21 +34,30 @@ export function indexOperations({ db, embeddings }: Settings) {
           ELSE 'pending'
         END AS status,
         CASE WHEN t.prcs_stts_cd='failed' THEN t.fail_rsn
-             WHEN t.idx_stts_cd='failed' THEN t.idx_fail_rsn END AS reason,
-        jsonb_array_length(t.srch_sctn_list) AS passages,
-        (SELECT count(*)::int FROM doc_sctn_idx i WHERE i.artcl_idntfr=a.artcl_idntfr) AS indexed
+             WHEN t.idx_stts_cd='failed' THEN t.idx_fail_rsn END AS reason
         FROM tree a LEFT JOIN doc_artcl_txt t USING(artcl_idntfr)
         WHERE a.s3_objt_key IS NOT NULL
-        ORDER BY CASE WHEN t.prcs_stts_cd='failed' OR t.idx_stts_cd='failed' THEN 0 ELSE 1 END, a.artcl_nm, a.artcl_idntfr
-        LIMIT 51 OFFSET $3`,
+        ), page AS (
+          SELECT f.*, jsonb_array_length(t.srch_sctn_list) AS passages,
+            (SELECT count(*)::int FROM doc_sctn_idx i WHERE i.artcl_idntfr=f.id) AS indexed
+          FROM current_files f
+          LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
+          ORDER BY CASE WHEN f.status IN ('extraction_failed','failed') THEN 0 ELSE 1 END, f.name, f.id
+          LIMIT 51 OFFSET $3
+        )
+        SELECT coalesce((SELECT json_agg(page ORDER BY CASE WHEN page.status IN ('extraction_failed','failed') THEN 0 ELSE 1 END, page.name,page.id) FROM page),'[]') AS entries,
+          coalesce((SELECT json_object_agg(status,total) FROM (
+            SELECT status,count(*)::int AS total FROM current_files GROUP BY status
+          ) counts),'{}') AS totals`,
       [res.locals.user.space_id, embeddings?.model ?? null, offset],
     );
     res.json({
       enabled: Boolean(embeddings),
       currentModel: embeddings?.model ?? null,
       usage: await usageSummary(db, res.locals.user.space_id),
-      entries: rows.slice(0, 50),
-      nextOffset: rows.length > 50 ? offset + 50 : null,
+      totals: snapshot.totals,
+      entries: snapshot.entries.slice(0, 50),
+      nextOffset: snapshot.entries.length > 50 ? offset + 50 : null,
     });
   });
   router.post('/:id/retry', async (req, res) => {

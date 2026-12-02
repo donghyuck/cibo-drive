@@ -10,6 +10,8 @@
 !apps/api/src/**
 !apps/api/migrations/
 !apps/api/migrations/**
+!apps/web/scripts/
+!apps/web/scripts/pdf-assets.mjs
 !apps/web/app/
 !apps/web/app/**
 !apps/web/next.config.ts
