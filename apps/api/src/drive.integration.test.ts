@@ -1562,21 +1562,28 @@ test('team approval, space access and original file lifecycle', async (t) => {
         .filter({has:cards.locator('a[href*="'+ids[0]+'"]')})
         .getByText('EPUB', { exact: true })
         .waitFor();
-      assert.equal((await change(shelf, 'trash')).status, 204);
-      await page.evaluate(
-        (result) =>
-          document
-            .querySelector('iframe')!
-            .contentWindow!.postMessage(
-              {
-                jsonrpc: '2.0',
-                method: 'ui/notifications/tool-result',
-                params: result,
-              },
-              '*',
-            ),
-        result,
+      corruptCover = false;
+      const compactCards = (includeCover: boolean) => call('compare_documents', {
+        question: args.question, fileIds: [ids[0]], responseMode: 'compact', includeCover,
+      });
+      const showCards = async (payload: typeof result) => page.evaluate(
+        data => document.querySelector('iframe')!.contentWindow!.postMessage(
+          { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: data }, '*',
+        ), payload,
       );
+      const withCover = await compactCards(true);
+      await showCards(withCover);
+      await cards.locator('article img').first().waitFor();
+      assert.equal(await cards.locator('article').count(), 1);
+      await cards.getByText('근거 보기',{exact:true}).click();
+      const citation = await cards.getByRole('link',{name:/원문 열기/}).getAttribute('href');
+      assert.equal(new URL(citation!).searchParams.get('file'),ids[0]);
+      const withoutCover = await compactCards(false);
+      await showCards(withoutCover);
+      await cards.getByText('EPUB',{exact:true}).waitFor();
+      assert.equal(await cards.locator('article img').count(), 0);
+      assert.equal((await change(shelf, 'trash')).status, 204);
+      await showCards(withCover);
       await cards.getByText('표시할 도서가 없습니다.').waitFor();
       assert.equal(await cards.getByRole('heading').count(), 0);
     } finally {
