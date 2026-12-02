@@ -171,6 +171,8 @@ OAuth 로그인이 자동 시작됩니다. 이미 등록한 서버는 `codex mcp
 
 실제 HTTP 응답은 `CIBO_BENCH_ORIGIN`과 읽기 권한의 `CIBO_BENCH_TOKEN`을 환경 변수로 설정한 뒤 `node scripts/benchmark-mcp-compare.mjs`로 측정합니다. 기본값은 네 질문을 각각 5회, 동시 요청 없이 1초 간격으로 보내는 경량 모드입니다. `CIBO_BENCH_MODE=detailed`는 기존 계약으로 기준선을 수집합니다. 클라이언트 왕복과 응답 본문 바이트를 기록하고, 응답의 검색 문서 및 자격 증명은 출력하지 않습니다. 서버 로그의 같은 `requestId`로 내부 구간·캐시 미스 여부를 확인할 수 있습니다. `CIBO_BENCH_EXPECTED_TITLES`에 시나리오별 상위 제목 일부를 JSON으로 지정하면 순위를 확인합니다. 빈 배열은 결과 0건을 뜻합니다. `CIBO_BENCH_VERIFY_CITATIONS=true`는 시나리오당 상위 3권의 첫 인용을 원문 조각과 대조합니다. 이 읽기 요청들은 응답 시간과 검색 호출 수 측정이 끝난 뒤 별도로 실행합니다.
 
+경량 출시 검증에서는 `CIBO_COMPARE_CACHE=false`와 `CIBO_MCP_TIMING=true`로 수집한 서버 로그와 벤치마크 JSONL을 `node scripts/audit-mcp-compare.mjs CLIENT.jsonl SERVER.log`에 전달합니다. 네 시나리오의 반복 표본, 실제 외부 임베딩 호출, 본문 바이트 일치, 서버·HTTP P95를 확인합니다. 캐시 적중, 빠진 요청, 중복 로그는 출시 판정을 실패로 처리합니다. ChatGPT 카드와 출처 표시 검증은 별도로 수행합니다.
+
 기본 응답은 대표 근거를 읽은 비교표입니다. 전권 요약은 각 책의 `readMore`로 `read_file_text`를 시작해 `nextOffset`이 끝날 때까지 이어 읽습니다. MCP 앱 UI에서는 표지를 한 번에 조회하고 현재 버전과 권한을 확인한 뒤 카드를 표시합니다. 표지가 없는 자료는 파일 형식으로 표시합니다.
 
 주제 검색은 현재 권한·폴더 안에서 질문 벡터를 재사용합니다. 제목과 목차가 일치하는 책을 먼저 보여주고, 서로 다른 두 페이지나 EPUB 구간 이상에 코사인 유사도 0.42 이상의 근거가 있는 책도 후보에 넣습니다. 이 그룹에서는 최대 세 구간의 평균 유사도로 정렬합니다. `matchedIn=semantic`은 의미 기반 후보를 뜻합니다. 각 자료의 관련성은 함께 반환한 실제 문단으로 확인합니다.
