@@ -1404,6 +1404,25 @@ test('team approval, space access and original file lifecycle', async (t) => {
       fileIds: [ids[0], ids[6]],
     });
     assert.equal((selected.structuredContent as any).totalCandidates, 2);
+    const compact = { ...args, question: args.question + ' 빠른 비교', responseMode:'compact' };
+    const callsBeforeCompact = embedCalls;
+    const firstCompact = await call('compare_documents',compact);
+    assert.ok(!firstCompact.isError);
+    const compactResult = firstCompact.structuredContent as typeof data;
+    assert.equal(embedCalls-callsBeforeCompact,1);
+    assert.ok(Buffer.byteLength(JSON.stringify(firstCompact)) <= 5000);
+    assert.ok(compactResult.books.length>0);
+    assert.ok(compactResult.books.every((book:any)=>book.evidence.length===1&&!book.toc&&!book.coverUrl));
+    assert.ok(!(firstCompact.content[0] as {text:string}).text.includes(compactResult.books[0].evidence[0].text));
+    const compactAgain = await call('compare_documents',compact);
+    assert.deepEqual(compactAgain.structuredContent,firstCompact.structuredContent);
+    assert.equal(embedCalls-callsBeforeCompact,1);
+    const coverBook = (await call('compare_documents',{...compact,limit:1,fileIds:[ids[0]],includeToc:true,includeCover:true,evidencePerBook:2})).structuredContent as typeof data;
+    assert.ok(coverBook.books[0].toc.length>0 && coverBook.books[0].hasCover);
+    assert.equal(coverBook.books[0].evidence.length,2);
+    const coverPath = new URL(coverBook.books[0].coverUrl).pathname.slice(5)+'?revision='+coverBook.books[0].revision;
+    assert.equal((await request(coverPath,member)).status,200);
+    assert.equal((await request(coverPath.replace(/revision=\d+/,'revision=2147483647'),member)).status,404);
     const wrongFolder = await call('compare_documents', {
       ...args,
       folderId: child,
@@ -1414,6 +1433,8 @@ test('team approval, space access and original file lifecycle', async (t) => {
     // Two independent sections support it. One isolated hit does not qualify.
     await db.query('UPDATE doc_sctn_idx SET emb_vctr=ARRAY[-1,0]::real[] WHERE artcl_idntfr=ANY($1::uuid[])',[ids]);
     await db.query('UPDATE doc_sctn_idx SET emb_vctr=ARRAY[1,0]::real[] WHERE artcl_idntfr=$1 OR (artcl_idntfr=$2 AND sctn_sn=0)',[ids[2],ids[4]]);
+    const absent = await call('compare_documents',{folderId:shelf,topic:'송진 관리',question:'바이올린 활',responseMode:'compact'});
+    assert.equal((absent.structuredContent as typeof data).books.some((book:any)=>book.fileId===ids[4]),false);
     const beforeHistory=embedCalls;
     const history=await call('compare_documents',{folderId:shelf,topic:'역사',question:'역사 관련 서적을 보여줘'});
     const candidates=(history.structuredContent as typeof data).books;
@@ -1422,6 +1443,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
     assert.equal(candidates[0].fileId,ids[2]);
     assert.equal(candidates[0].matchedIn,'semantic');
     assert.ok(candidates[0].evidence.some((hit:{text:string})=>hit.text.includes('5·18')));
+    await db.query('UPDATE doc_sctn_idx SET emb_vctr=ARRAY[-1,0]::real[] WHERE artcl_idntfr=ANY($1::uuid[])',[ids]);
+    const noResults=await call('compare_documents',{folderId:shelf,topic:'바이올린 송진',question:'해당 서적을 찾습니다',responseMode:'compact'});
+    assert.deepEqual((noResults.structuredContent as typeof data).books,[]);
     await grant('active', 'editor', false);
     await assert.rejects(call('get_comparison_covers', { items }), /403|Forbidden/);
     await assert.rejects(call('compare_documents', args), /403|Forbidden/);

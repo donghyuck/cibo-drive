@@ -115,7 +115,7 @@ export function bookCardsHtml(origin: string) {
       }
       for (const book of books) {
         const card = add(shelf, 'article', ''),
-          type = book.name.split('.').pop().toUpperCase();
+          type = book.format || /\.(epub|pdf)$/i.exec(book.name || '')?.[1]?.toUpperCase() || '도서';
         const cover = add(card, 'div', type);
         cover.className = 'cover';
         const jpeg = covers[book.fileId];
@@ -176,7 +176,7 @@ export function bookCardsHtml(origin: string) {
         method: 'tools/call',
         params: {
           name: 'get_comparison_covers',
-          arguments: { items: books.map((b) => ({ fileId: b.fileId, revision: b.revision })) },
+          arguments: { items: books.map((b) => ({ fileId: b.fileId, revision: b.revision })), includeImages: books.some(b=>b.hasCover) },
         },
       });
     }

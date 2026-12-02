@@ -350,15 +350,20 @@ export function driveRouter(settings: Settings) {
     await pipeline(stream, res);
   });
   router.get('/files/:id/thumbnail', async (req, res) => {
+    const revision = req.query.revision === undefined ? null : Number(req.query.revision);
+    if (revision !== null && (typeof req.query.revision!=='string' ||
+      !/^\d+$/.test(req.query.revision) || !Number.isInteger(revision) || revision>2147483647))
+      throw new HttpError(400,'파일 버전을 확인하세요.');
     const {
       rows: [thumb],
     } = await db.query(
       `SELECT t.thmb_img FROM doc_artcl a JOIN doc_artcl_txt t USING(artcl_idntfr)
-      WHERE a.artcl_idntfr=$1 AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL AND t.thmb_img IS NOT NULL`,
-      [req.params.id, res.locals.user.space_id],
+      WHERE a.artcl_idntfr=$1 AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL AND ($3::integer IS NULL OR a.cn_ver_no=$3) AND t.thmb_img IS NOT NULL`,
+      [req.params.id, res.locals.user.space_id, revision],
     );
     if (!thumb) throw new HttpError(404, '썸네일이 없습니다.');
     res
+      .set('Cache-Control','private, no-store')
       .type('image/jpeg')
       .set('X-Content-Type-Options', 'nosniff')
       .send(thumb.thmb_img);

@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { timed } from './mcp-timing.js';
 import { transaction } from './drive-db.js';
 
 import type { Usage, UsageScope } from './embedding-usage.js';
@@ -32,30 +33,34 @@ export function embeddingProvider(
   return {
     model: model + '@' + dimensions,
     async embed(input: string[], scope?: UsageScope): Promise<number[][]> {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        redirect: 'error',
-        signal: AbortSignal.timeout(60000),
-        headers: {
-          'Content-Type': 'application/json',
-          ...(key && { Authorization: 'Bearer ' + key }),
-        },
-        body: JSON.stringify({ input, model, encoding_format: 'float' }),
+      const result = await timed('embedding_http', async () => {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(60000),
+          headers: {
+            'Content-Type': 'application/json',
+            ...(key && { Authorization: 'Bearer ' + key }),
+          },
+          body: JSON.stringify({ input, model, encoding_format: 'float' }),
+        });
+        if (!res.ok) throw new Error('Embedding HTTP ' + res.status);
+        return res.json();
       });
-      if (!res.ok) throw new Error('Embedding HTTP ' + res.status);
-      const result = await res.json();
       if (scope && record) {
         const reported =
           result.usage?.total_tokens ?? result.usage?.prompt_tokens;
-        await record({
-          ...scope,
-          provider: url.hostname,
-          model: typeof result.model === 'string' ? result.model : model,
-          dimensions,
-          rate: result.model === model ? rate : null,
-          tokens:
-            Number.isSafeInteger(reported) && reported >= 0 ? reported : null,
-        });
+        await timed('embedding_usage', () =>
+          record({
+            ...scope,
+            provider: url.hostname,
+            model: typeof result.model === 'string' ? result.model : model,
+            dimensions,
+            rate: result.model === model ? rate : null,
+            tokens:
+              Number.isSafeInteger(reported) && reported >= 0 ? reported : null,
+          }),
+        );
       }
       if (
         result.model !== model ||
