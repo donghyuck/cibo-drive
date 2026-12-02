@@ -1,3 +1,4 @@
+import { navigationPattern, prosePattern } from './comparison-passages.js';
 import {
   catalogType,
   typesForFilter,
@@ -30,16 +31,6 @@ type Options = {
 
 const asksForContents =
   /목[ \t]*차|차[ \t]*례|장(?:[· /]절)?[ \t]*구성|\b(?:table of contents|toc|chapter outline)\b/iu;
-
-// A tocPath on an EPUB passage locates a real chapter. Inspect the text
-// instead, and preserve passages that contain both navigation and prose.
-const navigationPattern = [
-  String.raw`(^|\n)[[:blank:]#]*(목[[:blank:]]*차|차[[:blank:]]*례|table of contents|contents|toc)[[:blank:]#]*(\r?\n|$)`,
-  String.raw`[.·…]{3,}[[:blank:]]*[[:digit:]]+[[:blank:]]*(\r?\n|$)`,
-  String.raw`(^|\n)[[:blank:]]*[-*+]?[[:blank:]]*\[[^]\n]+\]\(#[^)\n]+\)[[:blank:]]*(\r?\n|$)`,
-  String.raw`(^|\n)[[:blank:]]*[0-9]+\.[0-9]+(\.[0-9]+)*\.?[[:blank:]]+[^\n]{1,75}\n[[:blank:]]*[0-9]+\.[0-9]+(\.[0-9]+)*\.?[[:blank:]]+[^\n]{1,75}(\n|$)`,
-].join('|');
-const prosePattern = String.raw`(^|\n)[^#\n][^\n]{16,}[.!?。？！][[:blank:]]*(\r?\n|$)`;
 
 function bodyExcerptStart(text: string, terms: string[], length: number) {
   // A single extracted page or paragraph can contain headings and a later
@@ -162,7 +153,7 @@ export async function compareDocuments(
         AND ($3::uuid IS NULL OR $3=ANY(a.ids))
         AND ($4::uuid[] IS NULL OR a.artcl_idntfr=ANY($4))
     ), metadata AS MATERIALIZED (
-      SELECT f.*,t.srch_sctn_list,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
+      SELECT f.*,t.srch_sctn_list,t.cmp_sctn_ready,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
         CASE WHEN $6::text IS NOT NULL AND
           concat_ws(' ',f.name,t.src_sctn_list->0->>'documentTitle') COLLATE "C" ~* $6 THEN 0
           WHEN $6::text IS NOT NULL AND CASE WHEN lower(f.name) LIKE '%.pdf' THEN
@@ -172,10 +163,15 @@ export async function compareDocuments(
             END THEN 1 ELSE 4 END AS metadata_rank
       FROM scoped f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
     ), passage_rows AS MATERIALIZED (
-      SELECT f.id,(p.ordinality-1)::int AS ordinal,p.value->>'unit' AS unit,
-        p.value->>'start' AS start_pos,
-        ($6::text IS NOT NULL AND (p.value->>'text') COLLATE "C" ~* $6) AS topical
-      FROM metadata f CROSS JOIN LATERAL jsonb_array_elements(f.srch_sctn_list) WITH ORDINALITY p
+      SELECT f.id,p.ordinal,p.unit,p.start_pos,
+        ($6::text IS NOT NULL AND p.body COLLATE "C" ~* $6) AS topical
+      FROM metadata f CROSS JOIN LATERAL (
+        SELECT s.sctn_sn AS ordinal,s.unit,s.start_pos,s.passage->>'text' AS body
+        FROM doc_cmp_sctn s WHERE f.cmp_sctn_ready AND s.artcl_idntfr=f.id
+        UNION ALL
+        SELECT (j.ordinality-1)::int,j.value->>'unit',j.value->>'start',j.value->>'text'
+        FROM jsonb_array_elements(CASE WHEN NOT f.cmp_sctn_ready THEN f.srch_sctn_list END) WITH ORDINALITY j
+      ) p
       WHERE f.prcs_stts_cd='ready' AND f.idx_stts_cd='ready' AND f.idx_mdl_nm=$9
     ), body_signals AS MATERIALIZED (
       SELECT id,count(DISTINCT (unit,start_pos))::int AS sections
@@ -193,12 +189,17 @@ export async function compareDocuments(
           FROM passage_rows r JOIN scored_scope f ON f.id=r.id) p
       ) ordered WHERE n<=CASE WHEN topical THEN 24 ELSE 16 END
     ), cited_text AS MATERIALIZED (
-      SELECT r.*,p.value AS passage,
+      SELECT r.*,s.passage,s.navigation,
+        ($20::text IS NOT NULL AND (s.passage->>'text') COLLATE "C" ~* $20) AS question_match
+      FROM candidate_passages r JOIN metadata f ON f.id=r.id AND f.cmp_sctn_ready
+      JOIN doc_cmp_sctn s ON s.artcl_idntfr=r.id AND s.sctn_sn=r.ordinal
+      UNION ALL
+      SELECT r.*,p.value,
         ((p.value->>'text') COLLATE "C" ~* $19
-          AND (p.value->>'text') COLLATE "C" !~ $21) AS navigation,
-        ($20::text IS NOT NULL AND (p.value->>'text') COLLATE "C" ~* $20) AS question_match
-      FROM scored_scope f JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
-      CROSS JOIN LATERAL jsonb_array_elements(t.srch_sctn_list) WITH ORDINALITY p
+          AND (p.value->>'text') COLLATE "C" !~ $21),
+        ($20::text IS NOT NULL AND (p.value->>'text') COLLATE "C" ~* $20)
+      FROM scored_scope f JOIN metadata t ON t.id=f.id
+      CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN NOT t.cmp_sctn_ready THEN t.srch_sctn_list END) WITH ORDINALITY p
       JOIN candidate_passages r ON r.id=f.id AND r.ordinal=p.ordinality-1
     ), samples AS MATERIALIZED (
       SELECT id,ordinal,unit,start_pos,topical,passage,navigation FROM (
