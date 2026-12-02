@@ -27,6 +27,7 @@ import { transaction } from './drive-db.js';
 import { disposeReplacedObject } from './drive-create.js';
 import { migrate } from './database.js';
 import { embeddingProvider, indexNext } from './embeddings.js';
+import { catalogNext } from './document-catalog.js';
 import { extractNext } from './document-text.js';
 
 test(
@@ -745,6 +746,26 @@ test(
       '이관',
       '개정.txt',
     ]);
+    while (await catalogNext(db)) {}
+    const catalogUrl = origin + '/api/files/' + id + '/catalog';
+    const beforeCatalog = (await (await owner.request.get(catalogUrl)).json());
+    assert.equal(beforeCatalog.ready, true);
+    assert.equal(beforeCatalog.extracts[0].text, bytes.toString().trim());
+    const catalogPage = await owner.context().newPage();
+    await catalogPage.goto(hit.previewUrl);
+    const catalogDialog = catalogPage.getByRole('dialog', { name: '개정.txt' });
+    await catalogDialog.getByRole('button', {name:'자료 분류·요약'}).click();
+    await catalogDialog.getByLabel('자료 유형 지정').selectOption('specification');
+    await catalogDialog.getByLabel('프로젝트').fill('승인 절차');
+    await catalogDialog.getByRole('button', {name:'자료 분류 저장'}).click();
+    await catalogDialog.getByText('자료 분류를 저장했습니다.').waitFor();
+    const [citedSource] = await Promise.all([
+      catalogPage.waitForEvent('popup'),
+      catalogDialog.getByRole('link', {name:'근거 1 열기'}).click(),
+    ]);
+    await citedSource.locator('.preview-body mark').getByText(bytes.toString(), {exact:true}).waitFor();
+    await citedSource.close();
+    await catalogPage.close();
     const replacement = Buffer.from(
       '새 승인 기준은 검토자 두 명의 서명입니다.',
     );
@@ -843,6 +864,11 @@ test(
     assert.equal((await put(outdated, bytes)).status(), 409);
     assert.deepEqual((await search()).results, []);
     assert.deepEqual((await (await get(text)).json()).segments, []);
+    const pendingCatalog = (await (await owner.request.get(catalogUrl)).json());
+    assert.equal(pendingCatalog.ready, false);
+    assert.deepEqual(pendingCatalog.extracts, []);
+    assert.equal(pendingCatalog.type, 'specification');
+    assert.equal(pendingCatalog.project, '승인 절차');
     assert.deepEqual(await (await get(preview)).body(), replacement);
     await extractNext(
       db,
@@ -851,6 +877,13 @@ test(
           .Body as Readable,
     );
     assert.equal(await indexNext(db, embeddings), true);
+    while (await catalogNext(db)) {}
+    const refreshedCatalog = (await (await owner.request.get(catalogUrl)).json());
+    assert.equal(refreshedCatalog.ready, true);
+    assert.equal(refreshedCatalog.revision, 1);
+    assert.equal(refreshedCatalog.extracts[0].text, replacement.toString());
+    assert.equal(refreshedCatalog.manualType, 'specification');
+    assert.equal(refreshedCatalog.project, '승인 절차');
     const newHits = (
       await read('search_passages', {
         question: '승인을 받으려면 몇 명이 서명해야 하나요?',

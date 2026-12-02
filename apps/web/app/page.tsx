@@ -349,6 +349,7 @@ export default function Drive() {
               key={homeKey}
               initial={folder}
               accountId={user.id}
+              canClassify={user.role === 'admin'}
               canPurge={user.role === 'admin' || !!user.purge}
               writable={user.role !== 'viewer'}
             />

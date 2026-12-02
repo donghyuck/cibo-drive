@@ -1,3 +1,4 @@
+import { CatalogOptions, matchesCatalog, type CatalogType } from './catalog-fields';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import {
   Eye,
@@ -36,6 +37,8 @@ export type Folder = {
     name: string;
     folder: boolean;
     file_count?: number;
+    document_type?:CatalogType;
+    project?:string|null;
     size: number | null;
     registered_at: string | null;
     thumbnail?: {
@@ -64,11 +67,13 @@ export function FileBrowser({
   initial,
   accountId,
   canPurge,
+  canClassify,
   writable,
 }: {
   initial: Folder;
   accountId: string;
   canPurge: boolean;
+  canClassify:boolean;
   writable: boolean;
 }) {
   const [folder, setFolder] = useState(initial);
@@ -324,8 +329,14 @@ export function FileBrowser({
     if (n.includes(term)) return 2;
     return compact && n.replace(/\s+/gu, '').includes(compact) ? 3 : 4;
   }
+  const [catalogFilter,setCatalogFilter] = useState('');
+  const [projectFilter,setProjectFilter] = useState('');
+  const projects = [...new Set(folder.entries.flatMap(item=>item.project?[item.project]:[]))].sort();
+  const currentProject = projects.includes(projectFilter) ? projectFilter : '';
   const visible = folder.entries
-    .filter(item => (filter === '전체' || (filter === '폴더') === item.folder) && nameRank(item.name)<4)
+    .filter(item => (filter === '전체' || (filter === '폴더') === item.folder) && nameRank(item.name)<4 &&
+      (!catalogFilter || (!item.folder && matchesCatalog(item.document_type,catalogFilter))) &&
+      (!currentProject || item.project===currentProject))
     .sort((a, b) => {
       const relevance = nameRank(a.name)-nameRank(b.name);
       if (relevance) return relevance;
@@ -506,6 +517,14 @@ export function FileBrowser({
                 {f}
               </button>
             ))}
+          </div>
+          <div className="catalog-filters">
+            <select aria-label="자료 유형" value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
+              <option value="">모든 자료 유형</option><CatalogOptions/>
+            </select>
+            {projects.length>0 && <select aria-label="프로젝트 필터" value={currentProject} onChange={e=>setProjectFilter(e.target.value)}>
+              <option value="">모든 프로젝트</option>{projects.map(project=><option key={project}>{project}</option>)}
+            </select>}
           </div>
           <div className="display">
             <label className="file-sort-label">
@@ -772,6 +791,8 @@ export function FileBrowser({
       )}
       {lookup === 'evidence' && (
         <EvidenceSearch
+          initialDocumentType={catalogFilter}
+          initialProject={currentProject}
           close={() => setLookup(null)}
           open={(hit) =>
             setPreview({ id: hit.fileId, name: hit.name, source: hit })
@@ -838,6 +859,8 @@ export function FileBrowser({
           file={preview}
           source={preview.source}
           writable={writable}
+          canClassify={canClassify}
+          onClassified={()=>void read(current.id).then(setFolder).catch(e=>setError(e.message))}
           onRestored={(version)=>{
             setPreview(null);
             setRevision(n=>n+1);

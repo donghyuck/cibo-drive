@@ -1,7 +1,8 @@
+import { DocumentCatalog } from './catalog-fields';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, Maximize2, Minimize2, X } from 'lucide-react';
 import type { EvidenceHit } from './evidence-search';
-import {FileVersions} from './file-versions';
+import { FileVersions } from './file-versions';
 import { DocumentSources } from './document-sources';
 import { EpubReader } from './epub-reader';
 import dynamic from 'next/dynamic';
@@ -18,18 +19,23 @@ export function FilePreview({
   file,
   source,
   writable,
+  canClassify = false,
+  onClassified = () => {},
   onRestored,
   close,
 }: {
   source?: EvidenceHit;
   file: { id: string; name: string; replaced?: boolean };
   writable: boolean;
-  onRestored:(revision:number)=>void;
+  canClassify?: boolean;
+  onClassified?: () => void;
+  onRestored: (revision: number) => void;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [versions,setVersions]=useState(false);
+  const [versions, setVersions] = useState(false);
+  const [catalog, setCatalog] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [sources, setSources] = useState(
     source?.unit === 'line' || source?.unit === 'paragraph',
@@ -182,8 +188,9 @@ export function FilePreview({
       )}
       <div className="preview-modes" aria-label="문서 보기 방식">
         <button
-          aria-pressed={!versions && !sources}
+          aria-pressed={!catalog && !versions && !sources}
           onClick={() => {
+            setCatalog(false);
             setVersions(false);
             setSources(false);
           }}
@@ -192,8 +199,9 @@ export function FilePreview({
         </button>
         {ext !== 'epub' && (
           <button
-            aria-pressed={!versions && sources}
+            aria-pressed={!catalog && !versions && sources}
             onClick={() => {
+              setCatalog(false);
               setVersions(false);
               setSources(true);
             }}
@@ -201,12 +209,27 @@ export function FilePreview({
             본문·출처
           </button>
         )}
-        <button aria-pressed={versions} onClick={() => setVersions(true)}>
+        <button
+          aria-pressed={!catalog && versions}
+          onClick={() => {
+            setCatalog(false);
+            setVersions(true);
+          }}
+        >
           버전 기록
+        </button>
+        <button aria-pressed={catalog} onClick={() => setCatalog(true)}>
+          자료 분류·요약
         </button>
       </div>
       <div className="preview-body" key={String(sources)}>
-        {versions ? (
+        {catalog ? (
+          <DocumentCatalog
+            fileId={file.id}
+            canClassify={canClassify}
+            onSaved={onClassified}
+          />
+        ) : versions ? (
           <FileVersions
             fileId={file.id}
             writable={writable}

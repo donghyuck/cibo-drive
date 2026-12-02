@@ -1,3 +1,4 @@
+import { CatalogOptions } from './catalog-fields';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowUpRight, Search, X } from 'lucide-react';
 import { api } from './drive-api';
@@ -15,13 +16,19 @@ export type EvidenceHit = Section & {
 export function EvidenceSearch({
   close,
   open,
+  initialDocumentType = '',
+  initialProject = '',
 }: {
   close: () => void;
+  initialDocumentType?:string;
+  initialProject?:string;
   open: (hit: EvidenceHit) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
   const [question, setQuestion] = useState('');
+  const [documentType,setDocumentType] = useState(initialDocumentType);
+  const [project,setProject] = useState(initialProject);
   const [results, setResults] = useState<EvidenceHit[][] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -45,7 +52,7 @@ export function EvidenceSearch({
       const data = await api('search/passages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: question.trim() }),
+        body: JSON.stringify({ question: question.trim(), documentType:documentType||undefined,project:project.trim()||undefined }),
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
@@ -79,6 +86,12 @@ export function EvidenceSearch({
         </button>
       </header>
       <form onSubmit={search}>
+        <div className="catalog-filters">
+          <select aria-label="검색 자료 유형" value={documentType} onChange={e=>setDocumentType(e.target.value)}>
+            <option value="">모든 자료 유형</option><CatalogOptions/>
+          </select>
+          <input aria-label="검색 프로젝트" placeholder="프로젝트 이름" value={project} maxLength={80} onChange={e=>setProject(e.target.value)}/>
+        </div>
         <label htmlFor="drive-question">내 문서에 질문하기</label>
         <div className="evidence-input">
           <input

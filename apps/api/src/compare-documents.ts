@@ -1,3 +1,8 @@
+import {
+  catalogType,
+  typesForFilter,
+  type DocumentType,
+} from './document-catalog.js';
 import { comparisonEmbedding } from './comparison-embedding.js';
 import { timed, timedSync } from './mcp-timing.js';
 import type pg from 'pg';
@@ -18,6 +23,9 @@ type Options = {
   includeCover?: boolean;
   includeToc?: boolean;
   evidencePerBook?: number;
+  documentType?: DocumentType;
+  includeWorkDocuments?: boolean;
+  project?: string;
 };
 
 // Select the page of books first. One authorized database snapshot supplies
@@ -79,6 +87,9 @@ export async function compareDocuments(
   const compact = options.responseMode === 'compact';
   const includeToc = options.includeToc ?? !compact;
   const includeCover = options.includeCover ?? !compact;
+  const workMode =
+    options.includeWorkDocuments === true ||
+    Boolean(options.documentType || options.project);
   const vector = await comparisonEmbedding(embeddings, space, options.question);
   // PostgreSQL stores real[] values. Use the same precision for the norm, which
   // is independent of the passage and needs to be computed only once.
@@ -96,10 +107,15 @@ export async function compareDocuments(
         `,
     permitted AS (${tokenAccess('$5')}),
     scoped AS MATERIALIZED (
-      SELECT a.artcl_idntfr AS id,a.artcl_nm AS name,a.cn_ver_no AS revision
-      FROM tree a
+      SELECT a.artcl_idntfr AS id,a.artcl_nm AS name,a.cn_ver_no AS revision,
+        CASE WHEN $15::boolean THEN a.project_nm END AS project,
+        CASE WHEN $15::boolean THEN ${catalogType('a')} END AS document_type
+      FROM tree a LEFT JOIN doc_artcl_txt t ON $15::boolean AND t.artcl_idntfr=a.artcl_idntfr
       WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
-        AND a.s3_objt_key IS NOT NULL AND lower(a.artcl_nm) ~ '[.](pdf|epub)$'
+        AND a.s3_objt_key IS NOT NULL AND
+          (lower(a.artcl_nm) ~ '[.](pdf|epub)$' OR ($15::boolean AND lower(a.artcl_nm) ~ '[.](docx|md|txt)$'))
+        AND ($16::text[] IS NULL OR ${catalogType('a')}=ANY($16))
+        AND ($17::text IS NULL OR lower(a.project_nm)=lower($17))
         AND ($3::uuid IS NULL OR $3=ANY(a.ids))
         AND ($4::uuid[] IS NULL OR a.artcl_idntfr=ANY($4))
     ), metadata AS MATERIALIZED (
@@ -143,7 +159,7 @@ export async function compareDocuments(
         WHERE strongest>=0.42
       ) hits WHERE position<=3 GROUP BY id HAVING count(*)>=2
     ), candidates AS MATERIALIZED (
-      SELECT a.id,a.name,a.revision,matched.rank,theme.strength,coalesce(body.sections,0) AS topical_sections
+      SELECT a.id,a.name,a.revision,a.project,a.document_type,matched.rank,theme.strength,coalesce(body.sections,0) AS topical_sections
       FROM metadata a LEFT JOIN thematic theme ON theme.id=a.id
       LEFT JOIN body_signals body ON body.id=a.id
       CROSS JOIN LATERAL (SELECT CASE
@@ -157,6 +173,7 @@ export async function compareDocuments(
     ), books AS (
       SELECT f.*,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
         coalesce(jsonb_array_length(t.src_sctn_list),0) AS segments,
+        CASE WHEN $15::boolean AND t.catalog_rev_no=f.revision THEN t.catalog_json END AS catalog,
         t.src_sctn_list->0->>'author' AS author,t.src_sctn_list->0->>'documentTitle' AS title,
         CASE WHEN $11::boolean THEN ARRAY(SELECT DISTINCT ON ((s->>'start')::int)
           json_build_object('label',left(coalesce(nullif(array_to_string(ARRAY(
@@ -201,6 +218,9 @@ export async function compareDocuments(
         includeCover,
         options.evidencePerBook ?? (compact ? 1 : 3),
         queryNorm,
+        workMode,
+        typesForFilter(options.documentType),
+        options.project ?? null,
       ],
     ),
   );
@@ -215,6 +235,18 @@ export async function compareDocuments(
     contents: { label: string; segment: number }[];
     outline: { label: string; segment: number | null; page: string }[];
     title: string | null;
+    project: string | null;
+    document_type: DocumentType;
+    catalog: null | {
+      topics: string[];
+      extracts: Array<{
+        segment: number;
+        offset: number;
+        text: string;
+        unit: string;
+        start: number;
+      }>;
+    };
     author: string | null;
     segments: number;
     idx_stts_cd: string;
@@ -229,12 +261,18 @@ export async function compareDocuments(
       }
     >;
   }) => {
+    const dedicated = /\.(pdf|epub|md)$/i.test(book.name);
     const evidence = book.samples.map((s) => {
       const chars = Array.from(s.text).slice(0, compact ? 160 : 320);
       return {
         text: chars.join(''),
         location:
-          s.unit === 'chapter' ? epubSourceLabel(s) : s.start + '페이지',
+          s.unit === 'chapter'
+            ? epubSourceLabel(s)
+            : s.start +
+              ({ page: '페이지', line: '줄', paragraph: '문단' }[
+                s.unit as 'page' | 'line' | 'paragraph'
+              ] ?? ''),
         previewUrl: readerLink(
           origin,
           book.id,
@@ -242,6 +280,7 @@ export async function compareDocuments(
           s.offset,
           chars.length,
           book.revision,
+          dedicated,
         ),
       };
     });
@@ -290,6 +329,28 @@ export async function compareDocuments(
           }
         : {}),
 
+      ...(workMode
+        ? {
+            documentType: book.document_type,
+            project: book.project,
+            topics: book.catalog?.topics ?? [],
+            summary: book.catalog?.extracts[0]
+              ? {
+                  text: book.catalog.extracts[0].text,
+                  previewUrl: readerLink(
+                    origin,
+                    book.id,
+                    book.catalog.extracts[0].segment,
+                    book.catalog.extracts[0].offset,
+                    Array.from(book.catalog.extracts[0].text).length,
+                    book.revision,
+                    dedicated,
+                  ),
+                  coverage: 'sampled',
+                }
+              : undefined,
+          }
+        : {}),
       evidence,
       totalSegments: book.segments,
       coverage: evidence.length ? 'sampled' : 'no_evidence',
@@ -299,7 +360,9 @@ export async function compareDocuments(
           ? 'different_model'
           : book.idx_stts_cd,
       readMore: { fileId: book.id, offset: 0 },
-      previewUrl: readerLink(origin, book.id),
+      previewUrl: dedicated
+        ? readerLink(origin, book.id)
+        : new URL('/api/files/' + book.id, origin).href,
     };
   };
   const books = timedSync('evidence_projection', () =>
@@ -323,6 +386,7 @@ function readerLink(
   offset = 0,
   length = 0,
   revision = 0,
+  dedicated = true,
 ) {
   const url = new URL(
     segment === undefined
@@ -331,7 +395,7 @@ function readerLink(
     origin,
   );
   url.searchParams.set('file', fileId);
-  url.searchParams.set('read', '1');
+  if (dedicated) url.searchParams.set('read', '1');
   return url.href;
 }
 
@@ -350,7 +414,7 @@ export async function comparisonCovers(
     FROM tree a JOIN unnest($2::uuid[],$3::int[]) requested(id,rev)
       ON a.artcl_idntfr=requested.id AND a.cn_ver_no=requested.rev
     LEFT JOIN doc_artcl_txt t USING (artcl_idntfr)
-    WHERE a.s3_objt_key IS NOT NULL AND lower(a.artcl_nm) ~ '[.](pdf|epub)$'
+    WHERE a.s3_objt_key IS NOT NULL AND lower(a.artcl_nm) ~ '[.](pdf|epub|docx|md|txt)$'
       AND EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)`,
     [
       space,
@@ -383,8 +447,8 @@ export function compactComparison(result: Comparison, offset: number) {
     revision: book.revision,
     // Already-installed widgets may use the filename extension rather than format.
     name:
-      short(book.name.replace(/\.(pdf|epub)$/i, ''), 64) +
-      (book.name.match(/\.(pdf|epub)$/i)?.[0] ?? ''),
+      short(book.name.replace(/\.(pdf|epub|docx|md|txt)$/i, ''), 64) +
+      (book.name.match(/\.(pdf|epub|docx|md|txt)$/i)?.[0] ?? ''),
     title: short(book.title, 100),
     author: book.author ? short(book.author, 60) : null,
     format: book.name.split('.').at(-1)?.toUpperCase(),
@@ -398,6 +462,14 @@ export function compactComparison(result: Comparison, offset: number) {
       location: short(hit.location, 100),
     })),
     ...(book.toc.length ? { toc: book.toc } : {}),
+    ...(book.documentType
+      ? {
+          documentType: book.documentType,
+          project: book.project,
+          topics: book.topics,
+          summary: book.summary,
+        }
+      : {}),
     coverage: book.coverage,
     totalSegments: book.totalSegments,
     indexStatus: book.indexStatus,
@@ -415,17 +487,37 @@ export function compactComparison(result: Comparison, offset: number) {
       '도서 ' + data.totalCandidates + '권 후보 · 대표 발췌',
       ...data.books.map((book) => {
         const hit = book.evidence[0];
+        const metadata = book.documentType
+          ? ' · 유형 ' +
+            book.documentType +
+            (book.project
+              ? ' · 프로젝트 ' + comparisonCell(book.project)
+              : '') +
+            (book.topics?.length
+              ? ' · 주제 ' + comparisonCell(book.topics.join(', '))
+              : '')
+          : '';
+        const summary =
+          book.summary && book.summary.previewUrl !== hit?.previewUrl
+            ? '\n  - 사전 발췌: ' +
+              comparisonCell(book.summary.text) +
+              ' [원문](' +
+              book.summary.previewUrl +
+              ')'
+            : '';
         return (
           '- ' +
           comparisonCell(book.title) +
           (book.author ? ' · ' + comparisonCell(book.author) : '') +
+          metadata +
           ' — ' +
           (hit ? comparisonCell(hit.text) : '확인된 근거 없음') +
           ' [' +
           (hit ? '근거' : '원문') +
           '](' +
           (hit?.previewUrl ?? book.previewUrl) +
-          ')'
+          ')' +
+          summary
         );
       }),
       ...(data.nextOffset === null ? [] : ['다음 offset ' + data.nextOffset]),
@@ -455,6 +547,9 @@ export function compactComparison(result: Comparison, offset: number) {
       }
     }
   }
+  for (let i = data.books.length - 1; i >= 0 && size() > 4800; i--) {
+    if ('summary' in data.books[i]) delete data.books[i].summary;
+  }
   while (data.books.length > 1 && size() > 4800) {
     data.books.pop();
     data.nextOffset = offset + data.books.length;
@@ -465,6 +560,7 @@ export function compactComparison(result: Comparison, offset: number) {
       delete first.toc;
       data.outlineOmitted = true;
     }
+    if (size() > 4800 && 'summary' in first) delete first.summary;
     while (first.evidence.length > 1 && size() > 4800) {
       first.evidence.pop();
       data.evidenceLimited = true;

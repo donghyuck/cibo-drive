@@ -1049,3 +1049,16 @@ dialog.preview::backdrop {
 .pdf-sheet .textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
 .pdf-sheet .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
 .pdf-sheet .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+
+.catalog-filters, .catalog-panel form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem;
+  align-items: center;
+}
+.catalog-filters > *, .catalog-panel input { max-width: 100%; }
+.catalog-panel { padding: clamp(.75rem,2vw,1.5rem); overflow-wrap: anywhere; }
+.catalog-panel li + li { margin-top: .85rem; }
+.catalog-panel ul { padding-inline-start: 1.4rem; }
+.catalog-panel form { margin-top: 1rem; }
+.catalog-panel label { display: grid; gap: .3rem; }

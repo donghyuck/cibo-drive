@@ -1,6 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import assert from 'node:assert/strict';
+import { catalogNext } from './document-catalog.js';
 import { extractNext, thumbnailNext } from './document-text.js';
 import { embeddingProvider, indexNext, retryIndex } from './embeddings.js';
 import { rebuildPassages } from './passages.js';
@@ -507,6 +508,8 @@ test('team approval, space access and original file lifecycle', async (t) => {
     size: Buffer.byteLength(data),
     registered_at: registered,
     thumbnail: { image: false, pending: true, excerpt: null },
+    document_type: 'unclassified',
+    project: null,
   });
   const key = (
     await db.query(
@@ -1602,6 +1605,59 @@ test('team approval, space access and original file lifecycle', async (t) => {
       {},
     );
   }
+  const catalogFolder = (await (await post('folders', member, { parent: root, name: '분류 시험' })).json()).id;
+  const workFile = async (name: string, body: string) => {
+    const response = await request('files?' + new URLSearchParams({ parent: catalogFolder, name }), member, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body,
+    });
+    assert.equal(response.status, 201);
+    return (await response.json()).id as string;
+  };
+  const statement = '장애가 발생하면 백업 원본에서 교육 서비스의 데이터를 30분 안에 복구합니다.';
+  const proposal = await workFile('교육 서비스 제안서.md', statement);
+  const design = await workFile('교육 API 설계서.txt', '교육 서비스 API의 백업 복구 인터페이스와 운영 정책을 설계합니다.');
+  while (await extractOne()) {}
+  while (await catalogNext(db)) {}
+  const path = 'files/' + proposal + '/catalog';
+  const catalog = await (await request(path, member)).json();
+  assert.equal(catalog.type, 'proposal');
+  assert.equal(catalog.ready, true);
+  assert.ok(catalog.topics.includes('백업·복구'));
+  assert.equal(catalog.extracts[0].text, statement);
+  assert.equal(new URL(catalog.extracts[0].previewUrl).searchParams.get('length'), String(Array.from(statement).length));
+  const metadata = { documentType: 'proposal', project: '교육 서비스' };
+  assert.equal((await post(path, member, metadata)).status, 403);
+  assert.equal((await post('admin/accounts/' + activated.id, master, {status:'active',role:'admin',access:true})).status, 204);
+  assert.equal((await post(path, master, metadata)).status, 204);
+  assert.equal((await request('files/' + design + '/catalog', member).then(response=>response.json())).type, 'design');
+  while (await indexNext(db, provider)) {}
+  const webResults = await post('search/passages', member, {
+    question: '백업 복구 목표', documentType: 'proposal', project: '교육 서비스',
+  });
+  assert.equal(webResults.status, 200);
+  assert.deepEqual((await webResults.json()).results.map((item: {fileId:string})=>item.fileId), [proposal]);
+  const none = await post('search/passages', member, {
+    question: '백업 복구 목표', documentType: 'development', project: '교육 서비스',
+  });
+  assert.deepEqual((await none.json()).results, []);
+  const beforeWorkCompare = embedCalls;
+  const matching = await call('compare_documents', {
+    folderId: catalogFolder, documentType: 'proposal', project: '교육 서비스',
+    question: '백업 복구 목표', responseMode: 'compact',
+  });
+  assert.ok(!matching.isError, JSON.stringify(matching.content));
+  if (!env.CIBO_TEST_EMBED_URL) assert.equal(embedCalls - beforeWorkCompare, 1);
+  const resultBooks = (matching.structuredContent as any).books;
+  assert.deepEqual(resultBooks.map((item: any)=>item.fileId), [proposal]);
+  assert.equal(resultBooks[0].summary.text, statement);
+  assert.ok(Buffer.byteLength(JSON.stringify(matching)) <= 5000);
+  const development = await call('compare_documents', {
+    folderId: catalogFolder, documentType: 'development', question: '복구 인터페이스',
+  });
+  assert.ok(!development.isError, JSON.stringify(development.content));
+  assert.deepEqual((development.structuredContent as any).books.map((item: any)=>item.fileId), [design]);
+  assert.equal((await change(proposal, 'trash')).status, 204);
+  assert.equal((await request(path, member)).status, 404);
   await grant('active', 'editor', false);
   assert.equal((await request(bookPath + '/chapters', member)).status, 403);
   assert.equal((await request(bookPath + '/thumbnail', member)).status, 403);

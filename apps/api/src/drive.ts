@@ -8,9 +8,10 @@ import {uploadEndpoint} from './mcp-write.js';
 import { indexOperations } from './index-operations.js';
 import { oauthProtocolRoutes, oauthConsentRoutes } from './mcp-oauth.js';
 import { HttpError, nameOf, transaction } from './drive-db.js';
-import { listFolder, folder, readText, bookContents } from './drive-reads.js';
-import { searchPassages } from './evidence-search.js';
+import { listFolder, folder, readText, bookContents, tree } from './drive-reads.js';
+import { searchPassages, previewLink } from './evidence-search.js';
 import { mcpEndpoint, tokenRoutes } from './user-mcp.js';
+import { catalogType, parseDocumentFilters } from './document-catalog.js';
 import { entryRoutes } from './entry-routes.js';
 import express, { type Request } from 'express';
 import pg from 'pg';
@@ -282,6 +283,7 @@ export function driveRouter(settings: Settings) {
         { kind: 'web', hash: digest(req) },
         question.trim(),
         5,
+        undefined, undefined, parseDocumentFilters(req.body),
       ),
     );
   });
@@ -327,6 +329,34 @@ export function driveRouter(settings: Settings) {
     if (!object.Body) throw new HttpError(502, '원본을 읽을 수 없습니다.');
     return object.Body as Readable;
   }
+  router.get('/files/:id/catalog',async(req,res)=>{
+    const {rows:[row]}=await db.query(tree+` SELECT f.artcl_nm AS name,f.cn_ver_no AS revision,
+      ${catalogType('f')} AS type,f.manual_doc_type AS "manualType",f.project_nm AS project,
+      CASE WHEN t.catalog_rev_no=f.cn_ver_no THEN t.catalog_json END AS catalog
+      FROM tree f LEFT JOIN doc_artcl_txt t USING(artcl_idntfr)
+      WHERE f.artcl_idntfr=$2 AND f.s3_objt_key IS NOT NULL`,[res.locals.user.space_id,req.params.id]);
+    if(!row)throw new HttpError(404,'파일을 찾을 수 없습니다.');
+    const {catalog,...file}=row;
+    const extracts = (catalog?.extracts??[]).map((hit:{segment:number;offset:number;text:string;unit:string;start:number})=>({
+      ...hit,previewUrl:previewLink(origin,req.params.id,hit.segment,hit.offset,Array.from(hit.text).length,
+        row.revision,/\.(md|pdf|epub)$/i.test(row.name))
+    }));
+    res.set('Cache-Control','private, no-store').json({...file,ready:Boolean(catalog),topics:catalog?.topics??[],extracts});
+  });
+  router.post('/files/:id/catalog',async(req,res)=>{
+    const user=res.locals.user;
+    if(user.role!=='admin')throw new HttpError(403,'자료 분류는 관리자만 변경할 수 있습니다.');
+    if (!req.body || !Object.hasOwn(req.body, 'documentType') || !Object.hasOwn(req.body, 'project'))
+      throw new HttpError(400, '자료 유형과 프로젝트를 함께 지정하세요.');
+    const {documentType,project}=parseDocumentFilters({
+      documentType:req.body.documentType??undefined, project:req.body.project??undefined
+    });
+    const result=await db.query(tree+` UPDATE doc_artcl a SET manual_doc_type=$3,project_nm=$4
+      FROM tree f WHERE f.artcl_idntfr=a.artcl_idntfr AND a.artcl_idntfr=$2 AND f.s3_objt_key IS NOT NULL`,
+      [user.space_id,req.params.id,documentType??null,project??null]);
+    if(!result.rowCount)throw new HttpError(404,'파일을 찾을 수 없습니다.');
+    res.sendStatus(204);
+  });
   router.get('/files/:id/versions',async(req,res)=>{
     res.json(await listFileVersions(db,res.locals.user.space_id,req.params.id));
   });
