@@ -257,7 +257,7 @@ export async function compareDocuments(
     ), books AS (
       SELECT f.*,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
         coalesce((t.cmp_src_meta->>'segments')::int,0) AS segments,
-        CASE WHEN $15::boolean AND t.catalog_rev_no=f.revision THEN
+        CASE WHEN t.catalog_rev_no=f.revision THEN
           CASE WHEN (t.catalog_json->'extracts'->0->>'text') COLLATE "C" ~* $19
             THEN jsonb_set(t.catalog_json,'{extracts}','[]'::jsonb) ELSE t.catalog_json END END AS catalog,
         t.cmp_src_meta->>'author' AS author,t.cmp_src_meta->>'title' AS title,
@@ -426,27 +426,26 @@ export async function compareDocuments(
         : {}),
 
       ...(workMode
-        ? {
-            documentType: book.document_type,
-            project: book.project,
-            topics: book.catalog?.topics ?? [],
-            summary: book.catalog?.extracts[0]
-              ? {
-                  text: book.catalog.extracts[0].text,
-                  previewUrl: readerLink(
-                    origin,
-                    book.id,
-                    book.catalog.extracts[0].segment,
-                    book.catalog.extracts[0].offset,
-                    Array.from(book.catalog.extracts[0].text).length,
-                    book.revision,
-                    dedicated,
-                  ),
-                  coverage: 'sampled',
-                }
-              : undefined,
-          }
+        ? { documentType: book.document_type, project: book.project }
         : {}),
+      ...(workMode || book.catalog?.topics.length
+        ? { topics: book.catalog?.topics ?? [] }
+        : {}),
+      ...(book.catalog?.extracts[0] ? {
+        summary: {
+          text: book.catalog.extracts[0].text,
+          previewUrl: readerLink(
+            origin,
+            book.id,
+            book.catalog.extracts[0].segment,
+            book.catalog.extracts[0].offset,
+            Array.from(book.catalog.extracts[0].text).length,
+            book.revision,
+            dedicated,
+          ),
+          coverage: 'sampled',
+        },
+      } : {}),
       evidence,
       totalSegments: book.segments,
       coverage: evidence.length ? 'sampled' : 'no_evidence',
@@ -562,10 +561,10 @@ export function compactComparison(result: Comparison, offset: number) {
       ? {
           documentType: book.documentType,
           project: book.project,
-          topics: book.topics,
-          summary: book.summary,
         }
       : {}),
+    topics: book.documentType ? book.topics : undefined,
+    summary: book.documentType ? book.summary : undefined,
     coverage: book.coverage,
     totalSegments: book.totalSegments,
     indexStatus: book.indexStatus,
@@ -583,16 +582,12 @@ export function compactComparison(result: Comparison, offset: number) {
       '도서 ' + data.totalCandidates + '권 후보 · 질문 근거',
       ...data.books.map((book) => {
         const hit = book.evidence[0];
-        const metadata = book.documentType
-          ? ' · 유형 ' +
-            book.documentType +
-            (book.project
-              ? ' · 프로젝트 ' + comparisonCell(book.project)
-              : '') +
-            (book.topics?.length
-              ? ' · 주제 ' + comparisonCell(book.topics.join(', '))
-              : '')
-          : '';
+        const metadata =
+          (book.documentType
+            ? ' · 유형 ' + book.documentType +
+              (book.project ? ' · 프로젝트 ' + comparisonCell(book.project) : '')
+            : '') +
+          (book.topics?.length ? ' · 주제 ' + comparisonCell(book.topics.join(', ')) : '');
         const summary =
           book.summary && book.summary.previewUrl !== hit?.previewUrl
             ? '\n  - 문서 개요 참고: ' +
@@ -644,7 +639,7 @@ export function compactComparison(result: Comparison, offset: number) {
     }
   }
   for (let i = data.books.length - 1; i >= 0 && size() > 4800; i--) {
-    if ('summary' in data.books[i]) delete data.books[i].summary;
+    data.books[i].summary = undefined;
   }
   while (data.books.length > 1 && size() > 4800) {
     data.books.pop();
@@ -656,10 +651,24 @@ export function compactComparison(result: Comparison, offset: number) {
       delete first.toc;
       data.outlineOmitted = true;
     }
-    if (size() > 4800 && 'summary' in first) delete first.summary;
+    if (size() > 4800) first.summary = undefined;
     while (first.evidence.length > 1 && size() > 4800) {
       first.evidence.pop();
       data.evidenceLimited = true;
+    }
+  }
+  // Keep the existing candidate page and representative evidence. Add
+  // optional book catalog fields only when they fit the remaining wire budget.
+  for (const [index, book] of data.books.entries()) {
+    if (book.documentType) continue;
+    const catalog = result.books[index];
+    if (catalog.topics?.length) {
+      book.topics = catalog.topics.slice(0, 2);
+      if (size() > 4800) book.topics = undefined;
+    }
+    if (catalog.summary && catalog.summary.previewUrl !== book.evidence[0]?.previewUrl) {
+      book.summary = catalog.summary;
+      if (size() > 4800) book.summary = undefined;
     }
   }
   return { data, summary: present() };
