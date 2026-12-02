@@ -133,6 +133,10 @@ export async function compareDocuments(
       return sum + value * value;
     }, 0),
   );
+  const cosine = process.env.CIBO_PGVECTOR === 'true'
+    ? `SELECT nullif(1 - (i.emb_vctr::public.vector OPERATOR(public.<=>) ($2::real[])::public.vector), 'NaN'::float8) AS sim WHERE $14::float8 > 0`
+    : `SELECT sum(x::float8*($2::real[])[n])/nullif(sqrt(sum(x::float8*x))*$14::float8,0) AS sim
+        FROM unnest(i.emb_vctr) WITH ORDINALITY v(x,n)`;
   const {
     rows: [page],
   } = await timed('database_search', () =>
@@ -213,8 +217,7 @@ export async function compareDocuments(
     ), scores AS MATERIALIZED (
       SELECT f.*,cosine.sim FROM samples f
       JOIN doc_sctn_idx i ON i.artcl_idntfr=f.id AND i.sctn_sn=f.ordinal
-      CROSS JOIN LATERAL (SELECT sum(x::float8*($2::real[])[n])/nullif(sqrt(sum(x::float8*x))*$14::float8,0) AS sim
-        FROM unnest(i.emb_vctr) WITH ORDINALITY v(x,n)) cosine
+      CROSS JOIN LATERAL (${cosine}) cosine
       WHERE cardinality(i.emb_vctr)=cardinality($2::real[]) AND cosine.sim IS NOT NULL
     ), thematic AS MATERIALIZED (
       SELECT id,avg(strongest) AS strength FROM (
