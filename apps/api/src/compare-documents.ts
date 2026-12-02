@@ -82,10 +82,12 @@ export async function compareDocuments(
   const vector = await comparisonEmbedding(embeddings, space, options.question);
   // PostgreSQL stores real[] values. Use the same precision for the norm, which
   // is independent of the passage and needs to be computed only once.
-  const queryNorm = Math.sqrt(vector.reduce((sum, component) => {
-    const value = Math.fround(component);
-    return sum + value * value;
-  }, 0));
+  const queryNorm = Math.sqrt(
+    vector.reduce((sum, component) => {
+      const value = Math.fround(component);
+      return sum + value * value;
+    }, 0),
+  );
   const {
     rows: [page],
   } = await timed('database_search', () =>
@@ -365,14 +367,26 @@ export async function comparisonCovers(
 
 type Comparison = Awaited<ReturnType<typeof compareDocuments>>;
 
+const comparisonCell = (s: string) =>
+  s
+    .replace(/[\r\n]+/g, ' ')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replace(/[\\|[\]*_`]/g, '\\$&');
+
 export function compactComparison(result: Comparison, offset: number) {
   const short = (value: string, size: number) =>
-    Array.from(value).slice(0, size).join('');
+    Array.from(value.normalize('NFC')).slice(0, size).join('');
   const books = result.books.map((book) => ({
     fileId: book.fileId,
     revision: book.revision,
-    title: short(book.title, 160),
-    author: book.author ? short(book.author, 80) : null,
+    // Already-installed widgets may use the filename extension rather than format.
+    name:
+      short(book.name.replace(/\.(pdf|epub)$/i, ''), 64) +
+      (book.name.match(/\.(pdf|epub)$/i)?.[0] ?? ''),
+    title: short(book.title, 100),
+    author: book.author ? short(book.author, 60) : null,
     format: book.name.split('.').at(-1)?.toUpperCase(),
     relevance: book.relevance,
     matchedIn: book.matchedIn,
@@ -388,10 +402,6 @@ export function compactComparison(result: Comparison, offset: number) {
     totalSegments: book.totalSegments,
     indexStatus: book.indexStatus,
   }));
-  const summary =
-    '도서 ' +
-    result.totalCandidates +
-    '권 후보. 각 자료의 확인 범위와 원문 링크는 구조화된 결과에 있습니다.';
   const data = {
     books,
     totalCandidates: result.totalCandidates,
@@ -400,15 +410,51 @@ export function compactComparison(result: Comparison, offset: number) {
     outlineOmitted: undefined as boolean | undefined,
     evidenceLimited: undefined as boolean | undefined,
   };
+  const present = () =>
+    [
+      '도서 ' + data.totalCandidates + '권 후보 · 대표 발췌',
+      ...data.books.map((book) => {
+        const hit = book.evidence[0];
+        return (
+          '- ' +
+          comparisonCell(book.title) +
+          (book.author ? ' · ' + comparisonCell(book.author) : '') +
+          ' — ' +
+          (hit ? comparisonCell(hit.text) : '확인된 근거 없음') +
+          ' [' +
+          (hit ? '근거' : '원문') +
+          '](' +
+          (hit?.previewUrl ?? book.previewUrl) +
+          ')'
+        );
+      }),
+      ...(data.nextOffset === null ? [] : ['다음 offset ' + data.nextOffset]),
+    ].join('\n');
   const size = () =>
     Buffer.byteLength(
       JSON.stringify({
         structuredContent: data,
-        content: [{ type: 'text', text: summary }],
+        content: [{ type: 'text', text: present() }],
       }),
     );
   // Preserve complete book entries and stable paging when a long multilingual result
   // would exceed the wire budget. Reserve room for the JSON-RPC envelope.
+  for (const extent of [96, 64]) {
+    if (size() <= 4800) break;
+    for (const book of data.books) {
+      for (const hit of book.evidence) {
+        const shortened = Array.from(hit.text).slice(0, extent).join('');
+        if (shortened === hit.text) continue;
+        hit.text = shortened;
+        const citation = new URL(hit.previewUrl);
+        citation.searchParams.set(
+          'length',
+          String(Array.from(shortened).length),
+        );
+        hit.previewUrl = citation.href;
+      }
+    }
+  }
   while (data.books.length > 1 && size() > 4800) {
     data.books.pop();
     data.nextOffset = offset + data.books.length;
@@ -424,19 +470,10 @@ export function compactComparison(result: Comparison, offset: number) {
       data.evidenceLimited = true;
     }
   }
-  return { data, summary };
+  return { data, summary: present() };
 }
 
-export function comparisonTable(
-  result: Awaited<ReturnType<typeof compareDocuments>>,
-) {
-  const cell = (s: string) =>
-    s
-      .replace(/[\r\n]+/g, ' ')
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-      .replace(/[\\|[\]*_`]/g, '\\$&');
+export function comparisonTable(result: Comparison) {
   const lines = [
     '| 도서 | 대표 근거 | 출처 | 확인 범위 |',
     '|---|---|---|---|',
@@ -445,12 +482,12 @@ export function comparisonTable(
     const hit = book.evidence[0];
     lines.push(
       '| ' +
-        cell(book.title) +
+        comparisonCell(book.title) +
         ' | ' +
-        cell(hit?.text ?? '확인된 근거 없음') +
+        comparisonCell(hit?.text ?? '확인된 근거 없음') +
         ' | ' +
         (hit
-          ? '[' + cell(hit.location) + '](' + hit.previewUrl + ')'
+          ? '[' + comparisonCell(hit.location) + '](' + hit.previewUrl + ')'
           : '[원문](' + book.previewUrl + ')') +
         ' | 대표 근거 ' +
         book.evidence.length +

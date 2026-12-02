@@ -1414,7 +1414,13 @@ test('team approval, space access and original file lifecycle', async (t) => {
     assert.ok(Buffer.byteLength(JSON.stringify(firstCompact)) <= 5000);
     assert.ok(compactResult.books.length>0);
     assert.ok(compactResult.books.every((book:any)=>book.evidence.length===1&&!book.toc&&!book.coverUrl));
-    assert.ok(!(firstCompact.content[0] as {text:string}).text.includes(compactResult.books[0].evidence[0].text));
+    const visibleText = (firstCompact.content[0] as {text:string}).text;
+    for (const book of compactResult.books) {
+      assert.match(book.name, /\.(pdf|epub)$/i);
+      assert.ok(visibleText.includes(book.evidence[0].previewUrl));
+      assert.equal(new URL(book.evidence[0].previewUrl).searchParams.get('length'),
+        String(Array.from(book.evidence[0].text).length));
+    }
     const compactAgain = await call('compare_documents',compact);
     assert.deepEqual(compactAgain.structuredContent,firstCompact.structuredContent);
     assert.equal(embedCalls-callsBeforeCompact,1);
