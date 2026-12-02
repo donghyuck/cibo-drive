@@ -1251,8 +1251,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
       ),
     );
     const ids: string[] = [];
+    const pdfName = '합성 AI 자료.pdf';
     for (const [i, bytes] of documents.entries()) {
-      const name = i === 6 ? '합성 AI 자료.pdf' : '합성 자료 ' + i + '.epub';
+      const name = i === 6 ? pdfName : '합성 자료 ' + i + '.epub';
       const response = await request(
         'files?' + new URLSearchParams({ parent: shelf, name }),
         member,
@@ -1573,7 +1574,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
         { widget, result },
       );
       const cards = page.frameLocator('iframe');
-      await cards.getByRole('heading', { name: '합성 자료 6.pdf' }).waitFor();
+      await cards.getByRole('heading', { name: pdfName }).waitFor();
       await cards.locator('article img').nth(5).waitFor();
       assert.equal(await cards.locator('article').count(), 7);
       assert.equal(await cards.locator('article img').count(), 6);
