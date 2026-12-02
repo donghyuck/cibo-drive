@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import './theme.css';
 import './style.css';
 import './drive-interface.css';
 
