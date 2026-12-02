@@ -300,7 +300,11 @@ test(
     await editor.reload();
     await sizer.waitFor();
     assert.equal(await sizer.getAttribute('aria-valuenow'), '338');
+    const wideMax = Number(await sizer.getAttribute('aria-valuemax'));
     await editor.setViewportSize({ width: 980, height: 844 });
+    await editor.waitForFunction((max) => Number(document.querySelector(
+      '[aria-label="이름 열 너비"]',
+    )?.getAttribute('aria-valuemax')) < max, wideMax);
     await sizer.press('End');
     assert.equal(await sizer.getAttribute('aria-valuenow'), await sizer.getAttribute('aria-valuemax'));
     const tableLayout = await desktopTable.evaluate((table) => {
@@ -1776,44 +1780,105 @@ test(
     await reader.close();
     const answer = '복구 목표 시간은 장애 선언 후 37분입니다. 🧭 승인자가 복구를 시작합니다.';
     const contents = '복구 목표 시간은 몇 분인가요 ................ 4';
-    const sampleName = '합성 재해 복구 제안서.md';
+    const [designPdf, reportDocx] = JSON.parse(execFileSync(
+      fixture('../extraction/.venv/bin/python'),
+      [fixture('../fixtures/work-documents.py')],
+      { encoding: 'utf8' },
+    )) as [string, string];
+    const workSamples = [
+      {
+        type: 'proposal', name: '합성 재해 복구 제안서.md', mime: 'text/markdown',
+        buffer: Buffer.from(['# 목차', '', contents, '', '# 복구 절차', answer].join('\n')),
+        topic: '복구', question: '재해 복구 목표 시간은 몇 분인가요?',
+        answer, kind: 'line', position: 6,
+      },
+      {
+        type: 'design', name: '합성 요청 재시도 설계서.pdf', mime: 'application/pdf',
+        buffer: Buffer.from(designPdf, 'base64'),
+        topic: 'retry', question: 'What are the retry interval and maximum number of attempts?',
+        answer: 'Retry every 12 seconds and stop after 4 attempts.', kind: 'page', position: 2,
+      },
+      {
+        type: 'test_report', name: '합성 검증 시험 결과보고서.docx',
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        buffer: Buffer.from(reportDocx, 'base64'),
+        topic: '검증', question: '연속 요청의 검증 통과 조건은 무엇인가요?',
+        answer: '검증은 연속 12회 요청에서 오류가 0건일 때 통과입니다.', kind: 'paragraph', position: 3,
+      },
+    ] as const;
     const rootPage = await owner.context().newPage();
     await rootPage.goto(origin);
-    await rootPage.getByLabel('업로드할 파일').setInputFiles({
-      name: sampleName, mimeType: 'text/markdown',
-      buffer: Buffer.from(['# 목차', '', contents, '', '# 복구 절차', answer].join('\n')),
-    });
-    await button(rootPage, sampleName + ' 미리보기').waitFor();
+    for (const sample of workSamples) {
+      await rootPage.getByLabel('업로드할 파일').setInputFiles({
+        name: sample.name, mimeType: sample.mime, buffer: sample.buffer,
+      });
+      await button(rootPage, sample.name + ' 미리보기').waitFor();
+    }
     while (await extractNext(db, async (key) =>
       (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }))).Body as Readable)) {}
     while (await indexNext(db, embeddings)) {}
     while (await catalogNext(db)) {}
-    const compare = async (question: string) => {
-      const result = await ownerClient.callTool({name:'compare_documents',arguments:{
-        question, topic:'복구', documentType:'proposal', responseMode:'compact',
+    const compare = async (sample: typeof workSamples[number], question: string) => {
+      const result = await ownerClient.callTool({ name: 'compare_documents', arguments: {
+        question, topic: sample.topic, documentType: sample.type, responseMode: 'compact',
       }});
       assert.ok(!result.isError, JSON.stringify(result.content));
-      assert.ok(Buffer.byteLength(JSON.stringify(result))<=5000);
-      const {books}=result.structuredContent as {books:{title:string; evidence:{text:string;previewUrl:string}[]}[]};
-      assert.deepEqual(books.map(book=>book.title),[sampleName]);
-      return books[0];
+      const bytes = Buffer.byteLength(JSON.stringify(result));
+      assert.ok(bytes <= 5000);
+      const {books} = result.structuredContent as {
+        books: {title:string; fileId:string; evidence:{text:string;previewUrl:string}[]}[],
+      };
+      assert.deepEqual(books.map(book => book.title), [
+        sample.type === 'design' ? 'Service retry design' : sample.name,
+      ]);
+      return { book: books[0], bytes };
     };
-    const embed = t.mock.method(embeddings, 'embed');
-    const grounded = await compare('재해 복구 목표 시간은 몇 분인가요?');
-    assert.equal(embed.mock.callCount(), 1);
-    embed.mock.restore();
-    assert.equal(grounded.evidence[0]?.text, answer);
-    const answerLink = grounded.evidence[0].previewUrl;
-    await rootPage.goto(answerLink);
-    const citedBlock = rootPage.locator('.markdown-paper [data-citation]').filter({hasText:answer});
-    await citedBlock.waitFor({state:'visible',timeout:8000});
-    assert.equal(await citedBlock.evaluate(() =>
-      CSS.highlights?.get('cibo-citation')?.values().next().value?.toString()), answer);
-    const outline = await compare('복구 제안서의 목차를 보여줘');
-    assert.equal(outline.evidence[0]?.text, contents);
-    await assert.rejects(call('compare_documents',{
-      question:'복구 목표 시간은?', documentType:'proposal', responseMode:'compact',
-    }),{code:403});
+    for (const sample of workSamples) {
+      const embed = t.mock.method(embeddings, 'embed');
+      const start = performance.now();
+      const cold = await compare(sample, sample.question);
+      const coldMs = Math.round(performance.now() - start);
+      assert.equal(embed.mock.callCount(), 1);
+      const warmStart = performance.now();
+      const warm = await compare(sample, sample.question);
+      const warmMs = Math.round(performance.now() - warmStart);
+      assert.equal(embed.mock.callCount(), env.CIBO_COMPARE_CACHE === 'false' ? 2 : 1);
+      embed.mock.restore();
+      assert.deepEqual(warm, cold);
+      t.diagnostic(`${sample.type}: cold ${coldMs}ms, warm ${warmMs}ms, ${cold.bytes} bytes`);
+      const [citation] = cold.book.evidence;
+      assert.equal(citation.text.trim(), sample.answer);
+      const link = new URL(citation.previewUrl);
+      const [segment, offset, length] = ['segment','offset','length'].map(key => Number(link.searchParams.get(key)));
+      const source = await ownerClient.callTool({
+        name: 'read_file_text',
+        arguments: { fileId: cold.book.fileId, offset: segment, limit: 1 },
+      });
+      const { segments: [part] } = source.structuredContent as {
+        segments: {unit:string; start:number; text:string}[],
+      };
+      assert.equal(part.unit, sample.kind);
+      assert.equal(part.start + (sample.kind === 'line' ? Array.from(part.text).slice(0, offset).join('').split('\n').length - 1 : 0), sample.position);
+      assert.equal(Array.from(part.text).slice(offset, offset+length).join(''), citation.text);
+      await rootPage.goto(link.href);
+      if (sample.kind === 'page') {
+        await rootPage.locator('.pdf-sheet[data-page="2"] .pdf-hit').first().waitFor({timeout:8000});
+        assert.equal(await rootPage.getByRole('spinbutton',{name:'페이지'}).inputValue(),'2');
+      } else if (sample.kind === 'line') {
+        const cited = rootPage.locator('.markdown-paper [data-citation]').filter({hasText:sample.answer});
+        await cited.waitFor({state:'visible',timeout:8000});
+        assert.equal(await cited.evaluate(() =>
+          CSS.highlights?.get('cibo-citation')?.values().next().value?.toString()), sample.answer);
+      } else {
+        await rootPage.getByRole('dialog').locator('mark').getByText(sample.answer,{exact:true}).waitFor({timeout:8000});
+      }
+      await assert.rejects(call('compare_documents',{
+        question:sample.question,documentType:sample.type,responseMode:'compact',
+      }),{code:403});
+      assert.equal((await editor.request.get(origin+'/api/files/'+cold.book.fileId+'/text')).status(),403);
+    }
+    const outline = await compare(workSamples[0], '복구 제안서의 목차를 보여줘');
+    assert.equal(outline.book.evidence[0]?.text, contents);
     await rootPage.close();
   },
 );
