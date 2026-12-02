@@ -269,6 +269,38 @@ test(
       .getByLabel('업로드할 파일')
       .setInputFiles({ name: existing, mimeType: 'text/plain', buffer: bytes });
     await button(editor, existing + ' 미리보기').waitFor();
+    await editor.setViewportSize({ width: 1400, height: 900 });
+    await button(editor, '목록 보기').click();
+    const desktopTable = editor.getByRole('table', { name: '파일 목록' });
+    await desktopTable.getByRole('button', { name: existing + ' 미리보기' }).waitFor();
+    await desktopTable.getByRole('button', { name: '크기 정렬' }).click();
+    assert.equal(await desktopTable.getByRole('columnheader', { name: /크기/ }).getAttribute('aria-sort'), 'descending');
+    await desktopTable.getByRole('button', { name: '크기 정렬' }).click();
+    assert.equal(await desktopTable.getByRole('columnheader', { name: /크기/ }).getAttribute('aria-sort'), 'ascending');
+    const sizer = desktopTable.getByRole('separator', { name: '이름 열 너비' });
+    const filterType = editor.getByRole('combobox', { name: '자료 유형', exact: true });
+    await filterType.selectOption('book');
+    await desktopTable.waitFor({ state: 'hidden' });
+    await filterType.selectOption('');
+    await sizer.press('ArrowRight');
+    assert.equal(await sizer.getAttribute('aria-valuenow'), '306');
+    const handle = await sizer.boundingBox();
+    assert.ok(handle);
+    const x = handle.x + handle.width / 2;
+    const y = handle.y + handle.height / 2;
+    await editor.mouse.move(x, y);
+    await editor.mouse.down();
+    await editor.mouse.move(x + 32, y, { steps: 4 });
+    await editor.mouse.up();
+    assert.equal(await sizer.getAttribute('aria-valuenow'), '338');
+    await editor.reload();
+    await sizer.waitFor();
+    assert.equal(await sizer.getAttribute('aria-valuenow'), '338');
+    await editor.setViewportSize({ width: 390, height: 844 });
+    await desktopTable.waitFor({ state: 'hidden' });
+    await button(editor, existing + ' 미리보기').waitFor();
+    await editor.setViewportSize({ width: 1400, height: 900 });
+    await button(editor, '격자 보기').click();
     const guide=editor.getByRole('region',{name:'ChatGPT 첫 질문'});
     await guide.getByText('본문과 색인을 준비하고 있습니다.').waitFor();
     await extractNext(
@@ -639,6 +671,13 @@ test(
       (await read('search_files', { query: renamed })).entries[0].id,
       id,
     );
+    await button(editor, '목록 보기').click();
+    const targetRow = desktopTable.getByRole('row').filter({ hasText: destination });
+    await desktopTable.getByRole('button', { name: renamed + ' 미리보기' }).dragTo(targetRow.getByRole('cell').first().getByRole('button'));
+    const confirmation = editor.getByRole('dialog', { name: '항목을 이동할까요?' });
+    await confirmation.getByText(destination, {exact:false}).first().waitFor();
+    await confirmation.getByRole('button', { name: '취소', exact: true }).click();
+    await button(editor, '격자 보기').click();
     await button(editor, renamed + ' 폴더로 이동').click();
     await editor.getByLabel('대상 폴더').selectOption(folderId);
     await editor.getByRole('dialog').locator('footer button.primary').click();
