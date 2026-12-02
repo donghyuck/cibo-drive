@@ -1658,6 +1658,46 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.deepEqual((development.structuredContent as any).books.map((item: any)=>item.fileId), [design]);
   assert.equal((await change(proposal, 'trash')).status, 204);
   assert.equal((await request(path, member)).status, 404);
+  if (!env.CIBO_TEST_EMBED_URL) {
+    const largePdf = await workFile('합성 대용량 운영 매뉴얼.pdf', 'synthetic PDF metadata fixture');
+    const answer = 'RAG retrieves fresh policy facts from the document store. 🧭';
+    const page = 1177;
+    const count = 1800;
+    const sources = Array.from({ length: count }, (_, index) => ({
+      unit: 'page', start: index + 1, end: index + 1,
+      text: index + 1 === page ? answer : Array.from({length:10}, (_, line) =>
+        createHash('sha256').update(index + ':' + line).digest('hex')).join(' '),
+    }));
+    await db.query(
+      `UPDATE doc_artcl_txt SET prcs_stts_cd='ready',src_sctn_list=$2,srch_sctn_list=$3
+        WHERE artcl_idntfr=$1`,
+      [largePdf, JSON.stringify(sources), JSON.stringify(sources.map((source, segment) => ({ ...source, segment, offset: 0 })))],
+    );
+    await db.query(
+      "UPDATE doc_artcl_txt SET idx_stts_cd='ready',idx_mdl_nm=$2 WHERE artcl_idntfr=$1",
+      [largePdf, provider.model],
+    );
+    await db.query(
+      "INSERT INTO doc_sctn_idx SELECT $1,n,ARRAY[3,1]::real[] FROM generate_series(0,$2::int-1) n",
+      [largePdf, count],
+    );
+    const question = 'How does RAG retrieve fresh policy facts?';
+    const before = performance.now();
+    const { results: [hit] } = await readTool('search_passages', { fileId: largePdf, question, limit: 1 });
+    t.diagnostic('Synthetic PDF 1800 passages, search took ' + Math.round(performance.now()-before) + 'ms');
+    assert.equal(hit.text, answer);
+    assert.equal(hit.start, page);
+    const link = new URL(hit.previewUrl);
+    assert.equal(link.searchParams.get('read'), '1');
+    assert.equal(link.searchParams.get('segment'), String(page - 1));
+    assert.equal(link.searchParams.get('length'), String(Array.from(answer).length));
+    const scoped = await readTool('search_passages', {
+      fileId: largePdf, question, range: { unit: 'page', start: page, end: page },
+    });
+    assert.deepEqual(scoped.results.map((result: { text: string }) => result.text), [answer]);
+    assert.equal((await change(largePdf, 'trash')).status, 204);
+    assert.deepEqual((await readTool('search_passages', {fileId: largePdf, question})).results, []);
+  }
   await grant('active', 'editor', false);
   assert.equal((await request(bookPath + '/chapters', member)).status, 403);
   assert.equal((await request(bookPath + '/thumbnail', member)).status, 403);

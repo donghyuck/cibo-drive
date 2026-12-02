@@ -498,6 +498,8 @@ function userServer(
       },
       ({ question, limit, fileId, range }) =>
         tool(async () => {
+          const trace = mcpTrace.getStore();
+          if (trace) trace.tool = 'search_passages';
           const result = await searchPassages(
             db,
             embeddings,
