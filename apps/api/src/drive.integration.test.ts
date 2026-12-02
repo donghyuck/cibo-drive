@@ -1251,8 +1251,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
       ),
     );
     const ids: string[] = [];
+    const pdfName = '합성 AI 자료.pdf';
     for (const [i, bytes] of documents.entries()) {
-      const name = '합성 자료 ' + i + (i === 6 ? '.pdf' : '.epub');
+      const name = i === 6 ? pdfName : '합성 자료 ' + i + '.epub';
       const response = await request(
         'files?' + new URLSearchParams({ parent: shelf, name }),
         member,
@@ -1278,6 +1279,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
           ).Body as Readable,
       )
     ) {}
+    while (await catalogNext(db)) {}
     const args = {
       question: 'Robotics 실험의 핵심은?',
       topic: 'Robotics',
@@ -1426,6 +1428,20 @@ test('team approval, space access and original file lifecycle', async (t) => {
     });
     assert.equal((selected.structuredContent as any).totalCandidates, 2);
     const compact = { ...args, question: args.question + ' 빠른 비교', responseMode:'compact' };
+    const catalogBook = await call('compare_documents', {
+      ...args, question: args.question + ' 도서 개요', fileIds: [ids[6]], limit: 1,
+    });
+    const [catalogEntry] = (catalogBook.structuredContent as typeof data).books;
+    assert.deepEqual(catalogEntry.topics, ['AI']);
+    assert.equal(catalogEntry.summary.coverage, 'sampled');
+    const summaryLocation = new URL(catalogEntry.summary.previewUrl);
+    const startAt = Number(summaryLocation.searchParams.get('offset'));
+    const excerptLength = Number(summaryLocation.searchParams.get('length'));
+    const source = await readTool('read_file_text', {
+      fileId: ids[6], offset: Number(summaryLocation.searchParams.get('segment')), limit: 1,
+    });
+    assert.equal(Array.from(source.segments[0].text)
+      .slice(startAt, startAt + excerptLength).join(''), catalogEntry.summary.text);
     const callsBeforeCompact = embedCalls;
     const firstCompact = await call('compare_documents',compact);
     assert.ok(!firstCompact.isError);
@@ -1558,7 +1574,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
         { widget, result },
       );
       const cards = page.frameLocator('iframe');
-      await cards.getByRole('heading', { name: '합성 자료 6.pdf' }).waitFor();
+      await cards.getByRole('heading', { name: pdfName }).waitFor();
       await cards.locator('article img').nth(5).waitFor();
       assert.equal(await cards.locator('article').count(), 7);
       assert.equal(await cards.locator('article img').count(), 6);
