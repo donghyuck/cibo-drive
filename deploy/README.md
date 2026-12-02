@@ -162,4 +162,8 @@ docker compose -f compose.yml exec -T api node apps/api/dist/check-infra.js
 
 PostgreSQL 16의 `cibo` DB에 pgvector를 설치한 경우 `CIBO_PGVECTOR=true`로 설정하고 API를 다시 생성하면 `search_passages`가 코사인 거리 연산자 `<=>`를 사용합니다. 기본값은 `false`입니다. 기존 `real[]` 임베딩을 쿼리에서 형변환하므로 재색인과 벡터 인덱스 생성은 필요하지 않습니다.
 
+공간 전체를 검색할 때 OpenAI v3의 128차원 초과 임베딩은 앞 128차원으로 의미 후보 512개를 고르고 어휘 색인의 후보를 합칩니다. 접근 가능한 문서 안에서 후보를 선정하고 원래 차원의 벡터로 최종 순위를 계산합니다. 파일 또는 페이지·챕터 범위를 지정하면 해당 범위에서 기존 방식으로 점수를 계산합니다.
+
+첫 배포의 마이그레이션 026은 기존 벡터에서 앞 128차원을 복사하고 검색 본문의 GIN 색인을 생성합니다. 기존 문서의 외부 임베딩을 다시 호출할 필요는 없습니다. 생성 중 색인 쓰기가 대기할 수 있어 문서 업로드가 적은 시간대에 배포하는 것이 좋습니다.
+
 DB 관리자 세션에서 `SELECT extversion, extnamespace::regnamespace FROM pg_extension WHERE extname='vector';`로 버전과 스키마를 확인합니다. 이 경로는 `public` 스키마에 설치된 확장을 사용합니다. 복원 대상에도 동일 버전의 확장 파일을 설치하고 DB에서 활성화한 뒤 설정을 켭니다. 설정을 끄고 API를 다시 생성하면 기존 SQL 경로를 사용합니다.

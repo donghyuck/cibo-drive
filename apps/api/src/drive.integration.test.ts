@@ -1781,17 +1781,25 @@ test('team approval, space access and original file lifecycle', async (t) => {
       providerCalls++;
       return [[3, 1, ...Array<number>(254).fill(0)]];
     }};
-    const search = () => searchPassages(
+    const search = (fileId: string | null = largePdf) => searchPassages(
       db, highDimProvider, origin, space,
       {kind:'mcp',hash:createHash('sha256').update(issued.token).digest('hex')},
-      'When should teams choose RAG versus finetuning?', 1, largePdf,
+      'When should teams choose RAG versus finetuning?', 1, fileId ?? undefined,
     );
+    while (await materializeComparisonPassages(db)) {}
+    const projection = await db.query(`
+      SELECT count(*)::int AS total,bool_and(p.dims=256 AND p.prefix=i.emb_vctr[1:128]) AS exact
+      FROM doc_sctn_prefix p JOIN doc_sctn_idx i USING(artcl_idntfr,sctn_sn)
+      WHERE p.artcl_idntfr=$1`,[largePdf]);
+    assert.deepEqual(projection.rows[0], {total:count,exact:true});
     const cold = await search();
     assert.equal(cold.results[0].start, 1201);
     assert.equal(cold.results[0].text, criterion);
     assert.deepEqual(await search(), cold);
     assert.equal(providerCalls, env.CIBO_SEARCH_CACHE === 'false' ? 2 : 1);
+    assert.deepEqual(await search(null), cold);
     assert.equal((await change(largePdf, 'trash')).status, 204);
+    assert.deepEqual((await search(null)).results, []);
     assert.deepEqual((await search()).results, []);
     assert.deepEqual((await readTool('search_passages', {fileId: largePdf, question})).results, []);
   }
