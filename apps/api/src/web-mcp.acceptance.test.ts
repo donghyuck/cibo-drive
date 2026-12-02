@@ -273,6 +273,10 @@ test(
     await button(editor, '목록 보기').click();
     const desktopTable = editor.getByRole('table', { name: '파일 목록' });
     await desktopTable.getByRole('button', { name: existing + ' 미리보기' }).waitFor();
+    for (const name of ['이름 정렬', existing + ' 미리보기']) {
+      const control = desktopTable.getByRole('button', { name, exact: true });
+      assert.equal(await control.evaluate(element => getComputedStyle(element).borderTopWidth), '0px');
+    }
     await desktopTable.getByRole('button', { name: '크기 정렬' }).click();
     assert.equal(await desktopTable.getByRole('columnheader', { name: /크기/ }).getAttribute('aria-sort'), 'descending');
     await desktopTable.getByRole('button', { name: '크기 정렬' }).click();

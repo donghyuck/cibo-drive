@@ -200,7 +200,10 @@ export function FileTable({
                 <td>
                   {open(
                     item,
-                    <span className="file-table-name">
+                    <span
+                      className="file-table-name"
+                      data-folder={item.folder || undefined}
+                    >
                       {item.folder ? <FolderIcon /> : <FileText />}
                       <span title={item.name}>{item.name}</span>
                       {item.folder && item.file_count !== undefined && (
