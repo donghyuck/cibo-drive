@@ -145,6 +145,17 @@ export async function searchPassages(
     .slice(0, 16)
     .filter((term) => terms.includes(term));
   const access = credential.kind === 'mcp' ? tokenAccess('$5') : sessionAccess;
+  // The extension is optional. Retain the existing float arrays and both
+  // candidate stages, replacing only the cosine calculation when enabled.
+  const nativeCosine = process.env.CIBO_PGVECTOR === 'true';
+  const prefixScore = nativeCosine
+    ? `SELECT nullif(1 - (i.emb_vctr[1:cardinality($14::real[])]::public.vector OPERATOR(public.<=>) ($14::real[])::public.vector), 'NaN'::float8) AS sim`
+    : `SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$17::float8,0) AS sim
+       FROM unnest(i.emb_vctr[1:cardinality($14::real[])],$14::real[]) AS v(x,y)`;
+  const fullScore = nativeCosine
+    ? `SELECT nullif(1 - (i.emb_vctr::public.vector OPERATOR(public.<=>) ($2::real[])::public.vector), 'NaN'::float8) AS score`
+    : `SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$16::float8,0) AS score
+       FROM unnest(i.emb_vctr,$2::real[]) AS v(x,y)`;
   // Expand each authorized passage array once. Per-vector JSON subscripts can
   // repeatedly decompress a large document and dominate search time.
   const { rows } = await timed('database_search', () =>
@@ -186,8 +197,7 @@ export async function searchPassages(
           ORDER BY CASE WHEN $14::real[] IS NOT NULL AND p.total>$15 THEN
             coalesce((
               SELECT coalesce(0.7*sim + p.matches,sim) FROM (
-                SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$17::float8,0) AS sim
-                FROM unnest(i.emb_vctr[1:cardinality($14::real[])],$14::real[]) AS v(x,y)
+                ${prefixScore}
               ) prefix
             ), coalesce(p.matches,0)) + p.identifier_boost
             END DESC NULLS LAST, p.artcl_idntfr, p.sctn_sn
@@ -196,8 +206,7 @@ export async function searchPassages(
           SELECT p.*,sim.score,coalesce(0.7*sim.score + p.matches,sim.score) + p.identifier_boost AS relevance
           FROM shortlist p JOIN doc_sctn_idx i USING(artcl_idntfr,sctn_sn)
           CROSS JOIN LATERAL (
-            SELECT sum(x::float8*y) / nullif(sqrt(sum(x::float8*x))*$16::float8,0) AS score
-            FROM unnest(i.emb_vctr,$2::real[]) AS v(x,y)
+            ${fullScore}
           ) sim
           WHERE (sim.score > 0 OR (sim.score IS NOT NULL AND coalesce(p.matches,0) > 0))
           ORDER BY relevance DESC,sim.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
@@ -222,8 +231,7 @@ export async function searchPassages(
           filters.project ?? null,
           coarseVector,
           shortlistSize,
-          queryNorm,
-          coarseNorm,
+          ...(nativeCosine ? [] : [queryNorm, coarseNorm]),
         ],
       );
     }),

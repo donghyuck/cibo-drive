@@ -157,3 +157,9 @@ docker compose -f compose.yml exec -T api node apps/api/dist/check-infra.js
 1GB VM은 원격 모델 서버를 호출합니다. 배포 환경의 `CIBO_EMBED_MODEL`, `CIBO_EMBED_URL`, `CIBO_EMBED_DIMENSIONS`, `CIBO_EMBED_API_KEY`를 [색인 설정](../README.md#문단-임베딩과-자동-색인)에 맞춰 지정합니다. 배포 이미지에서는 `docker compose exec api node apps/api/dist/index-jobs.js failed`로 실패 목록을 확인하고 `docker compose exec api node apps/api/dist/index-jobs.js retry <파일 UUID>`로 재시도합니다.
 
 웹의 **색인 관리**에서는 문서 공간에 접근할 수 있는 활성 관리자가 본문 추출·분할·임베딩 상태, 완료된 문단 수와 마지막 실패 원인을 확인합니다. 실패한 파일에서 **재시도**를 선택하면 해당 단계만 대기열에 돌아갑니다. 부분 색인이 남아 있으면 완료한 문단 다음부터 진행합니다. **새로고침**으로 처리 결과를 확인합니다.
+
+### 본문 검색의 pgvector 연산
+
+PostgreSQL 16의 `cibo` DB에 pgvector를 설치한 경우 `CIBO_PGVECTOR=true`로 설정하고 API를 다시 생성하면 `search_passages`가 코사인 거리 연산자 `<=>`를 사용합니다. 기본값은 `false`입니다. 기존 `real[]` 임베딩을 쿼리에서 형변환하므로 재색인과 벡터 인덱스 생성은 필요하지 않습니다.
+
+DB 관리자 세션에서 `SELECT extversion, extnamespace::regnamespace FROM pg_extension WHERE extname='vector';`로 버전과 스키마를 확인합니다. 이 경로는 `public` 스키마에 설치된 확장을 사용합니다. 복원 대상에도 동일 버전의 확장 파일을 설치하고 DB에서 활성화한 뒤 설정을 켭니다. 설정을 끄고 API를 다시 생성하면 기존 SQL 경로를 사용합니다.
