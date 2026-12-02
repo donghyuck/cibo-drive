@@ -5,6 +5,7 @@ import { catalogNext } from './document-catalog.js';
 import { extractNext, thumbnailNext } from './document-text.js';
 import { embeddingProvider, indexNext, retryIndex } from './embeddings.js';
 import { rebuildPassages } from './passages.js';
+import { searchPassages } from './evidence-search.js';
 import { Readable } from 'node:stream';
 import { chromium } from 'playwright-core';
 import { execFile, execFileSync } from 'node:child_process';
@@ -1703,7 +1704,27 @@ test('team approval, space access and original file lifecycle', async (t) => {
     assert.equal(comparison.results[0].text, criterion);
     assert.equal(comparison.results[0].start, 1201);
     assert.equal(new URL(comparison.results[0].previewUrl).searchParams.get('segment'), '1200');
+    const wideModel = 'text-embedding-3-small@256';
+    await db.query("UPDATE doc_sctn_idx SET emb_vctr=emb_vctr||array_fill(0::real,ARRAY[254]) WHERE artcl_idntfr=$1", [largePdf]);
+    await db.query("UPDATE doc_artcl_txt SET idx_mdl_nm=$2 WHERE artcl_idntfr=$1", [largePdf, wideModel]);
+    const {rows:[{space}]} = await db.query('SELECT doc_space_idntfr AS space FROM doc_artcl WHERE artcl_idntfr=$1', [largePdf]);
+    let providerCalls = 0;
+    const highDimProvider = {model:wideModel,embed:async()=>{
+      providerCalls++;
+      return [[3, 1, ...Array<number>(254).fill(0)]];
+    }};
+    const search = () => searchPassages(
+      db, highDimProvider, origin, space,
+      {kind:'mcp',hash:createHash('sha256').update(issued.token).digest('hex')},
+      'When should teams choose RAG versus finetuning?', 1, largePdf,
+    );
+    const cold = await search();
+    assert.equal(cold.results[0].start, 1201);
+    assert.equal(cold.results[0].text, criterion);
+    assert.deepEqual(await search(), cold);
+    assert.equal(providerCalls, env.CIBO_SEARCH_CACHE === 'false' ? 2 : 1);
     assert.equal((await change(largePdf, 'trash')).status, 204);
+    assert.deepEqual((await search()).results, []);
     assert.deepEqual((await readTool('search_passages', {fileId: largePdf, question})).results, []);
   }
   await grant('active', 'editor', false);

@@ -7,19 +7,27 @@ const ttlMs = 5 * 60_000;
 type Entry = { expires: number; vector: Promise<number[]> };
 const caches = new WeakMap<EmbeddingProvider, Map<string, Entry>>();
 
-export async function comparisonEmbedding(
+export async function questionEmbedding(
   provider: EmbeddingProvider,
   space: number,
   question: string,
+  scope: 'compare' | 'mcp' | 'web',
 ) {
   const embed = async () =>
     (
       await timed('embedding', () =>
-        provider.embed([question], { space, purpose: 'mcp' }),
+        provider.embed([question], {
+          space,
+          purpose: scope === 'web' ? 'web' : 'mcp',
+        }),
       )
     )[0];
   const trace = mcpTrace.getStore();
-  if (process.env.CIBO_COMPARE_CACHE === 'false') {
+  const cacheSetting =
+    scope === 'compare'
+      ? process.env.CIBO_COMPARE_CACHE
+      : process.env.CIBO_SEARCH_CACHE;
+  if (cacheSetting === 'false') {
     if (trace) trace.vectorCache = 'miss';
     return embed();
   }
@@ -31,7 +39,7 @@ export async function comparisonEmbedding(
   // Scope embeddings to the space and provider instance. No retrieved data or
   // permission decision is cached. Candidate SQL checks authorization again.
   const key = createHash('sha256')
-    .update(space + '\0' + question)
+    .update(scope + '\0' + space + '\0' + question)
     .digest('hex');
   const previous = cache.get(key);
   cache.delete(key);

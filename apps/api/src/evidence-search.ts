@@ -9,6 +9,7 @@ import type { EmbeddingProvider } from './embeddings.js';
 import { tree } from './drive-reads.js';
 import { HttpError, transaction } from './drive-db.js';
 import { timed } from './mcp-timing.js';
+import { questionEmbedding } from './question-embedding.js';
 
 export const tokenAccess = (
   parameter: '$1' | '$4' | '$5',
@@ -105,12 +106,28 @@ export async function searchPassages(
   range?: SourceRange,
   filters: { documentType?: DocumentType; project?: string } = {},
 ) {
-  const [vector] = await timed('embedding', () =>
-    embeddings.embed([question], {
-      space,
-      purpose: credential.kind,
-    }),
+  const vector = await questionEmbedding(
+    embeddings,
+    space,
+    question,
+    credential.kind,
   );
+  // OpenAI v3 embeddings support shortening by retaining the leading dimensions.
+  // Other models and short vectors keep exact search across every passage.
+  const coarseVector =
+    /^text-embedding-3-(small|large)@/.test(embeddings.model) &&
+    vector.length > 128
+      ? vector.slice(0, 128)
+      : null;
+  const shortlistSize = coarseVector ? 128 : 2147483647;
+  const queryNorm = Math.sqrt(
+    vector.reduce((sum, value) => sum + Math.fround(value) ** 2, 0),
+  );
+  const coarseNorm =
+    coarseVector &&
+    Math.sqrt(
+      coarseVector.reduce((sum, value) => sum + Math.fround(value) ** 2, 0),
+    );
   // Recheck the token after remote inference, in the same snapshot as the passages.
   const terms = questionTerms(question);
   const normalizedQuestion = question.normalize('NFC').toLowerCase();
@@ -150,26 +167,39 @@ export async function searchPassages(
             lower(normalize(p.value->>'text',NFC)) AS body
           FROM eligible f CROSS JOIN LATERAL jsonb_array_elements(f.srch_sctn_list) WITH ORDINALITY p
           WHERE $7::text IS NULL OR (p.value->>'unit'=$7 AND (p.value->>'start')::int BETWEEN $8 AND $9)
-        ), ranked AS (
-          SELECT p.artcl_idntfr, p.cn_ver_no, p.artcl_nm, p.path, p.sctn_sn, p.passage, sim.score,
-            CASE WHEN cardinality($10::text[])=0 THEN sim.score
-              ELSE 0.7*sim.score + 0.3*lex.matches/cardinality($10::text[]) END
-              + CASE WHEN lexical.identifier THEN 0.25 ELSE 0 END AS relevance
-          FROM passages p JOIN doc_sctn_idx i USING(artcl_idntfr,sctn_sn)
-          CROSS JOIN LATERAL (
-            SELECT sum(x::float8*y) / nullif(sqrt(sum(x::float8*x)*sum(y::float8*y)),0) AS score
-            FROM unnest(i.emb_vctr,$2::real[]) AS v(x,y)
-          ) sim
+        ), lexical AS MATERIALIZED (
+          SELECT p.*,
+            0.3*terms.matches/nullif(cardinality($10::text[]),0) AS matches,
+            CASE WHEN cardinality($11::text[])>0 AND
+              regexp_split_to_array(p.body,'[^a-z0-9]+') && $11::text[]
+              THEN 0.25 ELSE 0 END AS identifier_boost,
+            count(*) OVER () AS total
+          FROM passages p
           CROSS JOIN LATERAL (
             SELECT count(*) FILTER (WHERE strpos(p.body,term)>0)::float8 AS matches
             FROM unnest($10::text[]) AS terms(term)
-          ) lex
+          ) terms
+        ), shortlist AS MATERIALIZED (
+          SELECT p.artcl_idntfr,p.cn_ver_no,p.artcl_nm,p.path,p.sctn_sn,p.passage,p.matches,p.identifier_boost
+          FROM lexical p JOIN doc_sctn_idx i USING(artcl_idntfr,sctn_sn)
+          WHERE cardinality(i.emb_vctr)=cardinality($2::real[])
+          ORDER BY CASE WHEN $14::real[] IS NOT NULL AND p.total>$15 THEN
+            coalesce((
+              SELECT coalesce(0.7*sim + p.matches,sim) FROM (
+                SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$17::float8,0) AS sim
+                FROM unnest(i.emb_vctr[1:cardinality($14::real[])],$14::real[]) AS v(x,y)
+              ) prefix
+            ), coalesce(p.matches,0)) + p.identifier_boost
+            END DESC NULLS LAST, p.artcl_idntfr, p.sctn_sn
+          LIMIT $15
+        ), ranked AS (
+          SELECT p.*,sim.score,coalesce(0.7*sim.score + p.matches,sim.score) + p.identifier_boost AS relevance
+          FROM shortlist p JOIN doc_sctn_idx i USING(artcl_idntfr,sctn_sn)
           CROSS JOIN LATERAL (
-            SELECT CASE WHEN cardinality($11::text[])>0 THEN
-              regexp_split_to_array(p.body,'[^a-z0-9]+') && $11::text[]
-              ELSE false END AS identifier
-          ) lexical
-          WHERE cardinality(i.emb_vctr)=cardinality($2::real[]) AND sim.score IS NOT NULL
+            SELECT sum(x::float8*y) / nullif(sqrt(sum(x::float8*x))*$16::float8,0) AS score
+            FROM unnest(i.emb_vctr,$2::real[]) AS v(x,y)
+          ) sim
+          WHERE sim.score IS NOT NULL
           ORDER BY relevance DESC,sim.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
         )
         SELECT r.artcl_idntfr AS "fileId",r.artcl_nm AS name,r.path,r.score,r.relevance AS "rankScore",
@@ -190,6 +220,10 @@ export async function searchPassages(
           identifiers,
           typesForFilter(filters.documentType),
           filters.project ?? null,
+          coarseVector,
+          shortlistSize,
+          queryNorm,
+          coarseNorm,
         ],
       );
     }),

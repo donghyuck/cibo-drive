@@ -3,7 +3,7 @@ import {
   typesForFilter,
   type DocumentType,
 } from './document-catalog.js';
-import { comparisonEmbedding } from './comparison-embedding.js';
+import { questionEmbedding } from './question-embedding.js';
 import { timed, timedSync } from './mcp-timing.js';
 import type pg from 'pg';
 import type { EmbeddingProvider } from './embeddings.js';
@@ -127,7 +127,12 @@ export async function compareDocuments(
   const workMode =
     options.includeWorkDocuments === true ||
     Boolean(options.documentType || options.project);
-  const vector = await comparisonEmbedding(embeddings, space, options.question);
+  const vector = await questionEmbedding(
+    embeddings,
+    space,
+    options.question,
+    'compare',
+  );
   // PostgreSQL stores real[] values. Use the same precision for the norm, which
   // is independent of the passage and needs to be computed only once.
   const queryNorm = Math.sqrt(

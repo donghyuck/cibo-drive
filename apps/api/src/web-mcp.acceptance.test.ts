@@ -28,7 +28,7 @@ import { disposeReplacedObject } from './drive-create.js';
 import { migrate } from './database.js';
 import { embeddingProvider, indexNext } from './embeddings.js';
 import { catalogNext } from './document-catalog.js';
-import { extractNext } from './document-text.js';
+import { extractNext, thumbnailNext } from './document-text.js';
 
 test(
   'existing web links and the same MCP client follow file changes and current permissions',
@@ -261,7 +261,7 @@ test(
     await editor.reload();
     assert.equal(await button(editor,'목록 보기').getAttribute('aria-pressed'),'true');
     await button(editor,'격자 보기').click();
-    const existing = '기존 파일.txt',
+    const existing = '기존 파일 ' + '내용이 긴 파일 제목을 줄바꿈으로 확인합니다 '.repeat(4).trim() + '.txt',
       renamed = '변경된 파일.txt',
       destination = '보관 폴더',
       bytes = Buffer.from('인수시험 본문과 출처');
@@ -300,6 +300,20 @@ test(
     await editor.reload();
     await sizer.waitFor();
     assert.equal(await sizer.getAttribute('aria-valuenow'), '338');
+    await editor.setViewportSize({ width: 980, height: 844 });
+    await sizer.press('End');
+    assert.equal(await sizer.getAttribute('aria-valuenow'), await sizer.getAttribute('aria-valuemax'));
+    const tableLayout = await desktopTable.evaluate((table) => {
+      const scroll = table.parentElement!;
+      const title = table.querySelector<HTMLElement>('.file-table-title')!;
+      return {
+        fits: scroll.scrollWidth <= scroll.clientWidth + 1,
+        wraps: title.getBoundingClientRect().height > Number.parseFloat(getComputedStyle(title).lineHeight) * 1.5,
+        name: title.textContent,
+      };
+    });
+    assert.deepEqual(tableLayout, {fits:true, wraps:true, name:existing});
+    await sizer.dblclick();
     await editor.setViewportSize({ width: 390, height: 844 });
     await desktopTable.waitFor({ state: 'hidden' });
     await button(editor, existing + ' 미리보기').waitFor();
@@ -1530,6 +1544,20 @@ test(
             .Body as Readable,
       )
     ) {}
+    while (await thumbnailNext(db, async (key) =>
+      (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }))).Body as Readable)) {}
+    const thumbs = await owner.context().newPage();
+    await thumbs.setViewportSize({width:1400,height:900});
+    await thumbs.goto(origin);
+    await button(thumbs,'목록 보기').click();
+    const thumbTable = thumbs.getByRole('table', {name:'파일 목록'});
+    await thumbTable.getByRole('button',{name:/^인용 서가 \d+개$/}).click();
+    const thumb = thumbTable.getByRole('button',{name:'로봇 안내서.pdf 미리보기'}).locator('img');
+    await thumb.waitFor({state:'visible'});
+    await thumbs.waitForFunction(id=>document.querySelector<HTMLImageElement>(
+      'img[src="/api/files/'+id+'/thumbnail"]')?.naturalWidth, pdfId);
+    await button(thumbs,'격자 보기').click();
+    await thumbs.close();
     const pdfSource = await read('read_file_text',{fileId:pdfId,limit:1});
     const pdfLink = new URL(pdfSource.citations[0]);
     pdfLink.searchParams.set('read','1');
