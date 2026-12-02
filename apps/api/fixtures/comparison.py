@@ -17,7 +17,8 @@ def epub(number):
                 if number == 1:
                     data = data.replace(b'properties="cover-image"', b'properties=""')
             if name == "more.xhtml":
-                data = data.replace(b"<p>", f"<p>Robotics experiment {number}. ".encode(), 1)
+                example = " 5·18 이후 민주화 운동의 변화를 기록했다." if number == 2 else ""
+                data = data.replace(b"<p>", f"<p>Robotics experiment {number}.{example} ".encode(), 1)
             dst.writestr(name, data)
     return output.getvalue()
 

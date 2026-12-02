@@ -1410,6 +1410,18 @@ test('team approval, space access and original file lifecycle', async (t) => {
       fileIds: ids,
     });
     assert.equal((wrongFolder.structuredContent as any).totalCandidates, 0);
+    // The history book has no literal topic in its name, outline or text.
+    // Two independent sections support it. One isolated hit does not qualify.
+    await db.query('UPDATE doc_sctn_idx SET emb_vctr=ARRAY[-1,0]::real[] WHERE artcl_idntfr=ANY($1::uuid[])',[ids]);
+    await db.query('UPDATE doc_sctn_idx SET emb_vctr=ARRAY[1,0]::real[] WHERE artcl_idntfr=$1 OR (artcl_idntfr=$2 AND sctn_sn=0)',[ids[2],ids[4]]);
+    const beforeHistory=embedCalls;
+    const history=await call('compare_documents',{folderId:shelf,topic:'역사',question:'역사 관련 서적을 보여줘'});
+    const candidates=(history.structuredContent as typeof data).books;
+    assert.equal(embedCalls-beforeHistory,1);
+    assert.equal(candidates.length,1);
+    assert.equal(candidates[0].fileId,ids[2]);
+    assert.equal(candidates[0].matchedIn,'semantic');
+    assert.ok(candidates[0].evidence.some((hit:{text:string})=>hit.text.includes('5·18')));
     await grant('active', 'editor', false);
     await assert.rejects(call('get_comparison_covers', { items }), /403|Forbidden/);
     await assert.rejects(call('compare_documents', args), /403|Forbidden/);

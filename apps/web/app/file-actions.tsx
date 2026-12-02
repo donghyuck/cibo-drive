@@ -5,11 +5,12 @@ import {
   FolderInput,
   FolderOpen,
   Pencil,
+  MessageCircleQuestion,
   Trash2,
 } from 'lucide-react';
 import type { DriveItem } from './entry-tools';
 
-export type FileAction = 'open' | 'rename' | 'move' | 'trash';
+export type FileAction = 'open' | 'question' | 'rename' | 'move' | 'trash';
 export function FileActions({
   item,
   point,
@@ -71,6 +72,7 @@ export function FileActions({
         {item.folder ? <FolderOpen /> : <Eye />}
         {item.folder ? '폴더 열기' : '미리보기'}
       </button>
+      {!item.folder && <button onClick={()=>choose('question')}><MessageCircleQuestion/>이 문서에 질문하기</button>}
       {!item.folder && (
         <a
           href={'/api/files/' + encodeURIComponent(item.id)}

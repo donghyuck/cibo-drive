@@ -23,6 +23,7 @@ import { FileActions, type FileAction } from './file-actions';
 import { EntryTools, SpaceLookup, type DriveItem } from './entry-tools';
 import { MoveConfirmation, type MoveRequest } from './move-confirmation';
 import { EvidenceSearch, type EvidenceHit } from './evidence-search';
+import { FirstQuestion } from './first-question';
 import { FilePreview } from './file-preview';
 import { api, post } from './drive-api';
 
@@ -61,14 +62,25 @@ function fileType(entry: Folder['entries'][number]) {
 
 export function FileBrowser({
   initial,
+  accountId,
   canPurge,
   writable,
 }: {
   initial: Folder;
+  accountId: string;
   canPurge: boolean;
   writable: boolean;
 }) {
   const [folder, setFolder] = useState(initial);
+  const [questionFile,setQuestionFile] = useState('');
+  const guideKey = 'cibo.first-question.'+accountId+'.'+initial.current.id;
+  useEffect(()=>{
+    try {setQuestionFile(sessionStorage.getItem(guideKey) ?? '');} catch {}
+  },[guideKey]);
+  function showQuestion(id:string) {
+    setQuestionFile(id);
+    try {if(id) sessionStorage.setItem(guideKey,id); else sessionStorage.removeItem(guideKey);} catch {}
+  }
   const uploadHint = `파일당 최대 ${folder.uploadLimitMiB} MiB · PDF, DOCX, TXT, MD, EPUB`;
   const [trail, setTrail] = useState([initial.current]);
   const [preview, setPreview] = useState<
@@ -79,7 +91,7 @@ export function FileBrowser({
   );
   const [moveFrom, setMoveFrom] = useState<string | null>(null);
   const [context, setContext] = useState<{item:DriveItem;point:{x:number;y:number}}|null>(null);
-  const [initialAction, setInitialAction] = useState<Exclude<FileAction,'open'>>();
+  const [initialAction, setInitialAction] = useState<Exclude<FileAction,'open'|'question'>>();
   const [managed, setManaged] = useState<DriveItem | null>(null);
   const [revision, setRevision] = useState(0);
   const [query, setQuery] = useState('');
@@ -277,7 +289,7 @@ export function FileBrowser({
             );
           setNotice(file.name + ' 업로드 중…');
           try {
-            await api(
+            const uploaded = await api(
               'files?' +
                 new URLSearchParams({ parent: current.id, name: file.name }),
               {
@@ -286,6 +298,7 @@ export function FileBrowser({
                 body: file,
               },
             );
+            showQuestion(uploaded.id);
           } catch (e) {
             throw new Error(file.name + ' · ' + (e as Error).message);
           }
@@ -530,6 +543,8 @@ export function FileBrowser({
           </div>
         </div>
         {error && <p role="alert">{error}</p>}
+        {(questionFile || current.id===initial.current.id) &&
+          <FirstQuestion key={questionFile} fileId={questionFile} clear={()=>showQuestion('')}/>}
         {notice && <p role="status">{notice}</p>}
         {visible.length > 0 ? (
           <>
@@ -777,6 +792,7 @@ export function FileBrowser({
         close={()=>setContext(null)} choose={action=>{
           const {item} = context;
           setContext(null);
+          if(action==='question'){showQuestion(item.id);return;}
           if(action==='open'){
             if(item.folder) void navigate(item.id);
             else setPreview(item);

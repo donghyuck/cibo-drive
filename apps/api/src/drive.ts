@@ -234,6 +234,26 @@ export function driveRouter(settings: Settings) {
       throw new HttpError(403, '문서 공간 권한이 필요합니다.');
     next();
   });
+  router.get('/question-status', async (req,res) => {
+    const {id,space_id:space} = res.locals.user;
+    const file = req.query.file;
+    if (file !== undefined && (typeof file !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(file)))
+      throw new HttpError(400,'올바른 파일을 선택하세요.');
+    const connection = (await db.query(`SELECT count(*)::int AS grants,max(frst_inq_dt) AS verified
+      FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2 AND oauth_clnt_id='cibo-chatgpt'
+      AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now()`,[id,space])).rows[0];
+    let document = null;
+    if (file) {
+      const row = (await db.query(`SELECT a.artcl_nm AS name,t.prcs_stts_cd AS extraction,t.idx_stts_cd AS indexing,t.idx_mdl_nm AS model
+        FROM doc_artcl a LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE a.artcl_idntfr=$1 AND a.doc_space_idntfr=$2
+        AND a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL`,[file,space])).rows[0];
+      if (!row) throw new HttpError(404,'파일을 찾을 수 없습니다.');
+      const state = !settings.embeddings ? 'disabled' : row.extraction==='failed' || row.indexing==='failed' ? 'failed'
+        : row.extraction==='empty' ? 'empty' : row.extraction==='ready' && row.indexing==='ready' && row.model===settings.embeddings.model ? 'ready' : 'pending';
+      document = {id:file,name:row.name,state};
+    }
+    res.set('Cache-Control','private, no-store').json({connection:connection.verified?'verified':connection.grants?'approved':'unconnected',document});
+  });
   router.get('/upload-policy', async (_req, res) =>
     res.json({
       limitMiB: await uploadLimit(db, res.locals.user.space_id),

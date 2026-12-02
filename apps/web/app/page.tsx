@@ -348,6 +348,7 @@ export default function Drive() {
             <FileBrowser
               key={homeKey}
               initial={folder}
+              accountId={user.id}
               canPurge={user.role === 'admin' || !!user.purge}
               writable={user.role !== 'viewer'}
             />

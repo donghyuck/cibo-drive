@@ -171,6 +171,8 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/020-upload-limit.sql', import.meta.url), 'utf8'));
     if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='lgn_ssn'::regclass AND attname='prfl_img_url' AND NOT attisdropped")).rowCount)
       await client.query(await readFile(new URL('../migrations/021-session-avatar.sql', import.meta.url), 'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='mcp_acs_tkn'::regclass AND attname='frst_inq_dt' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/022-chatgpt-first-read.sql', import.meta.url), 'utf8'));
     // Preserve account IDs, memberships and history from earlier M1 builds.
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);

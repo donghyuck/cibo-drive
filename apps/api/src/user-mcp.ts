@@ -149,6 +149,10 @@ function userServer(
   limitMiB:number,
 ) {
   const {db,origin,s3,bucket,embeddings}=settings;
+  async function recordChatRead() {
+    await db.query(`UPDATE mcp_acs_tkn SET frst_inq_dt=now()
+      WHERE tkn_sha256=$1 AND oauth_clnt_id='cibo-chatgpt' AND frst_inq_dt IS NULL`,[tokenHash]);
+  }
   const server = new McpServer(
     {
       name: 'cibo-drive',
@@ -377,7 +381,7 @@ function userServer(
       'compare_documents',
       {
         description:
-          'Compare accessible EPUBs and PDFs with one question embedding per page. For subject discovery pass a short topic found in title, contents or body (e.g. AI), and optionally folderId. For a selected set pass fileIds. Report every candidate, sampled coverage, missing evidence and nextOffset. Use excerpts to make a cited comparison table. For full-book requests continue read_file_text for every file until nextOffset is null.',
+          'Compare accessible EPUBs and PDFs with one question embedding per page. For subject discovery pass a short topic and optionally folderId. Title and contents matches lead. Documents can also qualify through semantically related evidence in multiple sections. Explain which passages justify each suggestion. For a selected set pass fileIds. Report every candidate, sampled coverage, missing evidence and nextOffset. Use excerpts to make a cited comparison table. For full-book requests continue read_file_text for every file until nextOffset is null.',
         inputSchema: {
           question: z.string().trim().min(1).max(2000),
           topicAliases: z.array(z.string().trim().min(1).max(100)).max(8).optional().describe('Alternative spellings or translations of the topic'),
@@ -401,6 +405,7 @@ function userServer(
             tokenHash,
             args,
           );
+          if (value.books.length) await recordChatRead();
           table = comparisonTable(value);
           return value;
         });
@@ -479,7 +484,7 @@ function userServer(
       },
       ({ question, limit, fileId, range }) =>
         tool(async () => {
-          return searchPassages(
+          const result = await searchPassages(
             db,
             embeddings,
             origin,
@@ -490,6 +495,8 @@ function userServer(
             fileId,
             range,
           );
+          if (result.results.length) await recordChatRead();
+          return result;
         }),
     );
   server.registerTool(
@@ -555,6 +562,7 @@ function userServer(
     ({ fileId, offset, limit, range }) =>
       tool(async () => {
         const page = await readText(db, space, fileId, offset, limit, range);
+        if (page.segments.length) await recordChatRead();
         const remaining = Math.max(
           0,
           page.total - offset - page.segments.length,

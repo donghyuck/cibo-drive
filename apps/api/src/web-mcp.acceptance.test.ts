@@ -263,6 +263,8 @@ test(
       .getByLabel('업로드할 파일')
       .setInputFiles({ name: existing, mimeType: 'text/plain', buffer: bytes });
     await button(editor, existing + ' 미리보기').waitFor();
+    const guide=editor.getByRole('region',{name:'ChatGPT 첫 질문'});
+    await guide.getByText('본문과 색인을 준비하고 있습니다.').waitFor();
     await extractNext(
       db,
       async (key) =>
@@ -295,6 +297,7 @@ test(
     await button(owner, '한도 저장').click();
     await owner.getByText('파일당 업로드 한도를 35 MiB로 저장했습니다.').waitFor();
     await button(owner, '색인 관리').click();
+    await guide.getByText('문서 처리가 실패했습니다. 관리자에게 재처리를 요청하세요.').waitFor();
     await owner.getByText('Embedding HTTP 429', { exact: true }).waitFor();
     await button(owner, existing + ' 재시도').click();
     await owner.getByText(/재시도를 대기열에 등록했습니다/).waitFor();
@@ -302,6 +305,24 @@ test(
     assert.equal(await indexNext(db, embeddings), true);
     await button(owner, '새로고침').click();
     await owner.getByText(/색인 완료/).waitFor();
+    await editor.reload();
+    await guide.getByText('질문 가능',{exact:true}).waitFor();
+    assert.match((await guide.innerText()),/파일 ID .*핵심 세 가지/);
+    const ask = guide.getByRole('link',{name:'질문 복사하고 ChatGPT 열기'});
+    const pluginPage = 'https://chatgpt.com/plugins/plugin_asdk_app_6b0be06845d081919a26ac6841781a6c';
+    assert.equal(await ask.getAttribute('href'),pluginPage);
+    const ctx=editor.context();
+    await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin});
+    await ctx.route(pluginPage,route=>route.fulfill({contentType:'text/plain',body:'ChatGPT plugin fixture'}));
+    const opened = ctx.waitForEvent('page');
+    await ask.click();
+    const newTab=await opened;
+    await newTab.waitForURL(pluginPage);
+    await newTab.close();
+    await editor.bringToFront();
+    await guide.getByRole('button',{name:'복사됨'}).waitFor();
+    assert.match(await editor.evaluate(()=>navigator.clipboard.readText()),/파일 ID [\da-f-]{36}인 문서/);
+    await ctx.unroute(pluginPage);
     await button(owner, '계정 관리').click();
     await button(editor, '새 폴더').click();
     await editor.getByLabel('폴더 이름').fill(destination);
@@ -569,12 +590,15 @@ test(
       );
       assert.equal((await owner.request.get(preview)).status(), 200);
     }
+    const guideStatus=async()=> (await (await editor.request.get(origin+'/api/question-status?file='+id)).json()).connection;
+    assert.equal(await guideStatus(),'approved');
     await verifyOwner();
     assert.equal(
       ((await editorSearch()).structuredContent as typeof initial).results[0]
         .fileId,
       id,
     );
+    assert.equal(await guideStatus(),'verified');
     await accessible(existing);
     await button(editor, '팀 문서 공간').click();
     await button(editor, '질문 검색').click();
