@@ -1703,5 +1703,46 @@ test(
       code: 403,
     });
     await reader.close();
+    const answer = '복구 목표 시간은 장애 선언 후 37분입니다. 🧭 승인자가 복구를 시작합니다.';
+    const contents = '복구 목표 시간은 몇 분인가요 ................ 4';
+    const sampleName = '합성 재해 복구 제안서.md';
+    const rootPage = await owner.context().newPage();
+    await rootPage.goto(origin);
+    await rootPage.getByLabel('업로드할 파일').setInputFiles({
+      name: sampleName, mimeType: 'text/markdown',
+      buffer: Buffer.from(['# 목차', '', contents, '', '# 복구 절차', answer].join('\n')),
+    });
+    await button(rootPage, sampleName + ' 미리보기').waitFor();
+    while (await extractNext(db, async (key) =>
+      (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }))).Body as Readable)) {}
+    while (await indexNext(db, embeddings)) {}
+    while (await catalogNext(db)) {}
+    const compare = async (question: string) => {
+      const result = await ownerClient.callTool({name:'compare_documents',arguments:{
+        question, topic:'복구', documentType:'proposal', responseMode:'compact',
+      }});
+      assert.ok(!result.isError, JSON.stringify(result.content));
+      assert.ok(Buffer.byteLength(JSON.stringify(result))<=5000);
+      const {books}=result.structuredContent as {books:{title:string; evidence:{text:string;previewUrl:string}[]}[]};
+      assert.deepEqual(books.map(book=>book.title),[sampleName]);
+      return books[0];
+    };
+    const embed = t.mock.method(embeddings, 'embed');
+    const grounded = await compare('재해 복구 목표 시간은 몇 분인가요?');
+    assert.equal(embed.mock.callCount(), 1);
+    embed.mock.restore();
+    assert.equal(grounded.evidence[0]?.text, answer);
+    const answerLink = grounded.evidence[0].previewUrl;
+    await rootPage.goto(answerLink);
+    const citedBlock = rootPage.locator('.markdown-paper [data-citation]').filter({hasText:answer});
+    await citedBlock.waitFor({state:'visible',timeout:8000});
+    assert.equal(await citedBlock.evaluate(() =>
+      CSS.highlights?.get('cibo-citation')?.values().next().value?.toString()), answer);
+    const outline = await compare('복구 제안서의 목차를 보여줘');
+    assert.equal(outline.evidence[0]?.text, contents);
+    await assert.rejects(call('compare_documents',{
+      question:'복구 목표 시간은?', documentType:'proposal', responseMode:'compact',
+    }),{code:403});
+    await rootPage.close();
   },
 );
