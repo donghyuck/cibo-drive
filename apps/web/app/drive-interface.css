@@ -995,3 +995,8 @@ dialog.preview::backdrop {
 .pdf-reading-controls details p { max-height: 12rem; overflow: auto; white-space: pre-wrap; }
 .reading-room > object { width: 100%; flex: 1 1 0; min-height: 12rem; }
 .reading-room > .ebook { flex: 1 1 0; min-height: 0; }
+
+.first-question { margin: 1rem 0; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 1rem; }
+.first-question > div:first-child, .first-question details { flex-basis: 100%; overflow-wrap: anywhere; }
+.first-question p { margin: .35rem 0; }
+.first-question a { font-weight: 600; }
