@@ -28,6 +28,51 @@ type Options = {
   project?: string;
 };
 
+const asksForContents =
+  /목[ \t]*차|차[ \t]*례|장(?:[· /]절)?[ \t]*구성|\b(?:table of contents|toc|chapter outline)\b/iu;
+
+// A tocPath on an EPUB passage locates a real chapter. Inspect the text
+// instead, and preserve passages that contain both navigation and prose.
+const navigationPattern = [
+  String.raw`(^|\n)[[:blank:]#]*(목[[:blank:]]*차|차[[:blank:]]*례|table of contents|contents|toc)[[:blank:]#]*(\r?\n|$)`,
+  String.raw`[.·…]{3,}[[:blank:]]*[[:digit:]]+[[:blank:]]*(\r?\n|$)`,
+  String.raw`(^|\n)[[:blank:]]*[-*+]?[[:blank:]]*\[[^]\n]+\]\(#[^)\n]+\)[[:blank:]]*(\r?\n|$)`,
+  String.raw`(^|\n)[[:blank:]]*[0-9]+\.[0-9]+(\.[0-9]+)*\.?[[:blank:]]+[^\n]{1,75}\n[[:blank:]]*[0-9]+\.[0-9]+(\.[0-9]+)*\.?[[:blank:]]+[^\n]{1,75}(\n|$)`,
+].join('|');
+const prosePattern = String.raw`(^|\n)[^#\n][^\n]{16,}[.!?。？！][[:blank:]]*(\r?\n|$)`;
+
+function bodyExcerptStart(text: string, terms: string[], length: number) {
+  // A single extracted page or paragraph can contain headings and a later
+  // answer. Move the excerpt to the line with the strongest lexical match.
+  let start = 0;
+  let best = 0;
+  for (const line of text.matchAll(/^[^\S\n]*([^\s#][^\n]*)/gmu)) {
+    const value = line[1];
+    if (value.length < 18 || /[.·…]{3,}\s*\d+\s*$/u.test(value)) continue;
+    const prefix = value.normalize('NFC').toLowerCase().slice(0, length);
+    const matches = terms.filter((term) => prefix.includes(term)).length;
+    if (matches > best) {
+      best = matches;
+      start = line.index + line[0].length - value.length;
+    }
+  }
+  return start;
+}
+
+function termPattern(terms: Iterable<string>) {
+  const escape = (value: string) =>
+    value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return (
+    Array.from(terms)
+      .flatMap((term) =>
+        /^[a-z0-9]+$/.test(term)
+          ? ['\\m' + escape(term) + '\\M']
+          : [...new Set([term, term.normalize('NFD')])].map(escape),
+      )
+      .join('|') || null
+  );
+}
+
 // Select the page of books first. One authorized database snapshot supplies
 // the titles, samples and cover availability after remote embedding latency.
 export async function compareDocuments(
@@ -74,18 +119,10 @@ export async function compareDocuments(
     );
   if (topics.has('한국사'))
     ['한국현대사', '한국근현대사'].forEach((name) => topics.add(name));
-  const pattern =
-    Array.from(topics)
-      .flatMap((term) => {
-        const escape = (value: string) =>
-          value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        return /^[a-z0-9]+$/.test(term)
-          ? ['\\m' + escape(term) + '\\M']
-          : [...new Set([term, term.normalize('NFD')])].map(escape);
-      })
-      .join('|') || null;
+  const pattern = termPattern(topics);
+  const contentsRequested = asksForContents.test(options.question);
   const compact = options.responseMode === 'compact';
-  const includeToc = options.includeToc ?? !compact;
+  const includeToc = options.includeToc ?? (!compact || contentsRequested);
   const includeCover = options.includeCover ?? !compact;
   const workMode =
     options.includeWorkDocuments === true ||
@@ -139,12 +176,20 @@ export async function compareDocuments(
       SELECT f.id FROM metadata f LEFT JOIN body_signals b ON b.id=f.id
       ORDER BY f.metadata_rank,b.sections DESC NULLS LAST,f.name,f.id
       LIMIT 40
+    ), ranked_passages AS MATERIALIZED (
+      SELECT r.*,
+        ((r.passage->>'text') COLLATE "C" ~* $19
+          AND (r.passage->>'text') COLLATE "C" !~ $21) AS navigation,
+        ($20::text IS NOT NULL AND (r.passage->>'text') COLLATE "C" ~* $20) AS question_match
+      FROM passage_rows r JOIN scored_scope f ON f.id=r.id
     ), samples AS MATERIALIZED (
-      SELECT id,ordinal,unit,start_pos,topical,passage FROM (
-        SELECT p.*,row_number() OVER (PARTITION BY p.id ORDER BY p.topical DESC, p.section_choice, mod(p.ordinal*997,1543),p.ordinal) AS n
+      SELECT id,ordinal,unit,start_pos,topical,passage,navigation FROM (
+        SELECT p.*,row_number() OVER (PARTITION BY p.id
+          ORDER BY (p.navigation=$18) DESC,p.question_match DESC,p.topical DESC,
+            p.section_choice,mod(p.ordinal*997,1543),p.ordinal) AS n
         FROM (SELECT r.*,row_number() OVER (PARTITION BY r.id,r.unit,r.start_pos
-          ORDER BY r.topical DESC,r.ordinal) AS section_choice
-          FROM passage_rows r JOIN scored_scope f ON f.id=r.id) p
+          ORDER BY (r.navigation=$18) DESC,r.question_match DESC,r.topical DESC,r.ordinal) AS section_choice
+          FROM ranked_passages r) p
       ) ordered WHERE n<=8
     ), scores AS MATERIALIZED (
       SELECT f.*,cosine.sim FROM samples f
@@ -173,7 +218,9 @@ export async function compareDocuments(
     ), books AS (
       SELECT f.*,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
         coalesce(jsonb_array_length(t.src_sctn_list),0) AS segments,
-        CASE WHEN $15::boolean AND t.catalog_rev_no=f.revision THEN t.catalog_json END AS catalog,
+        CASE WHEN $15::boolean AND t.catalog_rev_no=f.revision THEN
+          CASE WHEN (t.catalog_json->'extracts'->0->>'text') COLLATE "C" ~* $19
+            THEN jsonb_set(t.catalog_json,'{extracts}','[]'::jsonb) ELSE t.catalog_json END END AS catalog,
         t.src_sctn_list->0->>'author' AS author,t.src_sctn_list->0->>'documentTitle' AS title,
         CASE WHEN $11::boolean THEN ARRAY(SELECT DISTINCT ON ((s->>'start')::int)
           json_build_object('label',left(coalesce(nullif(array_to_string(ARRAY(
@@ -192,13 +239,14 @@ export async function compareDocuments(
         ($12::boolean AND t.thmb_img IS NOT NULL) AS cover,
         ARRAY(SELECT passage FROM (
           SELECT DISTINCT ON (i.unit,i.start_pos) i.passage,
-            coalesce(0.7*sim + 0.3*lex/nullif(cardinality($10::text[]),0),sim) + CASE WHEN i.topical THEN 0.25 ELSE 0 END AS rank,i.ordinal
+            coalesce(0.7*sim + 0.3*lex/nullif(cardinality($10::text[]),0),sim) + CASE WHEN i.topical THEN 0.10 ELSE 0 END AS rank,i.ordinal,i.navigation
           FROM scores i
           CROSS JOIN LATERAL (SELECT count(*)::float8 AS lex FROM unnest($10::text[]) term
             WHERE strpos(lower(normalize(i.passage->>'text',NFC)),term)>0) keywords
-          WHERE i.id=f.id AND ($6::text IS NULL OR $4 IS NOT NULL OR f.rank<2 OR i.sim>=0.42 OR i.topical)
-          ORDER BY i.unit,i.start_pos,rank DESC,i.ordinal
-        ) diverse ORDER BY rank DESC,ordinal LIMIT $13) AS samples
+          WHERE i.id=f.id AND ($18::boolean OR NOT i.navigation)
+            AND ($6::text IS NULL OR $4 IS NOT NULL OR f.rank<2 OR i.sim>=0.42 OR i.topical)
+          ORDER BY i.unit,i.start_pos,(i.navigation=$18) DESC,rank DESC,i.ordinal
+        ) diverse ORDER BY (navigation=$18) DESC,rank DESC,ordinal LIMIT $13) AS samples
       FROM selected f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
     ) SELECT (SELECT count(*)::int FROM candidates) AS total, (SELECT count(*) FROM scoped)>40 AS limited,
       EXISTS(SELECT 1 FROM candidates WHERE rank<2) AS direct_metadata,
@@ -221,6 +269,10 @@ export async function compareDocuments(
         workMode,
         typesForFilter(options.documentType),
         options.project ?? null,
+        contentsRequested,
+        navigationPattern,
+        termPattern(terms),
+        prosePattern,
       ],
     ),
   );
@@ -263,7 +315,12 @@ export async function compareDocuments(
   }) => {
     const dedicated = /\.(pdf|epub|md)$/i.test(book.name);
     const evidence = book.samples.map((s) => {
-      const chars = Array.from(s.text).slice(0, compact ? 160 : 320);
+      const length = compact ? 160 : 320;
+      const start = contentsRequested
+        ? 0
+        : bodyExcerptStart(s.text, terms, length);
+      const chars = Array.from(s.text.slice(start)).slice(0, length);
+      const offset = s.offset + Array.from(s.text.slice(0, start)).length;
       return {
         text: chars.join(''),
         location:
@@ -277,7 +334,7 @@ export async function compareDocuments(
           origin,
           book.id,
           s.segment,
-          s.offset,
+          offset,
           chars.length,
           book.revision,
           dedicated,
@@ -484,7 +541,7 @@ export function compactComparison(result: Comparison, offset: number) {
   };
   const present = () =>
     [
-      '도서 ' + data.totalCandidates + '권 후보 · 대표 발췌',
+      '도서 ' + data.totalCandidates + '권 후보 · 질문 근거',
       ...data.books.map((book) => {
         const hit = book.evidence[0];
         const metadata = book.documentType
@@ -499,7 +556,7 @@ export function compactComparison(result: Comparison, offset: number) {
           : '';
         const summary =
           book.summary && book.summary.previewUrl !== hit?.previewUrl
-            ? '\n  - 사전 발췌: ' +
+            ? '\n  - 문서 개요 참고: ' +
               comparisonCell(book.summary.text) +
               ' [원문](' +
               book.summary.previewUrl +
