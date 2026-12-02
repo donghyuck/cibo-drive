@@ -84,6 +84,15 @@ export function questionTerms(question: string) {
   return [...new Set(terms)].slice(0, 16);
 }
 
+// Only decision questions need this extra ranking signal. A passage that
+// explicitly states a selection criterion can be more useful than an overview.
+const asksForDecision =
+  /\b(?:when|which|should|choose|prefer|difference)\b|언제|어느|선택|고려|기준/u;
+const comparesAlternatives =
+  /\b(?:versus|vs|or|between)\b|대신|(?:^|\s)중(?:\s|$)|비교|차이|가운데/u;
+const givesCriterion =
+  /\b(?:the (?:answer|choice|decision) (?:depends|hinges) on|(?:choose|decide) based on whether|(?:choice|decision) is determined by)\b|(?:선택|판단)(?:은|는|이|가)?[^.!?]{0,25}(?:에 따라|에 달려)/u;
+
 export async function searchPassages(
   db: pg.Pool,
   embeddings: EmbeddingProvider,
@@ -104,6 +113,11 @@ export async function searchPassages(
   );
   // Recheck the token after remote inference, in the same snapshot as the passages.
   const terms = questionTerms(question);
+  const normalizedQuestion = question.normalize('NFC').toLowerCase();
+  const decision =
+    asksForDecision.test(normalizedQuestion) &&
+    comparesAlternatives.test(normalizedQuestion) &&
+    terms.length >= 2;
   const identifiers = [
     ...new Set(
       (question.match(/\b[A-Z][A-Z0-9]{2,}\b/g) ?? []).map((term) =>
@@ -166,7 +180,7 @@ export async function searchPassages(
           space,
           vector,
           embeddings.model,
-          limit,
+          decision ? Math.max(limit, 24) : limit,
           credential.hash,
           fileId ?? null,
           range?.unit ?? null,
@@ -192,7 +206,18 @@ export async function searchPassages(
       );
     throw error;
   });
-  const results = rows.map(({ passage, ...file }) => ({
+  if (decision) {
+    for (const row of rows) {
+      const body = row.passage.text.normalize('NFC').toLowerCase();
+      if (
+        givesCriterion.test(body) &&
+        terms.filter((term) => body.includes(term)).length >= 2
+      )
+        row.rankScore += 0.12;
+    }
+    rows.sort((a, b) => b.rankScore - a.rankScore || b.score - a.score);
+  }
+  const results = rows.slice(0, limit).map(({ passage, ...file }) => ({
     ...file,
     ...passage,
     ...(passage.unit === 'chapter' && {

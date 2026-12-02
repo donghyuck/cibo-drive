@@ -1663,9 +1663,11 @@ test('team approval, space access and original file lifecycle', async (t) => {
     const answer = 'RAG retrieves fresh policy facts from the document store. 🧭';
     const page = 1177;
     const count = 1800;
+    const overview = 'Teams choose RAG versus finetuning, two common approaches described later.';
+    const criterion = 'For teams, the answer depends on whether knowledge or behavior needs improvement. Use RAG for fresh knowledge and finetuning for behavior.';
     const sources = Array.from({ length: count }, (_, index) => ({
       unit: 'page', start: index + 1, end: index + 1,
-      text: index + 1 === page ? answer : Array.from({length:10}, (_, line) =>
+      text: index + 1 === page ? answer : index === 1199 ? overview : index === 1200 ? criterion : Array.from({length:10}, (_, line) =>
         createHash('sha256').update(index + ':' + line).digest('hex')).join(' '),
     }));
     await db.query(
@@ -1695,6 +1697,12 @@ test('team approval, space access and original file lifecycle', async (t) => {
       fileId: largePdf, question, range: { unit: 'page', start: page, end: page },
     });
     assert.deepEqual(scoped.results.map((result: { text: string }) => result.text), [answer]);
+    const comparison = await readTool('search_passages', {
+      fileId: largePdf, question: 'When should teams choose RAG versus finetuning?', limit: 1,
+    });
+    assert.equal(comparison.results[0].text, criterion);
+    assert.equal(comparison.results[0].start, 1201);
+    assert.equal(new URL(comparison.results[0].previewUrl).searchParams.get('segment'), '1200');
     assert.equal((await change(largePdf, 'trash')).status, 204);
     assert.deepEqual((await readTool('search_passages', {fileId: largePdf, question})).results, []);
   }
