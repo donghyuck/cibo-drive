@@ -21,6 +21,9 @@ const app = createApp({ enableLocalMcp });
 if (process.env.DATABASE_URL) {
   const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
   await migrate(db);
+  if (process.env.CIBO_PGVECTOR === 'true') {
+    await db.query('SELECT ARRAY[1]::real[]::public.vector OPERATOR(public.<=>) ARRAY[1]::real[]::public.vector');
+  }
   const env = process.env;
   const { s3, bucket } = objectStorage(env);
   void fillMissingFileSizes(db, s3, bucket).catch(() =>
