@@ -148,14 +148,37 @@ export async function searchPassages(
   // The extension is optional. Retain the existing float arrays and both
   // candidate stages, replacing only the cosine calculation when enabled.
   const nativeCosine = process.env.CIBO_PGVECTOR === 'true';
+  const spaceSearch = Boolean(nativeCosine && coarseVector && !fileId && !range);
+  const storedPrefix = spaceSearch ? 'i.prefix' : 'i.emb_vctr[1:cardinality($14::real[])]';
   const prefixScore = nativeCosine
-    ? `SELECT nullif(1 - (i.emb_vctr[1:cardinality($14::real[])]::public.vector OPERATOR(public.<=>) ($14::real[])::public.vector), 'NaN'::float8) AS sim`
+    ? `SELECT nullif(1 - (${storedPrefix}::public.vector OPERATOR(public.<=>) ($14::real[])::public.vector), 'NaN'::float8) AS sim`
     : `SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$17::float8,0) AS sim
        FROM unnest(i.emb_vctr[1:cardinality($14::real[])],$14::real[]) AS v(x,y)`;
   const fullScore = nativeCosine
     ? `SELECT nullif(1 - (i.emb_vctr::public.vector OPERATOR(public.<=>) ($2::real[])::public.vector), 'NaN'::float8) AS score`
     : `SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$16::float8,0) AS score
        FROM unnest(i.emb_vctr,$2::real[]) AS v(x,y)`;
+  // Range searches need ranking inside the requested interval. For whole-space
+  // searches combine compact semantic candidates with exact lexical matches.
+  const candidates = spaceSearch ? `
+    semantic_candidates AS MATERIALIZED (
+      SELECT i.artcl_idntfr,i.sctn_sn
+      FROM eligible f JOIN doc_sctn_prefix i USING(artcl_idntfr)
+      WHERE f.cmp_sctn_ready AND i.dims=cardinality($2::real[])
+      ORDER BY i.prefix::public.vector OPERATOR(public.<=>) ($14::real[])::public.vector,
+        i.artcl_idntfr,i.sctn_sn LIMIT 512
+    ), candidate_keys AS MATERIALIZED (
+      SELECT * FROM semantic_candidates
+      UNION
+      SELECT s.artcl_idntfr,s.sctn_sn FROM eligible f JOIN doc_cmp_sctn s USING(artcl_idntfr)
+      WHERE f.cmp_sctn_ready AND (
+        to_tsvector('simple',s.search_body) @@ plainto_tsquery('simple',array_to_string($10::text[],' '))
+        OR to_tsvector('simple',s.search_body) @@ plainto_tsquery('simple',array_to_string($11::text[],' '))
+      )
+      UNION
+      SELECT s.artcl_idntfr,s.sctn_sn FROM eligible f JOIN doc_cmp_sctn s USING(artcl_idntfr)
+      WHERE f.cmp_sctn_ready AND s.search_body IS NULL AND s.passage->>'text' IS NOT NULL
+    ),` : '';
   // Expand each authorized passage array once. Per-vector JSON subscripts can
   // repeatedly decompress a large document and dominate search time.
   const { rows } = await timed('database_search', () =>
@@ -172,12 +195,14 @@ export async function searchPassages(
             AND f.s3_objt_key IS NOT NULL AND ($6::uuid IS NULL OR f.artcl_idntfr=$6)
             AND ($12::text[] IS NULL OR ${catalogType('f')}=ANY($12))
             AND ($13::text IS NULL OR lower(f.project_nm)=lower($13))
-        ), passages AS MATERIALIZED (
+        ), ${candidates} passages AS MATERIALIZED (
           SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path,
             p.sctn_sn,p.passage,p.body
           FROM eligible f CROSS JOIN LATERAL (
             SELECT s.sctn_sn,s.passage,coalesce(s.search_body,lower(normalize(s.passage->>'text',NFC))) AS body
-            FROM doc_cmp_sctn s WHERE f.cmp_sctn_ready AND s.artcl_idntfr=f.artcl_idntfr
+            FROM doc_cmp_sctn s
+            ${spaceSearch ? 'JOIN candidate_keys k USING(artcl_idntfr,sctn_sn)' : ''}
+            WHERE f.cmp_sctn_ready AND s.artcl_idntfr=f.artcl_idntfr
               AND ($7::text IS NULL OR (s.unit=$7 AND s.start_pos::int BETWEEN $8 AND $9))
             UNION ALL
             SELECT (j.ordinality-1)::int,j.value,lower(normalize(j.value->>'text',NFC))
@@ -198,8 +223,8 @@ export async function searchPassages(
           ) terms
         ), shortlist AS MATERIALIZED (
           SELECT p.artcl_idntfr,p.cn_ver_no,p.artcl_nm,p.path,p.sctn_sn,p.passage,p.matches,p.identifier_boost
-          FROM lexical p JOIN doc_sctn_idx i USING(artcl_idntfr,sctn_sn)
-          WHERE cardinality(i.emb_vctr)=cardinality($2::real[])
+          FROM lexical p JOIN ${spaceSearch ? 'doc_sctn_prefix' : 'doc_sctn_idx'} i USING(artcl_idntfr,sctn_sn)
+          WHERE ${spaceSearch ? 'i.dims' : 'cardinality(i.emb_vctr)'}=cardinality($2::real[])
           ORDER BY CASE WHEN $14::real[] IS NOT NULL AND p.total>$15 THEN
             coalesce((
               SELECT coalesce(0.7*sim + p.matches,sim) FROM (
