@@ -2,10 +2,17 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { extname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  type S3Client,
+} from '@aws-sdk/client-s3';
 import type { Readable } from 'node:stream';
 import type pg from 'pg';
 import { catalogNext } from './document-catalog.js';
 import { transaction } from './drive-db.js';
+import { disposeReplacedObject } from './drive-create.js';
 
 import { rebuildPassages, splitPassages, type Segment } from './passages.js';
 
@@ -135,23 +142,46 @@ export async function thumbnailNext(
     return true;
   });
 }
-export function startExtraction(
+export async function runExtraction(
   db: pg.Pool,
-  read: (key: string) => Promise<Readable>,
-  dispose: () => Promise<boolean>,
+  s3: S3Client,
+  bucket: string,
+  { signal, ref = true }: { signal?: AbortSignal; ref?: boolean } = {},
 ) {
-  async function tick() {
+  async function read(key: string) {
+    const object = await s3.send(
+      new GetObjectCommand({ Bucket: bucket, Key: key }),
+      { abortSignal: AbortSignal.timeout(30_000) },
+    );
+    if (!object.Body) throw new Error('Missing original');
+    return object.Body as Readable;
+  }
+  const jobs = [
+    () => extractNext(db, read),
+    () => rebuildPassages(db),
+    () => thumbnailNext(db, read),
+    () =>
+      disposeReplacedObject(db, async (key) => {
+        await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), {
+          abortSignal: AbortSignal.timeout(30_000),
+        });
+      }),
+  ];
+  while (!signal?.aborted) {
     let more = false;
     try {
-      more = await extractNext(db, read);
-      if (await rebuildPassages(db)) more = true;
-      if (await thumbnailNext(db, read)) more = true;
-      if (await dispose()) more = true;
-      if (!more) await catalogNext(db);
+      for (const job of jobs) {
+        if (signal?.aborted) return;
+        if (await job()) more = true;
+      }
+      if (!more && !signal?.aborted) await catalogNext(db);
     } catch {
       console.error('Document extraction queue unavailable');
     }
-    setTimeout(tick, more ? 0 : 3000).unref();
+    try {
+      await delay(more ? 0 : 3000, undefined, { signal, ref });
+    } catch (error) {
+      if (!signal?.aborted) throw error;
+    }
   }
-  void tick();
 }

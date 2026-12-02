@@ -3,14 +3,8 @@ import { oauthDiscovery } from './mcp-oauth.js';
 import { embeddingProvider, startIndexing } from './embeddings.js';
 import { fillMissingFileSizes } from './file-sizes.js';
 import pg from 'pg';
-import { startExtraction } from './document-text.js';
-import type { Readable } from 'node:stream';
-import { disposeReplacedObject } from './drive-create.js';
-import {
-  S3Client,
-  GetObjectCommand,
-  DeleteObjectCommand,
-} from '@aws-sdk/client-s3';
+import { runExtraction } from './document-text.js';
+import { objectStorage } from './object-storage.js';
 import { migrate } from './database.js';
 import { driveRouter, googleVerifier } from './drive.js';
 import { createApp } from './app.js';
@@ -28,54 +22,23 @@ if (process.env.DATABASE_URL) {
   const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
   await migrate(db);
   const env = process.env;
-  if (
-    !env.S3_ENDPOINT ||
-    !env.S3_BUCKET ||
-    !env.S3_ACCESS_KEY_ID ||
-    !env.S3_SECRET_ACCESS_KEY
-  )
-    throw new Error('Configure S3 storage in .env');
-  const s3 = new S3Client({
-    endpoint: env.S3_ENDPOINT,
-    region: process.env.S3_REGION ?? 'us-east-1',
-    forcePathStyle: true,
-    credentials: {
-      accessKeyId: env.S3_ACCESS_KEY_ID,
-      secretAccessKey: env.S3_SECRET_ACCESS_KEY,
-    },
-  });
-  void fillMissingFileSizes(db, s3, env.S3_BUCKET).catch(() =>
+  const { s3, bucket } = objectStorage(env);
+  void fillMissingFileSizes(db, s3, bucket).catch(() =>
     console.warn('File size backfill unavailable'),
   );
   const origin = env.CIBO_WEB_ORIGIN ?? 'http://127.0.0.1:3000';
   app.use('/.well-known', oauthDiscovery(origin));
-  const provider = embeddingProvider(env, usage => recordUsage(db, usage));
+  const provider = embeddingProvider(env, (usage) => recordUsage(db, usage));
   if (provider) startIndexing(db, provider);
-  startExtraction(
-    db,
-    async (key) => {
-      const response = await s3.send(
-        new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
-        { abortSignal: AbortSignal.timeout(30000) },
-      );
-      if (!response.Body) throw new Error('Missing original');
-      return response.Body as Readable;
-    },
-    () =>
-      disposeReplacedObject(db, async (key) => {
-        await s3.send(
-          new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
-          { abortSignal: AbortSignal.timeout(30000) },
-        );
-      }),
-  );
+  if (env.CIBO_INLINE_EXTRACTION !== 'false')
+    void runExtraction(db, s3, bucket, { ref: false });
   app.use(
     '/api',
     driveRouter({
       embeddings: provider,
       db,
       s3,
-      bucket: env.S3_BUCKET,
+      bucket,
       origin,
       clientId: env.GOOGLE_CLIENT_ID ?? '',
       backupDirectory: env.CIBO_BACKUP_SETTINGS_DIR,
