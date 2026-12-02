@@ -1717,6 +1717,46 @@ test('team approval, space access and original file lifecycle', async (t) => {
       const beforeWarm = meter.mock.callCount();
       assert.ok((await readTool('search_passages',args)).results.length);
       if (env.CIBO_SEARCH_CACHE !== 'false') assert.equal(meter.mock.callCount(),beforeWarm);
+      const calibratedModel = 'text-embedding-3-small@1536';
+      const calibratedProvider = {
+        model: calibratedModel,
+        embed: async () => [[1, ...Array<number>(1535).fill(0)]],
+      };
+      const { rows: [{ space }] } = await db.query(
+        'SELECT doc_space_idntfr AS space FROM doc_artcl WHERE artcl_idntfr=$1',
+        [goldenId],
+      );
+      await db.query('UPDATE doc_artcl_txt SET idx_mdl_nm=$2 WHERE artcl_idntfr=$1',
+        [goldenId, calibratedModel]);
+      await db.query(
+        `UPDATE doc_sctn_idx
+         SET emb_vctr=ARRAY[0.2,0.98]::real[]||array_fill(0::real,ARRAY[1534])
+         WHERE artcl_idntfr=$1`, [goldenId],
+      );
+      const discover = (fileId?: string) => searchPassages(
+        db, calibratedProvider, origin, space,
+        {kind:'mcp',hash:createHash('sha256').update(issued.token).digest('hex')},
+        'recovery deadline minutes', 5, fileId,
+      );
+      // Low positive cosine and incidental lexical matches are insufficient
+      // for discovery. The caller can still search inside a chosen source.
+      assert.deepEqual((await discover()).results, []);
+      assert.equal((await discover(goldenId)).results[0].segment, 1);
+      await db.query(
+        `UPDATE doc_sctn_idx
+         SET emb_vctr=ARRAY[0.5,0.866]::real[]||array_fill(0::real,ARRAY[1534])
+         WHERE artcl_idntfr=$1 AND sctn_sn=1`, [goldenId],
+      );
+      const supported = await discover();
+      assert.deepEqual(supported.results.map(({segment}) => segment), [1]);
+      assert.equal(new URL(supported.results[0].previewUrl).searchParams.get('segment'), '1');
+      await db.query('UPDATE doc_artcl_txt SET idx_mdl_nm=$2 WHERE artcl_idntfr=$1',
+        [goldenId, provider.model]);
+      for (const [index, passage] of goldenPassages.entries()) {
+        await db.query('UPDATE doc_sctn_idx SET emb_vctr=$3 WHERE artcl_idntfr=$1 AND sctn_sn=$2',
+          [goldenId, index, passage.vector]);
+      }
+
       await grant('active','editor',false);
       await assert.rejects(call('search_passages',args), /403|Forbidden/);
       assert.equal((await request('files/'+goldenId+'/text',member)).status,403);

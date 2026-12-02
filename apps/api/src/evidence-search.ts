@@ -149,6 +149,13 @@ export async function searchPassages(
   // candidate stages, replacing only the cosine calculation when enabled.
   const nativeCosine = process.env.CIBO_PGVECTOR === 'true';
   const spaceSearch = Boolean(nativeCosine && coarseVector && !fileId && !range);
+  // Calibrated for discovery with the full-size OpenAI small embedding.
+  // Explicit document and source-range searches keep their existing recall.
+  const minimumSimilarity =
+    !fileId && !range && embeddings.model === 'text-embedding-3-small@1536'
+      ? 0.30
+      : null;
+  const floorParam = nativeCosine ? '$16' : '$18';
   const storedPrefix = spaceSearch ? 'i.prefix' : 'i.emb_vctr[1:cardinality($14::real[])]';
   const prefixScore = nativeCosine
     ? `SELECT nullif(1 - (${storedPrefix}::public.vector OPERATOR(public.<=>) ($14::real[])::public.vector), 'NaN'::float8) AS sim`
@@ -240,6 +247,7 @@ export async function searchPassages(
             ${fullScore}
           ) sim
           WHERE (sim.score > 0 OR (sim.score IS NOT NULL AND coalesce(p.matches,0) > 0))
+          AND (${floorParam}::float8 IS NULL OR sim.score >= ${floorParam})
           ORDER BY relevance DESC,sim.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
         )
         SELECT r.artcl_idntfr AS "fileId",r.artcl_nm AS name,r.path,r.score,r.relevance AS "rankScore",
@@ -263,6 +271,7 @@ export async function searchPassages(
           coarseVector,
           shortlistSize,
           ...(nativeCosine ? [] : [queryNorm, coarseNorm]),
+          minimumSimilarity,
         ],
       );
     }),
