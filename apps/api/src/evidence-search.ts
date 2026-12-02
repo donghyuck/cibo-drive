@@ -165,7 +165,7 @@ export async function searchPassages(
         tree +
           `,
         permitted AS (${access}), eligible AS MATERIALIZED (
-          SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path, t.srch_sctn_list
+          SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path, t.cmp_sctn_ready,t.srch_sctn_list
           FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr)
           WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
             AND t.idx_stts_cd='ready' AND t.prcs_stts_cd='ready' AND t.idx_mdl_nm=$3
@@ -174,15 +174,21 @@ export async function searchPassages(
             AND ($13::text IS NULL OR lower(f.project_nm)=lower($13))
         ), passages AS MATERIALIZED (
           SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path,
-            (p.ordinality-1)::int AS sctn_sn, p.value AS passage,
-            lower(normalize(p.value->>'text',NFC)) AS body
-          FROM eligible f CROSS JOIN LATERAL jsonb_array_elements(f.srch_sctn_list) WITH ORDINALITY p
-          WHERE $7::text IS NULL OR (p.value->>'unit'=$7 AND (p.value->>'start')::int BETWEEN $8 AND $9)
+            p.sctn_sn,p.passage,p.body
+          FROM eligible f CROSS JOIN LATERAL (
+            SELECT s.sctn_sn,s.passage,coalesce(s.search_body,lower(normalize(s.passage->>'text',NFC))) AS body
+            FROM doc_cmp_sctn s WHERE f.cmp_sctn_ready AND s.artcl_idntfr=f.artcl_idntfr
+              AND ($7::text IS NULL OR (s.unit=$7 AND s.start_pos::int BETWEEN $8 AND $9))
+            UNION ALL
+            SELECT (j.ordinality-1)::int,j.value,lower(normalize(j.value->>'text',NFC))
+            FROM jsonb_array_elements(CASE WHEN NOT f.cmp_sctn_ready THEN f.srch_sctn_list END) WITH ORDINALITY j
+            WHERE $7::text IS NULL OR (j.value->>'unit'=$7 AND (j.value->>'start')::int BETWEEN $8 AND $9)
+          ) p
         ), lexical AS MATERIALIZED (
           SELECT p.*,
             0.3*terms.matches/nullif(cardinality($10::text[]),0) AS matches,
             CASE WHEN cardinality($11::text[])>0 AND
-              regexp_split_to_array(p.body,'[^a-z0-9]+') && $11::text[]
+              p.body ~ ('(^|[^a-z0-9])(' || array_to_string($11::text[],'|') || ')([^a-z0-9]|$)')
               THEN 0.25 ELSE 0 END AS identifier_boost,
             count(*) OVER () AS total
           FROM passages p
