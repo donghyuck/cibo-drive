@@ -310,7 +310,14 @@ body:has(.drive-view:not([hidden]) .workspace-reader) {overflow:hidden}
   box-shadow:0 6px 22px #0004;
   pointer-events:auto;
 }
-.operation-toast [role=status] {font-size:.9rem;overflow-wrap:anywhere}
+.operation-toast [role=status] {
+  margin:0;
+  padding:0;
+  background:transparent;
+  color:inherit;
+  font-size:.9rem;
+  overflow-wrap:anywhere;
+}
 .operation-toast > button {flex:none;color:var(--muted);min-height:36px;min-width:36px}
 @media (prefers-reduced-motion:no-preference) {
   .operation-toast[data-visible] {animation:operation-toast-in .16s ease-out}

@@ -331,6 +331,11 @@ test(
     assert.equal(await operationToast.getByRole('heading').count(),0);
     await operationToast.getByRole('button',{name:'알림 닫기'}).click();
     await operationToast.getByText('1개 파일을 업로드했습니다.',{exact:true}).waitFor({state:'hidden'});
+    const emptyToast = await operationToast.getByRole('status').evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return {width:rect.width,height:rect.height,background:getComputedStyle(el).backgroundColor};
+    });
+    assert.deepEqual(emptyToast,{width:0,height:0,background:'rgba(0, 0, 0, 0)'});
     await button(editor, existing + ' 미리보기').waitFor();
     for (const width of [1400,390]) {
       await editor.setViewportSize({width,height:900});
@@ -1750,7 +1755,9 @@ test(
       ...p,
       chapterTitle: '합성 책 제목',
     }));
-    legacy[2].text = '전자책 발행\n2016\n년\n05\n월\n13\n일\n전화\n02\n–\n325\n–\n5544\n'+legacy[2].text;
+    legacy[2].text = '전자책 발행\n2016\n년\n05\n월\n13\n일\n전화\n02\n–\n325\n–\n5544\n' +
+      '주소 서울시 예시구 양화로\n7\n길\n83\nISBN\n978\n-\n89\n-\n6848\n-\n932\n-\n7\n95000\n' +
+      legacy[2].text;
     await db.query(
       'UPDATE doc_artcl_txt SET src_sctn_list=$1 WHERE artcl_idntfr=$2',
       [JSON.stringify(legacy), books[0].id],
@@ -1791,6 +1798,8 @@ test(
     const readableText = (await oldBook.locator('.book-segment').allTextContents()).join('').replaceAll('\u2060','');
     assert.match(readableText,/2016년 05월 13일/);
     assert.match(readableText,/02–325–5544/);
+    assert.match(readableText,/양화로7길 83/);
+    assert.match(readableText,/ISBN 978-89-6848-932-7\n95000/);
     await old.close();
     const chapterRead = await read('read_file_text', {
       fileId: books[1].id,

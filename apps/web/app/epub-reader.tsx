@@ -34,6 +34,14 @@ function displayBookText(text: string) {
   return text
     .replace(/\b\d{4}\n년(?:\n\d{1,2}\n월(?:\n\d{1,2}\n일)?)?/gu,
       value => value.replace(/\n(?=[년월일])/gu,'\u2060').replaceAll('\n',' '))
+    .replace(/([가-힣]+로\n\d{1,5}\n?길)\n(?=\d{1,5}\b)/gu,
+      (_,road: string) => road.replaceAll('\n','\u2060')+' ')
+    .replace(/(\bISBN(?:[- ](?:10|13))?)\n(\d{1,13}(?:\n?[-–]\n?[0-9Xx]{1,7}){0,4})(?![0-9Xx]|\n?[-–])/giu,
+      (value,label: string,identifier: string) => {
+        const digits = identifier.replace(/[-–\n]/gu,'');
+        return /^(?:\d{13}|\d{9}[0-9Xx])$/u.test(digits)
+          ? label+' '+identifier.replaceAll('\n','\u2060') : value;
+      })
     .replace(/\b\d{2,3}\n[-–]\n\d{3,4}\n[-–]\n\d{4}\b/gu,value => value.replaceAll('\n','\u2060'));
 }
 
