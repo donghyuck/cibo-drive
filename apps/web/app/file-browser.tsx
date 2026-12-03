@@ -109,7 +109,10 @@ export function FileBrowser({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('전체');
   const [descending, setDescending] = useState(false);
-  const [grid, setGrid] = useState(true);
+  const [grid, setGrid] = useState(() => {
+    try { return localStorage.getItem('cibo-view') !== 'list'; }
+    catch { return true; }
+  });
   const [sortKey, setSortKey] = useState<FileSortKey>('name');
   const [desktopList, setDesktopList] = useState(false);
   useEffect(() => {
@@ -123,11 +126,6 @@ export function FileBrowser({
     setDescending(key === sortKey ? !descending : key === 'date' || key === 'size');
     setSortKey(key);
   }
-  useEffect(() => {
-    try {
-      setGrid(localStorage.getItem('cibo-view') !== 'list');
-    } catch {}
-  }, []);
   function chooseView(cards: boolean) {
     setGrid(cards);
     try {
