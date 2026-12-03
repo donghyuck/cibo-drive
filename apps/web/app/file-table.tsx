@@ -12,7 +12,7 @@ import {
   FileText,
   Folder as FolderIcon,
 } from 'lucide-react';
-import { useCatalogLabel } from './catalog-fields';
+import { FileKeywords, useCatalogLabel } from './catalog-fields';
 import type { Folder } from './file-browser';
 
 type Entry = Folder['entries'][number];
@@ -286,6 +286,7 @@ export function FileTable({
                             {detail}
                           </span>
                         )}
+                        {!item.folder && <FileKeywords keywords={item.keywords} />}
                       </span>
                       {item.folder && item.file_count !== undefined && (
                         <small

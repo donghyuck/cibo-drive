@@ -10,7 +10,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import pg from 'pg';
@@ -291,7 +291,27 @@ test(
     await owner.getByLabel('분류 단어 (한 줄에 하나, 최대 30개)').fill('교육 운영');
     await button(owner,'자료 유형 저장').click();
     await owner.getByText('자료 유형을 저장했습니다.').waitFor();
-    assert.ok(await owner.getByLabel('편집할 자료 유형').inputValue());
+    const savedTypeId = await owner.getByLabel('편집할 자료 유형').inputValue();
+    assert.ok(savedTypeId);
+    const filterPage = await editor.context().newPage();
+    await filterPage.goto(origin);
+    await button(filterPage,'지식 검색').click();
+    const knowledgeTypes = filterPage.getByRole('combobox',{name:'검색 자료 유형'});
+    await knowledgeTypes.selectOption(savedTypeId);
+    await owner.getByLabel('자동 분류에 사용').uncheck();
+    await button(owner,'자료 유형 저장').click();
+    await owner.getByText('자료 유형을 저장했습니다.').waitFor();
+    const activeType = await owner.request.post(origin+'/api/admin/document-types',{
+      headers:{Origin:origin},
+      data:{name:'지식 검색 시험 유형',description:'활성 유형 필터 검증',terms:[],active:true},
+    });
+    assert.equal(activeType.status(),201);
+    await filterPage.reload();
+    await button(filterPage,'지식 검색').click();
+    await knowledgeTypes.selectOption({label:'지식 검색 시험 유형'});
+    assert.equal(await knowledgeTypes.locator('option').filter({hasText:'교육 운영안'}).count(),0);
+    assert.equal(await knowledgeTypes.inputValue(),(await activeType.json()).id);
+    await filterPage.close();
     await setting(owner,'계정과 접근');
     assert.equal((await editor.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: deletion })).status(), 403);
     assert.equal((await editor.request.post(backupUrl, { headers: { Origin: origin }, data: persisted })).status(), 403);
@@ -950,6 +970,16 @@ test(
     await taxonomySearch.getByRole('combobox',{name:'파일 검색 범위'}).selectOption('space');
     await taxonomySearch.getByRole('textbox',{name:'핵심 키워드',exact:true}).fill(beforeCatalog.keywords[0]);
     await button(taxonomySearch,'개정.txt 미리보기').waitFor();
+    for (const [width,view] of [[1400,'목록 보기'],[390,'목록 보기'],[390,'격자 보기']] as const) {
+      await taxonomySearch.setViewportSize({width,height:844});
+      await button(taxonomySearch,view).click();
+      const entry = button(taxonomySearch,'개정.txt 미리보기');
+      const labels = entry.locator('.file-keyword');
+      await labels.first().waitFor();
+      assert.deepEqual(await labels.allTextContents(),beforeCatalog.keywords.slice(0,3));
+      assert.match(await entry.getAttribute('aria-description') ?? '',/핵심 키워드/);
+    }
+    await taxonomySearch.setViewportSize({width:1400,height:900});
     const reprocess = button(taxonomySearch,'자료 재처리 선택');
     await reprocess.click();
     await taxonomySearch.getByRole('checkbox',{name:'개정.txt 재처리 선택'}).check();
@@ -1693,14 +1723,14 @@ test(
     });
     assert.equal(pdfUpload.status(),201);
     const pdfId = (await pdfUpload.json()).id;
-    while (
-      await extractNext(
-        db,
-        async (key) =>
-          (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key })))
-            .Body as Readable,
-      )
-    ) {}
+    const {rows:[pdfFile]} = await db.query('SELECT s3_objt_key AS key FROM doc_artcl WHERE artcl_idntfr=$1',[pdfId]);
+    let pdfAttempts = 0;
+    while (await extractNext(db,async (key)=>{
+      // Simulate a failed primary parse before supplying the valid original to the fallback.
+      if (key===pdfFile.key && ++pdfAttempts===1) return Readable.from(Buffer.from('invalid PDF bytes'));
+      return (await s3.send(new GetObjectCommand({Bucket:bucket,Key:key}))).Body as Readable;
+    })) {}
+    assert.equal(pdfAttempts,2);
     while (await thumbnailNext(db, async (key) =>
       (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }))).Body as Readable)) {}
     const thumbs = await owner.context().newPage();

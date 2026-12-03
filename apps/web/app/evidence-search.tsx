@@ -1,6 +1,6 @@
 import { LoadingStatus } from './loading-status';
-import { CatalogOptions } from './catalog-fields';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { CatalogOptions, CatalogTypes } from './catalog-fields';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowUpRight, ArrowUp } from 'lucide-react';
 import { api } from './drive-api';
 import { sourceLocation, type Section } from './document-sources';
@@ -37,7 +37,9 @@ export function EvidenceSearch({
   const request = useRef<AbortController | null>(null);
   const [question, setQuestion] = useState('');
   const [keyword,setKeyword] = useState("");
-  const [documentType,setDocumentType] = useState(initialDocumentType);
+  const [selectedType,setDocumentType] = useState(initialDocumentType);
+  const definitions = useContext(CatalogTypes);
+  const documentType = definitions.some(type=>type.id===selectedType && type.active) ? selectedType : '';
   const [project,setProject] = useState(initialProject);
   const [turns, setTurns] = useState<SearchTurn[]>([]);
   const busy = turns.at(-1)?.state === 'pending';
@@ -121,7 +123,7 @@ export function EvidenceSearch({
           <div className="composer-controls">
             <div className="catalog-filters">
               <select className="form-select" aria-label="검색 자료 유형" value={documentType} onChange={e=>setDocumentType(e.target.value)}>
-                <option value="">모든 자료 유형</option><CatalogOptions/>
+                <option value="">모든 자료 유형</option><CatalogOptions activeOnly/>
               </select>
               <input aria-label="검색 핵심 키워드" placeholder="핵심 키워드" value={keyword} maxLength={48} onChange={e=>setKeyword(e.target.value)}/>
               <input aria-label="검색 프로젝트" placeholder="프로젝트 이름" value={project} maxLength={80} onChange={e=>setProject(e.target.value)}/>
