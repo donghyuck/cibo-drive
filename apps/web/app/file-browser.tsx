@@ -1,3 +1,4 @@
+import { useDriveLocale } from './drive-language';
 import { LoadingStatus } from './loading-status';
 import { OperationToast, type OperationNotice } from './operation-toast';
 import { CatalogOptions, keywordKey, useCatalogLabel, matchesCatalog, type CatalogType } from './catalog-fields';
@@ -79,6 +80,7 @@ export function FileBrowser({
   active: boolean;
   uploadLimit?: number;
 }) {
+  const {label} = useDriveLocale();
   const [folder, setFolder] = useState(initial);
   useEffect(() => {
     if (uploadLimit !== undefined) setFolder(previous=>({...previous,uploadLimitMiB:uploadLimit}));
@@ -534,7 +536,7 @@ export function FileBrowser({
         <header className={showWorkspaceImage ? 'folder-top folder-top-illustrated' : 'folder-top'}>
         {showWorkspaceImage && <img className="folder-top-art" src={workspaceArchive.src}
           width={workspaceArchive.width} height={workspaceArchive.height} alt="" />}
-        <nav className="crumbs" aria-label="폴더 경로">
+        <nav className="crumbs" aria-label={label('폴더 경로','Folder path')}>
           <button
             className="path-shortcut"
             disabled={busy || !current.parent_id}
@@ -542,7 +544,7 @@ export function FileBrowser({
             {...dropTarget(initial.current.id, trail[0].name)}
           >
             <Home />
-            최상위로
+            {label('최상위로','Go to root')}
           </button>
           <button
             className="path-shortcut"
@@ -560,7 +562,7 @@ export function FileBrowser({
                 )
               : {})}
           >
-            <ArrowUp />한 단계 위로
+            <ArrowUp />{label('한 단계 위로','Go up one level')}
           </button>
           <span className="crumb-divider" aria-hidden="true">
             /
@@ -597,9 +599,9 @@ export function FileBrowser({
               <div>
                 <h1 ref={folderHeading} tabIndex={-1}>{current.name}</h1>
                 <p>
-                  폴더 {folder.entries.filter((i) => i.folder).length}개{' '}
-                  <span>·</span> 파일{' '}
-                  {folder.entries.filter((i) => !i.folder).length}개
+                  {label('폴더','Folders')} {folder.entries.filter((i) => i.folder).length}
+                  {label('개','')} <span>·</span> {label('파일','Files')}{' '}
+                  {folder.entries.filter((i) => !i.folder).length}{label('개','')}
                 </p>
               </div>
             </div>
@@ -614,7 +616,7 @@ export function FileBrowser({
                       dialog.current?.showModal();
                     }}
                   >
-                    <FolderPlus />새 폴더
+                    <FolderPlus />{label('새 폴더','New folder')}
                   </button>
                   <input
                     hidden
@@ -622,7 +624,7 @@ export function FileBrowser({
                     type="file"
                     multiple
                     accept=".pdf,.docx,.txt,.md,.epub"
-                    aria-label="업로드할 파일"
+                    aria-label={label('업로드할 파일','Files to upload')}
                     aria-describedby="upload-hint"
                     onChange={(e) => {
                       upload(Array.from(e.target.files ?? []));
@@ -636,36 +638,36 @@ export function FileBrowser({
         </div>
         </header>
         {writable && <div className="upload-zone" data-dragging={dragging || undefined}>
-          <Upload aria-hidden /><span>이곳에 파일 놓기</span>
-          <button className="primary" type="button" aria-describedby="upload-hint" disabled={busy} onClick={()=>picker.current?.click()}>파일 선택</button>
+          <Upload aria-hidden /><span>{label('이곳에 파일 놓기','Drop files here')}</span>
+          <button className="primary" type="button" aria-describedby="upload-hint" disabled={busy} onClick={()=>picker.current?.click()}>{label('파일 선택','Choose files')}</button>
           <small id="upload-hint">{uploadHint}</small>
         </div>}
         <div className="tools">
           <div className="file-search-controls">
-            <select className="form-select" aria-label="파일 검색 범위" value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
-              <option value="folder">현재 폴더</option><option value="space">팀 전체</option>
+            <select className="form-select" aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
+              <option value="folder">{label('현재 폴더','Current folder')}</option><option value="space">{label('팀 전체','Entire workspace')}</option>
             </select>
-            <input type="search" aria-label="파일명 검색" placeholder="파일명 검색" maxLength={200}
+            <input type="search" aria-label={label('파일명 검색','Search filenames')} placeholder={label('파일명 검색','Search filenames')} maxLength={200}
               value={query} onChange={event=>{setRemote(undefined);setQuery(event.currentTarget.value);}} />
           </div>
-          <div className="filters" aria-label="항목 종류">
-            {['전체', '폴더', '파일'].map((f) => (
+          <div className="filters" aria-label={label('항목 종류','Item type')}>
+            {([['전체','All'],['폴더','Folders'],['파일','Files']] as const).map(([f,english]) => (
               <button
                 key={f}
                 aria-pressed={filter === f}
                 onClick={() => setFilter(f)}
               >
-                {f}
+                {label(f,english)}
               </button>
             ))}
           </div>
           <div className="catalog-filters">
-            <input aria-label="핵심 키워드" placeholder="핵심 키워드" value={keyword} maxLength={48} onChange={event=>setKeyword(event.target.value)}/>
-            <select className="form-select" aria-label="자료 유형" value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
-              <option value="">모든 자료 유형</option><CatalogOptions/>
+            <input aria-label={label('핵심 키워드','Keywords')} placeholder={label('핵심 키워드','Keywords')} value={keyword} maxLength={48} onChange={event=>setKeyword(event.target.value)}/>
+            <select className="form-select" aria-label={label('자료 유형','Document type')} value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
+              <option value="">{label('모든 자료 유형','All document types')}</option><CatalogOptions/>
             </select>
-            {projects.length>0 && <select className="form-select" aria-label="프로젝트 필터" value={currentProject} onChange={e=>setProjectFilter(e.target.value)}>
-              <option value="">모든 프로젝트</option>{projects.map(project=><option key={project}>{project}</option>)}
+            {projects.length>0 && <select className="form-select" aria-label={label('프로젝트 필터','Project filter')} value={currentProject} onChange={e=>setProjectFilter(e.target.value)}>
+              <option value="">{label('모든 프로젝트','All projects')}</option>{projects.map(project=><option key={project}>{project}</option>)}
             </select>}
           </div>
           {canClassify && <div className="catalog-reprocess">
@@ -688,9 +690,9 @@ export function FileBrowser({
           </div>}
           <div className="display">
             <label className="file-sort-label">
-              <select className="form-select" aria-label="정렬 기준" value={sortKey} onChange={event => setSort(event.target.value as FileSortKey)}>
-                <option value="name">이름순</option><option value="date">등록일순</option><option value="size">크기순</option>
-                <option value="format">형식순</option><option value="category">자료 유형순</option><option value="project">프로젝트순</option>
+              <select className="form-select" aria-label={label('정렬 기준','Sort by')} value={sortKey} onChange={event => setSort(event.target.value as FileSortKey)}>
+                <option value="name">{label('이름순','Name')}</option><option value="date">{label('등록일순','Date added')}</option><option value="size">{label('크기순','Size')}</option>
+                <option value="format">{label('형식순','Format')}</option><option value="category">{label('자료 유형순','Document type')}</option><option value="project">{label('프로젝트순','Project')}</option>
               </select>
             </label>
             <button
@@ -705,14 +707,14 @@ export function FileBrowser({
             </button>
             <div className="switch">
               <button
-                aria-label="목록 보기"
+                aria-label={label('목록 보기','List view')}
                 aria-pressed={!grid}
                 onClick={() => chooseView(false)}
               >
                 <List />
               </button>
               <button
-                aria-label="격자 보기"
+                aria-label={label('격자 보기','Grid view')}
                 aria-pressed={grid}
                 onClick={() => chooseView(true)}
               >
@@ -991,7 +993,7 @@ export function FileBrowser({
             }}
           >
             <header>
-              <h2 id="folder-title">새 폴더</h2>
+              <h2 id="folder-title">{label('새 폴더','New folder')}</h2>
               <button
                 type="button"
                 className="icon"

@@ -201,6 +201,20 @@ test(
     await landing.locator('.drive-shell[data-appearance=day]').waitFor();
     assert.equal(await landing.locator('.drive-shell').evaluate(el=>getComputedStyle(el).getPropertyValue('--accent').trim()),'#26697a');
     await landing.locator('.desktop-rail .avatar').getByText('O',{exact:true}).waitFor();
+    await landing.locator('#desktop-sidebar .account-menu > summary').click();
+    await landing.getByRole('button',{name:'설정',exact:true}).click();
+    await landing.getByRole('button',{name:'언어',exact:true}).click();
+    await landing.getByLabel('표시 언어').selectOption('en');
+    await landing.getByRole('heading',{name:'Language',exact:true}).waitFor();
+    assert.equal(await landing.locator('html').getAttribute('lang'),'en');
+    await landing.reload();
+    await landing.locator('#desktop-sidebar summary[aria-label="Account menu"]').click();
+    await landing.getByRole('button',{name:'Settings',exact:true}).click();
+    await landing.getByRole('button',{name:'Language',exact:true}).click();
+    assert.equal(await landing.getByLabel('Display language').inputValue(),'en');
+    await landing.getByLabel('Display language').selectOption('ko');
+    await landing.getByRole('heading',{name:'언어',exact:true}).waitFor();
+    assert.equal(await landing.locator('html').getAttribute('lang'),'ko');
     await signInContext.close();
     const login = async (subject: string) => {
       const ctx = await browser.newContext();
@@ -794,6 +808,40 @@ test(
     const cited = editor.getByRole('region', { name: existing });
     await cited.getByText('1줄', { exact: true }).waitFor();
     await cited.getByText(bytes.toString(), { exact: true }).waitFor();
+    const translatedPage = await editor.context().newPage();
+    await translatedPage.addInitScript(`
+      Object.defineProperty(window,'LanguageDetector',{configurable:true,value:{
+        availability:async()=>'available',
+        create:async()=>({detect:async(text)=>[
+          {detectedLanguage:text.includes('承認')?'ja':text.includes('복구')?'ko':'en',confidence:.99},
+        ]}),
+      }});
+      Object.defineProperty(window,'Translator',{configurable:true,value:{
+        availability:async({sourceLanguage})=>sourceLanguage==='ja'?'downloadable':'available',
+        create:async({sourceLanguage,targetLanguage})=>({
+          translate:async()=>sourceLanguage==='ja' && targetLanguage==='ko'?'승인 조건 번역':'복구 정책 번역',
+          destroy() {},
+        }),
+      }});
+    `);
+    const originals = ['Recovery requires two approvals.','承認条件を確認します。','복구 전에 승인을 받습니다.'];
+    await translatedPage.route(origin+'/api/search/passages',route=>route.fulfill({json:{
+      results:originals.map((text,offset)=>({...hit,text,offset})),
+    }}));
+    await translatedPage.goto(origin);
+    await button(translatedPage,'지식 검색').click();
+    const translatedSearch = translatedPage.getByRole('region',{name:'지식 검색'});
+    await translatedSearch.getByLabel('내 문서에 질문하기').fill('복구 정책을 알려줘');
+    await translatedSearch.getByRole('button',{name:'검색',exact:true}).click();
+    await translatedSearch.locator('.evidence-translation[lang=ko]').getByText('복구 정책 번역',{exact:true}).waitFor();
+    await translatedSearch.getByRole('button',{name:'번역 보기',exact:true}).click();
+    await translatedSearch.locator('.evidence-translation[lang=ko]').getByText('승인 조건 번역',{exact:true}).waitFor();
+    for (const original of originals) {
+      await translatedSearch.getByRole('button',{name:new RegExp(original)}).waitFor();
+    }
+    assert.equal(await translatedSearch.locator('.evidence-translation[lang=ko]').count(),2);
+    await translatedPage.close();
+
     await editor.locator('.workspace-reader').getByRole('button',{name:/돌아가기/}).click();
     const questionInput = evidencePage.getByLabel('내 문서에 질문하기');
     await questionInput.fill('인수시험에서 확인하는 항목은 무엇인가요?');

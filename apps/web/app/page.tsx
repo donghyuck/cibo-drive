@@ -1,5 +1,6 @@
 'use client';
 
+import { DriveLocale, LanguageSettings, useDriveLanguage } from './drive-language';
 import { LoadingStatus } from './loading-status';
 import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './drive-theme';
 import { ArrowUpRight, X } from 'lucide-react';
@@ -107,6 +108,8 @@ export default function Drive() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [folder, setFolder] = useState<Folder | null>(null);
   const theme = useDriveAppearance();
+  const locale = useDriveLanguage();
+  const {label} = locale;
   const [signingIn, setSigningIn] = useState(false);
   const signInDialog = useRef<HTMLDialogElement>(null);
   const [clientId, setClientId] = useState('');
@@ -209,6 +212,7 @@ export default function Drive() {
     if (user) setSigningIn(false);
   }, [signingIn, user]);
   return (
+    <DriveLocale.Provider value={locale}>
     <DriveTheme.Provider value={theme}>
     <CatalogTypes.Provider value={canSearch || canManage ? catalogTypes : []}>
     <div data-appearance={theme.appearance} style={theme.style} className={!sessionChecked || (user && readingQuery) ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell'}>
@@ -237,15 +241,15 @@ export default function Drive() {
         {sessionChecked && !readingQuery && user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setSettings('backup')} />}
         {message && <p role="alert">{message}</p>}
         {!sessionChecked && <section className="session-landing" aria-label="Cibo Drive 시작">
-          <LoadingStatus>{readingQuery ? '전용 뷰어를 여는 중…' : '세션을 확인하는 중…'}</LoadingStatus>
+          <LoadingStatus>{readingQuery ? label('전용 뷰어를 여는 중…','Opening document reader…') : label('세션을 확인하는 중…','Checking session…')}</LoadingStatus>
         </section>}
         {sessionChecked && !user && (
           <section className="drive-landing">
             <img src="/icon.png" alt="" className="landing-logo" width="100" height="100"/>
             <h1>Cibo Drive</h1>
-            <p>팀 문서를 한곳에 보관하고,<br/>질문으로 원문의 페이지까지 찾아보세요.</p>
-            <button className="landing-login" onClick={() => setSigningIn(true)}>로그인</button>
-            <a href="/about">Cibo Drive에 대해 알아보기 <ArrowUpRight size={16}/></a>
+            <p>{label('팀 문서를 한곳에 보관하고,','Store team documents in one place and')}<br/>{label('질문으로 원문의 페이지까지 찾아보세요.','find the original pages by asking a question.')}</p>
+            <button className="landing-login" onClick={() => setSigningIn(true)}>{label('로그인','Sign in')}</button>
+            <a href="/about">{label('Cibo Drive에 대해 알아보기','About Cibo Drive')} <ArrowUpRight size={16}/></a>
             {signingIn && <Script
               src="https://accounts.google.com/gsi/client"
               onReady={() => { setLoginError(false); setReady(true); }}
@@ -315,13 +319,14 @@ export default function Drive() {
               }
             }} onClose={() => setSettings(null)}>
             {settingsPanel === 'profile' && <section className="admin profile-settings">
-              <h2>계정</h2>
-              <dl><dt>이메일</dt><dd>{user.email}</dd>
-                <dt>역할</dt><dd>{{admin:'관리자',editor:'편집자',viewer:'조회자'}[user.role]}</dd>
-                <dt>상태</dt><dd>{{active:'활성',pending:'승인 대기',suspended:'정지'}[user.status]}</dd>
-                <dt>공간 접근</dt><dd>{user.space_id?'허용':'권한 없음'}</dd></dl>
+              <h2>{label('계정','Account')}</h2>
+              <dl><dt>{label('이메일','Email')}</dt><dd>{user.email}</dd>
+                <dt>{label('역할','Role')}</dt><dd>{{admin:label('관리자','Administrator'),editor:label('편집자','Editor'),viewer:label('조회자','Viewer')}[user.role]}</dd>
+                <dt>{label('상태','Status')}</dt><dd>{{active:label('활성','Active'),pending:label('승인 대기','Pending approval'),suspended:label('정지','Suspended')}[user.status]}</dd>
+                <dt>{label('공간 접근','Workspace access')}</dt><dd>{user.space_id?label('허용','Granted'):label('권한 없음','Unavailable')}</dd></dl>
             </section>}
             {settingsPanel === 'theme' && <ThemeSettings />}
+            {settingsPanel === 'language' && <LanguageSettings />}
             {settingsPanel === 'mcp' && <McpConnections canIssue={canSearch} />}
             {settingsPanel === 'backup' && <BackupSettings />}
             {settingsPanel === 'indexing' && <IndexOperations />}
@@ -356,5 +361,6 @@ export default function Drive() {
     </div>
     </CatalogTypes.Provider>
     </DriveTheme.Provider>
+    </DriveLocale.Provider>
   );
 }

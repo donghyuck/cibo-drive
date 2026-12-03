@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { DriveLanguage } from './drive-language';
 import { CitedText, type Citation } from './cited-text';
 import { api, post } from './drive-api';
 
@@ -19,13 +20,15 @@ type TextPage = {
   offset: number;
   nextOffset: number | null;
 };
-export function sourceLocation(s: Section) {
+export function sourceLocation(s: Section, language: DriveLanguage = 'ko') {
   const n = s.start === s.end ? String(s.start) : s.start + '–' + s.end;
   if (s.unit === 'chapter') {
     const title = s.tocPath?.join(' › ') || (s.titleSource === 'heading' ? s.chapterTitle : '');
-    return title ? title + ' · 구간 ' + n : '구간 ' + n;
+    const section = (language === 'ko' ? '구간 ' : 'Section ') + n;
+    return title ? title + ' · ' + section : section;
   }
-  return n + { page: '페이지', paragraph: '문단', line: '줄' }[s.unit];
+  return language === 'ko' ? n + {page:'페이지',paragraph:'문단',line:'줄'}[s.unit]
+    : {page:'Page ',paragraph:'Paragraph ',line:'Line '}[s.unit] + n;
 }
 export function DocumentSources({
   fileId,

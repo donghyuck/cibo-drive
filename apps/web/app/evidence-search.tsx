@@ -1,3 +1,5 @@
+import { useDriveLocale } from './drive-language';
+import { EvidenceTranslation } from './evidence-translation';
 import { LoadingStatus } from './loading-status';
 import { CatalogOptions } from './catalog-fields';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -31,6 +33,7 @@ export function EvidenceSearch({
   initialProject?:string;
   open: (hit: EvidenceHit) => void;
 }) {
+  const {label} = useDriveLocale();
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (active) field.current?.focus({preventScroll:true}); }, [active]);
   const newest = useRef<HTMLElement>(null);
@@ -81,27 +84,27 @@ export function EvidenceSearch({
   return (
     <section className="evidence-workspace" aria-labelledby="evidence-title">
       <header className="evidence-workspace-bar">
-        <h2 id="evidence-title">지식 검색</h2>
-        <small>검색 범위 · 팀 문서 공간</small>
+        <h2 id="evidence-title">{label('지식 검색','Knowledge Search')}</h2>
+        <small>{label('검색 범위 · 팀 문서 공간','Search scope · Team workspace')}</small>
       </header>
       <div className="evidence-history">
-        {!turns.length && <p className="evidence-empty">문서에 대해 질문하면 관련 문단과 원문 위치를 확인할 수 있습니다.</p>}
+        {!turns.length && <p className="evidence-empty">{label('문서에 대해 질문하면 관련 문단과 원문 위치를 확인할 수 있습니다.','Ask about your documents to find relevant passages and source locations.')}</p>}
         {turns.map((turn, index) => (
           <article key={index} ref={index === turns.length - 1 ? newest : undefined}
             className="evidence-turn" aria-labelledby={'evidence-question-' + index}>
             <h3 id={'evidence-question-' + index}>{turn.question}</h3>
-            {turn.state === 'pending' && <LoadingStatus>관련 문단을 찾고 있습니다…</LoadingStatus>}
+            {turn.state === 'pending' && <LoadingStatus>{label('관련 문단을 찾고 있습니다…','Finding relevant passages…')}</LoadingStatus>}
             {turn.state === 'failed' && <p role="alert">{turn.message}</p>}
             {turn.state === 'done' && (
               turn.groups.length > 0
                 ? <EvidenceSources groups={turn.groups} open={open} />
-                : <p role="status">검색할 수 있는 문단이 없습니다.</p>
+                : <p role="status">{label('검색할 수 있는 문단이 없습니다.','No matching passages.')}</p>
             )}
           </article>
         ))}
       </div>
       <form className="evidence-composer" onSubmit={search}>
-        <label className="question-label" htmlFor="drive-question">내 문서에 질문하기</label>
+        <label className="question-label" htmlFor="drive-question">{label('내 문서에 질문하기','Ask about my documents')}</label>
         <div className="evidence-input">
           <textarea
             id="drive-question"
@@ -116,17 +119,17 @@ export function EvidenceSearch({
             maxLength={2000}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="문서에서 무엇을 찾고 싶으세요?"
+            placeholder={label('문서에서 무엇을 찾고 싶으세요?','What would you like to find in your documents?')}
           />
           <div className="composer-controls">
             <div className="catalog-filters">
-              <select className="form-select" aria-label="검색 자료 유형" value={documentType} onChange={e=>setDocumentType(e.target.value)}>
-                <option value="">모든 자료 유형</option><CatalogOptions/>
+              <select className="form-select" aria-label={label('검색 자료 유형','Search document type')} value={documentType} onChange={e=>setDocumentType(e.target.value)}>
+                <option value="">{label('모든 자료 유형','All document types')}</option><CatalogOptions/>
               </select>
-              <input aria-label="검색 핵심 키워드" placeholder="핵심 키워드" value={keyword} maxLength={48} onChange={e=>setKeyword(e.target.value)}/>
-              <input aria-label="검색 프로젝트" placeholder="프로젝트 이름" value={project} maxLength={80} onChange={e=>setProject(e.target.value)}/>
+              <input aria-label={label('검색 핵심 키워드','Search keywords')} placeholder={label('핵심 키워드','Keywords')} value={keyword} maxLength={48} onChange={e=>setKeyword(e.target.value)}/>
+              <input aria-label={label('검색 프로젝트','Search project')} placeholder={label('프로젝트 이름','Project name')} value={project} maxLength={80} onChange={e=>setProject(e.target.value)}/>
             </div>
-            <button className="primary" type="submit" aria-label="검색" title="검색" disabled={busy || !question.trim()}>
+            <button className="primary" type="submit" aria-label={label('검색','Search')} title={label('검색','Search')} disabled={busy || !question.trim()}>
               <ArrowUp size={16} />
             </button>
           </div>
@@ -140,9 +143,10 @@ function EvidenceSources({ groups, open }: {
   groups: EvidenceHit[][];
   open: (hit: EvidenceHit) => void;
 }) {
+  const {language,label} = useDriveLocale();
   return (
     <div className="evidence-sources">
-      <h4>근거와 출처</h4>
+      <h4>{label('근거와 출처','Evidence and sources')}</h4>
       <ul>
         {groups.map(group => (
           <li className="evidence-source-group"
@@ -150,17 +154,19 @@ function EvidenceSources({ groups, open }: {
             <strong>{group[0].name}</strong>
             {group[0].path.length > 1 && <small>{group[0].path.slice(0, -1).join(' / ')}</small>}
             {group.map(hit => (
-              <button type="button"
-                key={[hit.fileId, hit.segment, hit.offset].join(':')}
-                className="evidence-hit"
-                onClick={() => open(hit)}
-                aria-label={hit.name + ' · ' + sourceLocation(hit) + ' · ' + hit.text.slice(0, 60)}>
-                <span className="evidence-title-row">
-                  {sourceLocation(hit)}
-                  <ArrowUpRight size={16} aria-hidden="true" />
-                </span>
-                <span className="evidence-excerpt">{hit.text}</span>
-              </button>
+              <div key={[hit.fileId, hit.segment, hit.offset].join(':')}>
+                <button type="button"
+                  className="evidence-hit"
+                  onClick={() => open(hit)}
+                  aria-label={hit.name + ' · ' + sourceLocation(hit,language) + ' · ' + hit.text.slice(0, 60)}>
+                  <span className="evidence-title-row">
+                    {sourceLocation(hit,language)}
+                    <ArrowUpRight size={16} aria-hidden="true" />
+                  </span>
+                  <span className="evidence-excerpt">{hit.text}</span>
+                </button>
+                <EvidenceTranslation key={language} text={hit.text} />
+              </div>
             ))}
           </li>
         ))}

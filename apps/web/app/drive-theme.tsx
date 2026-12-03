@@ -1,5 +1,6 @@
 'use client';
 
+import { useDriveLocale } from './drive-language';
 import { createContext, useContext, useEffect, useState, type CSSProperties } from 'react';
 import { Moon, Sun } from 'lucide-react';
 
@@ -81,26 +82,30 @@ export function useDriveAppearance() {
 
 export const DriveTheme = createContext<ReturnType<typeof useDriveAppearance> | null>(null);
 export function ThemeSwitch() {
+  const {label} = useDriveLocale();
   const theme = useContext(DriveTheme);
   if (!theme) return null;
   const {appearance,toggle} = theme;
-  const next = appearance === 'night' ? '주간 테마' : '야간 테마';
-  return <button className="theme-switch" aria-label={next+'로 전환'} title={next+'로 전환'} onClick={toggle}>
+  const next = appearance === 'night' ? label('주간 테마','Light theme') : label('야간 테마','Dark theme');
+  const action = appearance === 'night'
+    ? label('주간 테마로 전환','Switch to light theme') : label('야간 테마로 전환','Switch to dark theme');
+  return <button className="theme-switch" aria-label={action} title={action} onClick={toggle}>
     {appearance === 'night' ? <Sun size={18} /> : <Moon size={18} />}<span>{next}</span>
   </button>;
 }
 
 export function ThemeSettings() {
+  const {label} = useDriveLocale();
   const theme = useContext(DriveTheme)!;
-  const labels = {system:'시스템',day:'주간',night:'야간'} as const;
-  const fields = [['accent','액센트'],['background','배경색'],['text','글자색']] as const;
+  const labels = {system:label('시스템','System'),day:label('주간','Light'),night:label('야간','Dark')};
+  const fields = [['accent',label('액센트','Accent')],['background',label('배경색','Background')],['text',label('글자색','Text color')]] as const;
   const warning = contrast(theme.colors.text,theme.colors.background)<4.5
-    ? '글자색과 배경색의 대비가 낮습니다.'
-    : contrast(theme.colors.accent,theme.colors.background)<4.5 ? '링크에 쓰이는 액센트와 배경색의 대비가 낮습니다.' : '';
+    ? label('글자색과 배경색의 대비가 낮습니다.','Text and background colors have low contrast.')
+    : contrast(theme.colors.accent,theme.colors.background)<4.5 ? label('링크에 쓰이는 액센트와 배경색의 대비가 낮습니다.','Link and background colors have low contrast.') : '';
   return <section className="theme-settings">
-    <h2>테마 설정</h2>
+    <h2>{label('테마 설정','Appearance')}</h2>
     <fieldset className="theme-modes">
-      <legend>색상 모드</legend>
+      <legend>{label('색상 모드','Color mode')}</legend>
       <div className="appearance-options">
         {Object.entries(labels).map(([value,label]) => <label key={value} data-scheme={value}>
           <input type="radio" name="appearance" checked={theme.mode===value} onChange={() => theme.choose(value as Appearance)} />
@@ -109,13 +114,13 @@ export function ThemeSettings() {
         </label>)}
       </div>
     </fieldset>
-    <p className="settings-note">편집 중인 모드 · {labels[theme.appearance]}</p>
+    <p className="settings-note">{label('편집 중인 모드 · ','Editing · ')}{labels[theme.appearance]}</p>
     {fields.map(([key,label]) => <div className="theme-color-row" key={key}>
       <label htmlFor={'theme-'+key}>{label}</label>
       <div><input type="color" id={'theme-'+key} value={theme.colors[key]}
         onChange={event=>theme.setColor(key,event.currentTarget.value)} /><output htmlFor={'theme-'+key}>{theme.colors[key].toUpperCase()}</output></div>
     </div>)}
     {warning && <p role="status">{warning}</p>}
-    <button type="button" onClick={theme.reset}>이 모드의 기본 색으로 복원</button>
+    <button type="button" onClick={theme.reset}>{label('이 모드의 기본 색으로 복원','Reset this color mode')}</button>
   </section>;
 }
