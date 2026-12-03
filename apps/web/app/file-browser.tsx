@@ -1,7 +1,7 @@
 import { useDriveLocale } from './drive-language';
 import { LoadingStatus } from './loading-status';
 import { OperationToast, type OperationNotice } from './operation-toast';
-import { CatalogOptions, keywordKey, useCatalogLabel, matchesCatalog, type CatalogType } from './catalog-fields';
+import { CatalogOptions, FileKeywords, keywordKey, useCatalogLabel, matchesCatalog, type CatalogType } from './catalog-fields';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
 import {
   Eye,
@@ -469,6 +469,7 @@ export function FileBrowser({
       onDragEnd={endDrag}
       disabled={item.folder && busy}
       aria-label={item.folder ? undefined : item.name + ' 미리보기'}
+      aria-description={!item.folder && item.keywords?.length ? '핵심 키워드 '+item.keywords.slice(0,3).join(', ') : undefined}
       onClick={() => item.folder ? navigate(item.id) : openPreview(item)}
     >{body}</button>;
   }
@@ -789,6 +790,7 @@ export function FileBrowser({
                     </span>
                     <span className="filename">
                       <span>{item.name}</span>
+                      {!item.folder && <FileKeywords keywords={item.keywords} />}
                       {item.folder && item.file_count !== undefined && (
                         <small className="folder-count">
                           {item.file_count === 0
