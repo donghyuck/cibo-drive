@@ -1,5 +1,6 @@
 import { LoadingStatus } from './loading-status';
 import { DocumentCatalog } from './catalog-fields';
+import { FileInformation } from './file-information';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowLeft, Info, Maximize2, Minimize2 } from 'lucide-react';
 import type { EvidenceHit } from './evidence-search';
@@ -8,8 +9,6 @@ import { DocumentSources, sourceLocation } from './document-sources';
 import { EpubReader } from './epub-reader';
 import dynamic from 'next/dynamic';
 import { api } from './drive-api';
-import { fileSize } from './file-table';
-import { indexLabels } from './index-operations';
 import { MarkdownReader } from './markdown-reader';
 
 const PdfReader = dynamic(() => import('./pdf-reader').then(mod=>mod.PdfReader),{ssr:false});
@@ -33,7 +32,7 @@ export function FilePreview({
   close,
 }: {
   source?: EvidenceHit;
-  file: { id: string; name: string; replaced?: boolean; showInfo?: boolean };
+  file: { id: string; name: string; replaced?: boolean };
   accountId: string;
   returnToSearch?: boolean;
   writable: boolean;
@@ -47,9 +46,7 @@ export function FilePreview({
   const back = useRef<HTMLButtonElement>(null);
   const infoButton = useRef<HTMLButtonElement>(null);
   const infoArea = useRef<HTMLDivElement>(null);
-  const [showInfo,setShowInfo] = useState(!!file.showInfo);
-  const [infoError,setInfoError] = useState('');
-  const [info,setInfo] = useState<{size:number;registered_at:string;location:string[];knowledge_state:keyof typeof indexLabels}>();
+  const [showInfo,setShowInfo] = useState(false);
   const [citation,setCitation] = useState<(EvidenceHit & {fullText:string}) | null>();
   const [changedSource,setChangedSource] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -67,15 +64,7 @@ export function FilePreview({
   const src = '/api/files/' + encodeURIComponent(file.id);
   const url = src + '/preview';
   const ext = file.name.split('.').pop()?.toLowerCase();
-  useEffect(() => { (file.showInfo ? infoButton.current : back.current)?.focus({preventScroll:true}); }, [file.showInfo]);
-  useEffect(() => {
-    if (!showInfo || info || infoError) return;
-    const controller = new AbortController();
-    void api('files/'+encodeURIComponent(file.id)+'/info',{signal:controller.signal})
-      .then(result=>{ if (!controller.signal.aborted) setInfo(result); })
-      .catch(error=>{ if (!controller.signal.aborted) setInfoError(error.message); });
-    return () => controller.abort();
-  },[file.id,showInfo,info,infoError]);
+  useEffect(() => { back.current?.focus({preventScroll:true}); }, []);
   useEffect(() => {
     if (!source || (ext !== 'pdf' && ext !== 'md')) return;
     const controller = new AbortController();
@@ -179,12 +168,7 @@ export function FilePreview({
               aria-expanded={showInfo} aria-controls="reader-file-info" onClick={()=>setShowInfo(value=>!value)}><Info /></button>
             <section className="reader-info-panel" id="reader-file-info" aria-label="파일 정보" hidden={!showInfo}>
               <h3>{file.name}</h3>
-              {infoError ? <p role="alert">{infoError}</p> : !info ? <LoadingStatus>파일 정보를 불러오는 중…</LoadingStatus> :
-                <dl><dt>파일 형식</dt><dd>{ext?.toUpperCase()}</dd>
-                  <dt>위치</dt><dd>{info.location.join(' / ')}</dd>
-                  <dt>크기</dt><dd>{fileSize(info.size)}</dd>
-                  <dt>등록일</dt><dd>{new Date(info.registered_at).toLocaleDateString('ko-KR')}</dd>
-                  <dt>지식화</dt><dd>{indexLabels[info.knowledge_state]}</dd></dl>}
+              {showInfo && <FileInformation file={file} />}
             </section>
           </div>
           {ext && ['pdf', 'epub', 'md'].includes(ext) && (

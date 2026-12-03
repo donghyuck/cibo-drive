@@ -12,6 +12,7 @@ import {
   Files,
   Search,
   Trash2,
+  Tags,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -19,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 
-export type WorkspaceView = 'files' | 'evidence' | 'trash';
+export type WorkspaceView = 'files' | 'keywords' | 'evidence' | 'trash';
 type SidebarProps = {
   user: { email: string; picture?: string | null; role: 'admin' | 'editor' | 'viewer' };
   view: WorkspaceView | 'settings' | null;
@@ -174,9 +175,14 @@ export function Sidebar({ user, view, canSearch, canTrash, onNavigate, onSetting
       <div className="drive-navigation">
         <button aria-label={label('드라이브','Drive')} title={label('드라이브','Drive')} aria-current={view === 'files' ? 'page' : undefined}
           onClick={() => select(() => onNavigate('files'))}><Files aria-hidden="true" /><span>{label('드라이브','Drive')}</span></button>
-        {canTrash && <div className="drive-nav-children" role="group" aria-label={label('드라이브 하위 메뉴','Drive navigation')}>
-          <button aria-label={label('휴지통','Trash')} title={label('휴지통','Trash')} aria-current={view === 'trash' ? 'page' : undefined}
-            onClick={() => select(() => onNavigate('trash'))}><Trash2 aria-hidden="true" /><span>{label('휴지통','Trash')}</span></button>
+        {(canSearch || canTrash) && <div className="drive-nav-children" role="group"
+          aria-label={label('드라이브 하위 메뉴','Drive navigation')}>
+          {canSearch && <button aria-label={label('키워드 검색','Keyword search')} title={label('키워드 검색','Keyword search')}
+            aria-current={view === 'keywords' ? 'page' : undefined} onClick={() => select(() => onNavigate('keywords'))}>
+            <Tags aria-hidden="true" /><span>{label('키워드 검색','Keyword search')}</span>
+          </button>}
+          {canTrash && <button aria-label={label('휴지통','Trash')} title={label('휴지통','Trash')} aria-current={view === 'trash' ? 'page' : undefined}
+            onClick={() => select(() => onNavigate('trash'))}><Trash2 aria-hidden="true" /><span>{label('휴지통','Trash')}</span></button>}
         </div>}
       </div>
       {canSearch && <button aria-label={label('지식 검색','Knowledge Search')} title={label('지식 검색','Knowledge Search')} aria-current={view === 'evidence' ? 'page' : undefined}

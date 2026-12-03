@@ -1,8 +1,11 @@
 import { useDriveLocale } from './drive-language';
+import { ListFileInformation, listFileInfoId } from './file-information';
+import { ContentSkeleton } from './content-skeleton';
+import { KeywordExplorer } from './keyword-explorer';
 import { LoadingStatus } from './loading-status';
 import { OperationToast, type OperationNotice } from './operation-toast';
-import { CatalogOptions, FileKeywords, keywordKey, useCatalogLabel, matchesCatalog, type CatalogType } from './catalog-fields';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
+import { CatalogOptions, CatalogTypes, FileKeywords, keywordKey, useCatalogLabel, matchesCatalog, type CatalogType } from './catalog-fields';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
 import {
   Eye,
   Info,
@@ -19,6 +22,7 @@ import {
   LayoutGrid,
   List,
   Search,
+  SlidersHorizontal,
   Upload,
   X,
 } from 'lucide-react';
@@ -50,6 +54,7 @@ export type Folder = {
     size: number | null;
     registered_at: string | null;
     location?: string[];
+    ancestor_ids?: string[];
     parent_id?: string;
     knowledge_state?: keyof typeof indexLabels | null;
     thumbnail?: {
@@ -86,24 +91,31 @@ export function FileBrowser({
     if (uploadLimit !== undefined) setFolder(previous=>({...previous,uploadLimitMiB:uploadLimit}));
   },[uploadLimit]);
   const [questionFile,setQuestionFile] = useState('');
+  const [questionReveal,setQuestionReveal] = useState(0);
   const guideKey = 'cibo.first-question.'+accountId+'.'+initial.current.id;
   useEffect(()=>{
     try {setQuestionFile(sessionStorage.getItem(guideKey) ?? '');} catch {}
   },[guideKey]);
-  function showQuestion(id:string) {
+  function showQuestion(id:string, reveal = false) {
     setQuestionFile(id);
+    if (reveal) setQuestionReveal(value=>value+1);
+    else setQuestionReveal(0);
     try {if(id) sessionStorage.setItem(guideKey,id); else sessionStorage.removeItem(guideKey);} catch {}
   }
   const uploadHint = `파일당 최대 ${folder.uploadLimitMiB} MiB · PDF, DOCX, TXT, MD, EPUB`;
   const [trail, setTrail] = useState([initial.current]);
   const [preview, setPreview] = useState<
-    (Pick<DriveItem, 'id' | 'name'> & { source?: EvidenceHit; replaced?: boolean; showInfo?: boolean }) | null
+    (Pick<DriveItem, 'id' | 'name'> & { source?: EvidenceHit; replaced?: boolean }) | null
   >(null);
+  const [fileInformation,setFileInformation] = useState<{file:Pick<DriveItem,'id'|'name'>;anchor:HTMLButtonElement} | null>(null);
   const previewTrigger = useRef<HTMLElement | null>(null);
   function openPreview(file: NonNullable<typeof preview>) {
+    setFileInformation(null);
     previewTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setPreview(file);
   }
+  const filterPanelId = useId();
+  const [filtersOpen,setFiltersOpen] = useState(false);
   const [searchScope,setSearchScope] = useState<'folder'|'space'>('folder');
   const [remote,setRemote] = useState<{query:string; items:Folder['entries']; error?:string}>();
   const [moveFrom, setMoveFrom] = useState<string | null>(null);
@@ -112,7 +124,11 @@ export function FileBrowser({
   const [managed, setManaged] = useState<DriveItem | null>(null);
   const [revision, setRevision] = useState(0);
   const catalogLabel = useCatalogLabel();
-  const [keyword,setKeyword] = useState("");
+  const [driveKeyword,setDriveKeyword] = useState('');
+  const [explorerKeyword,setExplorerKeyword] = useState('');
+  const keywordView = mode === 'keywords';
+  const keyword = keywordView ? explorerKeyword : driveKeyword;
+  const setKeyword = keywordView ? setExplorerKeyword : setDriveKeyword;
   const [selecting,setSelecting] = useState(false);
   const [selected,setSelected] = useState<string[]>([]);
   const [requesting,setRequesting] = useState(false);
@@ -121,8 +137,11 @@ export function FileBrowser({
   const [filter, setFilter] = useState('전체');
   const [descending, setDescending] = useState(false);
   const [grid, setGrid] = useState(() => {
-    try { return localStorage.getItem('cibo-view') !== 'list'; }
-    catch { return true; }
+    try {
+      const savedView = localStorage.getItem('cibo-view');
+      if (savedView==='grid' || savedView==='list') return savedView==='grid';
+      return !window.matchMedia('(max-width: 760px)').matches;
+    } catch { return true; }
   });
   const [sortKey, setSortKey] = useState<FileSortKey>('name');
   const [desktopList, setDesktopList] = useState(false);
@@ -144,6 +163,7 @@ export function FileBrowser({
     } catch {}
   }
   const [busy, setBusy] = useState(false);
+  const [folderLoading,setFolderLoading] = useState(false);
   const [error, setError] = useState('');
   const [progress,setProgress] = useState('');
   const [toast,setToast] = useState<OperationNotice | null>(null);
@@ -208,19 +228,25 @@ export function FileBrowser({
     return () => c.abort();
   }, []);
   const keywordFilter = keywordKey(keyword);
-  const spaceQuery = mode === 'files' && active && searchScope === 'space' && (query.trim() || keywordFilter)
-    ? new URLSearchParams({q:query.trim(),cards:'1',...(keywordFilter ? {keyword:keywordFilter} : {})}).toString()
+  const filenameQuery = keywordView ? '' : query.trim();
+  const scopedFolder = searchScope === 'folder' ? folder.current.id : undefined;
+  const searchQuery = active && (mode === 'files' || keywordView) && (filenameQuery || keywordFilter)
+    ? new URLSearchParams({
+      q:filenameQuery,cards:'1',folders:'1',
+      ...(scopedFolder ? {folderId:scopedFolder} : {}),
+      ...(keywordFilter ? {keyword:keywordFilter} : {}),
+    }).toString()
     : '';
   useEffect(() => {
-    if (!spaceQuery) return;
+    if (!searchQuery) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void api('search?'+spaceQuery,{signal:controller.signal})
-        .then(items => { if (!controller.signal.aborted) setRemote({query:spaceQuery,items}); })
-        .catch(error => { if (!controller.signal.aborted) setRemote({query:spaceQuery,items:[],error:error.message}); });
+      void api('search?'+searchQuery,{signal:controller.signal})
+        .then(items => { if (!controller.signal.aborted) setRemote({query:searchQuery,items}); })
+        .catch(error => { if (!controller.signal.aborted) setRemote({query:searchQuery,items:[],error:error.message}); });
     },180);
     return () => { clearTimeout(timer); controller.abort(); };
-  },[spaceQuery,revision]);
+  },[searchQuery,revision]);
   useLayoutEffect(() => {
     if (preview || !previewTrigger.current) return;
     if (active && previewTrigger.current.isConnected) previewTrigger.current.focus({preventScroll:true});
@@ -300,16 +326,26 @@ export function FileBrowser({
     timer = setTimeout(check,2000);
     return ()=>{controller.abort(); clearTimeout(timer);};
   },[requested,canClassify,folder.current.id]);
-  function navigate(id: string) {
+  function navigate(id: string, result?: Pick<Folder['entries'][number],'location'|'ancestor_ids'>) {
     void perform(async () => {
-      const next = await read(id),
-        index = trail.findIndex((item) => item.id === id);
-      setFolder(next);
-      setTrail(
-        index < 0 ? [...trail, next.current] : trail.slice(0, index + 1),
-      );
-      setQuery('');
-      setFilter('전체');
+      setFolderLoading(true);
+      try {
+        const next = await read(id);
+        const index = trail.findIndex(item=>item.id===id);
+        const names = result?.location;
+        const ids = result?.ancestor_ids;
+        const ancestors = ids && names && ids.length===names.length
+          ? ids.map((ancestor,position)=>({id:ancestor,name:names[position],parent_id:ids[position-1]??null}))
+          : trail;
+        setFolder(next);
+        setTrail(index < 0 ? [...ancestors,next.current] : trail.slice(0,index+1));
+        setQuery('');
+        setKeyword('');
+        setProjectFilter('');
+        setFilter('전체');
+      } finally {
+        setFolderLoading(false);
+      }
     });
   }
   function dragStart(e: DragEvent, item: DriveItem) {
@@ -407,34 +443,29 @@ export function FileBrowser({
       }
     });
   }
-  const term = query.trim().normalize().toLocaleLowerCase();
-  const compact = /[가-힣]/u.test(term) ? term.replace(/\s+/gu, '') : '';
-  function nameRank(name: string) {
-    const n = name.normalize().toLocaleLowerCase();
-    if (!term || n === term) return 0;
-    if (n.replace(/\.[^.]+$/, '') === term) return 1;
-    if (n.includes(term)) return 2;
-    return compact && n.replace(/\s+/gu, '').includes(compact) ? 3 : 4;
-  }
-  const [catalogFilter,setCatalogFilter] = useState('');
+  const [selectedCatalogType,setCatalogFilter] = useState('');
+  const catalogTypes = useContext(CatalogTypes);
+  const catalogFilter = catalogTypes.some(type=>type.id===selectedCatalogType && type.active) ? selectedCatalogType : '';
   const [projectFilter,setProjectFilter] = useState('');
-  const projects = [...new Set(folder.entries.flatMap(item=>item.project?[item.project]:[]))].sort();
-  const currentProject = projects.includes(projectFilter) ? projectFilter : '';
-  const showWorkspaceImage = !current.parent_id && !spaceQuery;
-  const selectionKey = JSON.stringify([current.id, mode, query, keywordFilter, searchScope, filter, catalogFilter, currentProject]);
+  const results = searchQuery ? (remote?.query===searchQuery ? remote.items : []) : folder.entries;
+  const projects = [...new Set(results.flatMap(item=>item.project?[item.project]:[]))].sort();
+  const currentProject = projectFilter;
+  const appliedFilterCount = Number(searchScope==='space') + Number(filter!=='전체') +
+    Number(!!keywordFilter) + Number(!!catalogFilter) + Number(!!currentProject);
+  const effectiveFilter = keywordView ? '전체' : filter;
+  const showWorkspaceImage = !keywordView && !current.parent_id && !searchQuery;
+  const selectionKey = JSON.stringify([current.id,mode,filenameQuery,keywordFilter,searchScope,filter,catalogFilter,currentProject]);
+  useEffect(()=>{setFileInformation(null);},[selectionKey,active,grid,desktopList]);
   useEffect(()=>{
     setSelecting(false);
     setSelected([]);
   },[selectionKey]);
-  const visible = (spaceQuery ? (remote?.query===spaceQuery ? remote.items : []) : folder.entries)
-    .filter(item => (filter === '전체' || (filter === '폴더') === item.folder) && (Boolean(spaceQuery) || nameRank(item.name)<4) &&
-      (!catalogFilter || (!item.folder && matchesCatalog(item.document_type,catalogFilter))) &&
-      (!currentProject || item.project===currentProject) &&
-      (!keywordFilter || item.keywords?.some(value=>keywordKey(value)===keywordFilter)))
+  const visible = (keywordView && !searchQuery ? [] : results)
+    .filter(item => (effectiveFilter === '전체' || (effectiveFilter === '폴더') === item.folder) &&
+      (keywordView || ((!catalogFilter || (!item.folder && matchesCatalog(item.document_type,catalogFilter))) &&
+        (!currentProject || item.project===currentProject))))
     .sort((a, b) => {
-      if (spaceQuery && sortKey==='name' && !descending) return 0;
-      const relevance = spaceQuery ? 0 : nameRank(a.name)-nameRank(b.name);
-      if (relevance) return relevance;
+      if (searchQuery && sortKey==='name' && !descending) return 0;
       if (a.folder !== b.folder) return Number(b.folder) - Number(a.folder);
       let order = 0;
       if (sortKey === 'date') order = (a.registered_at ?? '').localeCompare(b.registered_at ?? '');
@@ -468,9 +499,9 @@ export function FileBrowser({
       onDragStart={(event) => dragStart(event, item)}
       onDragEnd={endDrag}
       disabled={item.folder && busy}
-      aria-label={item.folder ? undefined : item.name + ' 미리보기'}
+      aria-label={item.folder ? (item.location?.length ? item.name : undefined) : item.name + ' 미리보기'}
       aria-description={!item.folder && item.keywords?.length ? '핵심 키워드 '+item.keywords.slice(0,3).join(', ') : undefined}
-      onClick={() => item.folder ? navigate(item.id) : openPreview(item)}
+      onClick={() => item.folder ? navigate(item.id,item) : openPreview(item)}
     >{body}</button>;
   }
   function entryActions(item: Folder['entries'][number]) {
@@ -479,8 +510,14 @@ export function FileBrowser({
         {selecting && !item.folder && <input className="catalog-select-file" type="checkbox" aria-label={item.name+' 재처리 선택'}
           checked={selected.includes(item.id)} disabled={requesting || selected.length>=30&&!selected.includes(item.id)}
           onChange={event=>setSelected(event.target.checked ? [...selected,item.id] : selected.filter(id=>id!==item.id))}/>}
-        {!item.folder && <button className="icon file-info-trigger" aria-label={item.name+' 정보'} title="파일 정보"
-          onClick={()=>openPreview({...item,showInfo:true})}><Info /></button>}
+        {!item.folder && <button className="icon file-info-trigger"
+          aria-label={item.name+' '+label('정보','information')} title={label('파일 정보','File information')}
+          aria-haspopup="dialog" aria-expanded={fileInformation?.file.id===item.id}
+          aria-controls={fileInformation?.file.id===item.id ? listFileInfoId : undefined}
+          onClick={event=>{
+            const anchor = event.currentTarget;
+            setFileInformation(previous=>previous?.file.id===item.id ? null : {file:item,anchor});
+          }}><Info aria-hidden="true" /></button>}
         {writable && !item.folder && (
           <button
             className="icon quick-move"
@@ -532,9 +569,10 @@ export function FileBrowser({
         <EvidenceSearch active={active && mode === 'evidence'} initialDocumentType={catalogFilter}
           initialProject={currentProject} open={hit=>openPreview({id:hit.fileId,name:hit.name,source:hit})}/>
       </div>
-      <div hidden={mode !== 'files'}>
+      <div hidden={mode !== 'files' && !keywordView}>
       <div className="content">
-        <header className={showWorkspaceImage ? 'folder-top folder-top-illustrated' : 'folder-top'}>
+        <header className={showWorkspaceImage ? 'folder-top folder-top-illustrated' : 'folder-top'}
+          data-root={current.parent_id===null || undefined}>
         {showWorkspaceImage && <img className="folder-top-art" src={workspaceArchive.src}
           width={workspaceArchive.width} height={workspaceArchive.height} alt="" />}
         <nav className="crumbs" aria-label={label('폴더 경로','Folder path')}>
@@ -606,7 +644,7 @@ export function FileBrowser({
                 </p>
               </div>
             </div>
-            {writable && (
+            {writable && !keywordView && (
               <div>
                 <div className="actions">
                   <button
@@ -638,74 +676,88 @@ export function FileBrowser({
           </div>
         </div>
         </header>
-        {writable && <div className="upload-zone" data-dragging={dragging || undefined}>
+        {writable && !keywordView && <div className="upload-zone" data-dragging={dragging || undefined}>
           <Upload aria-hidden /><span>{label('이곳에 파일 놓기','Drop files here')}</span>
           <button className="primary" type="button" aria-describedby="upload-hint" disabled={busy} onClick={()=>picker.current?.click()}>{label('파일 선택','Choose files')}</button>
           <small id="upload-hint">{uploadHint}</small>
         </div>}
-        <div className="tools">
+        <div className={keywordView ? 'tools' : 'tools drive-controls'} data-filters-open={filtersOpen}>
           <div className="file-search-controls">
-            <select className="form-select" aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
-              <option value="folder">{label('현재 폴더','Current folder')}</option><option value="space">{label('팀 전체','Entire workspace')}</option>
+            <select className="form-select drive-search-scope" id={keywordView ? undefined : filterPanelId+'-scope'} aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
+              <option value="folder">{label('현재 폴더와 하위 폴더','This folder and subfolders')}</option><option value="space">{label('팀 전체','Entire workspace')}</option>
             </select>
-            <input type="search" aria-label={label('파일명 검색','Search filenames')} placeholder={label('파일명 검색','Search filenames')} maxLength={200}
-              value={query} onChange={event=>{setRemote(undefined);setQuery(event.currentTarget.value);}} />
+            {!keywordView && <input type="search" aria-label={label('파일명 검색','Search filenames')} placeholder={label('파일명 검색','Search filenames')} maxLength={200}
+              value={query} onChange={event=>setQuery(event.currentTarget.value)} />}
+            {keywordView && <input type="search" aria-label={label('핵심 키워드','Keywords')} placeholder={label('핵심 키워드','Keywords')}
+              value={keyword} maxLength={48} onChange={event=>setKeyword(event.currentTarget.value)} />}
+            {!keywordView && <button type="button" className="drive-filter-toggle"
+              aria-label={label('검색 필터','Search filters')}
+              aria-description={appliedFilterCount ? label(`적용된 필터 ${appliedFilterCount}개`,`Active filters: ${appliedFilterCount}`) : undefined}
+              aria-controls={filterPanelId+' '+filterPanelId+'-scope '+filterPanelId+'-sort'}
+              aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(value=>!value)}>
+              <SlidersHorizontal size={16} aria-hidden="true" />{label('필터','Filters')}
+              {appliedFilterCount>0 && <span className="drive-filter-count">{appliedFilterCount}</span>}
+            </button>}
           </div>
-          <div className="filters" aria-label={label('항목 종류','Item type')}>
-            {([['전체','All'],['폴더','Folders'],['파일','Files']] as const).map(([f,english]) => (
-              <button
-                key={f}
-                aria-pressed={filter === f}
-                onClick={() => setFilter(f)}
-              >
-                {label(f,english)}
-              </button>
-            ))}
-          </div>
-          <div className="catalog-filters">
-            <input aria-label={label('핵심 키워드','Keywords')} placeholder={label('핵심 키워드','Keywords')} value={keyword} maxLength={48} onChange={event=>setKeyword(event.target.value)}/>
-            <select className="form-select" aria-label={label('자료 유형','Document type')} value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
-              <option value="">{label('모든 자료 유형','All document types')}</option><CatalogOptions/>
-            </select>
-            {projects.length>0 && <select className="form-select" aria-label={label('프로젝트 필터','Project filter')} value={currentProject} onChange={e=>setProjectFilter(e.target.value)}>
-              <option value="">{label('모든 프로젝트','All projects')}</option>{projects.map(project=><option key={project}>{project}</option>)}
-            </select>}
-          </div>
-          {canClassify && <div className="catalog-reprocess">
-            <button type="button" aria-pressed={selecting} disabled={requesting || requested.length>0} onClick={()=>{
-              setSelecting(!selecting);
-              setSelected([]);
-            }}>{selecting ? '선택 취소' : '자료 재처리 선택'}</button>
-            {requested.length>0 && <LoadingStatus>{requested.length}개 문서 재처리 중…</LoadingStatus>}
-            {selecting && <button type="button" disabled={!selected.length || requesting} onClick={async ()=>{
-              setRequesting(true);
-              try {
-                const result = await post('admin/catalog/reprocess',{fileIds:selected});
-                setToast({message:`재처리 요청 ${result.queued.length}개 · 처리할 본문 없음 ${result.unavailable.length}개`});
+          {!keywordView && <div className="drive-filter-fields" id={filterPanelId}>
+            <div className="filters" aria-label={label('항목 종류','Item type')}>
+              {([['전체','All'],['폴더','Folders'],['파일','Files']] as const).map(([f,english]) => (
+                <button
+                  key={f}
+                  aria-pressed={filter === f}
+                  onClick={() => setFilter(f)}
+                >
+                  {label(f,english)}
+                </button>
+              ))}
+            </div>
+            <div className="catalog-filters">
+              <input aria-label={label('핵심 키워드','Keywords')} placeholder={label('핵심 키워드','Keywords')} value={keyword} maxLength={48} onChange={event=>setKeyword(event.target.value)}/>
+              <select className="form-select" aria-label={label('자료 유형','Document type')} value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
+                <option value="">{label('모든 자료 유형','All document types')}</option><CatalogOptions activeOnly/>
+              </select>
+              {(projects.length>0 || currentProject) && <select className="form-select" aria-label={label('프로젝트 필터','Project filter')} value={currentProject} onChange={e=>setProjectFilter(e.target.value)}>
+                <option value="">{label('모든 프로젝트','All projects')}</option>{[...new Set(currentProject ? [currentProject,...projects] : projects)].map(project=><option key={project}>{project}</option>)}
+              </select>}
+            </div>
+            {canClassify && <div className="catalog-reprocess">
+              <button type="button" aria-pressed={selecting} disabled={requesting || requested.length>0} onClick={()=>{
+                setSelecting(!selecting);
                 setSelected([]);
-                setSelecting(false);
-                setRequested(result.queued);
-              } catch (error) { setError((error as Error).message); }
-              finally { setRequesting(false); }
-            }}>선택한 {selected.length}개 재처리</button>}
+              }}>{selecting ? '선택 취소' : '자료 재처리 선택'}</button>
+              {requested.length>0 && <LoadingStatus>{requested.length}개 문서 재처리 중…</LoadingStatus>}
+              {selecting && <button type="button" disabled={!selected.length || requesting} onClick={async ()=>{
+                setRequesting(true);
+                try {
+                  const result = await post('admin/catalog/reprocess',{fileIds:selected});
+                  setToast({message:`재처리 요청 ${result.queued.length}개 · 처리할 본문 없음 ${result.unavailable.length}개`});
+                  setSelected([]);
+                  setSelecting(false);
+                  setRequested(result.queued);
+                } catch (error) { setError((error as Error).message); }
+                finally { setRequesting(false); }
+              }}>선택한 {selected.length}개 재처리</button>}
+            </div>}
           </div>}
           <div className="display">
-            <label className="file-sort-label">
-              <select className="form-select" aria-label={label('정렬 기준','Sort by')} value={sortKey} onChange={event => setSort(event.target.value as FileSortKey)}>
-                <option value="name">{label('이름순','Name')}</option><option value="date">{label('등록일순','Date added')}</option><option value="size">{label('크기순','Size')}</option>
-                <option value="format">{label('형식순','Format')}</option><option value="category">{label('자료 유형순','Document type')}</option><option value="project">{label('프로젝트순','Project')}</option>
-              </select>
-            </label>
-            <button
-              className="sort"
-              aria-label={
-                ({date:'등록일',size:'크기',name:'이름',format:'형식',category:'자료 유형',project:'프로젝트'}[sortKey]) +
-                (descending ? ' 오름차순으로 정렬' : ' 내림차순으로 정렬')
-              }
-              onClick={() => setDescending(!descending)}
-            >
-              {descending ? <ArrowUpZA /> : <ArrowDownAZ />}
-            </button>
+            <div className="drive-sort-fields" id={keywordView ? undefined : filterPanelId+'-sort'}>
+              <label className="file-sort-label">
+                <select className="form-select" aria-label={label('정렬 기준','Sort by')} value={sortKey} onChange={event => setSort(event.target.value as FileSortKey)}>
+                  <option value="name">{label('이름순','Name')}</option><option value="date">{label('등록일순','Date added')}</option><option value="size">{label('크기순','Size')}</option>
+                  <option value="format">{label('형식순','Format')}</option><option value="category">{label('자료 유형순','Document type')}</option><option value="project">{label('프로젝트순','Project')}</option>
+                </select>
+              </label>
+              <button
+                className="sort"
+                aria-label={
+                  ({date:'등록일',size:'크기',name:'이름',format:'형식',category:'자료 유형',project:'프로젝트'}[sortKey]) +
+                  (descending ? ' 오름차순으로 정렬' : ' 내림차순으로 정렬')
+                }
+                onClick={() => setDescending(!descending)}
+              >
+                {descending ? <ArrowUpZA /> : <ArrowDownAZ />}
+              </button>
+            </div>
             <div className="switch">
               <button
                 aria-label={label('목록 보기','List view')}
@@ -724,12 +776,17 @@ export function FileBrowser({
             </div>
           </div>
         </div>
+        {keywordView && active && <KeywordExplorer folderId={scopedFolder} revision={revision}
+          selected={keywordFilter} onSelect={item=>setKeyword(keywordFilter===item.key ? '' : item.label)}/>}
         {error && <p role="alert">{error}</p>}
-        {(questionFile || current.id===initial.current.id) &&
-          <FirstQuestion key={questionFile} fileId={questionFile} clear={()=>showQuestion('')}/>}
-        {busy && <LoadingStatus>{progress || '파일을 처리하는 중…'}</LoadingStatus>}
-        {spaceQuery && remote?.query !== spaceQuery ? <LoadingStatus>파일을 찾고 있습니다…</LoadingStatus>
-          : spaceQuery && remote?.error ? <p role="alert">{remote.error}</p>
+        {!keywordView && (questionFile || current.id===initial.current.id) &&
+          <FirstQuestion key={questionFile} fileId={questionFile} reveal={questionReveal} clear={()=>showQuestion('')}/>}
+        {busy && !folderLoading && <LoadingStatus>{progress || '파일을 처리하는 중…'}</LoadingStatus>}
+        {folderLoading || (searchQuery && remote?.query !== searchQuery)
+          ? <ContentSkeleton layout={grid?'grid':'list'} label={folderLoading
+            ? label('폴더를 불러오는 중…','Loading folder…') : label('파일을 찾고 있습니다…','Finding files…')} />
+          : searchQuery && remote?.error ? <p role="alert">{remote.error}</p>
+          : keywordView && !searchQuery ? null
           : visible.length > 0 ? !grid && desktopList ? (
           <FileTable rows={visible} sortKey={sortKey} descending={descending} writable={writable}
             selecting={selecting} sort={setSort} rowProps={rowBindings} open={entryButton} actions={entryActions} />
@@ -790,6 +847,7 @@ export function FileBrowser({
                     </span>
                     <span className="filename">
                       <span>{item.name}</span>
+                      {!!item.location?.length && <small className="search-entry-location">{item.location.join(' / ')}</small>}
                       {!item.folder && <FileKeywords keywords={item.keywords} />}
                       {item.folder && item.file_count !== undefined && (
                         <small className="folder-count">
@@ -860,17 +918,17 @@ export function FileBrowser({
         ) : (
           <div className="empty">
             <span className="empty-icon">
-              {query ? <Search /> : <FolderIcon />}
+              {searchQuery ? <Search /> : <FolderIcon />}
             </span>
             <h2>
-              {query
-                ? '검색 결과가 없습니다'
+              {searchQuery
+                ? label('검색 결과가 없습니다','No matching files')
                 : filter === '전체'
                   ? '폴더가 비어 있습니다'
                   : filter + ' 항목이 없습니다'}
             </h2>
-            {query ? (
-              <button onClick={() => setQuery('')}>검색어 지우기</button>
+            {searchQuery ? (
+              <button onClick={()=>{setQuery('');setKeyword('');}}>{label('검색어 지우기','Clear search')}</button>
             ) : filter !== '전체' ? (
               <button onClick={() => setFilter('전체')}>전체 보기</button>
             ) : (
@@ -907,9 +965,9 @@ export function FileBrowser({
         close={()=>setContext(null)} choose={action=>{
           const {item} = context;
           setContext(null);
-          if(action==='question'){showQuestion(item.id);return;}
+          if(action==='question'){showQuestion(item.id,true);return;}
           if(action==='open'){
-            if(item.folder) void navigate(item.id);
+            if(item.folder) void navigate(item.id,item);
             else openPreview(item);
             return;
           }
@@ -948,6 +1006,10 @@ export function FileBrowser({
           }}
         />
       )}
+      {fileInformation && active && visible.some(item=>item.id===fileInformation.file.id) &&
+        <ListFileInformation key={fileInformation.file.id} file={fileInformation.file}
+          anchor={fileInformation.anchor} close={()=>setFileInformation(currentInfo=>
+            currentInfo?.anchor===fileInformation.anchor ? null : currentInfo)} />}
       {preview && active && (
         <FilePreview
           key={preview.id}

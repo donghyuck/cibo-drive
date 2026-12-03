@@ -87,6 +87,22 @@ export async function catalogRefreshStatus(db: pg.Pool, space: number, ids: stri
   return {...status,unavailable:ids.length-status.pending-status.failed-status.completed};
 }
 
+async function addFolderCounts(db: pg.Pool, space: number, entries: {id:string;folder:boolean;file_count?:number}[]) {
+  const folders = entries.filter((item) => item.folder);
+  if (!folders.length) return;
+  const { rows } = await db.query(
+    `WITH RECURSIVE contents(bucket,id,is_file) AS (
+    SELECT a.up_artcl_idntfr,a.artcl_idntfr,a.s3_objt_key IS NOT NULL FROM doc_artcl a
+    WHERE a.up_artcl_idntfr=ANY($1::uuid[]) AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL
+    UNION ALL SELECT c.bucket,a.artcl_idntfr,a.s3_objt_key IS NOT NULL FROM contents c
+    JOIN doc_artcl a ON a.up_artcl_idntfr=c.id WHERE NOT c.is_file AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL)
+    SELECT bucket,count(*)::int AS files FROM contents WHERE is_file GROUP BY bucket`,
+    [folders.map((item) => item.id), space],
+  );
+  const counts = new Map(rows.map((row) => [row.bucket, row.files]));
+  for (const item of folders) item.file_count = counts.get(item.id) ?? 0;
+}
+
 export async function listFolder(
   db: pg.Pool,
   space: number,
@@ -103,20 +119,7 @@ export async function listFolder(
      ORDER BY folder DESC,artcl_nm,artcl_idntfr LIMIT $3 OFFSET $4`,
     cards ? [current.id,space,limit,offset,model??null] : [current.id,space,limit,offset],
   );
-  const folders = entries.filter((item) => item.folder);
-  if (folders.length) {
-    const { rows } = await db.query(
-      `WITH RECURSIVE contents(bucket,id,is_file) AS (
-      SELECT a.up_artcl_idntfr,a.artcl_idntfr,a.s3_objt_key IS NOT NULL FROM doc_artcl a
-      WHERE a.up_artcl_idntfr=ANY($1::uuid[]) AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL
-      UNION ALL SELECT c.bucket,a.artcl_idntfr,a.s3_objt_key IS NOT NULL FROM contents c
-      JOIN doc_artcl a ON a.up_artcl_idntfr=c.id WHERE NOT c.is_file AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL)
-      SELECT bucket,count(*)::int AS files FROM contents WHERE is_file GROUP BY bucket`,
-      [folders.map((item) => item.id), space],
-    );
-    const counts = new Map(rows.map((row) => [row.bucket, row.files]));
-    for (const item of folders) item.file_count = counts.get(item.id) ?? 0;
-  }
+  await addFolderCounts(db,space,entries);
   return { current, entries };
 }
 export async function searchFiles(
@@ -126,19 +129,21 @@ export async function searchFiles(
   limit: number | null = null,
   offset = 0,
   folderId?: string,
-  cards?: { model?:string },
+  cards?: { model?:string; includeFolders?:boolean },
   keyword?: string,
 ) {
   if (folderId) await folder(db, folderId, space);
   const query = q.normalize('NFC');
   const keywordParam = cards ? '$8' : '$7';
   const compact = /[가-힣]/u.test(query) ? query.replace(/\s+/gu, '') : null;
+  const ancestry = cards?.includeFolders ? ',ids[1:cardinality(ids)-1] AS ancestor_ids' : '';
+  const fileCondition = cards?.includeFolders && !keyword ? 'true' : 's3_objt_key IS NOT NULL';
   const { rows } = await db.query(
     tree +
       ` SELECT ${fields},path[1:cardinality(path)-1] AS location,
-    (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at ${cards ? ',up_artcl_idntfr AS parent_id'+cardFields('tree','$7') : ''} FROM tree
+    (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at ${cards ? ',up_artcl_idntfr AS parent_id'+cardFields('tree','$7') : ''}${ancestry} FROM tree
     CROSS JOIN LATERAL (SELECT lower(normalize(artcl_nm, NFC)) AS filename) n
-    WHERE s3_objt_key IS NOT NULL AND ($5::uuid IS NULL OR $5=ANY(ids))
+    WHERE ${fileCondition} AND ($5::uuid IS NULL OR ($5=ANY(ids) AND artcl_idntfr<>$5)) AND up_artcl_idntfr IS NOT NULL
       ${keyword? `AND EXISTS (SELECT FROM doc_artcl_txt t WHERE t.artcl_idntfr=tree.artcl_idntfr AND ${matchesKeyword('tree',keywordParam)})` : ''}
       AND ($2='' OR strpos(n.filename,lower($2))>0 OR
            ($6::text IS NOT NULL AND strpos(regexp_replace(n.filename,'[[:space:]]+','','g'),lower($6))>0))
@@ -148,8 +153,23 @@ export async function searchFiles(
              path, artcl_idntfr LIMIT $3 OFFSET $4`,
     [space, query, limit, offset, folderId ?? null, compact, ...(cards?[cards.model??null]:[]), ...(keyword?[keyword]:[])],
   );
+  if (cards?.includeFolders) await addFolderCounts(db,space,rows);
   return rows;
 }
+export async function keywordCounts(db: pg.Pool, space: number, folderId?: string) {
+  if (folderId) await folder(db, folderId, space);
+  const {rows} = await db.query<{key:string;label:string;count:number}>(tree+`
+    SELECT term.key, coalesce(min((t.catalog_json->'keywords')->>(term.position::int - 1)),term.key) AS label,
+      count(DISTINCT f.artcl_idntfr)::int AS count
+    FROM tree f JOIN doc_artcl_txt t USING (artcl_idntfr)
+    CROSS JOIN LATERAL jsonb_array_elements_text(t.catalog_json->'keywordKeys')
+      WITH ORDINALITY AS term(key,position)
+    WHERE f.s3_objt_key IS NOT NULL AND t.catalog_rev_no=f.cn_ver_no
+      AND ($2::uuid IS NULL OR $2=ANY(f.ids))
+    GROUP BY term.key ORDER BY count DESC,term.key LIMIT 20`,[space,folderId??null]);
+  return rows;
+}
+
 export async function readText(
   db: pg.Pool,
   space: number,

@@ -1743,6 +1743,26 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(webFiles.status,200);
   const foundIds = (await webFiles.json()).map((file:{id:string})=>file.id).sort();
   assert.deepEqual(foundIds,[proposal,automatic].sort());
+  const countIn = async (folderId:string) => {
+    const response = await request('keywords?'+new URLSearchParams({folderId}),member);
+    assert.equal(response.status,200);
+    return (await response.json()).find((row:{key:string})=>row.key==='교육 서비스')?.count ?? 0;
+  };
+  assert.equal(await countIn(catalogFolder),2);
+  assert.equal(await countIn(child),0);
+  const scopedSearch = async (folderId:string) => {
+    const response = await request('search?'+new URLSearchParams({q:'교육 서비스',folderId,cards:'1',folders:'1'}),member);
+    assert.equal(response.status,200);
+    return await response.json();
+  };
+  assert.deepEqual((await scopedSearch(catalogFolder)).map((file:{id:string})=>file.id).sort(),foundIds);
+  assert.deepEqual(await scopedSearch(child),[]);
+  const folderMatch = await request('search?'+new URLSearchParams({q:'분류 시험',folderId:root,cards:'1',folders:'1'}),member);
+  const [matchedFolder] = await folderMatch.json();
+  assert.equal(matchedFolder.id,catalogFolder);
+  assert.equal(matchedFolder.folder,true);
+  assert.equal(matchedFolder.file_count,3);
+  assert.deepEqual(matchedFolder.ancestor_ids,[root]);
   const byKeyword = await call('search_files',{keyword,folderId:catalogFolder});
   assert.ok(!byKeyword.isError,JSON.stringify(byKeyword.content));
   assert.deepEqual((byKeyword.structuredContent as any).entries.map((file:{id:string})=>file.id).sort(),foundIds);
@@ -1783,6 +1803,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(await catalogNext(db),true);
   assert.equal((await (await request(failingPath,member)).json()).catalogError,null);
   assert.equal((await change(proposal, 'trash')).status, 204);
+  assert.equal(await countIn(catalogFolder),1);
   assert.equal((await request(path, member)).status, 404);
   assert.deepEqual((await (await post('search/passages',member,query)).json()).results,[]);
   const afterTrash = await call('search_files',{keyword,folderId:catalogFolder});

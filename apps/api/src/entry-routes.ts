@@ -1,9 +1,10 @@
 import express from 'express';
 import type pg from 'pg';
+import { z } from 'zod';
 import { extname } from 'node:path';
 import { HttpError, lockSpace, nameOf, transaction } from './drive-db.js';
 
-import { tree, searchFiles } from './drive-reads.js';
+import { tree, searchFiles, keywordCounts } from './drive-reads.js';
 import { parseDocumentFilters } from './document-catalog.js';
 const fields =
   'artcl_idntfr AS id, artcl_nm AS name, s3_objt_key IS NULL AS folder';
@@ -14,6 +15,13 @@ function checkedName(input: unknown, existing: string, isFile: boolean) {
   return name;
 }
 
+function searchFolder(value: unknown) {
+  if (value === undefined) return undefined;
+  const id = z.uuid().safeParse(value);
+  if (!id.success) throw new HttpError(400, '검색할 폴더를 확인하세요.');
+  return id.data;
+}
+
 export function entryRoutes(db: pg.Pool, model?:string) {
   const r = express.Router();
   r.get('/search', async (req, res) => {
@@ -21,8 +29,16 @@ export function entryRoutes(db: pg.Pool, model?:string) {
     const {keyword} = parseDocumentFilters({keyword:req.query.keyword});
     if (typeof q !== 'string' || q.length > 200 || (!q.trim() && !keyword))
       throw new HttpError(400, '검색어를 확인하세요.');
-    const rows = await searchFiles(db,res.locals.user.space_id,q.trim(),null,0,undefined,req.query.cards==='1'?{model}:undefined,keyword);
+    const folderId = searchFolder(req.query.folderId);
+    const cards = req.query.cards==='1' ? {model,includeFolders:req.query.folders==='1'} : undefined;
+    const rows = await searchFiles(db,res.locals.user.space_id,q.trim(),null,0,folderId,cards,keyword);
+    res.set('Cache-Control','private, no-store');
     res.json(rows);
+  });
+  r.get('/keywords', async (req, res) => {
+    const folderId = searchFolder(req.query.folderId);
+    const counts = await keywordCounts(db,res.locals.user.space_id,folderId);
+    res.set('Cache-Control','private, no-store').json(counts);
   });
   r.get('/destinations/:id', async (req, res) => {
     const { rows } = await db.query(

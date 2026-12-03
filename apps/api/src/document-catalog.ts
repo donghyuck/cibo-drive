@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import { HttpError, transaction } from './drive-db.js';
+import { extractKeywords, keywordSampleIndices, keywordText, keywordTitle } from './catalog-keywords.js';
 import type { Segment } from './passages.js';
 import { documentTypeCode, listCatalogTypes, normalizeKeyword, type CatalogTypeDefinition } from './catalog-types.js';
 
@@ -58,25 +59,6 @@ function hasTerm(text: string,term: string) {
   return false;
 }
 
-const stopWords = new Set(['그리고','때문에','있습니다','합니다','있다','있는','대한','위한','통해','모든','사용','the','and','with','this','from','for','that','are','was','you','your','epub','pdf','docx']);
-
-function extractKeywords(labels:string[], terms:string[], title:string, headings:string, samples:string[]) {
-  const words = new Map<string,{label:string;score:number}>();
-  function add(value: string,weight:number) {
-    const key=normalizeKeyword(value);
-    if (!key || key.length>48 || stopWords.has(key)) return;
-    const existing=words.get(key);
-    words.set(key,{label:existing?.label??value,score:(existing?.score??0)+weight});
-  }
-  for (const label of labels) add(label,24);
-  for (const term of terms) add(term,16);
-  for (const [text,weight] of [[title,4],[headings,3],...samples.map(text=>[text,1] as const)] as const) {
-    const tokens=new Set(text.match(/[\p{L}][\p{L}\p{N}-]{1,30}/gu)??[]);
-    for (const token of tokens) add(token,weight);
-  }
-  return [...words.values()].sort((a,b)=>b.score-a.score||a.label.localeCompare(b.label,'ko')).slice(0,8).map(item=>item.label);
-}
-
 const topics: [string, RegExp][] = [
   ['백업·복구', /백업|복구|\bbackup\b|\brecovery\b/iu],
   ['AI', /인공지능|생성형|\bAI\b|\bLLM\b/iu],
@@ -108,6 +90,7 @@ export function deriveCatalog(
   name: string,
   samples: { segment: number; part: Segment }[],
   definitions: CatalogTypeDefinition[],
+  keywordParts = samples.map(sample=>sample.part),
 ) {
   const title = name.normalize('NFC');
   const headings = samples
@@ -117,7 +100,6 @@ export function deriveCatalog(
   const plainTitle=normalizeKeyword(title);
   const plainHeadings=normalizeKeyword(headings);
   const sampleText=samples.map(({part})=>part.text.slice(0,6000).normalize('NFC'));
-  const body = [title,headings,...sampleText].join('\n');
   const plainBody=normalizeKeyword(sampleText.join('\n'));
   const candidates=definitions.filter(definition=>definition.active&&definition.id!=='unclassified')
     .map(definition=>{
@@ -136,8 +118,11 @@ export function deriveCatalog(
   const [winner,next]=candidates;
   const type = winner && (!next || winner.strength!==next.strength || winner.matched.length!==next.matched.length)
     ? winner.id : 'unclassified';
-  const labels=topics.filter(([,pattern])=>pattern.test(body)).map(([label])=>label).slice(0,5);
-  const keywords=extractKeywords(labels,[...new Set(candidates.flatMap(candidate=>candidate.matched))],title,headings,sampleText);
+  const relevantText = keywordParts.map(keywordText);
+  const content = [keywordTitle(name),...relevantText].join('\n');
+  const labels = topics.filter(([,pattern])=>pattern.test(content)).map(([label])=>label).slice(0,5);
+  const terms = [...new Set(candidates.flatMap(candidate=>candidate.matched))];
+  const keywords = extractKeywords(name,keywordParts,relevantText,labels,terms,type==='book' || /\.epub$/iu.test(name));
   const seen = new Set<string>();
   const snippets = samples.flatMap(({ part, segment }) => {
     const excerpt = representative(part, segment);
@@ -181,17 +166,22 @@ export async function catalogNext(db: pg.Pool) {
         job.segments - 1,
       ]),
     ].filter((i) => i >= 0 && i < job.segments);
+    const keywordIndices = keywordSampleIndices(job.segments);
+    const allIndices = [...new Set([...indices,...keywordIndices])];
     const { rows } = await client.query<{ segment: number; part: Segment }>(
       `SELECT i AS segment,
       src_sctn_list->i AS part FROM doc_artcl_txt, unnest($2::integer[]) AS i
       WHERE artcl_idntfr=$1 ORDER BY array_position($2::integer[],i)`,
-      [job.id, indices],
+      [job.id, allIndices],
     );
     const definitions = await listCatalogTypes(client);
     let result: ReturnType<typeof deriveCatalog>;
     try {
       if (!rows.length) throw new Error('Empty extraction');
-      result = deriveCatalog(job.name, rows, definitions);
+      const parts = new Map(rows.map(row=>[row.segment,row]));
+      const sampled = indices.flatMap(index=>parts.has(index) ? [parts.get(index)!] : []);
+      const keywordParts = keywordIndices.flatMap(index=>parts.has(index) ? [parts.get(index)!.part] : []);
+      result = deriveCatalog(job.name,sampled,definitions,keywordParts);
     } catch {
       await client.query(
         'UPDATE doc_artcl_txt SET catalog_req_yn=false,catalog_fail_rsn=$2 WHERE artcl_idntfr=$1',
