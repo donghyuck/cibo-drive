@@ -169,7 +169,25 @@ test(
     await landing.goto(origin);
     await landing.getByRole('button', {name:'로그인',exact:true}).click();
     await landing.getByRole('dialog', {name:'Cibo Drive 로그인'}).getByRole('button', {name:'시험 계정 선택'}).click();
-    await landing.getByRole('button', {name:'로그아웃'}).waitFor();
+    const accountMenu = landing.locator('#desktop-sidebar summary[aria-label="계정 메뉴"]');
+    await accountMenu.click();
+    await landing.getByRole('button', { name: '로그아웃', exact: true }).waitFor();
+    await landing.locator('#desktop-sidebar .account-help > summary').click();
+    const help = landing.locator('#desktop-sidebar').getByRole('navigation', { name: '서비스 안내' });
+    for (const [title, href] of [
+      ['서비스 소개', '/about'], ['서비스 이용약관', '/terms'], ['개인정보 처리방침', '/privacy'],
+    ]) {
+      const link = help.getByRole('link', { name: title, exact: true });
+      assert.equal(await link.getAttribute('href'), href);
+      assert.equal(await link.getAttribute('target'), '_blank');
+    }
+    await landing.locator('#desktop-sidebar .account-help > summary').press('Escape');
+    await help.waitFor({ state: 'hidden' });
+    await landing.getByRole('button', { name: '화면 설정', exact: true }).click();
+    const screenSettings = landing.getByRole('dialog', { name: '화면 설정' });
+    await screenSettings.getByRole('radio', { name: '주간', exact: true }).check();
+    await screenSettings.getByRole('button', { name: '설정 닫기' }).click();
+    assert.equal(await landing.locator('.drive-shell').getAttribute('data-appearance'), 'day');
     const accountImage = landing.locator('.desktop-rail .avatar img');
     await accountImage.waitFor();
     await accountImage.evaluate(async el => { await (el as HTMLImageElement).decode(); });
@@ -671,23 +689,31 @@ test(
     await accessible(existing);
     await button(editor, '팀 문서 공간').click();
     await button(editor, '질문 검색').click();
-    const evidenceDialog = editor.getByRole('dialog', {
+    const evidencePage = editor.getByRole('region', {
       name: '질문으로 검색',
     });
-    await evidenceDialog
+    await evidencePage
       .getByLabel('내 문서에 질문하기')
       .fill(question.question);
-    await evidenceDialog
+    await evidencePage
       .getByRole('button', { name: '검색', exact: true })
       .click();
-    await evidenceDialog
+    await evidencePage
       .getByRole('button', { name: new RegExp(existing) })
       .click();
     const cited = editor.getByRole('dialog', { name: existing });
     await cited.getByText('1줄', { exact: true }).waitFor();
     await cited.getByText(bytes.toString(), { exact: true }).waitFor();
     await button(editor, '미리보기 닫기').click();
-    await evidenceDialog.getByRole('button', { name: '검색 닫기' }).click();
+    const questionInput = evidencePage.getByLabel('내 문서에 질문하기');
+    await questionInput.fill('인수시험에서 확인하는 항목은 무엇인가요?');
+    await evidencePage.getByRole('button', { name: '검색', exact: true }).click();
+    await evidencePage.getByRole('article').nth(1)
+      .getByRole('button', { name: new RegExp(existing) }).waitFor();
+    assert.equal(await evidencePage.getByRole('article').count(), 2);
+    await evidencePage.getByRole('article').first()
+      .getByRole('button', { name: new RegExp(existing) }).waitFor();
+    await evidencePage.getByRole('button', { name: '파일 목록으로 돌아가기' }).click();
     await button(editor, existing + ' 관리').click();
     await editor.getByLabel('새 이름').fill(renamed);
     await editor.getByRole('dialog').locator('footer button.primary').click();

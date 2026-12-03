@@ -130,8 +130,8 @@ dialog.preview::backdrop {
 .drive-shell .rail {
   background: var(--rail);
   border-color: var(--line);
-  gap: 22px;
-  padding: 17px 12px;
+  gap: 14px;
+  padding: 12px 10px;
 }
 .drive-shell .rail .brand {
   font-size: 13px;
@@ -153,9 +153,6 @@ dialog.preview::backdrop {
 .drive-shell .rail nav button:hover {
   background: var(--active);
   color: white;
-}
-.drive-shell .profile {
-  border-color: var(--line);
 }
 .drive-shell .workspace {
   background: var(--canvas);
@@ -615,8 +612,7 @@ dialog.preview::backdrop {
 .workspace .switch button[aria-pressed="true"] {
   color: var(--ink);
 }
-.drive-shell .rail-toggle,
-.drive-shell .identity small {
+.drive-shell .rail-toggle {
   color: var(--muted);
 }
 .drive-shell .service-links a,
@@ -925,17 +921,7 @@ dialog.preview::backdrop {
   line-height: 1.85;
 }
 
-.profile .avatar img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  object-fit: cover;
-}
-
-.evidence .evidence-source-group { display:grid; gap:4px; }
 .evidence-source-group > small {color:var(--muted);}
-.evidence-source-group .evidence-hit {width:100%;text-align:start;}
 
 .reading-shell {
   display: flex;

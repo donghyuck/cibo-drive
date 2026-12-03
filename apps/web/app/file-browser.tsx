@@ -424,7 +424,15 @@ export function FileBrowser({
           setDragging(false);
       }}
     >
-      <header className="topbar">
+      {lookup === 'evidence' && (
+        <EvidenceSearch
+          initialDocumentType={catalogFilter}
+          initialProject={currentProject}
+          close={() => setLookup(null)}
+          open={(hit) => setPreview({ id: hit.fileId, name: hit.name, source: hit })}
+        />
+      )}
+      {lookup !== 'evidence' && <header className="topbar">
         <div className="search">
           <Search />
           <input
@@ -451,8 +459,8 @@ export function FileBrowser({
             </button>
           )}
         </div>
-      </header>
-      <div className="content">
+      </header>}
+      {lookup !== 'evidence' && <div className="content">
         <nav className="crumbs" aria-label="폴더 경로">
           <button
             className="path-shortcut"
@@ -773,7 +781,7 @@ export function FileBrowser({
             )}
           </div>
         )}
-      </div>
+      </div>}
       {move && (
         <MoveConfirmation
           move={move}
@@ -785,16 +793,6 @@ export function FileBrowser({
               setNotice(move.item.name + ' 항목을 이동했습니다.');
             });
           }}
-        />
-      )}
-      {lookup === 'evidence' && (
-        <EvidenceSearch
-          initialDocumentType={catalogFilter}
-          initialProject={currentProject}
-          close={() => setLookup(null)}
-          open={(hit) =>
-            setPreview({ id: hit.fileId, name: hit.name, source: hit })
-          }
         />
       )}
       {lookup && lookup !== 'evidence' && (
