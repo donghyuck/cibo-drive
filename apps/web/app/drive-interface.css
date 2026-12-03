@@ -1152,6 +1152,28 @@ dialog.preview::backdrop {
   width: clamp(64px, 8vw, 84px);
   height: clamp(64px, 8vw, 84px);
 }
+.file-keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+  min-width: 0;
+  margin-block-start: .25rem;
+}
+.file-keyword {
+  display: block;
+  max-width: min(100%, 18ch);
+  overflow: hidden;
+  padding: .1rem .45rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--field);
+  color: var(--ink);
+  font-size: .75rem;
+  font-weight: 400;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .catalog-keywords ul {
   display: flex;
   flex-wrap: wrap;

@@ -3,7 +3,7 @@ import unittest
 import zipfile
 from pypdf import PdfWriter
 from pypdf.generic import ArrayObject, NumberObject, TextStringObject, NameObject, DecodedStreamObject, DictionaryObject
-from extract import extract
+from extract import DocumentError, extract
 
 
 def pdf(operations):
@@ -54,6 +54,37 @@ class SourceTests(unittest.TestCase):
         writer.write(buf)
         result = extract(buf.getvalue(), ".pdf")
         self.assertEqual(result["segments"], [dict(unit="page", start=2, end=2, text="구성관리")])
+
+    def test_pdf_metadata_and_outline_match_fallback(self):
+        writer = PdfWriter(clone_from=io.BytesIO(pdf([
+            b"0 0 100 100 re f",
+            b"BT /F1 12 Tf 10 100 Td (synthetic evidence) Tj ET",
+        ])))
+        writer.add_metadata({"/Author": "Fixture author", "/Title": "Fixture title"})
+        writer.add_outline_item(title="Evidence", page_number=1)
+        buf = io.BytesIO()
+        writer.write(buf)
+        expected = {
+            "status": "ready",
+            "segments": [{
+                "unit": "page", "start": 2, "end": 2, "text": "synthetic evidence",
+                "author": "Fixture author", "documentTitle": "Fixture title",
+                "documentOutline": [{"label": "Evidence", "page": 2}],
+            }],
+        }
+        for use_pypdf in (False, True):
+            with self.subTest(use_pypdf=use_pypdf):
+                self.assertEqual(extract(buf.getvalue(), ".pdf", use_pypdf), expected)
+
+    def test_encrypted_pdf_reports_existing_reason(self):
+        for password in ("fixture-password", ""):
+            with self.subTest(empty_password=not password):
+                writer = PdfWriter(clone_from=io.BytesIO(pdf([b""])))
+                writer.encrypt(password)
+                buf = io.BytesIO()
+                writer.write(buf)
+                with self.assertRaisesRegex(DocumentError, "암호화된 PDF"):
+                    extract(buf.getvalue(), ".pdf")
 
     def test_docx_body_paragraph_numbers_include_blanks_and_tables(self):
         buf = io.BytesIO()

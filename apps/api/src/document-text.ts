@@ -19,7 +19,9 @@ import { rebuildPassages, splitPassages, type Segment } from './passages.js';
 
 type Result =
   | { status: 'ready' | 'empty'; segments: Segment[] }
-  | { status: 'failed'; reason: string };
+  | { status: 'failed'; reason: string; retryable?: boolean };
+
+class ParserLimitError extends Error {}
 const parser = fileURLToPath(
   new URL('../extraction/extract.py', import.meta.url),
 );
@@ -36,13 +38,20 @@ async function parse<T>(
     stdio: ['pipe', 'pipe', 'ignore'],
     env: { PATH: process.env.PATH, LANG: 'C.UTF-8' },
   });
-  const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+  const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill('SIGKILL');
+  }, 30_000);
   try {
     const exit = new Promise<void>((resolve, reject) => {
       child.once('error', reject);
-      child.once('close', (code) =>
-        code === 0 ? resolve() : reject(new Error('Parser stopped')),
-      );
+      child.once('close', (code, signal) => {
+        if (code === 0) resolve();
+        else reject(signal === 'SIGXCPU' || signal === 'SIGKILL'
+          ? new ParserLimitError('Parser resource limit') : new Error('Parser stopped'));
+      });
     });
     const output = async () => {
       const chunks: Buffer[] = [];
@@ -52,19 +61,50 @@ async function parse<T>(
         if (bytes > 16 * 1024 * 1024) throw new Error('Output too large');
         chunks.push(chunk);
       }
-      return JSON.parse(Buffer.concat(chunks).toString('utf8')) as T;
+      return Buffer.concat(chunks).toString('utf8');
     };
     const [result] = await Promise.all([
       output(),
       pipeline(stream, child.stdin),
       exit,
     ]);
-    return result;
+    return JSON.parse(result) as T;
+  } catch (error) {
+    if (timedOut) throw new ParserLimitError('Parser timeout');
+    throw error;
   } finally {
     clearTimeout(timer);
     stream.destroy();
-    child.kill();
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await closed;
   }
+}
+
+async function extractWithFallback(
+  read: (key: string) => Promise<Readable>,
+  key: string,
+  extension: string,
+): Promise<Result> {
+  async function attempt(...options: string[]): Promise<Result> {
+    const stream = await read(key);
+    try {
+      return await parse<Result>(stream, extension, ...options);
+    } catch (error) {
+      return {
+        status: 'failed',
+        reason: error instanceof ParserLimitError
+          ? '본문 추출 실행 제한을 초과했습니다.'
+          : '추출기 실행에 실패했습니다. 다시 시도하세요.',
+        retryable: true,
+      };
+    }
+  }
+  const original = await attempt();
+  if (extension !== '.pdf' || original.status !== 'failed' || !original.retryable) return original;
+  const fallback = await attempt('--pypdf');
+  if (fallback.status === 'ready' || (fallback.status === 'failed' && !fallback.retryable))
+    return fallback;
+  return original;
 }
 
 // Keep the job lock until its result commits. Process loss releases the lock,
@@ -84,14 +124,11 @@ export async function extractNext(
     if (!job) return false;
     let result: Result;
     try {
-      result = await parse<Result>(
-        await read(job.key),
-        extname(job.name).toLowerCase(),
-      );
+      result = await extractWithFallback(read, job.key, extname(job.name).toLowerCase());
     } catch {
       result = {
         status: 'failed',
-        reason: '저장소 연결 또는 추출기 실행에 실패했습니다. 다시 시도하세요.',
+        reason: '저장소에서 원본을 읽을 수 없습니다. 다시 시도하세요.',
       };
     }
     await client.query(

@@ -41,16 +41,28 @@ export function matchesCatalog(
       ['design', 'specification', 'test_report'].includes(type))
   );
 }
-export function CatalogOptions({assigning = false, current}: {assigning?: boolean; current?: string} = {}) {
+export function CatalogOptions({assigning = false, activeOnly = false, current}: {
+  assigning?: boolean;
+  activeOnly?: boolean;
+  current?: string;
+} = {}) {
   const definitions = useContext(CatalogTypes);
   const label = useCatalogLabel();
-  const ids = definitions.length
-    ? definitions.filter(type=>!assigning || type.active || type.id===current).map(type=>type.id)
+  const ids = definitions.length || activeOnly
+    ? definitions.filter(type=>type.active || (!activeOnly && (!assigning || type.id===current))).map(type=>type.id)
     : Object.keys(catalogLabels);
   return <>{ids.map(id=><option key={id} value={id}>
     {label(id)}{definitions.find(type=>type.id===id)?.active===false ? ' (비활성)' : ''}
   </option>)}</>;
 }
+export function FileKeywords({keywords}: {keywords?: string[] | null}) {
+  if (!keywords?.length) return null;
+  const visible = keywords.slice(0, 3);
+  return <span className="file-keywords">
+    {visible.map(keyword=><span key={keyword} className="file-keyword" title={keyword}>{keyword}</span>)}
+  </span>;
+}
+
 type Catalog = {
   name: string;
   type: CatalogType;
