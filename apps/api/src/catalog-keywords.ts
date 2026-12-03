@@ -52,10 +52,10 @@ export function keywordText(part: Segment) {
     }).join('\n');
 }
 
-export function keywordSampleIndices(total: number) {
-  if (total <= 10) return Array.from({length:total},(_,index)=>index);
+export function keywordSampleIndices(total: number, limit = 10) {
+  if (total <= limit) return Array.from({length:total},(_,index)=>index);
   // Prefer evenly spaced body sections, away from the cover and publisher's back matter.
-  return Array.from({length:10},(_,index)=>Math.floor((total-1)*(index+1)/11));
+  return Array.from({length:limit},(_,index)=>Math.floor((total-1)*(index+1)/(limit+1)));
 }
 
 type Candidate = {label: string; count: number; samples: number; lastSample: number; heading: boolean};
@@ -67,7 +67,20 @@ export function extractKeywords(
   topics: string[],
   terms: string[],
   book: boolean,
+  preferTopics = false,
 ) {
+  const keywords = new Map<string,string>();
+  function add(label: string) {
+    const key = normalizeKeyword(label);
+    if (key && key.length<=48 && !stopWords.has(key) && keywords.size<8 && !keywords.has(key)) keywords.set(key,label);
+  }
+  for (const label of topics) add(label);
+  for (const term of terms) {
+    // Operators can explicitly register a phrase, even if it occurs in the title.
+    if (!bookMatter.test(term) && !imprintLine.test(term)) add(term);
+  }
+  if (preferTopics) return [...keywords.values()];
+
   const identity = new Set<string>();
   function excludeName(text: string) {
     for (const match of text.normalize('NFC').replace(sourceAddress,' ').matchAll(tokenPattern)) {
@@ -148,16 +161,6 @@ export function extractKeywords(
     })
     .sort((a,b)=>score(b)-score(a) || a.label.localeCompare(b.label,'ko'));
 
-  const keywords = new Map<string,string>();
-  function add(label: string) {
-    const key = normalizeKeyword(label);
-    if (key && key.length<=48 && !stopWords.has(key) && keywords.size<8 && !keywords.has(key)) keywords.set(key,label);
-  }
-  for (const label of topics) add(label);
-  for (const term of terms) {
-    // Operators can explicitly register a phrase, even if it occurs in the title.
-    if (!bookMatter.test(term) && !imprintLine.test(term)) add(term);
-  }
   for (const item of ranked) {
     if (keywords.size>=8) break;
     const key = normalizeKeyword(item.label);

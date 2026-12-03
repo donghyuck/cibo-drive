@@ -27,7 +27,7 @@ type UsageRow = {
   provider: string;
   model: string;
   dimensions: number;
-  purpose: 'index' | 'web' | 'mcp';
+  purpose: keyof typeof purposes;
   requests: string;
   tokens: string;
   unknown: string;
@@ -83,6 +83,8 @@ const purposes = {
   index: '문서 색인',
   web: '웹 질문 검색',
   mcp: 'MCP 질문 검색',
+  topic_generation: '주제 후보 생성',
+  topic_verification: '주제 근거 검증',
 };
 function UsageReport({
   rows,
@@ -103,16 +105,18 @@ function UsageReport({
     ['추정 비용',priced?usd(cost):'미산정'],
     ['비용 미산정',(requests-priced).toLocaleString()+'건'],
   ];
+  const hasTopicUsage = rows.some(row=>row.dimensions===0);
+  const heading = hasTopicUsage ? '모델 사용량' : '임베딩 사용량';
   function byPurpose(key:'requests'|'tokens'|'usd') {
-    return Object.entries(purposes).map(([purpose,label])=>{
+    return Object.entries(purposes).filter(([purpose])=>hasTopicUsage || !purpose.startsWith('topic_')).map(([purpose,label])=>{
       const group=visible.filter(row=>row.purpose===purpose);
       return {label,value:key==='usd'&&!group.some(row=>Number(row.priced)>0)
         ? null : group.reduce((sum,row)=>sum+Number(row[key]),0)};
     });
   }
   return (
-    <section aria-label="임베딩 사용량">
-      <h2>임베딩 사용량</h2>
+    <section aria-label={heading}>
+      <h2>{heading}</h2>
       <p>현재 색인 모델 · {model ?? '미설정'}</p>
       {rows.length === 0 ? (
         <p>집계를 시작한 뒤 기록된 요청이 없습니다.</p>
@@ -123,7 +127,7 @@ function UsageReport({
               <option value="">전체 모델</option>
               {keys.map(key=>{
                 const [provider,model,dimensions]=JSON.parse(key);
-                return <option key={key} value={key}>{model} · {provider} · {dimensions}차원</option>;
+                return <option key={key} value={key}>{model} · {provider} · {dimensions ? dimensions+'차원' : '주제 모델'}</option>;
               })}
             </select>
           </label>
@@ -147,15 +151,9 @@ function UsageReport({
               >
                 <div>
                   <strong>{r.model}</strong> · {r.provider} ·{' '}
-                  {r.dimensions.toLocaleString()}차원
+                  {r.dimensions ? r.dimensions.toLocaleString()+'차원' : '주제 모델'}
                   <p>
-                    {
-                      {
-                        index: '문서 색인',
-                        web: '웹 질문 검색',
-                        mcp: 'MCP 질문 검색',
-                      }[r.purpose]
-                    }{' '}
+                    {purposes[r.purpose]}{' '}
                     · 요청 {Number(r.requests).toLocaleString()}건 · 보고된 토큰{' '}
                     {Number(r.tokens).toLocaleString()}개 · 추정 비용{' '}
                     {Number(r.priced) ? usd(Number(r.usd)) : '미산정'}
@@ -167,7 +165,7 @@ function UsageReport({
             ))}
           </ul>
           <small>
-            이 공간에서 집계한 임베딩 요청 기준입니다. 비용은 요청 당시 단가로
+            이 공간에서 집계한 모델 요청 기준입니다. 비용은 요청 당시 단가로
             계산한 USD 추정치입니다.
           </small>
         </>

@@ -1,6 +1,10 @@
 import type pg from 'pg';
+import type { CatalogTopicModel, VerifiedTopic } from './catalog-topic-model.js';
+import { recordUsage } from './embedding-usage.js';
 import { HttpError, transaction } from './drive-db.js';
-import { extractKeywords, keywordSampleIndices, keywordText, keywordTitle } from './catalog-keywords.js';
+import { extractKeywords, keywordSampleIndices, keywordText } from './catalog-keywords.js';
+import { primaryBookTopic, qualifiedTopics } from './catalog-topics.js';
+import { literarySampleLimit, literaryTopics } from './literary-topics.js';
 import type { Segment } from './passages.js';
 import { documentTypeCode, listCatalogTypes, normalizeKeyword, type CatalogTypeDefinition } from './catalog-types.js';
 
@@ -59,18 +63,6 @@ function hasTerm(text: string,term: string) {
   return false;
 }
 
-const topics: [string, RegExp][] = [
-  ['백업·복구', /백업|복구|\bbackup\b|\brecovery\b/iu],
-  ['AI', /인공지능|생성형|\bAI\b|\bLLM\b/iu],
-  ['파이썬', /파이썬|\bpython\b/iu],
-  ['API', /\bAPI\b|인터페이스/iu],
-  ['정보보안', /보안|권한|인증|\bsecurity\b/iu],
-  ['배포·운영', /배포|운영|\bdeployment\b/iu],
-  ['문학·예술 비평', /비평|평론|\bcriticism\b/iu],
-  ['역사', /역사|현대사|민주화|\bhistory\b/iu],
-  ['교육', /교육|학습|\beducation\b/iu],
-  ['데이터베이스', /데이터베이스|\bpostgres(?:ql)?\b|\bdatabase\b/iu],
-];
 type Snippet = {
   segment: number;
   offset: number;
@@ -91,6 +83,8 @@ export function deriveCatalog(
   samples: { segment: number; part: Segment }[],
   definitions: CatalogTypeDefinition[],
   keywordParts = samples.map(sample=>sample.part),
+  themeParts = keywordParts,
+  manualType?: string | null,
 ) {
   const title = name.normalize('NFC');
   const headings = samples
@@ -119,10 +113,15 @@ export function deriveCatalog(
   const type = winner && (!next || winner.strength!==next.strength || winner.matched.length!==next.matched.length)
     ? winner.id : 'unclassified';
   const relevantText = keywordParts.map(keywordText);
-  const content = [keywordTitle(name),...relevantText].join('\n');
-  const labels = topics.filter(([,pattern])=>pattern.test(content)).map(([label])=>label).slice(0,5);
+  const book = (manualType ?? type)==='book' || /\.epub$/iu.test(name);
+  const themes = book ? literaryTopics(themeParts,themeParts.map(keywordText)) : [];
+  const qualified = themes.length ? themes : qualifiedTopics(name,keywordParts,relevantText,book);
+  const primary = book && !themes.length ? primaryBookTopic(name,qualified) : undefined;
+  const browseTopics = primary ? [primary] : qualified.slice(0,5);
+  const labels = primary ? [primary,...qualified.filter(label=>label!==primary && label!=='AI')].slice(0,5) : browseTopics;
   const terms = [...new Set(candidates.flatMap(candidate=>candidate.matched))];
-  const keywords = extractKeywords(name,keywordParts,relevantText,labels,terms,type==='book' || /\.epub$/iu.test(name));
+  const keywordLabels = primary ? [primary] : labels;
+  const keywords = extractKeywords(name,keywordParts,relevantText,keywordLabels,terms,book,themes.length>0 || !!primary);
   const seen = new Set<string>();
   const snippets = samples.flatMap(({ part, segment }) => {
     const excerpt = representative(part, segment);
@@ -135,6 +134,7 @@ export function deriveCatalog(
   return {
     type,
     topics: labels,
+    browseTopics,
     keywords,
     keywordKeys: keywords.map(normalizeKeyword),
     extracts: snippets.slice(0, 3),
@@ -144,12 +144,12 @@ export function deriveCatalog(
 
 // Sample the opening and distinct parts of the document without fetching the
 // entire extraction. The row lock serializes with re-extraction and replacement.
-export async function catalogNext(db: pg.Pool) {
+export async function catalogNext(db: pg.Pool, topicModel?: CatalogTopicModel, signal?: AbortSignal) {
   return transaction(db, async (client) => {
     const {
       rows: [job],
     } =
-      await client.query(`SELECT t.artcl_idntfr AS id,a.cn_ver_no AS revision,a.artcl_nm AS name,
+      await client.query(`SELECT t.artcl_idntfr AS id,a.cn_ver_no AS revision,a.artcl_nm AS name,a.manual_doc_type AS manual_type,a.doc_space_idntfr AS space,t.catalog_req_yn AS requested,
       jsonb_array_length(t.src_sctn_list) AS segments
       FROM doc_artcl_txt t JOIN doc_artcl a USING(artcl_idntfr)
       WHERE a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL AND t.prcs_stts_cd='ready'
@@ -167,7 +167,8 @@ export async function catalogNext(db: pg.Pool) {
       ]),
     ].filter((i) => i >= 0 && i < job.segments);
     const keywordIndices = keywordSampleIndices(job.segments);
-    const allIndices = [...new Set([...indices,...keywordIndices])];
+    const themeIndices = /\.epub$/iu.test(job.name) ? keywordSampleIndices(job.segments,literarySampleLimit) : keywordIndices;
+    const allIndices = [...new Set([...indices,...keywordIndices,...themeIndices])];
     const { rows } = await client.query<{ segment: number; part: Segment }>(
       `SELECT i AS segment,
       src_sctn_list->i AS part FROM doc_artcl_txt, unnest($2::integer[]) AS i
@@ -175,19 +176,40 @@ export async function catalogNext(db: pg.Pool) {
       [job.id, allIndices],
     );
     const definitions = await listCatalogTypes(client);
-    let result: ReturnType<typeof deriveCatalog>;
+    let result: ReturnType<typeof deriveCatalog> & {topicEvidence?: VerifiedTopic[]; topicModelOutcome?: string};
     try {
       if (!rows.length) throw new Error('Empty extraction');
       const parts = new Map(rows.map(row=>[row.segment,row]));
       const sampled = indices.flatMap(index=>parts.has(index) ? [parts.get(index)!] : []);
-      const keywordParts = keywordIndices.flatMap(index=>parts.has(index) ? [parts.get(index)!.part] : []);
-      result = deriveCatalog(job.name,sampled,definitions,keywordParts);
+      const keywordParts = keywordIndices.flatMap(index=>parts.get(index)?.part ?? []);
+      const themeParts = themeIndices.flatMap(index=>parts.get(index)?.part ?? []);
+      result = deriveCatalog(job.name,sampled,definitions,keywordParts,themeParts,job.manual_type);
     } catch {
       await client.query(
         'UPDATE doc_artcl_txt SET catalog_req_yn=false,catalog_fail_rsn=$2 WHERE artcl_idntfr=$1',
         [job.id, '추출된 본문을 읽을 수 없습니다.'],
       );
       return true;
+    }
+    if (topicModel && job.requested && !signal?.aborted) {
+      const book = (job.manual_type ?? result.type)==='book' || /\.epub$/iu.test(job.name);
+      const analysis = await topicModel(rows,book,signal);
+      result.topicModelOutcome = analysis.outcome;
+      if (analysis.usage.length) {
+        await client.query('SAVEPOINT topic_usage');
+        try {
+          for (const event of analysis.usage) await recordUsage(client,{...event,space:job.space});
+        } catch {
+          await client.query('ROLLBACK TO SAVEPOINT topic_usage');
+          console.error('Topic model usage could not be recorded');
+        }
+        await client.query('RELEASE SAVEPOINT topic_usage');
+      }
+      if (analysis.topics.length) {
+        const labels = analysis.topics.map(topic=>topic.label);
+        result = {...result,topics:labels,browseTopics:labels,keywords:labels,
+          keywordKeys:labels.map(normalizeKeyword),topicEvidence:analysis.topics};
+      }
     }
     await client.query(
       'UPDATE doc_artcl_txt SET catalog_json=$2,catalog_rev_no=$3,catalog_req_yn=false,catalog_fail_rsn=NULL WHERE artcl_idntfr=$1',

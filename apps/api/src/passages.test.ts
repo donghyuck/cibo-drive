@@ -1,3 +1,4 @@
+import { catalogTopicModel } from './catalog-topic-model.js';
 import { deriveCatalog } from './document-catalog.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -91,4 +92,128 @@ test('book matter alone does not produce filler and operator phrases are retaine
     text:'교육 서비스에서 읽는 사람이 접근 절차를 따릅니다.'}}];
   const definition={id:'education_plan',name:'교육 기획',description:'교육 내용',terms:['교육 서비스'],active:true};
   assert.ok(deriveCatalog('교육 서비스.md',source,[definition]).keywords.includes('교육 서비스'));
+});
+
+test('literary keywords favor independently supported themes over characters and places', () => {
+  const chapter = (start: number,text: string): Segment => ({unit:'chapter',start,end:start,text});
+  const chapters = [
+    chapter(1,'나는 항구에서 모라를 기다리다가 외로웠다. “같이 있어 줘.” 그는 대답했다. 어른이 되는 일이 두려웠다.'),
+    chapter(2,'나는 모라의 편지를 읽고 쓸쓸했다. “항구로 돌아갈까?” 내가 물었다. 어른이 되는 일이 낯설었다.'),
+    chapter(3,'나는 모라가 늘 가식적인 말투를 쓴다고 생각했다. “겉치레 때문에 지쳤어.”라고 말했다.'),
+    chapter(4,'내가 항구를 지나며 그때 목격한 위선을 떠올렸다. “허세를 버리고 싶어.” 그가 말했다.'),
+  ];
+  const representative = [{segment: 0,part: chapters[0]}];
+  const ordinary = deriveCatalog('비가 오는 항구.epub',representative,[]);
+  const catalog = deriveCatalog('비가 오는 항구.epub',representative,[],[chapters[0]],chapters);
+  for (const label of ['소외와 외로움','청소년기의 성장','위선과 진정성']) {
+    assert.ok(catalog.topics.includes(label),JSON.stringify(catalog.topics));
+    assert.ok(catalog.keywords.includes(label),JSON.stringify(catalog.keywords));
+  }
+  assert.ok(!catalog.keywords.includes('모라') && !catalog.keywords.includes('항구'));
+  assert.deepEqual(catalog.extracts,ordinary.extracts);
+});
+
+test('one literary chapter and non-narrative mentions are insufficient thematic evidence', () => {
+  const chapter = (start: number,text: string): Segment => ({unit:'chapter',start,end:start,text});
+  const first = chapter(1,'나는 달력 앞에서 말했다. “아무도 나를 모르는 것 같아. 외로웠어.”');
+  const duplicatedChapter = chapter(1,'내가 말했다. “오늘은 외롭고 혼자 있고 싶지 않아.”');
+  const second = chapter(2,'나는 버스를 탔다. “정류장은 저쪽이야.” 그가 말했다.');
+  const split = deriveCatalog('저녁 버스.epub',[{segment:0,part:first}],[],[first,duplicatedChapter,second]);
+  assert.ok(!split.topics.includes('소외와 외로움'));
+
+  const guide = [
+    chapter(1,'청소년기의 성장 상담 실무안. 외로움과 정체성 항목을 점검하며 참가자가 외로움을 겪으면 상담을 안내한다.'),
+    chapter(2,'어른이 되는 과정에 관한 수업 운영 방법. 외로움과 정체성은 상담 신청서 선택 항목이다.'),
+  ];
+  const nonfiction = deriveCatalog('상담 운영 안내.epub',guide.map((part,segment)=>({part,segment})),[]);
+  assert.ok(!nonfiction.topics.includes('소외와 외로움'));
+  assert.ok(!nonfiction.topics.includes('청소년기의 성장'));
+});
+
+test('book topics distinguish subject matter from conversation history and incidental examples', () => {
+  const pages = [
+    {unit:'page' as const,start:1,end:1,text:'The AI tool retains conversation history. A Python example shows how to save message history. 학습 과정에서 캐시를 사용합니다.'},
+    {unit:'page' as const,start:2,end:2,text:'AI applications also inspect tool history and commit history. A single Python example uses the same interface.'},
+  ];
+  const book = deriveCatalog('AI Engineering Field Guide.pdf',pages.map((part,segment)=>({part,segment})),[],pages,pages,'book');
+  assert.deepEqual(book.browseTopics,['AI 엔지니어링']);
+  for (const incidental of ['역사','교육','파이썬']) assert.ok(!book.browseTopics.includes(incidental));
+
+  const history = deriveCatalog('한국의 역사.epub',[],[]);
+  assert.ok(history.browseTopics.includes('역사'));
+  const python = deriveCatalog('Python Data Analysis.epub',[],[]);
+  assert.deepEqual(python.browseTopics,['파이썬']);
+  assert.ok(python.topics.includes('데이터 분석'));
+});
+
+test('book browsing uses a specific main title subject and downweights incidental subtitles', () => {
+  for (const [title,topic] of [
+    ['Modern AI Engineering Basics.epub','AI 엔지니어링'],
+    ['Building AI Agents: Case Studies in Business.epub','AI 에이전트'],
+    ['AI 시대 생존 전략 - AI 엔지니어가 알려주는 원리.epub','AI 활용'],
+    ['청소년을 위한 AI 리더 이야기.epub','기술 인물·기업가'],
+    ['AI 패권과 규제.epub','AI 산업·정책'],
+    ['데이터센터를 위한 쿠버네티스 배포.epub','쿠버네티스'],
+    ['Fundamentals of Software Architecture.epub','소프트웨어 아키텍처'],
+  ]) {
+    const candidate = deriveCatalog(title,[],[]);
+    assert.deepEqual(candidate.browseTopics,[topic],title);
+    assert.deepEqual(candidate.keywords,[topic],title);
+  }
+  const generic = deriveCatalog('A Programmer’s Notebook.epub',[],[]);
+  assert.deepEqual(generic.browseTopics,[]);
+});
+
+test('topic model checks original excerpts, distinct locations, and independent review', async () => {
+  const quoteA = 'API 접근은 승인된 요청의 서명을 확인한 뒤에만 허용됩니다.';
+  const quoteB = 'API 오류 응답은 실패 코드와 재시도 조건을 명시해서 반환합니다.';
+  const rows = [
+    {segment:5,part:{unit:'page' as const,start:2,end:2,text:'😀 안내문 '+quoteA}},
+    {segment:8,part:{unit:'page' as const,start:4,end:4,text:quoteB}},
+    {segment:9,part:{unit:'page' as const,start:4,end:4,text:'같은 페이지에서 수집한 추가 키워드를 확인합니다.'}},
+  ];
+  const phases: string[] = [];
+  const request: typeof fetch = async (_input,init) => {
+    const body = JSON.parse(String(init?.body));
+    const phase=body.response_format.json_schema.name;
+    phases.push(phase);
+    const data=JSON.parse(body.messages[1].content);
+    if (phase==='topic_generation') {
+      assert.equal(data.passages.length,2);
+      assert.equal(body.store,false);
+    } else assert.deepEqual(data.candidates.map((item:{label:string})=>item.label),['API','파이썬']);
+    const content = phase==='topic_generation' ? {topics:[
+      {label:'API',evidence:[{segment:5,quote:quoteA},{segment:8,quote:quoteB}]},
+      {label:'파이썬',evidence:[{segment:5,quote:quoteA},{segment:8,quote:quoteB}]},
+      {label:'역사',evidence:[{segment:5,quote:'실제 문서에서 뽑지 않은 가상의 인용문을 검증합니다.'},{segment:9,quote:quoteB}]},
+      {label:'임의의 생성 라벨',evidence:[{segment:5,quote:quoteA},{segment:8,quote:quoteB}]},
+    ]} : {accepted:['API','역사','임의의 생성 라벨']};
+    return Response.json({model:'fixture-topic',choices:[{message:{content:JSON.stringify(content)}}],
+      usage:{prompt_tokens:40,completion_tokens:10,total_tokens:50}});
+  };
+  const model=catalogTopicModel({CIBO_TOPIC_URL:'https://fixture.invalid/v1/chat/completions',CIBO_TOPIC_MODEL:'fixture-topic',
+    CIBO_TOPIC_INPUT_USD_PER_MILLION:'1',CIBO_TOPIC_OUTPUT_USD_PER_MILLION:'3'},request)!;
+  const tested=await model(rows,false);
+  assert.equal(tested.outcome,'verified');
+  assert.deepEqual(tested.topics,[{label:'API',evidence:[
+    {segment:5,offset:6,text:quoteA,unit:'page',start:2},
+    {segment:8,offset:0,text:quoteB,unit:'page',start:4},
+  ]}]);
+  assert.deepEqual(phases,['topic_generation','topic_verification']);
+  assert.deepEqual(tested.usage.map(call=>[call.model,call.tokens]),[
+    ['fixture-topic',50],['fixture-topic',50],
+  ]);
+  assert.ok(tested.usage.every(call=>Math.abs((call.rate ?? 0)-1.4)<1e-8));
+});
+
+test('topic model abstains on absent source coverage and reports unavailable requests', async () => {
+  const text = '한 단락에 적힌 설명이 충분히 길어도 서로 다른 원문 위치의 근거는 아닙니다.';
+  const model=catalogTopicModel({CIBO_TOPIC_URL:'https://fixture.invalid/v1/chat/completions',CIBO_TOPIC_MODEL:'fixture'},
+    async ()=>new Response('',{status:503}))!;
+  const onlyOne=await model([{segment:0,part:{unit:'line',start:1,end:1,text}}],false);
+  assert.deepEqual(onlyOne,{outcome:'no_evidence',topics:[],usage:[]});
+  const failed=await model([1,2].map(start=>({segment:start,part:{unit:'page',start,end:start,text}})),false);
+  assert.equal(failed.outcome,'unavailable');
+  assert.equal(failed.topics.length,0);
+  assert.equal(failed.usage[0].tokens,null);
 });

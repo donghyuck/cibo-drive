@@ -73,6 +73,11 @@ services:
       NODE_ENV: production
       NODE_OPTIONS: --max-old-space-size=64
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      CIBO_TOPIC_MODEL: ${CIBO_TOPIC_MODEL:-}
+      CIBO_TOPIC_URL: ${CIBO_TOPIC_URL:-}
+      CIBO_TOPIC_API_KEY: ${CIBO_TOPIC_API_KEY:-}
+      CIBO_TOPIC_INPUT_USD_PER_MILLION: ${CIBO_TOPIC_INPUT_USD_PER_MILLION:-}
+      CIBO_TOPIC_OUTPUT_USD_PER_MILLION: ${CIBO_TOPIC_OUTPUT_USD_PER_MILLION:-}
     depends_on:
       api: {condition: service_healthy}
 

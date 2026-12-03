@@ -1104,6 +1104,22 @@ test(
     await chip.click();
     assert.equal(await chip.getAttribute('aria-pressed'),'true');
     await nestedHit.waitFor();
+    await taxonomySearch.getByRole('status').filter({hasText:'표시된 파일 1개'}).waitFor();
+    await taxonomySearch.setViewportSize({width:390,height:844});
+    assert.ok(await explorer.evaluate(element=>element.scrollWidth<=element.clientWidth+1));
+    await explorer.getByRole('combobox',{name:/검색 범위/}).selectOption('space');
+    await nestedHit.waitFor();
+    await explorer.getByRole('button',{name:'키워드 선택 해제'}).click();
+    await nestedHit.waitFor({state:'hidden'});
+    const topicInput = explorer.getByRole('searchbox',{name:'키워드',exact:true});
+    await topicInput.fill('합성 키워드 없음');
+    await explorer.getByRole('heading',{name:'일치하는 키워드'}).waitFor();
+    await topicInput.press('Enter');
+    await taxonomySearch.getByRole('heading',{name:'검색 결과가 없습니다'}).waitFor();
+    await topicInput.fill(beforeCatalog.keywords[0]);
+    await explorer.getByRole('button',{name:'검색',exact:true}).click();
+    await nestedHit.waitFor();
+    await taxonomySearch.setViewportSize({width:1400,height:900});
     await button(taxonomySearch,'드라이브').click();
     await taxonomySearch.getByRole('combobox',{name:'파일 검색 범위'}).selectOption('space');
     await taxonomySearch.getByRole('textbox',{name:'핵심 키워드',exact:true}).fill(beforeCatalog.keywords[0]);
@@ -1154,6 +1170,17 @@ test(
     assert.equal(await listInformation.getByRole('link',{name:'원문 위치 열기'}).getAttribute('href'),
       beforeCatalog.extracts[0].previewUrl);
     assert.equal(await taxonomySearch.locator('.workspace-reader').count(),0);
+    await listInformation.getByRole('button',{name:'파일 정보 닫기'}).click();
+    const modelCatalogUrl = origin + '/api/files/' + id + '/catalog';
+    await taxonomySearch.route(modelCatalogUrl,route=>route.fulfill({json:{
+      ...beforeCatalog,topics:['API'],keywords:['API'],
+      topicEvidence:[{label:'API',evidence:beforeCatalog.extracts.slice(0,1)}],
+    }}));
+    await button(taxonomySearch,'개정.txt 정보').click();
+    await listInformation.getByText('주제별 원문 근거',{exact:true}).click();
+    assert.equal(await listInformation.getByRole('link',{name:'원문 근거 1'}).getAttribute('href'),
+      beforeCatalog.extracts[0].previewUrl);
+    await taxonomySearch.unroute(modelCatalogUrl);
     await taxonomySearch.close();
     assert.equal(beforeCatalog.ready, true);
     assert.equal(beforeCatalog.extracts[0].text, bytes.toString().trim());

@@ -1,6 +1,9 @@
 import type pg from 'pg';
 export type UsageScope = { space: number; purpose: 'index' | 'web' | 'mcp' };
-export type Usage = UsageScope & {
+export type ModelPurpose = UsageScope['purpose'] | 'topic_generation' | 'topic_verification';
+export type Usage = {
+  space: number;
+  purpose: ModelPurpose;
   provider: string;
   model: string;
   dimensions: number;
@@ -8,7 +11,7 @@ export type Usage = UsageScope & {
   rate: number | null;
 };
 
-export async function recordUsage(db: pg.Pool, u: Usage) {
+export async function recordUsage(db: pg.Pool | pg.PoolClient, u: Usage) {
   await db.query(
     `INSERT INTO embed_use_stats(doc_space_idntfr,provider_nm,mdl_nm,dimension_cnt,usage_type_cd,
     request_cnt,token_cnt,unknown_token_cnt,priced_request_cnt,cost_usd)

@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import { catalogType, currentCatalog, matchesKeyword } from './document-catalog.js';
+import { browseTopicsSql } from './catalog-topics.js';
 import { HttpError, transaction } from './drive-db.js';
 export const tree = `WITH RECURSIVE tree AS (
  SELECT a.*, ARRAY[a.artcl_nm] AS path, ARRAY[a.artcl_idntfr] AS ids FROM doc_artcl a
@@ -129,12 +130,15 @@ export async function searchFiles(
   limit: number | null = null,
   offset = 0,
   folderId?: string,
-  cards?: { model?:string; includeFolders?:boolean },
+  cards?: { model?:string; includeFolders?:boolean; topicsOnly?:boolean },
   keyword?: string,
 ) {
   if (folderId) await folder(db, folderId, space);
   const query = q.normalize('NFC');
   const keywordParam = cards ? '$8' : '$7';
+  const keywordFilter = cards?.topicsOnly ? `t.catalog_rev_no=tree.cn_ver_no AND EXISTS (
+    SELECT FROM jsonb_array_elements_text(${browseTopicsSql('tree')}) AS topic(label)
+    WHERE lower(topic.label)=${keywordParam}::text)` : matchesKeyword('tree',keywordParam);
   const compact = /[가-힣]/u.test(query) ? query.replace(/\s+/gu, '') : null;
   const ancestry = cards?.includeFolders ? ',ids[1:cardinality(ids)-1] AS ancestor_ids' : '';
   const fileCondition = cards?.includeFolders && !keyword ? 'true' : 's3_objt_key IS NOT NULL';
@@ -144,7 +148,7 @@ export async function searchFiles(
     (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at ${cards ? ',up_artcl_idntfr AS parent_id'+cardFields('tree','$7') : ''}${ancestry} FROM tree
     CROSS JOIN LATERAL (SELECT lower(normalize(artcl_nm, NFC)) AS filename) n
     WHERE ${fileCondition} AND ($5::uuid IS NULL OR ($5=ANY(ids) AND artcl_idntfr<>$5)) AND up_artcl_idntfr IS NOT NULL
-      ${keyword? `AND EXISTS (SELECT FROM doc_artcl_txt t WHERE t.artcl_idntfr=tree.artcl_idntfr AND ${matchesKeyword('tree',keywordParam)})` : ''}
+      ${keyword? `AND EXISTS (SELECT FROM doc_artcl_txt t WHERE t.artcl_idntfr=tree.artcl_idntfr AND ${keywordFilter})` : ''}
       AND ($2='' OR strpos(n.filename,lower($2))>0 OR
            ($6::text IS NOT NULL AND strpos(regexp_replace(n.filename,'[[:space:]]+','','g'),lower($6))>0))
     ORDER BY CASE WHEN n.filename=lower($2) THEN 0
@@ -156,17 +160,20 @@ export async function searchFiles(
   if (cards?.includeFolders) await addFolderCounts(db,space,rows);
   return rows;
 }
-export async function keywordCounts(db: pg.Pool, space: number, folderId?: string) {
+export async function keywordCounts(db: pg.Pool, space: number, folderId?: string, topicsOnly = false) {
   if (folderId) await folder(db, folderId, space);
+  const keys = topicsOnly ? browseTopicsSql('f') : "t.catalog_json->'keywordKeys'";
+  const key = topicsOnly ? 'lower(term.key)' : 'term.key';
+  const label = topicsOnly ? 'min(term.key)' : "coalesce(min((t.catalog_json->'keywords')->>(term.position::int - 1)),term.key)";
   const {rows} = await db.query<{key:string;label:string;count:number}>(tree+`
-    SELECT term.key, coalesce(min((t.catalog_json->'keywords')->>(term.position::int - 1)),term.key) AS label,
+    SELECT ${key} AS key, ${label} AS label,
       count(DISTINCT f.artcl_idntfr)::int AS count
     FROM tree f JOIN doc_artcl_txt t USING (artcl_idntfr)
-    CROSS JOIN LATERAL jsonb_array_elements_text(t.catalog_json->'keywordKeys')
+    CROSS JOIN LATERAL jsonb_array_elements_text(${keys})
       WITH ORDINALITY AS term(key,position)
     WHERE f.s3_objt_key IS NOT NULL AND t.catalog_rev_no=f.cn_ver_no
       AND ($2::uuid IS NULL OR $2=ANY(f.ids))
-    GROUP BY term.key ORDER BY count DESC,term.key LIMIT 20`,[space,folderId??null]);
+    GROUP BY ${key} ORDER BY count DESC,${key} LIMIT 20`,[space,folderId??null]);
   return rows;
 }
 

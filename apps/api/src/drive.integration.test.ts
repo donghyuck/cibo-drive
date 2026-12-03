@@ -1,3 +1,4 @@
+import { catalogTopicModel } from './catalog-topic-model.js';
 import { passages as goldenPassages, questions as goldenQuestions, qualityMetrics, fusionBaseline } from '../fixtures/search-quality.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -1808,6 +1809,66 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.deepEqual((await (await post('search/passages',member,query)).json()).results,[]);
   const afterTrash = await call('search_files',{keyword,folderId:catalogFolder});
   assert.ok(!(afterTrash.structuredContent as any).entries.some((item:{id:string})=>item.id===proposal));
+  const historical = await workFile('한국의 역사 안내.txt','한국 역사 자료에서 시대 변화를 확인합니다.');
+  const unrelated = await workFile('AI Engineering Legacy.txt','The AI agent uses conversation history and commit history.');
+  while (await extractOne()) {}
+  while (await catalogNext(db)) {}
+  await db.query(`UPDATE doc_artcl_txt SET catalog_json=(catalog_json-'browseTopics')
+    || '{"topics":["역사"],"keywords":["역사","of"],"keywordKeys":["역사","of"]}'::jsonb
+    WHERE artcl_idntfr=ANY($1::uuid[])`,[[historical,unrelated]]);
+  const topicScope = new URLSearchParams({folderId:catalogFolder,topics:'1'});
+  const browserTopics = await (await request('keywords?'+topicScope,member)).json();
+  assert.equal(browserTopics.find((item:{key:string})=>item.key==='역사')?.count,1);
+  assert.ok(!browserTopics.some((item:{key:string})=>item.key==='of'));
+  const relevant = await (await request('search?'+new URLSearchParams({
+    folderId:catalogFolder,cards:'1',topics:'1',keyword:'역사',
+  }),member)).json();
+  assert.deepEqual(relevant.map((item:{id:string})=>item.id),[historical]);
+  const rawMatches = await (await request('search?'+new URLSearchParams({folderId:catalogFolder,keyword:'역사'}),member)).json();
+  assert.deepEqual(rawMatches.map((item:{id:string})=>item.id).sort(),[historical,unrelated].sort());
+
+  const clusterNotes = 'API 응답은 수정 요청을 처리한 뒤 상태와 오류 코드를 반환합니다.\n\nAPI 요청의 유효성을 확인하고 잘못된 요청에는 검증 오류를 반환합니다.';
+  const annotated = await workFile('합성 호출 정책.md',clusterNotes);
+  const phases: string[] = [];
+  const topicModel = catalogTopicModel({CIBO_TOPIC_URL:'https://fixture-topic.invalid/v1/chat/completions',
+    CIBO_TOPIC_MODEL:'fixture-topic',CIBO_TOPIC_INPUT_USD_PER_MILLION:'1',CIBO_TOPIC_OUTPUT_USD_PER_MILLION:'3'},
+  async (_input,init)=>{
+    const payload=JSON.parse(String(init?.body));
+    const phase=payload.response_format.json_schema.name;
+    phases.push(phase);
+    const input=JSON.parse(payload.messages[1].content);
+    const content=phase==='topic_generation'
+      ? {topics:[{label:'API',evidence:input.passages.map((row:{segment:number;text:string})=>({segment:row.segment,quote:row.text}))}]}
+      : {accepted:['API']};
+    return Response.json({model:'fixture-topic',choices:[{message:{content:JSON.stringify(content)}}],
+      usage:{prompt_tokens:80,completion_tokens:20,total_tokens:100}});
+  })!;
+  while (await extractOne()) {}
+  while (await catalogNext(db,topicModel)) {}
+  assert.deepEqual(phases,[],'automatic ingestion does not send documents to the topic model');
+  assert.equal((await post('admin/catalog/reprocess',master,{fileIds:[annotated]})).status,202);
+  assert.equal(await catalogNext(db,topicModel),true);
+  assert.deepEqual(phases,['topic_generation','topic_verification']);
+  const annotatedData=await (await request('files/'+annotated+'/catalog',member)).json();
+  assert.deepEqual(annotatedData.keywords,['API']);
+  assert.equal(annotatedData.topicModelOutcome,'verified');
+  assert.deepEqual(
+    annotatedData.topicEvidence[0].evidence.map((hit:{start:number})=>hit.start),[1,3],
+  );
+  for (const hit of annotatedData.topicEvidence[0].evidence) {
+    const link=new URL(hit.previewUrl);
+    assert.equal(link.searchParams.get('file'),annotated);
+    assert.equal(link.searchParams.get('segment'),String(hit.segment));
+  }
+  const topicMatches=await (await request('search?'+new URLSearchParams({
+    folderId:catalogFolder,cards:'1',topics:'1',keyword:'API',
+  }),member)).json();
+  assert.ok(topicMatches.some((file:{id:string})=>file.id===annotated));
+  const {rows:modelUsage}=await db.query(`SELECT usage_type_cd AS purpose, token_cnt::int AS tokens
+    FROM embed_use_stats WHERE mdl_nm=$1 ORDER BY usage_type_cd`,['fixture-topic']);
+  assert.deepEqual(modelUsage,[{purpose:'topic_generation',tokens:100},{purpose:'topic_verification',tokens:100}]);
+
+
   if (!env.CIBO_TEST_EMBED_URL) {
     const goldenId = await workFile('Synthetic evidence.txt', goldenPassages.map(p=>p.text).join('\n'));
     const sources = goldenPassages.map((p,i)=>({unit:'line', start:i+1, end:i+1, text:p.text}));
