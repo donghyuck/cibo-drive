@@ -7,6 +7,11 @@ import zipfile
 from urllib.parse import unquote, urlsplit
 from defusedxml import ElementTree as ET
 
+HTML_SPACE = re.compile(r'[ \t\r\n\f]+')
+
+def text_node(value, verbatim):
+    return (value or '') if verbatim else HTML_SPACE.sub(' ', value or '')
+
 def resolve(base, href):
     url = urlsplit(href)
     path = unquote(url.path)
@@ -133,9 +138,10 @@ class Book:
             projected = inherited
             parts = []
             anchor = ""
-            def walk(n):
+            def walk(n, verbatim=False):
                 nonlocal title, anchor, parts, source, toc_path, projected, inherited
                 kind = tag(n)
+                verbatim = verbatim or kind == "pre"
                 if kind in ("script","style","svg","iframe","object","nav","head","noscript") or "hidden" in n.attrib: return
                 ident = n.get("id")
                 if ident and (path,ident) in labels:
@@ -151,12 +157,12 @@ class Book:
                     heading = " ".join("".join(n.itertext()).split())[:300]
                     if heading and heading != book_title:
                         title, source = heading, "heading"
-                if kind in ("p","div","section","li","br","tr","h1","h2","h3","h4","h5","h6"): parts.append("\n")
-                parts.append(n.text or "")
+                if kind in ("p","div","section","li","br","tr","pre","h1","h2","h3","h4","h5","h6"): parts.append("\n")
+                parts.append(text_node(n.text, verbatim))
                 for child in n:
-                    yield from walk(child)
-                    parts.append(child.tail or "")
-                if kind in ("p","li","tr","div","section"): parts.append("\n")
+                    yield from walk(child, verbatim)
+                    parts.append(text_node(child.tail, verbatim))
+                if kind in ("p","li","tr","div","section","pre"): parts.append("\n")
             def current(href, value):
                 if source == "section" and projected:
                     return projected[-1], href, value, "toc", projected

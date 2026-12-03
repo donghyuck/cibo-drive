@@ -1,3 +1,4 @@
+import { LoadingStatus } from './loading-status';
 import { CatalogOptions } from './catalog-fields';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowUpRight, ArrowUp } from 'lucide-react';
@@ -88,7 +89,7 @@ export function EvidenceSearch({
           <article key={index} ref={index === turns.length - 1 ? newest : undefined}
             className="evidence-turn" aria-labelledby={'evidence-question-' + index}>
             <h3 id={'evidence-question-' + index}>{turn.question}</h3>
-            {turn.state === 'pending' && <p role="status">관련 문단을 찾고 있습니다…</p>}
+            {turn.state === 'pending' && <LoadingStatus>관련 문단을 찾고 있습니다…</LoadingStatus>}
             {turn.state === 'failed' && <p role="alert">{turn.message}</p>}
             {turn.state === 'done' && (
               turn.groups.length > 0
@@ -118,7 +119,7 @@ export function EvidenceSearch({
           />
           <div className="composer-controls">
             <div className="catalog-filters">
-              <select aria-label="검색 자료 유형" value={documentType} onChange={e=>setDocumentType(e.target.value)}>
+              <select className="form-select" aria-label="검색 자료 유형" value={documentType} onChange={e=>setDocumentType(e.target.value)}>
                 <option value="">모든 자료 유형</option><CatalogOptions/>
               </select>
               <input aria-label="검색 프로젝트" placeholder="프로젝트 이름" value={project} maxLength={80} onChange={e=>setProject(e.target.value)}/>

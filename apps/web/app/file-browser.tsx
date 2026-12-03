@@ -1,5 +1,7 @@
+import { LoadingStatus } from './loading-status';
+import { OperationToast, type OperationNotice } from './operation-toast';
 import { CatalogOptions, catalogLabels, matchesCatalog, type CatalogType } from './catalog-fields';
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
 import {
   Eye,
   Info,
@@ -134,7 +136,9 @@ export function FileBrowser({
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [progress,setProgress] = useState('');
+  const [toast,setToast] = useState<OperationNotice | null>(null);
+  const dismissToast = useCallback(()=>setToast(null),[]);
   const internalDrag = useRef<DriveItem | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const [move, setMove] = useState<MoveRequest | null>(null);
@@ -244,7 +248,7 @@ export function FileBrowser({
     pending.current = true;
     setBusy(true);
     setError('');
-    setNotice('');
+    setProgress('');
     try {
       await work();
     } catch (e) {
@@ -336,7 +340,7 @@ export function FileBrowser({
             throw new Error(
               `${file.name} · 파일당 최대 ${maxFileMiB} MiB까지 업로드할 수 있습니다.`,
             );
-          setNotice(file.name + ' 업로드 중…');
+          setProgress(file.name + ' 업로드 중…');
           try {
             const uploaded = await api(
               'files?' +
@@ -354,8 +358,8 @@ export function FileBrowser({
           count++;
         }
       } finally {
-        setNotice(count ? count + '개 파일을 업로드했습니다.' : '');
         if (count) {
+          setToast({message:count + '개 파일을 업로드했습니다.'});
           setQuery('');
           setFilter('전체');
           setFolder(await read(current.id));
@@ -376,6 +380,7 @@ export function FileBrowser({
   const [projectFilter,setProjectFilter] = useState('');
   const projects = [...new Set(folder.entries.flatMap(item=>item.project?[item.project]:[]))].sort();
   const currentProject = projects.includes(projectFilter) ? projectFilter : '';
+  const showWorkspaceImage = !current.parent_id && !spaceQuery;
   const visible = (spaceQuery ? (remote?.query===spaceQuery ? remote.items : []) : folder.entries)
     .filter(item => (filter === '전체' || (filter === '폴더') === item.folder) && (Boolean(spaceQuery) || nameRank(item.name)<4) &&
       (!catalogFilter || (!item.folder && matchesCatalog(item.document_type,catalogFilter))) &&
@@ -479,6 +484,9 @@ export function FileBrowser({
       </div>
       <div hidden={mode !== 'files'}>
       <div className="content">
+        <header className={showWorkspaceImage ? 'folder-top folder-top-illustrated' : 'folder-top'}>
+        {showWorkspaceImage && <img className="folder-top-art" src={workspaceArchive.src}
+          width={workspaceArchive.width} height={workspaceArchive.height} alt="" />}
         <nav className="crumbs" aria-label="폴더 경로">
           <button
             className="path-shortcut"
@@ -579,9 +587,7 @@ export function FileBrowser({
             )}
           </div>
         </div>
-        {!current.parent_id && !spaceQuery && <div className="drive-banner" style={{backgroundImage:`linear-gradient(90deg,#1c2d30ed,transparent),url("${workspaceArchive.src}")`}}>
-          <strong>{current.name}</strong><span>파일을 열거나 지식 검색에서 근거를 찾아보세요.</span>
-        </div>}
+        </header>
         {writable && <div className="upload-zone" data-dragging={dragging || undefined}>
           <Upload aria-hidden /><span>이곳에 파일 놓기</span>
           <button className="primary" type="button" aria-describedby="upload-hint" disabled={busy} onClick={()=>picker.current?.click()}>파일 선택</button>
@@ -589,7 +595,7 @@ export function FileBrowser({
         </div>}
         <div className="tools">
           <div className="file-search-controls">
-            <select aria-label="파일 검색 범위" value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
+            <select className="form-select" aria-label="파일 검색 범위" value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
               <option value="folder">현재 폴더</option><option value="space">팀 전체</option>
             </select>
             <input type="search" aria-label="파일명 검색" placeholder="파일명 검색" maxLength={200}
@@ -607,16 +613,16 @@ export function FileBrowser({
             ))}
           </div>
           <div className="catalog-filters">
-            <select aria-label="자료 유형" value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
+            <select className="form-select" aria-label="자료 유형" value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
               <option value="">모든 자료 유형</option><CatalogOptions/>
             </select>
-            {projects.length>0 && <select aria-label="프로젝트 필터" value={currentProject} onChange={e=>setProjectFilter(e.target.value)}>
+            {projects.length>0 && <select className="form-select" aria-label="프로젝트 필터" value={currentProject} onChange={e=>setProjectFilter(e.target.value)}>
               <option value="">모든 프로젝트</option>{projects.map(project=><option key={project}>{project}</option>)}
             </select>}
           </div>
           <div className="display">
             <label className="file-sort-label">
-              <select aria-label="정렬 기준" value={sortKey} onChange={event => setSort(event.target.value as FileSortKey)}>
+              <select className="form-select" aria-label="정렬 기준" value={sortKey} onChange={event => setSort(event.target.value as FileSortKey)}>
                 <option value="name">이름순</option><option value="date">등록일순</option><option value="size">크기순</option>
                 <option value="format">형식순</option><option value="category">자료 유형순</option><option value="project">프로젝트순</option>
               </select>
@@ -652,8 +658,8 @@ export function FileBrowser({
         {error && <p role="alert">{error}</p>}
         {(questionFile || current.id===initial.current.id) &&
           <FirstQuestion key={questionFile} fileId={questionFile} clear={()=>showQuestion('')}/>}
-        {notice && <p role="status">{notice}</p>}
-        {spaceQuery && remote?.query !== spaceQuery ? <p role="status">파일을 찾고 있습니다…</p>
+        {busy && <LoadingStatus>{progress || '파일을 처리하는 중…'}</LoadingStatus>}
+        {spaceQuery && remote?.query !== spaceQuery ? <LoadingStatus>파일을 찾고 있습니다…</LoadingStatus>
           : spaceQuery && remote?.error ? <p role="alert">{remote.error}</p>
           : visible.length > 0 ? !grid && desktopList ? (
           <FileTable rows={visible} sortKey={sortKey} descending={descending} writable={writable}
@@ -807,7 +813,9 @@ export function FileBrowser({
       </div>
       {mode === 'trash' && active && (
         <TrashPage canPurge={canPurge} writable={writable} refreshKey={revision}
-          restore={setManaged} onBack={()=>{
+          restore={setManaged}
+          onPurged={()=>setToast({message:'휴지통에서 삭제했습니다. 원본과 버전의 저장소 정리를 요청했습니다.'})}
+          onBack={()=>{
             onMode('files');
             requestAnimationFrame(()=>folderHeading.current?.focus());
           }} />
@@ -820,7 +828,7 @@ export function FileBrowser({
             setMove(null);
             void perform(async () => {
               setFolder(await read(current.id));
-              setNotice(move.item.name + ' 항목을 이동했습니다.');
+              setToast({message:move.item.name + ' 항목을 이동했습니다.'});
             });
           }}
         />
@@ -850,7 +858,9 @@ export function FileBrowser({
             setInitialAction(undefined);
             setMoveFrom(null);
           }}
-          changed={() => {
+          changed={action => {
+            const messages = {rename:'이름을 변경했습니다.',move:'이동했습니다.',trash:'휴지통으로 옮겼습니다.',restore:'복원했습니다.'};
+            setToast({message:messages[action]});
             setMoveFrom(null);
             setManaged(null);
             setInitialAction(undefined);
@@ -881,7 +891,7 @@ export function FileBrowser({
           onRestored={(version)=>{
             closePreview();
             setRevision(n=>n+1);
-            setNotice(`v${version}으로 복원했습니다.`);
+            setToast({message:`v${version}으로 복원했습니다.`});
             void read(current.id).then(setFolder).catch(e=>setError(e.message));
           }}
           close={closePreview}
@@ -894,6 +904,7 @@ export function FileBrowser({
           <small>{uploadHint}</small>
         </div>
       )}
+      <OperationToast notice={toast} onDismiss={dismissToast} />
       {writable && (
         <dialog ref={dialog} aria-labelledby="folder-title">
           <form
@@ -909,7 +920,7 @@ export function FileBrowser({
                 setFolder(await read(current.id));
                 setFilter('전체');
                 setQuery('');
-                setNotice('폴더를 만들었습니다.');
+                setToast({message:'폴더를 만들었습니다.'});
               });
             }}
           >

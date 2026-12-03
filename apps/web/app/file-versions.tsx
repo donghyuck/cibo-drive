@@ -1,3 +1,4 @@
+import { LoadingStatus } from './loading-status';
 import { useEffect, useState } from 'react';
 import { History as HistoryIcon, RotateCcw } from 'lucide-react';
 import { api, post } from './drive-api';
@@ -146,7 +147,7 @@ export function FileVersions({
         <h3>버전 기록</h3>
       </div>
       {error && <p role="alert">{error}</p>}
-      {!history && !error && <p role="status">버전을 불러오는 중…</p>}
+      {!history && !error && <LoadingStatus>버전을 불러오는 중…</LoadingStatus>}
       {!history && error && (
         <button
           onClick={() => {

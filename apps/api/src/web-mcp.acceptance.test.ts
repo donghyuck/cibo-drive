@@ -289,6 +289,28 @@ test(
     assert.equal((await editor.request.post(backupUrl, { headers: { Origin: origin }, data: persisted })).status(), 403);
     await editor.reload();
     assert.equal(await button(editor,'격자 보기').getAttribute('aria-pressed'),'true');
+    await editor.setViewportSize({width:1400,height:900});
+    assert.equal(await editor.locator('.drive-shell .drive-masthead').count(),0);
+    const rail = await editor.locator('#desktop-sidebar').boundingBox();
+    assert.ok(rail && rail.y===0);
+    const fileScope = editor.getByRole('combobox',{name:'파일 검색 범위'});
+    assert.equal(await fileScope.evaluate(el=>getComputedStyle(el).appearance),'none');
+    const folderHero = editor.locator('.folder-top-illustrated');
+    await folderHero.getByRole('heading',{name:'팀 문서 공간',exact:true}).waitFor();
+    assert.equal(await folderHero.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
+    assert.equal(await folderHero.locator('img').evaluate(el=>getComputedStyle(el).objectFit),'cover');
+    const publicAbout = await editor.context().newPage();
+    for (const width of [1400,390]) {
+      await publicAbout.setViewportSize({width,height:850});
+      await publicAbout.goto(origin+'/about.html');
+      const aboutHero = publicAbout.locator('.archive-hero');
+      await aboutHero.locator('img').evaluate((image: HTMLImageElement)=>image.decode());
+      const title = aboutHero.getByRole('heading',{name:/팀 문서를 찾고/});
+      assert.ok(await title.isVisible());
+      assert.equal(await aboutHero.locator('img').evaluate(el=>getComputedStyle(el).objectFit),'cover');
+      assert.ok(await publicAbout.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await publicAbout.close();
     await button(editor,'목록 보기').click();
     await editor.reload();
     assert.equal(await button(editor,'목록 보기').getAttribute('aria-pressed'),'true');
@@ -304,6 +326,11 @@ test(
     },{name:existing,text:bytes.toString()});
     await editor.locator('.upload-zone').dispatchEvent('drop',{dataTransfer:upload});
     await upload.dispose();
+    const operationToast = editor.locator('.operation-toast');
+    await operationToast.getByRole('status').getByText('1개 파일을 업로드했습니다.',{exact:true}).waitFor();
+    assert.equal(await operationToast.getByRole('heading').count(),0);
+    await operationToast.getByRole('button',{name:'알림 닫기'}).click();
+    await operationToast.getByText('1개 파일을 업로드했습니다.',{exact:true}).waitFor({state:'hidden'});
     await button(editor, existing + ' 미리보기').waitFor();
     for (const width of [1400,390]) {
       await editor.setViewportSize({width,height:900});
@@ -375,6 +402,10 @@ test(
     await editor.setViewportSize({ width: 390, height: 844 });
     await desktopTable.waitFor({ state: 'hidden' });
     await button(editor, existing + ' 미리보기').waitFor();
+    const mobileBar=editor.locator('.drive-shell .mobile-bar');
+    await mobileBar.getByRole('button',{name:'메뉴 열기'}).waitFor();
+    assert.equal(await editor.locator('.drive-shell .drive-masthead').count(),0);
+    assert.equal(await editor.locator('.workspace .items:not(.grid)').evaluate(el=>getComputedStyle(el).borderStyle),'solid');
     await editor.setViewportSize({ width: 1400, height: 900 });
     await button(editor, '격자 보기').click();
     const guide=editor.getByRole('region',{name:'ChatGPT 첫 질문'});
@@ -1419,7 +1450,7 @@ test(
     await trash.getByRole('button', { name: '이관 선택 삭제' }).click();
     await trash.getByText(/과거 버전/).waitFor();
     await trash.getByRole('button', { name: '삭제 확정' }).click();
-    await trash
+    await operationToast
       .getByRole('status')
       .filter({ hasText: '저장소 정리' })
       .waitFor();
@@ -1719,6 +1750,7 @@ test(
       ...p,
       chapterTitle: '합성 책 제목',
     }));
+    legacy[2].text = '전자책 발행\n2016\n년\n05\n월\n13\n일\n전화\n02\n–\n325\n–\n5544\n'+legacy[2].text;
     await db.query(
       'UPDATE doc_artcl_txt SET src_sctn_list=$1 WHERE artcl_idntfr=$2',
       [JSON.stringify(legacy), books[0].id],
@@ -1756,6 +1788,9 @@ test(
     const oldBook = old.getByRole('region', { name: '책 본문' });
     await oldBook.getByRole('heading', { name: '구간 3' }).waitFor();
     await oldBook.locator('mark').getByText(phrase, { exact: true }).waitFor();
+    const readableText = (await oldBook.locator('.book-segment').allTextContents()).join('').replaceAll('\u2060','');
+    assert.match(readableText,/2016년 05월 13일/);
+    assert.match(readableText,/02–325–5544/);
     await old.close();
     const chapterRead = await read('read_file_text', {
       fileId: books[1].id,
@@ -1787,8 +1822,14 @@ test(
     });
     try {
       await standalone.reload({waitUntil:'domcontentloaded'});
-      await standalone.getByRole('region',{name:'Cibo Drive 시작'})
-        .getByRole('status').filter({hasText:'전용 뷰어를 여는 중…'}).waitFor();
+      const loading = standalone.getByRole('region',{name:'Cibo Drive 시작'})
+        .getByRole('status').filter({hasText:'전용 뷰어를 여는 중…'});
+      const spinner = loading.locator('.loading-spinner');
+      await spinner.waitFor();
+      assert.equal(await spinner.getAttribute('aria-hidden'),'true');
+      await standalone.emulateMedia({reducedMotion:'reduce'});
+      assert.equal(await spinner.evaluate(el=>getComputedStyle(el).animationName),'none');
+      await standalone.emulateMedia({reducedMotion:'no-preference'});
       assert.equal(await standalone.getByRole('button',{name:'로그인',exact:true}).count(),0);
     } finally {
       sessionGate.resolve();
@@ -1886,9 +1927,10 @@ test(
         return first.left >= bounds.left - 1 && first.left < bounds.right;
       }),
     );
+    const narrowPaging = await leafStatus.innerText();
     await reader.setViewportSize({ width: 1440, height: 900 });
     await reader.locator('.ebook[data-layout="single"]').waitFor();
-    await leafStatus.filter({ hasText: /현재 구간 \d+ \/ / }).waitFor();
+    await leafStatus.filter({ hasNotText: narrowPaging }).waitFor();
     const readPage = async () =>
       Number((await leafStatus.innerText()).match(/현재 구간 (\d+)/)![1]);
     const before = await readPage();
@@ -1896,8 +1938,10 @@ test(
     assert.equal(await readPage(), before - 1);
     await button(reader, '다음').click();
     assert.equal(await readPage(), before);
+    const widePaging = await leafStatus.innerText();
     await reader.setViewportSize({ width: 390, height: 844 });
     await reader.locator('.ebook[data-layout="single"]').waitFor();
+    await leafStatus.filter({ hasNotText: widePaging }).waitFor();
     const mobile = await readPage();
     await chapter.focus();
     await chapter.press('ArrowLeft');

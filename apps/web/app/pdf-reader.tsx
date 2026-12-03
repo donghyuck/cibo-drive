@@ -1,3 +1,4 @@
+import { LoadingStatus } from './loading-status';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   getDocument,
@@ -352,7 +353,7 @@ export function PdfReader({
       </div>
       <div ref={viewport} className="pdf-scroll">
         {error && <p role="alert">{error}</p>}
-        {!painted && !error && <p role="status">PDF 페이지를 불러오는 중…</p>}
+        {!painted && !error && <LoadingStatus>PDF 페이지를 불러오는 중…</LoadingStatus>}
         <div
           className="pdf-sheet"
           style={

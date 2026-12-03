@@ -1,3 +1,4 @@
+import { LoadingStatus } from './loading-status';
 import { useEffect, useState } from 'react';
 import { post } from './drive-api';
 
@@ -63,7 +64,7 @@ export function TrashPurge({
     <section aria-label="삭제 전 확인">
       <h3>{target.name}</h3>
       {error && <p role="alert">{error}</p>}
-      {!plan && !error && <p role="status">삭제 범위를 확인하는 중…</p>}
+      {!plan && !error && <LoadingStatus>삭제 범위를 확인하는 중…</LoadingStatus>}
       {plan && (
         <>
           {plan.path && <p>{plan.path.join(' / ')}</p>}

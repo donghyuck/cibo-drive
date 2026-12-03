@@ -1,3 +1,4 @@
+import { LoadingStatus } from './loading-status';
 import { DocumentCatalog } from './catalog-fields';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowLeft, Info, Maximize2, Minimize2 } from 'lucide-react';
@@ -178,7 +179,7 @@ export function FilePreview({
               aria-expanded={showInfo} aria-controls="reader-file-info" onClick={()=>setShowInfo(value=>!value)}><Info /></button>
             <section className="reader-info-panel" id="reader-file-info" aria-label="파일 정보" hidden={!showInfo}>
               <h3>{file.name}</h3>
-              {infoError ? <p role="alert">{infoError}</p> : !info ? <p role="status">파일 정보를 불러오는 중…</p> :
+              {infoError ? <p role="alert">{infoError}</p> : !info ? <LoadingStatus>파일 정보를 불러오는 중…</LoadingStatus> :
                 <dl><dt>파일 형식</dt><dd>{ext?.toUpperCase()}</dd>
                   <dt>위치</dt><dd>{info.location.join(' / ')}</dd>
                   <dt>크기</dt><dd>{fileSize(info.size)}</dd>
@@ -291,7 +292,7 @@ export function FilePreview({
             }}
           />
         ) : !preview ? (
-          <p role="status">파일을 불러오는 중…</p>
+          <LoadingStatus>파일을 불러오는 중…</LoadingStatus>
         ) : preview.kind === 'error' ? (
           <p role="alert">{preview.message}</p>
         ) : preview.kind === 'epub' ? (
@@ -303,7 +304,7 @@ export function FilePreview({
             writable={writable}
           />
         ) : ((preview.kind === 'pdf' || preview.kind === 'markdown') && source && citation === undefined) ? (
-          <p role="status">원문 위치를 확인하는 중…</p>
+          <LoadingStatus>원문 위치를 확인하는 중…</LoadingStatus>
         ) : preview.kind === 'pdf' ? (
           <PdfReader url={url} outlineTarget={outlineTarget}
             source={pdfCitation}

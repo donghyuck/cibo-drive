@@ -25,8 +25,25 @@
 .archive-navigation a { display: flex; align-items: center; color: #435049; min-height: 44px; text-decoration: none; font-size: .98rem; }
 .archive-navigation a[aria-current] { color: var(--jade); font-weight: 750; text-decoration: underline; }
 main.public-document { padding: 0; min-width: 0; background: var(--paper); }
-.archive-hero { display: grid; grid-template-columns: 45% 55%; min-height: clamp(480px, 49vw, 780px); }
-.archive-intro { align-self: center; padding: 3rem 1.4rem 3rem clamp(22px, 3.25vw, 60px); }
+.archive-hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-end;
+  min-height: clamp(380px, 41vw, 620px);
+  background: #132225;
+  color: #f4f5ed;
+  overflow: hidden;
+}
+.archive-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg,#101d20de,#101d2073 62%,#101d2026);
+}
+.public-site.shell .archive-hero .archive-intro h1 { color: inherit; }
+.archive-intro { max-width: min(100%,42rem); padding: clamp(24px,5vw,68px); }
 .archive-intro h1,.policy-heading h1 { font-size: clamp(36px, 4.2vw, 76px); line-height: 1.14; letter-spacing: -.065em; color: #131a17; word-break: keep-all; }
 .archive-intro p { max-width: 36em; margin: 1.9rem 0 0; font-size: clamp(16px, 1.22vw, 20px); line-height: 1.8; }
 .archive-actions { display: flex; gap: .7rem; flex-wrap: wrap; margin-top: clamp(2rem, 5vw, 5.8rem); }
@@ -35,7 +52,7 @@ main.public-document { padding: 0; min-width: 0; background: var(--paper); }
 .archive-button:hover { background: #e6ece6; }
 a.archive-primary { background: var(--jade); color: white; border-color: var(--jade); }
 a.archive-primary:hover { background: #094f3c; }
-.archive-photo { display: block; width: 100%; height: 100%; min-height: 0; max-height: clamp(480px, 49vw, 780px); object-fit: cover; }
+.archive-photo { position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:73% center;z-index:-2; }
 .archive-index { margin: 0 clamp(22px, 3.25vw, 60px); padding-bottom: 2.5rem; }
 .archive-index section { display: grid; grid-template-columns: minmax(180px, 27%) 1fr; align-items: start; gap: clamp(18px, 3vw, 46px); border-top: 1px solid var(--rule); padding: clamp(24px, 2.6vw, 48px) 0; }
 .archive-index h2,.policy-sections h2 { font-size: clamp(21px, 1.9vw, 32px); letter-spacing: -.045em; line-height: 1.35; }
@@ -64,12 +81,13 @@ a.archive-primary:hover { background: #094f3c; }
 }
 @media (max-width: 660px) {
   .archive-navigation { width: 100%; margin: 0; }
-  .archive-hero { grid-template-columns: 1fr; min-height: auto; }
+  .archive-hero { min-height: clamp(345px,105vw,510px); }
+  .archive-hero::before { background: linear-gradient(0deg,#101d20 0%,#101d20bf 64%,#101d2033 100%); }
   .archive-intro { padding: 2.4rem 1.3rem 1.7rem; }
   .archive-intro h1 { font-size: clamp(34px, 8.5vw, 48px); }
   .archive-intro p { margin-top: 1.15rem; }
   .archive-actions { margin-top: 1.45rem; }
-  .archive-photo { height: clamp(185px, 54vw, 310px); object-position: center 44%; }
+  .archive-photo { object-position: 78% center; }
   .archive-index { margin: 0 1.3rem; }
   .archive-index section { grid-template-columns: 1fr; gap: .7rem; }
   .archive-index section > :last-child { padding-left: 0; border: 0; }
@@ -81,7 +99,7 @@ a.archive-primary:hover { background: #094f3c; }
 @media (min-width: 1100px) {
   .archive-intro h1 { font-size: clamp(52px, 5.1vw, 84px); }
   .archive-intro p { font-size: clamp(18px, 1.4vw, 22px); }
-  .archive-actions { margin-top: clamp(3rem, 6.5vw, 6.8rem); position: relative; width: max-content; max-width: calc(100% + 4rem); }
+  .archive-actions { margin-top: 2.2rem; }
   .archive-actions .archive-button { font-size: clamp(17px, 1.55vw, 24px); padding: .85em 1.2em; }
   .archive-index h2 { font-size: clamp(27px, 2.35vw, 39px); }
 }

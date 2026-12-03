@@ -1,3 +1,4 @@
+import { LoadingStatus } from './loading-status';
 import { useEffect, useState } from 'react';
 import { api, post } from './drive-api';
 
@@ -118,7 +119,7 @@ function UsageReport({
       ) : (
         <>
           <label className="usage-filter">모델 필터
-            <select aria-label="모델 필터" value={chosen} onChange={event=>setSelection(event.currentTarget.value)}>
+            <select className="form-select" aria-label="모델 필터" value={chosen} onChange={event=>setSelection(event.currentTarget.value)}>
               <option value="">전체 모델</option>
               {keys.map(key=>{
                 const [provider,model,dimensions]=JSON.parse(key);
@@ -229,7 +230,7 @@ export function IndexOperations() {
       </header>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {busy && !result && <p role="status">색인 상태를 불러오는 중…</p>}
+      {busy && !result && <LoadingStatus>색인 상태를 불러오는 중…</LoadingStatus>}
       {result && !result.enabled && (
         <p>서버에 임베딩 모델을 설정하면 임베딩 대기열을 처리합니다.</p>
       )}
