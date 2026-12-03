@@ -106,8 +106,7 @@ export default function Drive() {
   useEffect(() => {
     try { if (localStorage.getItem('cibo.appearance') === 'day') setAppearance('day'); } catch {}
   }, []);
-  function toggleTheme() {
-    const next = appearance === 'night' ? 'day' : 'night';
+  function chooseTheme(next: Appearance) {
     setAppearance(next);
     try { localStorage.setItem('cibo.appearance', next); } catch {}
   }
@@ -199,7 +198,7 @@ export default function Drive() {
     if (user) setSigningIn(false);
   }, [signingIn, user]);
   return (
-    <DriveTheme.Provider value={{appearance, toggle:toggleTheme}}>
+    <DriveTheme.Provider value={{appearance, choose: chooseTheme, toggle: () => chooseTheme(appearance === 'night' ? 'day' : 'night')}}>
     <div data-appearance={appearance} className={user && readingQuery ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell'}>
       <header className="drive-masthead">
         <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
@@ -367,7 +366,7 @@ export default function Drive() {
             </section>
           ))
         )}
-        {(!user || !readingQuery) && <nav className="service-links" aria-label="서비스 안내">
+        {!user && <nav className="service-links" aria-label="서비스 안내">
           <a href="/about">서비스 소개</a><a href="/terms">서비스 이용약관</a><a href="/privacy">개인정보 처리방침</a>
         </nav>}
       </main>

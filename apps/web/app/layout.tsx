@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import './theme.css';
 import './style.css';
 import './drive-interface.css';
+import './workspace-controls.css';
 
 export const metadata: Metadata = {
   title: 'Cibo Drive',

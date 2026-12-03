@@ -5,9 +5,11 @@ export type Appearance = 'night' | 'day';
 export const DriveTheme = createContext<{
   appearance: Appearance;
   toggle: () => void;
+  choose: (appearance: Appearance) => void;
 }>({
   appearance: 'night',
   toggle: () => {},
+  choose: () => {},
 });
 export function ThemeSwitch() {
   const { appearance, toggle } = useContext(DriveTheme);

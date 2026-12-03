@@ -1,7 +1,18 @@
-import { ThemeSwitch } from './drive-theme';
-import { useEffect, useRef, useState } from 'react';
+import { DriveTheme, ThemeSwitch } from './drive-theme';
+import { useContext, useEffect, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  ChevronRight,
+  FileText,
+  HelpCircle,
+  ShieldCheck,
+  ChevronUp,
   DatabaseBackup,
+  Moon,
+  Settings2,
+  Sun,
   Files,
   ListChecks,
   Plug,
@@ -36,6 +47,87 @@ function Brand() {
     </div>
   );
 }
+function AccountMenu({ user, onSettings, onLogout }: {
+  user: NonNullable<SidebarProps['user']>;
+  onSettings: () => void;
+  onLogout: () => void;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const trigger = useRef<HTMLElement>(null);
+  const [failedPicture, setFailedPicture] = useState<string | null>(null);
+  useEffect(() => {
+    function closeOutside(event: PointerEvent) {
+      if (menu.current?.open && event.target instanceof Node && !menu.current.contains(event.target)) {
+        menu.current.open = false;
+      }
+    }
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, []);
+  function run(action: () => void) {
+    trigger.current?.focus();
+    if (menu.current) menu.current.open = false;
+    action();
+  }
+  const role = { admin: '관리자', editor: '편집자', viewer: '조회자' }[user.role];
+  return (
+    <details
+      className="account-menu"
+      ref={menu}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && menu.current?.open) {
+          event.preventDefault();
+          event.stopPropagation();
+          menu.current.open = false;
+          trigger.current?.focus();
+        }
+      }}
+    >
+      <summary ref={trigger} aria-label="계정 메뉴" title={user.email}>
+        <span className="avatar" aria-hidden="true">
+          {user.picture && user.picture !== failedPicture ? (
+            <img src={user.picture} alt="" width={28} height={28} referrerPolicy="no-referrer"
+              onError={() => setFailedPicture(user.picture ?? null)} />
+          ) : user.email.slice(0, 1).toUpperCase()}
+        </span>
+        <span className="account-menu-name">{user.email.split('@')[0]}</span>
+        <ChevronUp className="account-menu-chevron" aria-hidden="true" />
+      </summary>
+      <div className="account-popover">
+        <div className="account-menu-identity">
+          <strong>{user.email}</strong>
+          <small>{role}</small>
+        </div>
+        <button onClick={() => run(onSettings)}><Settings2 />화면 설정</button>
+        <details className="account-help" onKeyDown={event => {
+          if (event.key !== 'Escape' || !event.currentTarget.open) return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector('summary')?.focus();
+        }}>
+          <summary><HelpCircle aria-hidden="true" />도움말<ChevronRight aria-hidden="true" /></summary>
+          <nav className="account-help-links" aria-label="서비스 안내">
+            {([
+              { href: '/about', title: '서비스 소개', Icon: BookOpen },
+              { href: '/terms', title: '서비스 이용약관', Icon: FileText },
+              { href: '/privacy', title: '개인정보 처리방침', Icon: ShieldCheck },
+            ]).map(({ href, title, Icon }) => (
+              <a key={href} href={href} target="_blank" rel="noopener">
+                <Icon aria-hidden="true" />{title}<ArrowUpRight aria-hidden="true" />
+              </a>
+            ))}
+          </nav>
+        </details>
+        <button onClick={() => run(onLogout)}><LogOut />로그아웃</button>
+      </div>
+    </details>
+  );
+}
+
 export function Sidebar({
   user,
   view,
@@ -48,10 +140,11 @@ export function Sidebar({
   onMcp,
   onLogout,
 }: SidebarProps) {
-  const [failedPicture, setFailedPicture] = useState<string | null>(null);
   const [compact, setCompact] = useState(false);
   const [open, setOpen] = useState(false);
   const drawer = useRef<HTMLDialogElement>(null);
+  const settings = useRef<HTMLDialogElement>(null);
+  const { appearance, choose } = useContext(DriveTheme);
   useEffect(() => {
     try {
       setCompact(localStorage.getItem('cibo-sidebar') === 'compact');
@@ -123,28 +216,8 @@ export function Sidebar({
     </nav>
   );
   const profile = user && (
-    <div className="profile">
-      <span className="avatar" title={user.email} aria-hidden="true">
-        {user.picture && user.picture !== failedPicture ? (
-          <img src={user.picture} alt="" width={32} height={32} referrerPolicy="no-referrer"
-            onError={() => setFailedPicture(user.picture ?? null)} />
-        ) : user.email.slice(0, 1).toUpperCase()}
-      </span>
-      <div className="identity">
-        <strong title={user.email}>{user.email}</strong>
-        <small>
-          {{ admin: '관리자', editor: '편집자', viewer: '조회자' }[user.role]}
-        </small>
-      </div>
-      <button
-        className="icon"
-        aria-label="로그아웃"
-        title="로그아웃"
-        onClick={() => select(onLogout)}
-      >
-        <LogOut />
-      </button>
-    </div>
+    <AccountMenu user={user} onSettings={() => settings.current?.showModal()}
+      onLogout={() => select(onLogout)} />
   );
   return (
     <>
@@ -210,6 +283,26 @@ export function Sidebar({
         </div>
         {navigation}
         {profile}
+      </dialog>
+      <dialog className="appearance-dialog" ref={settings} aria-labelledby="appearance-heading">
+        <header>
+          <h2 id="appearance-heading">화면 설정</h2>
+          <button className="icon" aria-label="설정 닫기" onClick={() => settings.current?.close()}><X /></button>
+        </header>
+        <fieldset>
+          <legend>테마</legend>
+          <div className="appearance-options">
+            {([{ value: 'day', label: '주간', Icon: Sun }, { value: 'night', label: '야간', Icon: Moon }] as const)
+              .map(({ value, label, Icon }) => (
+                <label key={value} data-scheme={value}>
+                  <input type="radio" name="appearance" value={value}
+                    checked={appearance === value} onChange={() => choose(value)} />
+                  <span className="appearance-sample" aria-hidden="true"><Icon /></span>
+                  <span className="appearance-caption">{label}{appearance === value && <Check aria-hidden="true" />}</span>
+                </label>
+              ))}
+          </div>
+        </fieldset>
       </dialog>
     </>
   );
