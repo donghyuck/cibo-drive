@@ -1,3 +1,4 @@
+import { useDriveLocale } from './drive-language';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ArrowUpRight,
@@ -53,7 +54,8 @@ function AccountMenu({ user, onSettings, onLogout }: {
     if (menu.current) menu.current.open = false;
     action();
   }
-  const role = { admin: '관리자', editor: '편집자', viewer: '조회자' }[user.role];
+  const {label} = useDriveLocale();
+  const role = {admin:label('관리자','Administrator'),editor:label('편집자','Editor'),viewer:label('조회자','Viewer')}[user.role];
   return (
     <details
       className="account-menu"
@@ -70,7 +72,7 @@ function AccountMenu({ user, onSettings, onLogout }: {
         }
       }}
     >
-      <summary ref={trigger} aria-label="계정 메뉴" title={user.email}>
+      <summary ref={trigger} aria-label={label('계정 메뉴','Account menu')} title={user.email}>
         <span className="avatar" aria-hidden="true">
           {user.picture && user.picture !== failedPicture ? (
             <img src={user.picture} alt="" width={28} height={28} referrerPolicy="no-referrer"
@@ -85,7 +87,7 @@ function AccountMenu({ user, onSettings, onLogout }: {
           <strong>{user.email}</strong>
           <small>{role}</small>
         </div>
-        <button onClick={() => run(onSettings)}><Settings2 />설정</button>
+        <button onClick={() => run(onSettings)}><Settings2 />{label('설정','Settings')}</button>
         <details className="account-help" onKeyDown={event => {
           if (event.key !== 'Escape' || !event.currentTarget.open) return;
           event.preventDefault();
@@ -93,12 +95,12 @@ function AccountMenu({ user, onSettings, onLogout }: {
           event.currentTarget.open = false;
           event.currentTarget.querySelector('summary')?.focus();
         }}>
-          <summary><HelpCircle aria-hidden="true" />도움말<ChevronRight aria-hidden="true" /></summary>
-          <nav className="account-help-links" aria-label="서비스 안내">
+          <summary><HelpCircle aria-hidden="true" />{label('도움말','Help')}<ChevronRight aria-hidden="true" /></summary>
+          <nav className="account-help-links" aria-label={label('서비스 안내','Service information')}>
             {([
-              { href: '/about', title: '서비스 소개', Icon: BookOpen },
-              { href: '/terms', title: '서비스 이용약관', Icon: FileText },
-              { href: '/privacy', title: '개인정보 처리방침', Icon: ShieldCheck },
+              { href: '/about', title: label('서비스 소개','About Cibo Drive'), Icon: BookOpen },
+              { href: '/terms', title: label('서비스 이용약관','Terms of Service'), Icon: FileText },
+              { href: '/privacy', title: label('개인정보 처리방침','Privacy Policy'), Icon: ShieldCheck },
             ]).map(({ href, title, Icon }) => (
               <a key={href} href={href} target="_blank" rel="noopener">
                 <Icon aria-hidden="true" />{title}<ArrowUpRight aria-hidden="true" />
@@ -106,7 +108,7 @@ function AccountMenu({ user, onSettings, onLogout }: {
             ))}
           </nav>
         </details>
-        <button onClick={() => run(onLogout)}><LogOut />로그아웃</button>
+        <button onClick={() => run(onLogout)}><LogOut />{label('로그아웃','Sign out')}</button>
       </div>
     </details>
   );
@@ -165,19 +167,20 @@ export function Sidebar({ user, view, canSearch, canTrash, onNavigate, onSetting
     drawer.current?.close();
     action();
   }
-  const label = compact ? '사이드바 펼치기' : '사이드바 접기';
+  const {label} = useDriveLocale();
+  const toggleLabel = compact ? label('사이드바 펼치기','Expand sidebar') : label('사이드바 접기','Collapse sidebar');
   const navigation = (
-    <nav aria-label="워크스페이스">
+    <nav aria-label={label('워크스페이스','Workspace')}>
       <div className="drive-navigation">
-        <button aria-label="드라이브" title="드라이브" aria-current={view === 'files' ? 'page' : undefined}
-          onClick={() => select(() => onNavigate('files'))}><Files aria-hidden="true" /><span>드라이브</span></button>
-        {canTrash && <div className="drive-nav-children" role="group" aria-label="드라이브 하위 메뉴">
-          <button aria-label="휴지통" title="휴지통" aria-current={view === 'trash' ? 'page' : undefined}
-            onClick={() => select(() => onNavigate('trash'))}><Trash2 aria-hidden="true" /><span>휴지통</span></button>
+        <button aria-label={label('드라이브','Drive')} title={label('드라이브','Drive')} aria-current={view === 'files' ? 'page' : undefined}
+          onClick={() => select(() => onNavigate('files'))}><Files aria-hidden="true" /><span>{label('드라이브','Drive')}</span></button>
+        {canTrash && <div className="drive-nav-children" role="group" aria-label={label('드라이브 하위 메뉴','Drive navigation')}>
+          <button aria-label={label('휴지통','Trash')} title={label('휴지통','Trash')} aria-current={view === 'trash' ? 'page' : undefined}
+            onClick={() => select(() => onNavigate('trash'))}><Trash2 aria-hidden="true" /><span>{label('휴지통','Trash')}</span></button>
         </div>}
       </div>
-      {canSearch && <button aria-label="지식 검색" title="지식 검색" aria-current={view === 'evidence' ? 'page' : undefined}
-        onClick={() => select(() => onNavigate('evidence'))}><Search aria-hidden="true" /><span>지식 검색</span></button>}
+      {canSearch && <button aria-label={label('지식 검색','Knowledge Search')} title={label('지식 검색','Knowledge Search')} aria-current={view === 'evidence' ? 'page' : undefined}
+        onClick={() => select(() => onNavigate('evidence'))}><Search aria-hidden="true" /><span>{label('지식 검색','Knowledge Search')}</span></button>}
     </nav>
   );
   const profile = <AccountMenu user={user} onSettings={() => select(onSettings)} onLogout={() => select(onLogout)} />;
@@ -186,7 +189,7 @@ export function Sidebar({ user, view, canSearch, canTrash, onNavigate, onSetting
       <aside ref={rail} id="desktop-sidebar" className={'rail desktop-rail' + (compact ? ' compact' : '')}>
         <div className="rail-head">
           <Brand />
-          <button className="rail-toggle" aria-label={label} title={label}
+          <button className="rail-toggle" aria-label={toggleLabel} title={toggleLabel}
             aria-expanded={!compact} aria-controls="desktop-sidebar" onClick={toggle}>
             {compact ? <PanelLeftOpen /> : <PanelLeftClose />}
           </button>
@@ -194,7 +197,7 @@ export function Sidebar({ user, view, canSearch, canTrash, onNavigate, onSetting
         {navigation}
         {profile}
         {!compact && <div className="rail-resize-handle" role="separator" tabIndex={0}
-          aria-label="사이드바 너비" aria-orientation="vertical" aria-controls="desktop-sidebar"
+          aria-label={label('사이드바 너비','Sidebar width')} aria-orientation="vertical" aria-controls="desktop-sidebar"
           aria-valuemin={minWidth} aria-valuemax={maxWidth} aria-valuenow={width}
           onKeyDown={resizeWithKeyboard} onDoubleClick={() => changeWidth(initialWidth)}
           onPointerDown={event => {
@@ -209,18 +212,18 @@ export function Sidebar({ user, view, canSearch, canTrash, onNavigate, onSetting
           onPointerUp={finishResize} onPointerCancel={() => { drag.current = null; }} />}
       </aside>
       <header className="mobile-bar">
-        <button className="rail-toggle" aria-label="메뉴 열기" aria-controls="mobile-sidebar" aria-expanded={open}
+        <button className="rail-toggle" aria-label={label('메뉴 열기','Open menu')} aria-controls="mobile-sidebar" aria-expanded={open}
           onClick={() => { drawer.current?.showModal(); setOpen(true); }}><Menu /></button>
         <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
       </header>
-      <dialog id="mobile-sidebar" className="drawer rail" ref={drawer} aria-label="사이드바"
+      <dialog id="mobile-sidebar" className="drawer rail" ref={drawer} aria-label={label('사이드바','Sidebar')}
         onClose={() => setOpen(false)} onClick={event => {
           if (event.target !== event.currentTarget) return;
           const rect = event.currentTarget.getBoundingClientRect();
           if (event.clientX >= rect.right || event.clientX < rect.left) drawer.current?.close();
         }}>
         <div className="rail-head"><Brand />
-          <button className="rail-toggle" autoFocus aria-label="메뉴 닫기" onClick={() => drawer.current?.close()}><X /></button>
+          <button className="rail-toggle" autoFocus aria-label={label('메뉴 닫기','Close menu')} onClick={() => drawer.current?.close()}><X /></button>
         </div>
         {navigation}
         {profile}
