@@ -11,6 +11,28 @@ export const tree = `WITH RECURSIVE tree AS (
 const fields =
   'artcl_idntfr AS id, artcl_nm AS name, s3_objt_key IS NULL AS folder,file_sz::float8 AS size,reg_dt AS registered_at';
 
+export const indexState = (model: '$2'|'$3'|'$5'|'$7') => `CASE
+  WHEN t.prcs_stts_cd='failed' THEN 'extraction_failed'
+  WHEN t.prcs_stts_cd='empty' THEN 'empty'
+  WHEN t.prcs_stts_cd IS NULL THEN 'missing'
+  WHEN t.prcs_stts_cd='processing' THEN 'extracting'
+  WHEN t.srch_sctn_list IS NULL THEN 'splitting'
+  WHEN t.idx_stts_cd='failed' THEN 'failed'
+  WHEN ${model}::text IS NULL THEN 'disabled'
+  WHEN t.idx_stts_cd='ready' AND t.idx_mdl_nm=${model} THEN 'ready'
+  WHEN t.idx_mdl_nm IS NOT NULL AND t.idx_mdl_nm<>${model} THEN 'model_changed'
+  ELSE 'pending' END`;
+
+export async function fileInfo(db: pg.Pool, space: number, id: string, model?: string) {
+  const {rows:[info]} = await db.query(tree+`
+    SELECT f.artcl_nm AS name,f.file_sz::float8 AS size,f.reg_dt AS registered_at,
+      f.path[1:cardinality(f.path)-1] AS location,${indexState('$3')} AS knowledge_state
+    FROM tree f LEFT JOIN doc_artcl_txt t USING(artcl_idntfr)
+    WHERE f.artcl_idntfr=$2 AND f.s3_objt_key IS NOT NULL`,[space,id,model??null]);
+  if (!info) throw new HttpError(404,'파일을 찾을 수 없습니다.');
+  return info;
+}
+
 export async function folder(db: pg.Pool | pg.PoolClient, id: unknown, space: number) {
   const { rows } = await db.query(
     `SELECT artcl_idntfr AS id,artcl_nm AS name,up_artcl_idntfr AS parent_id FROM doc_artcl WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NULL
@@ -21,6 +43,17 @@ export async function folder(db: pg.Pool | pg.PoolClient, id: unknown, space: nu
   return rows[0];
 }
 
+function cardFields(row: 'doc_artcl'|'tree',model: '$5'|'$7') {
+  return `,(SELECT jsonb_build_object('image',t.thmb_img IS NOT NULL,'excerpt',t.thmb_cn,'pending',NOT t.thmb_prcs_yn)
+    FROM doc_artcl_txt t WHERE t.artcl_idntfr=${row}.artcl_idntfr) AS thumbnail,
+    CASE WHEN s3_objt_key IS NOT NULL THEN coalesce(manual_doc_type,
+      (SELECT ${catalogType(row)} FROM doc_artcl_txt t WHERE t.artcl_idntfr=${row}.artcl_idntfr),
+      'unclassified') END AS document_type, project_nm AS project,
+    CASE WHEN s3_objt_key IS NOT NULL THEN coalesce(
+      (SELECT ${indexState(model)} FROM doc_artcl_txt t WHERE t.artcl_idntfr=${row}.artcl_idntfr), 'missing')
+    END AS knowledge_state`;
+}
+
 export async function listFolder(
   db: pg.Pool,
   space: number,
@@ -28,18 +61,14 @@ export async function listFolder(
   limit: number | null = null,
   offset = 0,
   cards = false,
+  model?: string,
 ) {
   const current = await folder(db, id, space);
-  const cardFields = cards ? `,(SELECT jsonb_build_object('image',t.thmb_img IS NOT NULL,'excerpt',t.thmb_cn,'pending',NOT t.thmb_prcs_yn)
-       FROM doc_artcl_txt t WHERE t.artcl_idntfr=doc_artcl.artcl_idntfr) AS thumbnail,
-    CASE WHEN s3_objt_key IS NOT NULL THEN coalesce(manual_doc_type,
-      (SELECT ${catalogType('doc_artcl')} FROM doc_artcl_txt t WHERE t.artcl_idntfr=doc_artcl.artcl_idntfr),
-      'unclassified') END AS document_type, project_nm AS project` : '';
   const { rows: entries } = await db.query(
-    `SELECT ${fields} ${cardFields} FROM doc_artcl
+    `SELECT ${fields} ${cards ? cardFields('doc_artcl','$5') : ''} FROM doc_artcl
      WHERE up_artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL
      ORDER BY folder DESC,artcl_nm,artcl_idntfr LIMIT $3 OFFSET $4`,
-    [current.id, space, limit, offset],
+    cards ? [current.id,space,limit,offset,model??null] : [current.id,space,limit,offset],
   );
   const folders = entries.filter((item) => item.folder);
   if (folders.length) {
@@ -64,6 +93,7 @@ export async function searchFiles(
   limit: number | null = null,
   offset = 0,
   folderId?: string,
+  cards?: { model?:string },
 ) {
   if (folderId) await folder(db, folderId, space);
   const query = q.normalize('NFC');
@@ -71,7 +101,7 @@ export async function searchFiles(
   const { rows } = await db.query(
     tree +
       ` SELECT ${fields},path[1:cardinality(path)-1] AS location,
-    (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at FROM tree
+    (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at ${cards ? ',up_artcl_idntfr AS parent_id'+cardFields('tree','$7') : ''} FROM tree
     CROSS JOIN LATERAL (SELECT lower(normalize(artcl_nm, NFC)) AS filename) n
     WHERE s3_objt_key IS NOT NULL AND ($5::uuid IS NULL OR $5=ANY(ids))
       AND (strpos(n.filename,lower($2))>0 OR
@@ -80,7 +110,7 @@ export async function searchFiles(
                   WHEN regexp_replace(n.filename,'[.][^.]+$','')=lower($2) THEN 1
                   WHEN strpos(n.filename,lower($2))>0 THEN 2 ELSE 3 END,
              path, artcl_idntfr LIMIT $3 OFFSET $4`,
-    [space, query, limit, offset, folderId ?? null, compact],
+    [space, query, limit, offset, folderId ?? null, compact, ...(cards?[cards.model??null]:[])],
   );
   return rows;
 }

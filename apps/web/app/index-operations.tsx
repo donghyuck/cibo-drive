@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, post } from './drive-api';
 
-const statuses = {
+export const indexLabels = {
   extraction_failed: '본문 추출 실패',
   empty: '추출할 본문 없음',
   missing: '본문 처리 정보 없음',
@@ -17,7 +17,7 @@ type Entry = {
   id: string;
   name: string;
   location: string[];
-  status: keyof typeof statuses;
+  status: keyof typeof indexLabels;
   reason: string | null;
   passages: number | null;
   indexed: number;
@@ -41,17 +41,18 @@ function usd(n: number) {
     maximumFractionDigits: 10,
   });
 }
-type Metric = { label: string; value: number; tone?: 'failed' | 'pending' };
+type Metric = { label: string; value: number | null; tone?: 'failed' | 'pending' };
 function MetricBars({
   title,
   unit,
-  values,
+  values, format,
 }: {
   title: string;
-  unit: string;
+  unit?: string;
+  format?: (value:number) => string;
   values: Metric[];
 }) {
-  const maximum = Math.max(...values.map((item) => item.value), 1);
+  const maximum = Math.max(...values.map((item) => item.value ?? 0), Number.EPSILON);
   return (
     <section className="metric-panel" aria-label={title}>
       <h3>{title}</h3>
@@ -61,8 +62,7 @@ function MetricBars({
             <dt>
               <span>{item.label}</span>
               <strong>
-                {item.value.toLocaleString()}
-                {unit}
+                {item.value === null ? '미산정' : format ? format(item.value) : item.value.toLocaleString()+(unit??'')}
               </strong>
             </dt>
             <dd
@@ -70,7 +70,7 @@ function MetricBars({
               data-tone={item.tone}
               aria-hidden="true"
             >
-              <span style={{ width: (100 * item.value) / maximum + '%' }} />
+              <span style={{ width: (100 * (item.value??0)) / maximum + '%' }} />
             </dd>
           </div>
         ))}
@@ -90,10 +90,25 @@ function UsageReport({
   rows: UsageRow[];
   model: string | null;
 }) {
-  const tokens = rows.reduce((sum, row) => sum + Number(row.tokens), 0);
-  const cost = rows.reduce((sum, row) => sum + Number(row.usd), 0);
-  const priced = rows.reduce((sum, row) => sum + Number(row.priced), 0);
-  const requests = rows.reduce((sum, row) => sum + Number(row.requests), 0);
+  const [selection,setSelection] = useState('');
+  const keys = [...new Set(rows.map(row=>JSON.stringify([row.provider,row.model,row.dimensions])))];
+  const chosen = keys.includes(selection) ? selection : '';
+  const visible = chosen ? rows.filter(row=>JSON.stringify([row.provider,row.model,row.dimensions])===chosen) : rows;
+  const total = (key:'tokens'|'usd'|'priced'|'requests') => visible.reduce((sum,row)=>sum+Number(row[key]),0);
+  const tokens=total('tokens'), cost=total('usd'), priced=total('priced'), requests=total('requests');
+  const stats = [
+    ['요청',requests.toLocaleString()+'건'],
+    ['보고된 누적 토큰',tokens.toLocaleString()+'개'],
+    ['추정 비용',priced?usd(cost):'미산정'],
+    ['비용 미산정',(requests-priced).toLocaleString()+'건'],
+  ];
+  function byPurpose(key:'requests'|'tokens'|'usd') {
+    return Object.entries(purposes).map(([purpose,label])=>{
+      const group=visible.filter(row=>row.purpose===purpose);
+      return {label,value:key==='usd'&&!group.some(row=>Number(row.priced)>0)
+        ? null : group.reduce((sum,row)=>sum+Number(row[key]),0)};
+    });
+  }
   return (
     <section aria-label="임베딩 사용량">
       <h2>임베딩 사용량</h2>
@@ -102,22 +117,25 @@ function UsageReport({
         <p>집계를 시작한 뒤 기록된 요청이 없습니다.</p>
       ) : (
         <>
-          <p>
-            보고된 누적 토큰 {tokens.toLocaleString()}개 · 추정 비용{' '}
-            {priced ? usd(cost) : '미산정'}
-            {requests > priced &&
-              ' · 비용 미산정 ' + (requests - priced).toLocaleString() + '건'}
-          </p>
+          <label className="usage-filter">모델 필터
+            <select aria-label="모델 필터" value={chosen} onChange={event=>setSelection(event.currentTarget.value)}>
+              <option value="">전체 모델</option>
+              {keys.map(key=>{
+                const [provider,model,dimensions]=JSON.parse(key);
+                return <option key={key} value={key}>{model} · {provider} · {dimensions}차원</option>;
+              })}
+            </select>
+          </label>
+          <div className="usage-summary">
+            {stats.map(([label,value])=><dl key={label}><dt>{label}</dt><dd>{value}</dd></dl>)}
+          </div>
           <div className="metric-grid">
-            <MetricBars title="용도별 요청" unit="건" values={Object.entries(purposes).map(([key,label])=>({
-              label,value:rows.filter(row=>row.purpose===key).reduce((sum,row)=>sum+Number(row.requests),0)
-            }))}/>
-            <MetricBars title="용도별 보고 토큰" unit="개" values={Object.entries(purposes).map(([key,label])=>({
-              label,value:rows.filter(row=>row.purpose===key).reduce((sum,row)=>sum+Number(row.tokens),0)
-            }))}/>
+            <MetricBars title="용도별 요청" unit="건" values={byPurpose('requests')}/>
+            <MetricBars title="용도별 보고 토큰" unit="개" values={byPurpose('tokens')}/>
+            <MetricBars title="용도별 추정 비용 (USD)" format={usd} values={byPurpose('usd')}/>
           </div>
           <ul className="index-list index-grid">
-            {rows.map((r) => (
+            {visible.map((r) => (
               <li
                 key={JSON.stringify([
                   r.provider,
@@ -204,7 +222,7 @@ export function IndexOperations() {
   return (
     <section className="admin index-operations">
       <header>
-        <h1>색인 관리</h1>
+        <h2>색인과 사용량</h2>
         <button disabled={busy} onClick={() => void act(() => load(offset))}>
           새로고침
         </button>
@@ -237,7 +255,7 @@ export function IndexOperations() {
                   </small>
                 )}
                 <p>
-                  {statuses[item.status]}
+                  {indexLabels[item.status]}
                   {item.passages !== null &&
                     ` · ${item.indexed}/${item.passages} 문단`}
                 </p>

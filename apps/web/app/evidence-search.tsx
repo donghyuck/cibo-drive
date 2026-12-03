@@ -1,6 +1,6 @@
 import { CatalogOptions } from './catalog-fields';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowUpRight, ArrowUp, ArrowLeft } from 'lucide-react';
+import { ArrowUpRight, ArrowUp } from 'lucide-react';
 import { api } from './drive-api';
 import { sourceLocation, type Section } from './document-sources';
 
@@ -20,16 +20,18 @@ type SearchTurn = { question: string } & (
 );
 
 export function EvidenceSearch({
-  close,
+  active,
   open,
   initialDocumentType = '',
   initialProject = '',
 }: {
-  close: () => void;
+  active: boolean;
   initialDocumentType?:string;
   initialProject?:string;
   open: (hit: EvidenceHit) => void;
 }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (active) field.current?.focus({preventScroll:true}); }, [active]);
   const newest = useRef<HTMLElement>(null);
   const request = useRef<AbortController | null>(null);
   const [question, setQuestion] = useState('');
@@ -77,10 +79,8 @@ export function EvidenceSearch({
   return (
     <section className="evidence-workspace" aria-labelledby="evidence-title">
       <header className="evidence-workspace-bar">
-        <button type="button" className="icon" aria-label="파일 목록으로 돌아가기" onClick={close}>
-          <ArrowLeft />
-        </button>
-        <h2 id="evidence-title">질문으로 검색</h2>
+        <h2 id="evidence-title">지식 검색</h2>
+        <small>검색 범위 · 팀 문서 공간</small>
       </header>
       <div className="evidence-history">
         {!turns.length && <p className="evidence-empty">문서에 대해 질문하면 관련 문단과 원문 위치를 확인할 수 있습니다.</p>}
@@ -103,7 +103,13 @@ export function EvidenceSearch({
         <div className="evidence-input">
           <textarea
             id="drive-question"
-            autoFocus
+            ref={field}
+            onKeyDown={event=>{
+              if(event.key==='Enter' && !event.shiftKey && !event.nativeEvent.isComposing){
+                event.preventDefault();
+                if(!busy && question.trim()) event.currentTarget.form?.requestSubmit();
+              }
+            }}
             rows={2}
             maxLength={2000}
             value={question}

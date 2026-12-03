@@ -16,6 +16,7 @@ export type DriveItem = {
   name: string;
   folder: boolean;
   location?: string[];
+  parent_id?: string;
   trashed_at?: string;
 };
 type Action = 'rename' | 'move' | 'trash' | 'restore';

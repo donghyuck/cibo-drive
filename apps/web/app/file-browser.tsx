@@ -1,11 +1,10 @@
 import { CatalogOptions, catalogLabels, matchesCatalog, type CatalogType } from './catalog-fields';
-import { useEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
 import {
   Eye,
-  MessageCircleQuestion,
+  Info,
   FolderInput,
   Ellipsis,
-  Trash2,
   ArrowDownAZ,
   ArrowUpZA,
   ChevronRight,
@@ -27,6 +26,9 @@ import { EvidenceSearch, type EvidenceHit } from './evidence-search';
 import { FirstQuestion } from './first-question';
 import { FilePreview } from './file-preview';
 import { api, post } from './drive-api';
+import type { WorkspaceView } from './sidebar';
+import { indexLabels } from './index-operations';
+import workspaceArchive from './workspace-archive.webp';
 import { FileTable, fileSize, fileType, type FileSortKey } from './file-table';
 
 
@@ -42,6 +44,9 @@ export type Folder = {
     project?:string|null;
     size: number | null;
     registered_at: string | null;
+    location?: string[];
+    parent_id?: string;
+    knowledge_state?: keyof typeof indexLabels | null;
     thumbnail?: {
       image: boolean;
       excerpt: string | null;
@@ -55,14 +60,25 @@ export function FileBrowser({
   canPurge,
   canClassify,
   writable,
+  mode,
+  onMode,
+  active,
+  uploadLimit,
 }: {
   initial: Folder;
   accountId: string;
   canPurge: boolean;
   canClassify:boolean;
   writable: boolean;
+  mode: WorkspaceView;
+  onMode: (mode: WorkspaceView) => void;
+  active: boolean;
+  uploadLimit?: number;
 }) {
   const [folder, setFolder] = useState(initial);
+  useEffect(() => {
+    if (uploadLimit !== undefined) setFolder(previous=>({...previous,uploadLimitMiB:uploadLimit}));
+  },[uploadLimit]);
   const [questionFile,setQuestionFile] = useState('');
   const guideKey = 'cibo.first-question.'+accountId+'.'+initial.current.id;
   useEffect(()=>{
@@ -75,11 +91,15 @@ export function FileBrowser({
   const uploadHint = `파일당 최대 ${folder.uploadLimitMiB} MiB · PDF, DOCX, TXT, MD, EPUB`;
   const [trail, setTrail] = useState([initial.current]);
   const [preview, setPreview] = useState<
-    (Pick<DriveItem, 'id' | 'name'> & { source?: EvidenceHit; replaced?: boolean }) | null
+    (Pick<DriveItem, 'id' | 'name'> & { source?: EvidenceHit; replaced?: boolean; showInfo?: boolean }) | null
   >(null);
-  const [lookup, setLookup] = useState<'search' | 'trash' | 'evidence' | null>(
-    null,
-  );
+  const previewTrigger = useRef<HTMLElement | null>(null);
+  function openPreview(file: NonNullable<typeof preview>) {
+    previewTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPreview(file);
+  }
+  const [searchScope,setSearchScope] = useState<'folder'|'space'>('folder');
+  const [remote,setRemote] = useState<{query:string; items:Folder['entries']; error?:string}>();
   const [moveFrom, setMoveFrom] = useState<string | null>(null);
   const [context, setContext] = useState<{item:DriveItem;point:{x:number;y:number}}|null>(null);
   const [initialAction, setInitialAction] = useState<Exclude<FileAction,'open'|'question'>>();
@@ -175,6 +195,31 @@ export function FileBrowser({
       });
     return () => c.abort();
   }, []);
+  const spaceQuery = mode === 'files' && active && searchScope === 'space' ? query.trim() : '';
+  useEffect(() => {
+    if (!spaceQuery) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void api('search?'+new URLSearchParams({q:spaceQuery,cards:'1'}),{signal:controller.signal})
+        .then(items => { if (!controller.signal.aborted) setRemote({query:spaceQuery,items}); })
+        .catch(error => { if (!controller.signal.aborted) setRemote({query:spaceQuery,items:[],error:error.message}); });
+    },180);
+    return () => { clearTimeout(timer); controller.abort(); };
+  },[spaceQuery,revision]);
+  useLayoutEffect(() => {
+    if (preview || !previewTrigger.current) return;
+    if (active && previewTrigger.current.isConnected) previewTrigger.current.focus({preventScroll:true});
+    previewTrigger.current = null;
+  },[preview,active]);
+  function closePreview() {
+    setPreview(null);
+    const url = new URL(location.href);
+    if (url.searchParams.has('file')) {
+      for (const key of ['file','segment','offset','length','revision']) url.searchParams.delete(key);
+      history.replaceState(history.state,'',url);
+    }
+  }
+  useEffect(() => { setPreview(null); }, [active,mode]);
   const current = folder.current;
   useEffect(() => {
     if (!folder.entries.some((e) => e.thumbnail?.pending)) return;
@@ -241,7 +286,7 @@ export function FileBrowser({
       writable &&
       !busy &&
       internalDrag.current !== null &&
-      id !== current.id &&
+      id !== (internalDrag.current.parent_id ?? current.id) &&
       id !== internalDrag.current.id &&
       e.dataTransfer.types.includes('application/x-cibo-item');
     return {
@@ -269,8 +314,8 @@ export function FileBrowser({
           setMove({
             item,
             source: {
-              id: current.id,
-              path: trail.map((t) => t.name).join(' / '),
+              id: item.parent_id ?? current.id,
+              path: (item.location ?? trail.map(t=>t.name)).join(' / '),
             },
             destination: { id, path },
           });
@@ -331,12 +376,13 @@ export function FileBrowser({
   const [projectFilter,setProjectFilter] = useState('');
   const projects = [...new Set(folder.entries.flatMap(item=>item.project?[item.project]:[]))].sort();
   const currentProject = projects.includes(projectFilter) ? projectFilter : '';
-  const visible = folder.entries
-    .filter(item => (filter === '전체' || (filter === '폴더') === item.folder) && nameRank(item.name)<4 &&
+  const visible = (spaceQuery ? (remote?.query===spaceQuery ? remote.items : []) : folder.entries)
+    .filter(item => (filter === '전체' || (filter === '폴더') === item.folder) && (Boolean(spaceQuery) || nameRank(item.name)<4) &&
       (!catalogFilter || (!item.folder && matchesCatalog(item.document_type,catalogFilter))) &&
       (!currentProject || item.project===currentProject))
     .sort((a, b) => {
-      const relevance = nameRank(a.name)-nameRank(b.name);
+      if (spaceQuery && sortKey==='name' && !descending) return 0;
+      const relevance = spaceQuery ? 0 : nameRank(a.name)-nameRank(b.name);
       if (relevance) return relevance;
       if (a.folder !== b.folder) return Number(b.folder) - Number(a.folder);
       let order = 0;
@@ -372,19 +418,21 @@ export function FileBrowser({
       onDragEnd={endDrag}
       disabled={item.folder && busy}
       aria-label={item.folder ? undefined : item.name + ' 미리보기'}
-      onClick={() => item.folder ? navigate(item.id) : setPreview(item)}
+      onClick={() => item.folder ? navigate(item.id) : openPreview(item)}
     >{body}</button>;
   }
   function entryActions(item: Folder['entries'][number]) {
-    return writable ? (
+    return writable || !item.folder ? (
       <span className="item-menu">
-        {!item.folder && (
+        {!item.folder && <button className="icon file-info-trigger" aria-label={item.name+' 정보'} title="파일 정보"
+          onClick={()=>openPreview({...item,showInfo:true})}><Info /></button>}
+        {writable && !item.folder && (
           <button
             className="icon quick-move"
             aria-label={item.name + ' 폴더로 이동'}
             title="폴더로 이동"
             onClick={() => {
-              setMoveFrom(current.id);
+              setMoveFrom(item.parent_id ?? current.id);
               setManaged(item);
             }}
           >
@@ -392,14 +440,14 @@ export function FileBrowser({
             <span>이동</span>
           </button>
         )}
-        <button
+        {writable && <button
           className="icon"
           aria-label={item.name + ' 관리'}
           title="항목 관리"
           onClick={() => setManaged(item)}
         >
           <Ellipsis />
-        </button>
+        </button>}
       </span>
     ) : null;
   }
@@ -409,12 +457,12 @@ export function FileBrowser({
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
-        if (writable && !busy) setDragging(true);
+        if (mode === 'files' && writable && !busy) setDragging(true);
       }}
       onDrop={(e) => {
         e.preventDefault();
         setDragging(false);
-        upload(Array.from(e.dataTransfer.files));
+        if (mode === 'files') upload(Array.from(e.dataTransfer.files));
       }}
       onDragLeave={(e) => {
         if (
@@ -424,43 +472,13 @@ export function FileBrowser({
           setDragging(false);
       }}
     >
-      {lookup === 'evidence' && (
-        <EvidenceSearch
-          initialDocumentType={catalogFilter}
-          initialProject={currentProject}
-          close={() => setLookup(null)}
-          open={(hit) => setPreview({ id: hit.fileId, name: hit.name, source: hit })}
-        />
-      )}
-      {lookup !== 'evidence' && <header className="topbar">
-        <div className="search">
-          <Search />
-          <input
-            type="search"
-            aria-label="현재 폴더 검색"
-            placeholder="현재 폴더에서 검색"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-        <div className="space-tools">
-          <button className="ask-drive" onClick={() => setLookup('evidence')}>
-            <MessageCircleQuestion />
-            질문 검색
-          </button>
-          <button onClick={() => setLookup('search')}>
-            <Search />
-            파일명 검색
-          </button>
-          {(writable || canPurge) && (
-            <button onClick={() => setLookup('trash')}>
-              <Trash2 />
-              휴지통
-            </button>
-          )}
-        </div>
-      </header>}
-      {lookup !== 'evidence' && <div className="content">
+      <div className="workspace-flow" inert={!!preview && active}>
+      <div hidden={mode !== 'evidence'}>
+        <EvidenceSearch active={active && mode === 'evidence'} initialDocumentType={catalogFilter}
+          initialProject={currentProject} open={hit=>openPreview({id:hit.fileId,name:hit.name,source:hit})}/>
+      </div>
+      <div hidden={mode === 'evidence'}>
+      <div className="content">
         <nav className="crumbs" aria-label="폴더 경로">
           <button
             className="path-shortcut"
@@ -543,15 +561,6 @@ export function FileBrowser({
                   >
                     <FolderPlus />새 폴더
                   </button>
-                  <button
-                    className="primary"
-                    aria-describedby="upload-hint"
-                    disabled={busy}
-                    onClick={() => picker.current?.click()}
-                  >
-                    <Upload />
-                    파일 업로드
-                  </button>
                   <input
                     hidden
                     ref={picker}
@@ -566,12 +575,26 @@ export function FileBrowser({
                     }}
                   />
                 </div>
-                <small id="upload-hint">{uploadHint}</small>
               </div>
             )}
           </div>
         </div>
+        {!current.parent_id && !spaceQuery && <div className="drive-banner" style={{backgroundImage:`linear-gradient(90deg,#1c2d30ed,transparent),url("${workspaceArchive.src}")`}}>
+          <strong>{current.name}</strong><span>파일을 열거나 지식 검색에서 근거를 찾아보세요.</span>
+        </div>}
+        {writable && <div className="upload-zone" data-dragging={dragging || undefined}>
+          <Upload aria-hidden /><span>이곳에 파일 놓기</span>
+          <button className="primary" type="button" aria-describedby="upload-hint" disabled={busy} onClick={()=>picker.current?.click()}>파일 선택</button>
+          <small id="upload-hint">{uploadHint}</small>
+        </div>}
         <div className="tools">
+          <div className="file-search-controls">
+            <select aria-label="파일 검색 범위" value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
+              <option value="folder">현재 폴더</option><option value="space">팀 전체</option>
+            </select>
+            <input type="search" aria-label="파일명 검색" placeholder="파일명 검색" maxLength={200}
+              value={query} onChange={event=>{setRemote(undefined);setQuery(event.currentTarget.value);}} />
+          </div>
           <div className="filters" aria-label="항목 종류">
             {['전체', '폴더', '파일'].map((f) => (
               <button
@@ -630,7 +653,9 @@ export function FileBrowser({
         {(questionFile || current.id===initial.current.id) &&
           <FirstQuestion key={questionFile} fileId={questionFile} clear={()=>showQuestion('')}/>}
         {notice && <p role="status">{notice}</p>}
-        {visible.length > 0 ? !grid && desktopList ? (
+        {spaceQuery && remote?.query !== spaceQuery ? <p role="status">파일을 찾고 있습니다…</p>
+          : spaceQuery && remote?.error ? <p role="alert">{remote.error}</p>
+          : visible.length > 0 ? !grid && desktopList ? (
           <FileTable rows={visible} sortKey={sortKey} descending={descending} writable={writable}
             sort={setSort} rowProps={rowBindings} open={entryButton} actions={entryActions} />
         ) : (
@@ -663,6 +688,7 @@ export function FileBrowser({
                           alt=""
                           draggable={false}
                           loading="lazy"
+                          onError={event=>{event.currentTarget.hidden=true;}}
                           src={'/api/files/' + item.id + '/thumbnail'}
                         />
                       ) : item.folder ? (
@@ -697,7 +723,10 @@ export function FileBrowser({
                         </small>
                       )}
                     </span>
-                    <span className="kind">{type}</span>
+                    <span className="kind">{type}
+                      {grid && !item.folder && <> · {fileSize(item.size)}</>}
+                      {item.knowledge_state && grid && <small className="file-state" data-state={item.knowledge_state}>{indexLabels[item.knowledge_state]}</small>}
+                    </span>
                     <span className="entry-meta">
                       <span
                         aria-label="크기"
@@ -732,6 +761,13 @@ export function FileBrowser({
                     </span>
                   </>
                 );
+                if (grid) return <li key={item.id} {...rowBindings(item)} className="file-grid-card">
+                  {entryButton(item,inside)}
+                  <footer className="file-grid-footer">
+                    <span>{item.registered_at ? '등록 '+new Date(item.registered_at).toLocaleDateString('ko-KR') : item.folder ? '폴더' : '등록일 없음'}</span>
+                    {entryActions(item)}
+                  </footer>
+                </li>;
                 return (
                   <li
                     key={item.id}
@@ -743,21 +779,6 @@ export function FileBrowser({
                   </li>
                 );
               })}
-              {grid && writable && !query && filter === '전체' && (
-                <li className="upload-tile">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => picker.current?.click()}
-                  >
-                    <span>
-                      <Upload />
-                    </span>
-                    <strong>파일 추가</strong>
-                    <small>클릭하거나 파일을 끌어 놓으세요</small>
-                  </button>
-                </li>
-              )}
             </ul>
           </>
         ) : (
@@ -781,7 +802,9 @@ export function FileBrowser({
             )}
           </div>
         )}
-      </div>}
+      </div>
+      </div>
+      </div>
       {move && (
         <MoveConfirmation
           move={move}
@@ -795,15 +818,15 @@ export function FileBrowser({
           }}
         />
       )}
-      {lookup && lookup !== 'evidence' && (
+      {mode === 'trash' && active && (
         <SpaceLookup
-          mode={lookup}
+          mode="trash"
           canPurge={canPurge}
           writable={writable}
-          close={() => setLookup(null)}
+          close={() => onMode('files')}
           refreshKey={revision}
           manage={setManaged}
-          preview={setPreview}
+          preview={openPreview}
         />
       )}
       {context && <FileActions item={context.item} point={context.point} writable={writable}
@@ -813,11 +836,11 @@ export function FileBrowser({
           if(action==='question'){showQuestion(item.id);return;}
           if(action==='open'){
             if(item.folder) void navigate(item.id);
-            else setPreview(item);
+            else openPreview(item);
             return;
           }
           setInitialAction(action);
-          if(action==='move')setMoveFrom(current.id);
+          if(action==='move')setMoveFrom(item.parent_id ?? current.id);
           setManaged(item);
         }}/>}
       {managed && (
@@ -825,7 +848,7 @@ export function FileBrowser({
           item={managed}
           initialAction={initialAction}
           moveFrom={moveFrom}
-          restore={lookup === 'trash'}
+          restore={mode === 'trash'}
           close={() => {
             setManaged(null);
             setInitialAction(undefined);
@@ -849,32 +872,23 @@ export function FileBrowser({
           }}
         />
       )}
-      {preview && (
+      {preview && active && (
         <FilePreview
           key={preview.id}
           file={preview}
+          accountId={accountId}
+          returnToSearch={mode==='evidence'}
           source={preview.source}
           writable={writable}
           canClassify={canClassify}
           onClassified={()=>void read(current.id).then(setFolder).catch(e=>setError(e.message))}
           onRestored={(version)=>{
-            setPreview(null);
+            closePreview();
             setRevision(n=>n+1);
             setNotice(`v${version}으로 복원했습니다.`);
-            const url = new URL(location.href);
-            for (const k of ['file','segment','offset','length','revision']) url.searchParams.delete(k);
-            history.replaceState(history.state,'',url);
             void read(current.id).then(setFolder).catch(e=>setError(e.message));
           }}
-          close={() => {
-            setPreview(null);
-            const url = new URL(location.href);
-            if (url.searchParams.has('file')) {
-              for (const k of ['file', 'segment', 'offset', 'length', 'revision'])
-                url.searchParams.delete(k);
-              history.replaceState(history.state, '', url);
-            }
-          }}
+          close={closePreview}
         />
       )}
       {dragging && (

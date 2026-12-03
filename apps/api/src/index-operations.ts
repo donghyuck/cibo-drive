@@ -1,6 +1,6 @@
 import express from 'express';
 import type { Settings } from './drive.js';
-import { tree } from './drive-reads.js';
+import { tree, indexState } from './drive-reads.js';
 import { HttpError } from './drive-db.js';
 import { retryIndex } from './embeddings.js';
 import { z } from 'zod';
@@ -21,18 +21,7 @@ export function indexOperations({ db, embeddings }: Settings) {
     const { rows: [snapshot] } = await db.query(
       tree +
         `, current_files AS MATERIALIZED (SELECT a.artcl_idntfr AS id,a.artcl_nm AS name,a.path[1:cardinality(a.path)-1] AS location,
-        CASE
-          WHEN t.prcs_stts_cd='failed' THEN 'extraction_failed'
-          WHEN t.prcs_stts_cd='empty' THEN 'empty'
-          WHEN t.prcs_stts_cd IS NULL THEN 'missing'
-          WHEN t.prcs_stts_cd='processing' THEN 'extracting'
-          WHEN t.srch_sctn_list IS NULL THEN 'splitting'
-          WHEN t.idx_stts_cd='failed' THEN 'failed'
-          WHEN $2::text IS NULL THEN 'disabled'
-          WHEN t.idx_stts_cd='ready' AND t.idx_mdl_nm=$2 THEN 'ready'
-          WHEN t.idx_mdl_nm IS NOT NULL AND t.idx_mdl_nm<>$2 THEN 'model_changed'
-          ELSE 'pending'
-        END AS status,
+        ${indexState('$2')} AS status,
         CASE WHEN t.prcs_stts_cd='failed' THEN t.fail_rsn
              WHEN t.idx_stts_cd='failed' THEN t.idx_fail_rsn END AS reason
         FROM tree a LEFT JOIN doc_artcl_txt t USING(artcl_idntfr)

@@ -13,13 +13,13 @@ function checkedName(input: unknown, existing: string, isFile: boolean) {
   return name;
 }
 
-export function entryRoutes(db: pg.Pool) {
+export function entryRoutes(db: pg.Pool, model?:string) {
   const r = express.Router();
   r.get('/search', async (req, res) => {
     const q = req.query.q;
     if (typeof q !== 'string' || !q.trim() || q.length > 200)
       throw new HttpError(400, '검색어를 확인하세요.');
-    const rows = await searchFiles(db, res.locals.user.space_id, q.trim());
+    const rows = await searchFiles(db, res.locals.user.space_id, q.trim(),null,0,undefined,req.query.cards==='1'?{model}:undefined);
     res.json(rows);
   });
   r.get('/destinations/:id', async (req, res) => {

@@ -8,7 +8,7 @@ import {uploadEndpoint} from './mcp-write.js';
 import { indexOperations } from './index-operations.js';
 import { oauthProtocolRoutes, oauthConsentRoutes } from './mcp-oauth.js';
 import { HttpError, nameOf, transaction } from './drive-db.js';
-import { listFolder, folder, readText, bookContents, tree } from './drive-reads.js';
+import { fileInfo, listFolder, folder, readText, bookContents, tree } from './drive-reads.js';
 import { searchPassages, previewLink } from './evidence-search.js';
 import { mcpEndpoint, tokenRoutes } from './user-mcp.js';
 import { catalogType, parseDocumentFilters } from './document-catalog.js';
@@ -297,10 +297,10 @@ export function driveRouter(settings: Settings) {
       throw new HttpError(403, '문서 공간 권한이 필요합니다.');
     next();
   });
-  router.use(entryRoutes(db));
+  router.use(entryRoutes(db,settings.embeddings?.model));
   router.get('/folder', async (req, res) => {
     const space = res.locals.user.space_id;
-    const folder = await listFolder(db, space, req.query.id, null, 0, true);
+    const folder = await listFolder(db, space, req.query.id, null, 0, true, settings.embeddings?.model);
     res.json({ ...folder, uploadLimitMiB: await uploadLimit(db, space) });
   });
   router.post('/folders', async (req, res) => {
@@ -329,6 +329,10 @@ export function driveRouter(settings: Settings) {
     if (!object.Body) throw new HttpError(502, '원본을 읽을 수 없습니다.');
     return object.Body as Readable;
   }
+  router.get('/files/:id/info',async (req,res) => {
+    const info = await fileInfo(db,res.locals.user.space_id,req.params.id,settings.embeddings?.model);
+    res.set('Cache-Control','private, no-store').json(info);
+  });
   router.get('/files/:id/catalog',async(req,res)=>{
     const {rows:[row]}=await db.query(tree+` SELECT f.artcl_nm AS name,f.cn_ver_no AS revision,
       ${catalogType('f')} AS type,f.manual_doc_type AS "manualType",f.project_nm AS project,

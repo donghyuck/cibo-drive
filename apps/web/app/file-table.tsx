@@ -31,7 +31,8 @@ const compactColumns = columns.filter(({ key }) =>
 );
 const fullTableWidth = columns.reduce((total, column) => total + column.width, 0);
 const maxWidth = 720;
-const actionsWidth = 78;
+const editorActionsWidth = 112;
+const readerActionsWidth = 40;
 const bounded = (width: number, min: number) =>
   Math.max(min, Math.min(maxWidth, Math.round(width)));
 
@@ -70,6 +71,7 @@ export function FileTable({
   open: (item: Entry, body: ReactNode) => ReactNode;
   actions: (item: Entry) => ReactNode;
 }) {
+  const actionsWidth = writable ? editorActionsWidth : readerActionsWidth;
   const [widths, setWidths] = useState<Partial<Record<FileSortKey, number>>>(
     {},
   );
@@ -108,12 +110,12 @@ export function FileTable({
     } catch {}
   }
   const compact = available > 0 &&
-    available < fullTableWidth + (writable ? actionsWidth : 0);
+    available < fullTableWidth + actionsWidth;
   const visibleColumns: readonly (typeof columns)[number][] =
     compact ? compactColumns : columns;
   const minimum = visibleColumns.reduce(
     (sum, column) => sum + column.min,
-    writable ? actionsWidth : 0,
+    actionsWidth,
   );
   const preferred = visibleColumns.map((column) => widths[column.key] ?? column.width);
   const capacity = Math.max(
@@ -121,7 +123,7 @@ export function FileTable({
     available ||
       preferred.reduce(
         (sum, width) => sum + width,
-        writable ? actionsWidth : 0,
+        actionsWidth,
       ),
   );
   const rightSlack = visibleColumns
@@ -154,7 +156,7 @@ export function FileTable({
           {visibleColumns.map((column, index) => (
             <col key={column.key} style={{ width: rendered[index] }} />
           ))}
-          {writable && <col style={{ width: actionsWidth }} />}
+          <col style={{ width: actionsWidth }} />
         </colgroup>
         <thead>
           <tr>
@@ -237,7 +239,7 @@ export function FileTable({
                 </th>
               );
             })}
-            {writable && <th scope="col">관리</th>}
+            <th scope="col">{writable ? '관리' : '정보'}</th>
           </tr>
         </thead>
         <tbody>
@@ -323,7 +325,7 @@ export function FileTable({
                     '—'
                   )}
                 </td>
-                {writable && <td>{actions(item)}</td>}
+                <td>{actions(item)}</td>
               </tr>
             );
           })}

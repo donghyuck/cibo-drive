@@ -1,12 +1,12 @@
-import { BookOpen, ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
 import {
   useContext,
   useEffect,
-  useId,
   useRef,
   useState,
   useLayoutEffect,
 } from 'react';
+import { ReaderOutline } from './reader-outline';
 import { DriveTheme } from './drive-theme';
 import { leafAt, firstTextOnLeaf, textPosition, rangeAtPosition, type TextPosition } from './book-pagination';
 import { CitedText } from './cited-text';
@@ -32,6 +32,7 @@ export function EpubReader({
   initialSource,
   writable,
   readingAccount,
+  outlineTarget,
 }: {
   fileId: string;
   initialSource?: {
@@ -42,6 +43,7 @@ export function EpubReader({
   };
   writable: boolean;
   readingAccount?: string;
+  outlineTarget?: HTMLElement | null;
 }) {
   const path = 'files/' + encodeURIComponent(fileId);
   const [book, setBook] = useState<Contents | null>(null),
@@ -49,10 +51,8 @@ export function EpubReader({
   const [text, setText] = useState<string[] | null>(null),
     [error, setError] = useState(''),
     [attempt, setAttempt] = useState(0);
-  const { appearance, toggle: toggleTheme } = useContext(DriveTheme);
+  const { appearance, toggle: toggleTheme } = useContext(DriveTheme)!;
   const night = appearance === 'night';
-  const tocId = useId();
-  const tocButton = useRef<HTMLButtonElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const flow = useRef<HTMLElement>(null);
   const anchor = useRef<Range | null>(null);
@@ -308,56 +308,12 @@ export function EpubReader({
       }}
     >
       <div className="ebook-controls">
-        <div className="reader-toc">
-          <button ref={tocButton} popoverTarget={tocId} aria-label="목차 열기">
-            <BookOpen size={17} /> 목차
-          </button>
-          <span className="current-chapter">{chapter.title}</span>
-          <nav
-            id={tocId}
-            popover="auto"
-            className="reader-toc-panel"
-            aria-label="챕터 목차"
-            onToggle={(e) => {
-              const panel = e.currentTarget,
-                anchor = tocButton.current?.getBoundingClientRect();
-              if (!anchor || !panel.matches(':popover-open')) return;
-              panel.style.left =
-                Math.max(
-                  8,
-                  Math.min(
-                    anchor.left,
-                    window.innerWidth - panel.offsetWidth - 8,
-                  ),
-                ) + 'px';
-              panel.style.top =
-                Math.max(
-                  8,
-                  Math.min(
-                    anchor.bottom + 6,
-                    window.innerHeight - panel.offsetHeight - 8,
-                  ),
-                ) + 'px';
-            }}
-          >
-            <h3>목차</h3>
-            {book.chapters.map((ch, i) => (
-              <button
-                key={ch.number}
-                aria-current={i === index ? 'location' : undefined}
-                onClick={(e) => {
-                  go(i);
-                  e.currentTarget
-                    .closest<HTMLElement>('[popover]')
-                    ?.hidePopover();
-                }}
-              >
-                <span>{ch.tocPath?.join(' › ') || ch.title}</span>
-                <small>{ch.title !== '구간 '+ch.number ? '구간 '+ch.number : ''}</small>
-              </button>
-            ))}
-          </nav>
-        </div>
+        {book.chapters.length>0 && <ReaderOutline label="챕터 목차" target={outlineTarget}>
+          {book.chapters.map((ch,i)=><button type="button" key={ch.number} aria-current={i===index?'location':undefined}
+            onClick={()=>go(i)}><span>{ch.tocPath?.join(' › ')||ch.title}</span>
+            <small>{ch.title!=='구간 '+ch.number?'구간 '+ch.number:''}</small></button>)}
+        </ReaderOutline>}
+        <span className="current-chapter">{chapter.title}</span>
         <div className="reader-preferences">
           <button
             aria-label="어두운 배경"

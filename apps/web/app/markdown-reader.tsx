@@ -1,3 +1,4 @@
+import { ReaderOutline } from './reader-outline';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -35,10 +36,12 @@ export function MarkdownReader({
   url,
   bookmark,
   source,
+  outlineTarget,
 }: {
   url: string;
   bookmark: string;
   source?: Source;
+  outlineTarget?: HTMLElement | null;
 }) {
   const [raw, setRaw] = useState<string>();
   const [error, setError] = useState('');
@@ -146,23 +149,11 @@ export function MarkdownReader({
     <>
       <div className="reading-tools">
         {outline.length > 0 && (
-          <details>
-            <summary>목차</summary>
-            <nav aria-label="Markdown 목차">
-              {outline.map(({ line, title }) => (
-                <button
-                  key={line}
-                  onClick={() =>
-                    body.current
-                      ?.querySelector('[data-first-line="' + line + '"]')
-                      ?.scrollIntoView({ block: 'start' })
-                  }
-                >
-                  {title}
-                </button>
-              ))}
-            </nav>
-          </details>
+          <ReaderOutline label="Markdown 목차" target={outlineTarget}>
+            {outline.map(({line,title}) => <button type="button" key={line} onClick={()=>
+              body.current?.querySelector('[data-first-line="'+line+'"]')?.scrollIntoView({block:'start'})
+            }>{title}</button>)}
+          </ReaderOutline>
         )}
         <form
           onSubmit={(event) => {

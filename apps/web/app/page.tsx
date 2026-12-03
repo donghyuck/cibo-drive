@@ -1,13 +1,14 @@
 'use client';
 
-import { DriveTheme, ThemeSwitch, type Appearance } from './drive-theme';
+import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './drive-theme';
 import { ArrowUpRight, X } from 'lucide-react';
 import { BackupAlert } from './backup-alert';
 import { UploadSettings } from './upload-settings';
 import { BackupSettings } from './backup-settings';
 import { IndexOperations } from './index-operations';
 import { McpConnections } from './mcp-connections';
-import { Sidebar } from './sidebar';
+import { Sidebar, type WorkspaceView } from './sidebar';
+import { WorkspaceSettings, type SettingsPanel } from './workspace-settings';
 import { FileBrowser, type Folder } from './file-browser';
 import { ReadingRoom } from './reading-room';
 import { api, post } from './drive-api';
@@ -102,27 +103,22 @@ export default function Drive() {
   const [user, setUser] = useState<Account | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [folder, setFolder] = useState<Folder | null>(null);
-  const [appearance, setAppearance] = useState<Appearance>('night');
-  useEffect(() => {
-    try { if (localStorage.getItem('cibo.appearance') === 'day') setAppearance('day'); } catch {}
-  }, []);
-  function chooseTheme(next: Appearance) {
-    setAppearance(next);
-    try { localStorage.setItem('cibo.appearance', next); } catch {}
-  }
+  const theme = useDriveAppearance();
   const [signingIn, setSigningIn] = useState(false);
   const signInDialog = useRef<HTMLDialogElement>(null);
   const [clientId, setClientId] = useState('');
   const [loginError, setLoginError] = useState(false);
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState('');
-  const [view, setView] = useState<'files' | 'accounts' | 'mcp' | 'indexing' | 'backup'>(
-    'files',
-  );
-  const canViewIndex =
-    user?.role === 'admin' &&
-    user.status === 'active' &&
-    Boolean(user.space_id);
+  const [workspace, setWorkspace] = useState<WorkspaceView>('files');
+  const [settings, setSettings] = useState<SettingsPanel | null>(null);
+  const canManage = user?.role === 'admin' && user.status === 'active';
+  const canViewIndex = canManage && Boolean(user.space_id);
+  const canSearch = user?.status === 'active' && Boolean(user.space_id);
+  const canTrash = Boolean(canSearch && (user.role !== 'viewer' || user.purge));
+  const canOpenSetting = (key:SettingsPanel) => key === 'indexing' ? canViewIndex
+    : key === 'accounts' || key === 'backup' ? canManage : Boolean(user);
+  const settingsPanel = settings && canOpenSetting(settings) ? settings : settings ? 'profile' : null;
   const [oauthRequest, setOAuthRequest] = useState<Record<
     string,
     string
@@ -143,7 +139,7 @@ export default function Drive() {
   useEffect(() => {
     if (new URLSearchParams(location.search).get('read') === '1') setReadingQuery(location.search);
   }, []);
-  const [homeKey, setHomeKey] = useState(0);
+  const [uploadLimit, setUploadLimit] = useState<number>();
   const login = useRef<HTMLDivElement>(null);
   async function refresh() {
     const me: Account = await api('me');
@@ -198,43 +194,31 @@ export default function Drive() {
     if (user) setSigningIn(false);
   }, [signingIn, user]);
   return (
-    <DriveTheme.Provider value={{appearance, choose: chooseTheme, toggle: () => chooseTheme(appearance === 'night' ? 'day' : 'night')}}>
-    <div data-appearance={appearance} className={user && readingQuery ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell'}>
+    <DriveTheme.Provider value={theme}>
+    <div data-appearance={theme.appearance} style={theme.style} className={user && readingQuery ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell'}>
       <header className="drive-masthead">
         <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
-        <ThemeSwitch />
+        {!user && <ThemeSwitch />}
       </header>
-      {user && !readingQuery && <Sidebar
-        user={user}
-        view={view}
-        canManage={accounts.length > 0}
-        canViewIndex={canViewIndex}
-        onBackup={() => setView('backup')}
-        onIndex={() => setView('indexing')}
-        onFiles={() =>
-          void act(async () => {
-            await refresh();
-            setHomeKey((k) => k + 1);
-            setView('files');
-          })
-        }
-        onMcp={() => setView('mcp')}
-        onManage={() => {
-          setView('accounts');
-          void act(refresh);
+      {user && !readingQuery && <Sidebar user={user} view={settingsPanel ? 'settings' : workspace}
+        canSearch={canSearch} canTrash={canTrash}
+        onNavigate={next => {
+          if (next === 'files') void act(refresh);
+          setWorkspace(next);
+          setSettings(null);
         }}
-        onLogout={() =>
-          void act(async () => {
-            await post('logout', {});
-            setUser(null);
-            setFolder(null);
-            setAccounts([]);
-            setView('files');
-          })
-        }
-      />}
+        onSettings={() => setSettings('profile')}
+        onLogout={() => void act(async () => {
+          await post('logout', {});
+          setUser(null);
+          setFolder(null);
+          setAccounts([]);
+          setUploadLimit(undefined);
+          setWorkspace('files');
+          setSettings(null);
+        })} />}
       <main>
-        {!readingQuery && user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setView('backup')} />}
+        {!readingQuery && user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setSettings('backup')} />}
         {message && <p role="alert">{message}</p>}
         {!user && (
           <section className="drive-landing">
@@ -303,71 +287,45 @@ export default function Drive() {
               ))}
             </div>
           </section>
-        ) : user && view === 'mcp' ? (
-          <McpConnections
-            canIssue={user.status === 'active' && Boolean(user.space_id)}
-          />
-        ) : accounts.length > 0 && view === 'backup' ? (
-          <BackupSettings />
-        ) : canViewIndex && view === 'indexing' ? (
-          <IndexOperations />
-        ) : user && view === 'accounts' && accounts.length > 0 ? (
-          <section className="admin">
-            <h1>계정 관리</h1>
-            {!!user.space_id && <UploadSettings />}
-            {accounts.map((a) => (
-              <AccountForm
-                key={JSON.stringify([
-                  a.id,
-                  a.email,
-                  a.status,
-                  a.role,
-                  a.space_id,
-                  a.master,
-                  a.purge,
-                ])}
-                account={a}
-                save={(next) =>
-                  act(async () => {
-                    await post('admin/accounts/' + next.id, {
-                      status: next.status,
-                      role: next.role,
-                      access: !!next.space_id,
-                      purge: next.role !== 'admin' && !!next.purge,
-                    });
-                    await refresh();
-                  })
-                }
-              />
-            ))}
-          </section>
-        ) : (
-          user &&
-          (folder ? (
-            <FileBrowser
-              key={homeKey}
-              initial={folder}
-              accountId={user.id}
-              canClassify={user.role === 'admin'}
-              canPurge={user.role === 'admin' || !!user.purge}
-              writable={user.role !== 'viewer'}
-            />
-          ) : (
-            <section className="welcome">
-              <h1>팀 문서 공간</h1>
-              <p>
-                {user.status === 'pending'
-                  ? '관리자 승인을 기다리고 있습니다.'
-                  : user.status === 'suspended'
-                    ? '정지된 계정입니다.'
-                    : '문서 공간 접근 권한이 필요합니다.'}
-              </p>
-              <button onClick={() => void act(refresh)}>새로고침</button>
-            </section>
-          ))
-        )}
+        ) : user && <>
+          {settingsPanel && <WorkspaceSettings panel={settingsPanel} available={canOpenSetting}
+            onSelect={setSettings} onClose={() => setSettings(null)}>
+            {settingsPanel === 'profile' && <section className="admin profile-settings">
+              <h2>계정</h2>
+              <dl><dt>이메일</dt><dd>{user.email}</dd>
+                <dt>역할</dt><dd>{{admin:'관리자',editor:'편집자',viewer:'조회자'}[user.role]}</dd>
+                <dt>상태</dt><dd>{{active:'활성',pending:'승인 대기',suspended:'정지'}[user.status]}</dd>
+                <dt>공간 접근</dt><dd>{user.space_id?'허용':'권한 없음'}</dd></dl>
+            </section>}
+            {settingsPanel === 'theme' && <ThemeSettings />}
+            {settingsPanel === 'mcp' && <McpConnections canIssue={canSearch} />}
+            {settingsPanel === 'backup' && <BackupSettings />}
+            {settingsPanel === 'indexing' && <IndexOperations />}
+            {settingsPanel === 'accounts' && <section className="admin account-settings">
+              <h2>계정과 접근</h2>
+              {!!user.space_id && <UploadSettings onSaved={setUploadLimit} />}
+              {accounts.map(a => <AccountForm key={JSON.stringify(a)} account={a} save={next => act(async () => {
+                await post('admin/accounts/'+next.id,{status:next.status,role:next.role,access:!!next.space_id,
+                  purge:next.role !== 'admin' && !!next.purge});
+                await refresh();
+              })} />)}
+            </section>}
+          </WorkspaceSettings>}
+          <div className="drive-view" hidden={!!settingsPanel}>
+            {folder && canSearch ? <FileBrowser key={user.id} initial={folder} accountId={user.id}
+              canClassify={user.role === 'admin'} canPurge={user.role === 'admin' || !!user.purge}
+              writable={user.role !== 'viewer'} mode={workspace} onMode={setWorkspace}
+              active={!settingsPanel} uploadLimit={uploadLimit} />
+            : <section className="welcome">
+                <h1>팀 문서 공간</h1>
+                <p>{user.status === 'pending' ? '관리자 승인을 기다리고 있습니다.' :
+                  user.status === 'suspended' ? '정지된 계정입니다.' : '문서 공간 접근 권한이 필요합니다.'}</p>
+                <button onClick={() => void act(refresh)}>새로고침</button>
+              </section>}
+          </div>
+        </>}
         {!user && <nav className="service-links" aria-label="서비스 안내">
-          <a href="/about">서비스 소개</a><a href="/terms">서비스 이용약관</a><a href="/privacy">개인정보 처리방침</a>
+          <a href="/about" target="_blank" rel="noopener">서비스 소개</a><a href="/terms" target="_blank" rel="noopener">서비스 이용약관</a><a href="/privacy" target="_blank" rel="noopener">개인정보 처리방침</a>
         </nav>}
       </main>
     </div>
