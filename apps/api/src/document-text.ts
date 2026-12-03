@@ -11,6 +11,7 @@ import {
 } from '@aws-sdk/client-s3';
 import type { Readable } from 'node:stream';
 import type pg from 'pg';
+import { catalogTopicModel, type CatalogTopicModel } from './catalog-topic-model.js';
 import { catalogNext } from './document-catalog.js';
 import { transaction } from './drive-db.js';
 import { disposeReplacedObject } from './drive-create.js';
@@ -194,10 +195,13 @@ export async function runExtraction(
     if (!object.Body) throw new Error('Missing original');
     return object.Body as Readable;
   }
+  let topicModel: CatalogTopicModel | undefined;
+  try { topicModel = catalogTopicModel(process.env); }
+  catch { console.error('Topic model configuration is invalid'); }
   const jobs = [
     () => extractNext(db, read),
     () => rebuildPassages(db),
-    () => catalogNext(db),
+    () => catalogNext(db,topicModel,signal),
     () => thumbnailNext(db, read),
     () =>
       disposeReplacedObject(db, async (key) => {

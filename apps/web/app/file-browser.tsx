@@ -36,7 +36,7 @@ import { FilePreview } from './file-preview';
 import { api, post } from './drive-api';
 import type { WorkspaceView } from './sidebar';
 import { indexLabels } from './index-operations';
-import workspaceArchive from './workspace-archive.webp';
+import { WorkspaceHero } from './workspace-hero';
 import { FileTable, fileSize, fileType, type FileSortKey } from './file-table';
 
 
@@ -126,6 +126,7 @@ export function FileBrowser({
   const catalogLabel = useCatalogLabel();
   const [driveKeyword,setDriveKeyword] = useState('');
   const [explorerKeyword,setExplorerKeyword] = useState('');
+  const [topicScope,setTopicScope] = useState<'folder'|'space'>('folder');
   const keywordView = mode === 'keywords';
   const keyword = keywordView ? explorerKeyword : driveKeyword;
   const setKeyword = keywordView ? setExplorerKeyword : setDriveKeyword;
@@ -229,10 +230,11 @@ export function FileBrowser({
   }, []);
   const keywordFilter = keywordKey(keyword);
   const filenameQuery = keywordView ? '' : query.trim();
-  const scopedFolder = searchScope === 'folder' ? folder.current.id : undefined;
+  const scopedFolder = (keywordView ? topicScope : searchScope) === 'folder' ? folder.current.id : undefined;
   const searchQuery = active && (mode === 'files' || keywordView) && (filenameQuery || keywordFilter)
     ? new URLSearchParams({
       q:filenameQuery,cards:'1',folders:'1',
+      ...(keywordView ? {topics:'1'} : {}),
       ...(scopedFolder ? {folderId:scopedFolder} : {}),
       ...(keywordFilter ? {keyword:keywordFilter} : {}),
     }).toString()
@@ -571,10 +573,8 @@ export function FileBrowser({
       </div>
       <div hidden={mode !== 'files' && !keywordView}>
       <div className="content">
-        <header className={showWorkspaceImage ? 'folder-top folder-top-illustrated' : 'folder-top'}
-          data-root={current.parent_id===null || undefined}>
-        {showWorkspaceImage && <img className="folder-top-art" src={workspaceArchive.src}
-          width={workspaceArchive.width} height={workspaceArchive.height} alt="" />}
+        {(!keywordView || current.parent_id) && <WorkspaceHero scene={showWorkspaceImage ? 'drive' : undefined} className="folder-top"
+          root={current.parent_id===null}>
         <nav className="crumbs" aria-label={label('폴더 경로','Folder path')}>
           <button
             className="path-shortcut"
@@ -629,7 +629,7 @@ export function FileBrowser({
             </span>
           ))}
         </nav>
-        <div className="cover">
+        {!keywordView && <div className="cover">
           <div className="heading">
             <div className="folder-heading">
               <span className="folder-heading-icon">
@@ -674,31 +674,38 @@ export function FileBrowser({
               </div>
             )}
           </div>
-        </div>
-        </header>
+        </div>}
+        </WorkspaceHero>}
         {writable && !keywordView && <div className="upload-zone" data-dragging={dragging || undefined}>
           <Upload aria-hidden /><span>{label('이곳에 파일 놓기','Drop files here')}</span>
           <button className="primary" type="button" aria-describedby="upload-hint" disabled={busy} onClick={()=>picker.current?.click()}>{label('파일 선택','Choose files')}</button>
           <small id="upload-hint">{uploadHint}</small>
         </div>}
-        <div className={keywordView ? 'tools' : 'tools drive-controls'} data-filters-open={filtersOpen}>
-          <div className="file-search-controls">
-            <select className="form-select drive-search-scope" id={keywordView ? undefined : filterPanelId+'-scope'} aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
+        {keywordView && active && <KeywordExplorer folderId={scopedFolder} revision={revision}
+          folderName={current.name} scope={topicScope} onScopeChange={setTopicScope}
+          selected={keywordFilter} onSelect={setExplorerKeyword}/>}
+        {(!keywordView || searchQuery) && <div className={keywordView ? 'tools keyword-results-tools' : 'tools drive-controls'} data-filters-open={filtersOpen}>
+          {keywordView ? <div className="keyword-results-heading">
+            <h2 id="keyword-results-title">{label('관련 문서','Related documents')}</h2>
+            <p role="status">{remote?.query===searchQuery && !remote.error
+              ? label(`‘${keyword}’ · 표시된 파일 ${visible.length}개`,
+                `“${keyword}” · ${visible.length} ${visible.length===1 ? 'file' : 'files'} shown`)
+              : keyword}</p>
+          </div> : <div className="file-search-controls">
+            <select className="form-select drive-search-scope" id={filterPanelId+'-scope'} aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
               <option value="folder">{label('현재 폴더와 하위 폴더','This folder and subfolders')}</option><option value="space">{label('팀 전체','Entire workspace')}</option>
             </select>
-            {!keywordView && <input type="search" aria-label={label('파일명 검색','Search filenames')} placeholder={label('파일명 검색','Search filenames')} maxLength={200}
-              value={query} onChange={event=>setQuery(event.currentTarget.value)} />}
-            {keywordView && <input type="search" aria-label={label('핵심 키워드','Keywords')} placeholder={label('핵심 키워드','Keywords')}
-              value={keyword} maxLength={48} onChange={event=>setKeyword(event.currentTarget.value)} />}
-            {!keywordView && <button type="button" className="drive-filter-toggle"
+            <input type="search" aria-label={label('파일명 검색','Search filenames')} placeholder={label('파일명 검색','Search filenames')} maxLength={200}
+              value={query} onChange={event=>setQuery(event.currentTarget.value)} />
+            <button type="button" className="drive-filter-toggle"
               aria-label={label('검색 필터','Search filters')}
               aria-description={appliedFilterCount ? label(`적용된 필터 ${appliedFilterCount}개`,`Active filters: ${appliedFilterCount}`) : undefined}
               aria-controls={filterPanelId+' '+filterPanelId+'-scope '+filterPanelId+'-sort'}
               aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(value=>!value)}>
               <SlidersHorizontal size={16} aria-hidden="true" />{label('필터','Filters')}
               {appliedFilterCount>0 && <span className="drive-filter-count">{appliedFilterCount}</span>}
-            </button>}
-          </div>
+            </button>
+          </div>}
           {!keywordView && <div className="drive-filter-fields" id={filterPanelId}>
             <div className="filters" aria-label={label('항목 종류','Item type')}>
               {([['전체','All'],['폴더','Folders'],['파일','Files']] as const).map(([f,english]) => (
@@ -775,9 +782,7 @@ export function FileBrowser({
               </button>
             </div>
           </div>
-        </div>
-        {keywordView && active && <KeywordExplorer folderId={scopedFolder} revision={revision}
-          selected={keywordFilter} onSelect={item=>setKeyword(keywordFilter===item.key ? '' : item.label)}/>}
+        </div>}
         {error && <p role="alert">{error}</p>}
         {!keywordView && (questionFile || current.id===initial.current.id) &&
           <FirstQuestion key={questionFile} fileId={questionFile} reveal={questionReveal} clear={()=>showQuestion('')}/>}

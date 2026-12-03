@@ -372,11 +372,15 @@ export function driveRouter(settings: Settings) {
       WHERE f.artcl_idntfr=$2 AND f.s3_objt_key IS NOT NULL`,[res.locals.user.space_id,req.params.id]);
     if(!row)throw new HttpError(404,'파일을 찾을 수 없습니다.');
     const {catalog,...file}=row;
-    const extracts = (catalog?.extracts??[]).map((hit:{segment:number;offset:number;text:string;unit:string;start:number})=>({
+    const source = (hit:{segment:number;offset:number;text:string;unit:string;start:number})=>({
       ...hit,previewUrl:previewLink(origin,req.params.id,hit.segment,hit.offset,Array.from(hit.text).length,
         row.revision,/\.(md|pdf|epub)$/i.test(row.name))
+    });
+    const extracts = (catalog?.extracts ?? []).map(source);
+    const topicEvidence = (catalog?.topicEvidence ?? []).map((topic:{label:string;evidence:Parameters<typeof source>[0][]})=>({
+      label:topic.label,evidence:topic.evidence.map(source),
     }));
-    res.set('Cache-Control','private, no-store').json({...file,ready:Boolean(catalog),topics:catalog?.topics??[],keywords:catalog?.keywords??[],extracts});
+    res.set('Cache-Control','private, no-store').json({...file,ready:Boolean(catalog),topics:catalog?.topics??[],keywords:catalog?.keywords??[],extracts,topicEvidence,topicModelOutcome:catalog?.topicModelOutcome??null});
   });
   router.post('/files/:id/catalog',async(req,res)=>{
     const user=res.locals.user;

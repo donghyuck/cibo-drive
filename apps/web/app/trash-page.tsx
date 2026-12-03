@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from './drive-api';
 import type { DriveItem } from './entry-tools';
 import { TrashPurge } from './trash-purge';
+import { WorkspaceHero } from './workspace-hero';
 
 export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}: {
   canPurge: boolean;
@@ -33,7 +34,7 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
   },[refreshKey,purged,reload]);
 
   return <section className="trash-page" aria-labelledby="drive-trash-heading">
-    <header className="trash-heading">
+    <WorkspaceHero scene="trash" className="trash-heading">
       <div>
         <p>드라이브 / 휴지통</p>
         <h1 id="drive-trash-heading" ref={heading} tabIndex={-1}>휴지통</h1>
@@ -44,7 +45,8 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
         {canPurge && !target && !loading && !error && items.length>0 &&
           <button type="button" onClick={()=>setTarget({name:'이 공간의 휴지통 전체'})}><Trash2 size={17} aria-hidden />휴지통 비우기</button>}
       </div>
-    </header>
+    </WorkspaceHero>
+    <div className="trash-content">
     {target && canPurge ? <div className="trash-surface">
       <TrashPurge key={target.id ?? 'all'} target={target} cancel={()=>{
         setTarget(null);
@@ -76,5 +78,6 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
           </div>
         </li>)}
       </ul>}
+    </div>
   </section>;
 }

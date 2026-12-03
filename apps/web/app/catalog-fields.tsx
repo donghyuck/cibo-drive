@@ -64,6 +64,7 @@ export function FileKeywords({keywords}: {keywords?: string[] | null}) {
   </span>;
 }
 
+type EvidenceExcerpt = {text: string; previewUrl: string; unit: string; start: number};
 type Catalog = {
   name: string;
   type: CatalogType;
@@ -75,7 +76,9 @@ type Catalog = {
   queued: boolean;
   canReprocess: boolean;
   catalogError?: string;
-  extracts: { text: string; previewUrl: string; unit: string; start: number }[];
+  extracts: EvidenceExcerpt[];
+  topicEvidence?: {label: string; evidence: EvidenceExcerpt[]}[];
+  topicModelOutcome?: 'verified' | 'no_evidence' | 'unavailable' | null;
 };
 export function DocumentCatalog({
   fileId,
@@ -173,6 +176,22 @@ export function DocumentCatalog({
             finally { setReprocessing(false); }
           }}>자료 분류 다시 시도</button>}
           {data.topics.length > 0 && <p>{localeLabel('주제','Topics')} {data.topics.join(' · ')}</p>}
+          {canClassify && data.topicModelOutcome==='unavailable' &&
+            <p role="status">{localeLabel('주제 모델 요청을 완료하지 못해 기존 규칙 결과를 표시합니다.','Topic model request was unavailable. Showing the rule-based result.')}</p>}
+          {canClassify && data.topicModelOutcome==='no_evidence' &&
+            <p role="status">{localeLabel('모델이 확인한 주제가 없어 기존 규칙 결과를 표시합니다.','The model found no supported topic. Showing the rule-based result.')}</p>}
+          {!!data.topicEvidence?.length && <details>
+            <summary>{localeLabel('주제별 원문 근거','Source evidence by topic')}</summary>
+            {data.topicEvidence.map(topic=><section key={topic.label}>
+              <h3>{topic.label}</h3>
+              <ul>{topic.evidence.map((hit,index)=><li key={hit.previewUrl}>
+                <p>{hit.text}</p>
+                <a href={hit.previewUrl} target="_blank" rel="noopener noreferrer">
+                  {localeLabel('원문 근거','Source passage')} {index+1}
+                </a>
+              </li>)}</ul>
+            </section>)}
+          </details>}
           {compact && <h3>{localeLabel('요약·대표 발췌','Summary excerpt')}</h3>}
           {extracts?.length ? (
             <ul>

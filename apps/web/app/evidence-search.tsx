@@ -1,7 +1,7 @@
 import { useDriveLocale } from './drive-language';
 import { EvidenceTranslation } from './evidence-translation';
 import { ContentSkeleton } from './content-skeleton';
-import workspaceArchive from './workspace-archive.webp';
+import { WorkspaceHero } from './workspace-hero';
 import { CatalogOptions, CatalogTypes } from './catalog-fields';
 import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowUpRight, ArrowUp } from 'lucide-react';
@@ -86,11 +86,10 @@ export function EvidenceSearch({
   }
   return (
     <section className="evidence-workspace" aria-labelledby="evidence-title">
-      <header className="evidence-workspace-bar evidence-illustrated">
-        <img className="folder-top-art" src={workspaceArchive.src} width={workspaceArchive.width} height={workspaceArchive.height} alt="" />
+      <WorkspaceHero scene="knowledge" className="evidence-workspace-bar">
         <h2 id="evidence-title">{label('지식 검색','Knowledge Search')}</h2>
         <small>{label('검색 범위 · 팀 문서 공간','Search scope · Team workspace')}</small>
-      </header>
+      </WorkspaceHero>
       <div className="evidence-history">
         {!turns.length && <p className="evidence-empty">{label('문서에 대해 질문하면 관련 문단과 원문 위치를 확인할 수 있습니다.','Ask about your documents to find relevant passages and source locations.')}</p>}
         {turns.map((turn, index) => (

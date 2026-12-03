@@ -30,14 +30,14 @@ export function entryRoutes(db: pg.Pool, model?:string) {
     if (typeof q !== 'string' || q.length > 200 || (!q.trim() && !keyword))
       throw new HttpError(400, '검색어를 확인하세요.');
     const folderId = searchFolder(req.query.folderId);
-    const cards = req.query.cards==='1' ? {model,includeFolders:req.query.folders==='1'} : undefined;
+    const cards = req.query.cards==='1' ? {model,includeFolders:req.query.folders==='1',topicsOnly:req.query.topics==='1'} : undefined;
     const rows = await searchFiles(db,res.locals.user.space_id,q.trim(),null,0,folderId,cards,keyword);
     res.set('Cache-Control','private, no-store');
     res.json(rows);
   });
   r.get('/keywords', async (req, res) => {
     const folderId = searchFolder(req.query.folderId);
-    const counts = await keywordCounts(db,res.locals.user.space_id,folderId);
+    const counts = await keywordCounts(db,res.locals.user.space_id,folderId,req.query.topics==='1');
     res.set('Cache-Control','private, no-store').json(counts);
   });
   r.get('/destinations/:id', async (req, res) => {
