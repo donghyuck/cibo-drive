@@ -1,5 +1,5 @@
 import { LoadingStatus } from './loading-status';
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { api, post } from './drive-api';
 
 export const catalogLabels = {
@@ -13,7 +13,22 @@ export const catalogLabels = {
   operations: '운영 문서',
   unclassified: '미분류',
 } as const;
-export type CatalogType = keyof typeof catalogLabels;
+export type CatalogType = string;
+export type CatalogTypeDefinition = {id: string; name: string; description: string; terms: string[]; active: boolean};
+export const CatalogTypes = createContext<CatalogTypeDefinition[]>([]);
+export function useCatalogLabel() {
+  const definitions = useContext(CatalogTypes);
+  return (id = 'unclassified') => {
+    const name = definitions.find(type=>type.id===id)?.name ?? catalogLabels[id as keyof typeof catalogLabels] ?? id;
+    if (definitions.length && ['design','specification','test_report'].includes(id)) {
+      return (definitions.find(type=>type.id==='development')?.name ?? catalogLabels.development)+' › '+name;
+    }
+    return name;
+  };
+}
+export function keywordKey(value: string) {
+  return value.normalize('NFC').trim().replace(/\s+/gu,' ').toLowerCase();
+}
 export function matchesCatalog(
   actual: CatalogType | undefined,
   requested: string,
@@ -26,16 +41,15 @@ export function matchesCatalog(
       ['design', 'specification', 'test_report'].includes(type))
   );
 }
-export function CatalogOptions() {
-  return (
-    <>
-      {Object.entries(catalogLabels).map(([code, label]) => (
-        <option key={code} value={code}>
-          {label}
-        </option>
-      ))}
-    </>
-  );
+export function CatalogOptions({assigning = false, current}: {assigning?: boolean; current?: string} = {}) {
+  const definitions = useContext(CatalogTypes);
+  const label = useCatalogLabel();
+  const ids = definitions.length
+    ? definitions.filter(type=>!assigning || type.active || type.id===current).map(type=>type.id)
+    : Object.keys(catalogLabels);
+  return <>{ids.map(id=><option key={id} value={id}>
+    {label(id)}{definitions.find(type=>type.id===id)?.active===false ? ' (비활성)' : ''}
+  </option>)}</>;
 }
 type Catalog = {
   name: string;
@@ -44,6 +58,10 @@ type Catalog = {
   project: string | null;
   ready: boolean;
   topics: string[];
+  keywords: string[];
+  queued: boolean;
+  canReprocess: boolean;
+  catalogError?: string;
   extracts: { text: string; previewUrl: string; unit: string; start: number }[];
 };
 export function DocumentCatalog({
@@ -55,6 +73,7 @@ export function DocumentCatalog({
   canClassify: boolean;
   onSaved: () => void;
 }) {
+  const label = useCatalogLabel();
   const [data, setData] = useState<Catalog>();
   const [type, setType] = useState('');
   const [project, setProject] = useState('');
@@ -62,6 +81,7 @@ export function DocumentCatalog({
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [reprocessing,setReprocessing] = useState(false);
   const path = 'files/' + encodeURIComponent(fileId) + '/catalog';
   useEffect(() => {
     const controller = new AbortController();
@@ -82,6 +102,25 @@ export function DocumentCatalog({
     return () => controller.abort();
   }, [path]);
 
+  const queued = data?.queued === true;
+  useEffect(()=>{
+    if (!queued) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      try {
+        const value: Catalog = await api(path,{signal:controller.signal});
+        if (controller.signal.aborted) return;
+        setData(value);
+        if (value.queued) timer = setTimeout(check,2000);
+      } catch (error) {
+        if (!controller.signal.aborted) setError((error as Error).message);
+      }
+    }
+    timer = setTimeout(check,2000);
+    return ()=>{controller.abort(); clearTimeout(timer);};
+  },[queued,path]);
+
   return (
     <section className="catalog-panel" aria-label="자료 분류와 요약">
       {loading && <LoadingStatus>자료 정보를 불러오는 중…</LoadingStatus>}
@@ -89,9 +128,27 @@ export function DocumentCatalog({
       {data && (
         <>
           <p>
-            <strong>{catalogLabels[data.type]}</strong>
+            <strong>{label(data.type)}</strong>
             {data.project && ' · ' + data.project}
           </p>
+          {data.queued && <LoadingStatus>자료 분류와 키워드를 다시 처리하는 중…</LoadingStatus>}
+          {data.catalogError && <p role="alert">{data.catalogError}</p>}
+          <div className="catalog-keywords">
+            <strong>핵심 키워드</strong>
+            {data.keywords?.length
+              ? <ul>{data.keywords.map(keyword=><li key={keyword}>{keyword}</li>)}</ul>
+              : <p>추출된 키워드가 없습니다.</p>}
+          </div>
+          {canClassify && !data.canReprocess && <p>재처리에 사용할 본문이 없습니다.</p>}
+          {canClassify && data.catalogError && data.canReprocess && <button type="button" disabled={reprocessing} onClick={async ()=>{
+            setReprocessing(true);
+            setError('');
+            try {
+              await post('admin/catalog/reprocess',{fileIds:[fileId]});
+              setData(await api(path));
+            } catch (error) { setError((error as Error).message); }
+            finally { setReprocessing(false); }
+          }}>자료 분류 다시 시도</button>}
           {data.topics.length > 0 && <p>주제 {data.topics.join(' · ')}</p>}
           {data.extracts.length > 0 ? (
             <ul>
@@ -141,7 +198,7 @@ export function DocumentCatalog({
                 자료 유형 지정{' '}
                 <select className="form-select" value={type} onChange={(e) => setType(e.target.value)}>
                   <option value="">자동 분류 사용</option>
-                  <CatalogOptions />
+                  <CatalogOptions assigning current={type} />
                 </select>
               </label>
               <label>

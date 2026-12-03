@@ -1,7 +1,8 @@
 import {
   catalogType,
   typesForFilter,
-  type DocumentType,
+  matchesKeyword,
+  type DocumentFilters,
 } from './document-catalog.js';
 import { epubSourceLabel } from './passages.js';
 import type pg from 'pg';
@@ -112,7 +113,7 @@ export async function searchPassages(
   limit: number,
   fileId?: string,
   range?: SourceRange,
-  filters: { documentType?: DocumentType; project?: string } = {},
+  filters: DocumentFilters = {},
 ) {
   const vector = await questionEmbedding(
     embeddings,
@@ -163,6 +164,7 @@ export async function searchPassages(
       ? terms.filter((term) => !discoveryStopWords.has(term))
       : null;
   const supportParam = nativeCosine ? '$16' : '$18';
+  const keywordParam = nativeCosine ? '$17' : '$19';
   const supportMaterialization = supportTerms ? 'MATERIALIZED' : 'NOT MATERIALIZED';
   const storedPrefix = spaceSearch ? 'i.prefix' : 'i.emb_vctr[1:cardinality($14::real[])]';
   const prefixScore = nativeCosine
@@ -210,6 +212,7 @@ export async function searchPassages(
             AND f.s3_objt_key IS NOT NULL AND ($6::uuid IS NULL OR f.artcl_idntfr=$6)
             AND ($12::text[] IS NULL OR ${catalogType('f')}=ANY($12))
             AND ($13::text IS NULL OR lower(f.project_nm)=lower($13))
+            ${filters.keyword ? 'AND '+matchesKeyword('f',keywordParam) : ''}
         ), ${candidates} passages AS MATERIALIZED (
           SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path,
             p.sctn_sn,p.passage,p.body
@@ -305,6 +308,7 @@ export async function searchPassages(
           shortlistSize,
           ...(nativeCosine ? [] : [queryNorm, coarseNorm]),
           supportTerms,
+          ...(filters.keyword?[filters.keyword]:[]),
         ],
       );
     }),

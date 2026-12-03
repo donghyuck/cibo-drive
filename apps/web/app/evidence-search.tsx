@@ -36,6 +36,7 @@ export function EvidenceSearch({
   const newest = useRef<HTMLElement>(null);
   const request = useRef<AbortController | null>(null);
   const [question, setQuestion] = useState('');
+  const [keyword,setKeyword] = useState("");
   const [documentType,setDocumentType] = useState(initialDocumentType);
   const [project,setProject] = useState(initialProject);
   const [turns, setTurns] = useState<SearchTurn[]>([]);
@@ -60,7 +61,7 @@ export function EvidenceSearch({
       const data: { results: EvidenceHit[]; groups?: number[][] } = await api('search/passages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: submitted, documentType: documentType || undefined, project: project.trim() || undefined }),
+        body: JSON.stringify({ question: submitted, keyword: keyword.trim() || undefined, documentType: documentType || undefined, project: project.trim() || undefined }),
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
@@ -122,6 +123,7 @@ export function EvidenceSearch({
               <select className="form-select" aria-label="검색 자료 유형" value={documentType} onChange={e=>setDocumentType(e.target.value)}>
                 <option value="">모든 자료 유형</option><CatalogOptions/>
               </select>
+              <input aria-label="검색 핵심 키워드" placeholder="핵심 키워드" value={keyword} maxLength={48} onChange={e=>setKeyword(e.target.value)}/>
               <input aria-label="검색 프로젝트" placeholder="프로젝트 이름" value={project} maxLength={80} onChange={e=>setProject(e.target.value)}/>
             </div>
             <button className="primary" type="submit" aria-label="검색" title="검색" disabled={busy || !question.trim()}>

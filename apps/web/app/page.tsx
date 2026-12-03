@@ -3,6 +3,8 @@
 import { LoadingStatus } from './loading-status';
 import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './drive-theme';
 import { ArrowUpRight, X } from 'lucide-react';
+import { CatalogTypes, type CatalogTypeDefinition } from './catalog-fields';
+import { DocumentTypeSettings } from './document-type-settings';
 import { BackupAlert } from './backup-alert';
 import { UploadSettings } from './upload-settings';
 import { BackupSettings } from './backup-settings';
@@ -117,8 +119,18 @@ export default function Drive() {
   const canViewIndex = canManage && Boolean(user.space_id);
   const canSearch = user?.status === 'active' && Boolean(user.space_id);
   const canTrash = Boolean(canSearch && (user.role !== 'viewer' || user.purge));
+  const [catalogTypes,setCatalogTypes] = useState<CatalogTypeDefinition[]>([]);
+  const accountId = user?.id;
+  useEffect(()=>{
+    if (!canSearch && !canManage) return;
+    const controller = new AbortController();
+    void api('document-types',{signal:controller.signal}).then(value=>{
+      if (!controller.signal.aborted) setCatalogTypes(value);
+    }).catch(()=>{});
+    return ()=>controller.abort();
+  },[canSearch,canManage,accountId]);
   const canOpenSetting = (key:SettingsPanel) => key === 'indexing' ? canViewIndex
-    : key === 'accounts' || key === 'backup' ? canManage : Boolean(user);
+    : key === 'accounts' || key === 'backup' || key === 'document-types' ? canManage : Boolean(user);
   const settingsPanel = settings && canOpenSetting(settings) ? settings : settings ? 'profile' : null;
   const [oauthRequest, setOAuthRequest] = useState<Record<
     string,
@@ -198,6 +210,7 @@ export default function Drive() {
   }, [signingIn, user]);
   return (
     <DriveTheme.Provider value={theme}>
+    <CatalogTypes.Provider value={canSearch || canManage ? catalogTypes : []}>
     <div data-appearance={theme.appearance} style={theme.style} className={!sessionChecked || (user && readingQuery) ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell'}>
       {(!user || readingQuery) && <header className="drive-masthead">
         <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
@@ -312,6 +325,7 @@ export default function Drive() {
             {settingsPanel === 'mcp' && <McpConnections canIssue={canSearch} />}
             {settingsPanel === 'backup' && <BackupSettings />}
             {settingsPanel === 'indexing' && <IndexOperations />}
+            {settingsPanel === 'document-types' && <DocumentTypeSettings onSaved={setCatalogTypes} />}
             {settingsPanel === 'accounts' && <section className="admin account-settings">
               <h2>계정과 접근</h2>
               {!!user.space_id && <UploadSettings onSaved={setUploadLimit} />}
@@ -340,6 +354,7 @@ export default function Drive() {
         </nav>}
       </main>
     </div>
+    </CatalogTypes.Provider>
     </DriveTheme.Provider>
   );
 }

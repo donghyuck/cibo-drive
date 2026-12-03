@@ -160,6 +160,7 @@ export async function runExtraction(
   const jobs = [
     () => extractNext(db, read),
     () => rebuildPassages(db),
+    () => catalogNext(db),
     () => thumbnailNext(db, read),
     () =>
       disposeReplacedObject(db, async (key) => {
@@ -176,7 +177,6 @@ export async function runExtraction(
         if (await job()) more = true;
       }
       if (!more && !signal?.aborted) {
-        await catalogNext(db);
         if (!signal?.aborted) await materializeComparisonPassages(db);
       }
     } catch {
