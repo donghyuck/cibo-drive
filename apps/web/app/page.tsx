@@ -136,9 +136,7 @@ export default function Drive() {
       setOAuthRequest(Object.fromEntries(params));
   }, []);
   const [readingQuery, setReadingQuery] = useState('');
-  useEffect(() => {
-    if (new URLSearchParams(location.search).get('read') === '1') setReadingQuery(location.search);
-  }, []);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [uploadLimit, setUploadLimit] = useState<number>();
   const login = useRef<HTMLDivElement>(null);
   async function refresh() {
@@ -163,15 +161,19 @@ export default function Drive() {
     }
   }
   useEffect(() => {
+    const search = window.location.search;
+    const openingReader = new URLSearchParams(search).get('read') === '1';
+    if (openingReader) setReadingQuery(search);
     void act(async () => {
-      const config = await api('config');
-      setClientId(config.clientId);
       try {
         await refresh();
-      } catch (e) {
-        if ((e as { status: number }).status !== 401) throw e;
+        if (openingReader) return;
+      } catch (error) {
+        if ((error as {status?: number}).status !== 401) throw error;
       }
-    });
+      const config = await api('config');
+      setClientId(config.clientId);
+    }).finally(() => setSessionChecked(true));
   }, []);
   useEffect(() => {
     if (!signingIn || user || !clientId || !ready || !login.current || !window.google) return;
@@ -195,12 +197,12 @@ export default function Drive() {
   }, [signingIn, user]);
   return (
     <DriveTheme.Provider value={theme}>
-    <div data-appearance={theme.appearance} style={theme.style} className={user && readingQuery ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell'}>
+    <div data-appearance={theme.appearance} style={theme.style} className={!sessionChecked || (user && readingQuery) ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell'}>
       <header className="drive-masthead">
         <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
-        {!user && <ThemeSwitch />}
+        {sessionChecked && !user && <ThemeSwitch />}
       </header>
-      {user && !readingQuery && <Sidebar user={user} view={settingsPanel ? 'settings' : workspace}
+      {sessionChecked && user && !readingQuery && <Sidebar user={user} view={settingsPanel ? 'settings' : workspace}
         canSearch={canSearch} canTrash={canTrash}
         onNavigate={next => {
           if (next === 'files') void act(refresh);
@@ -218,9 +220,12 @@ export default function Drive() {
           setSettings(null);
         })} />}
       <main>
-        {!readingQuery && user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setSettings('backup')} />}
+        {sessionChecked && !readingQuery && user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setSettings('backup')} />}
         {message && <p role="alert">{message}</p>}
-        {!user && (
+        {!sessionChecked && <section className="session-landing" aria-label="Cibo Drive 시작">
+          <p role="status">{readingQuery ? '전용 뷰어를 여는 중…' : '세션을 확인하는 중…'}</p>
+        </section>}
+        {sessionChecked && !user && (
           <section className="drive-landing">
             <img src="/icon.png" alt="" className="landing-logo" width="100" height="100"/>
             <h1>Cibo Drive</h1>
@@ -241,7 +246,7 @@ export default function Drive() {
             </dialog>}
           </section>
         )}
-        {user && readingQuery ? (
+        {sessionChecked && (user && readingQuery ? (
           user.status === 'active' && user.space_id ? <ReadingRoom query={readingQuery} accountId={user.id}/> :
             <p role="alert">문서 공간 접근 권한이 필요합니다.</p>
         ) : user && oauthRequest ? (
@@ -289,7 +294,12 @@ export default function Drive() {
           </section>
         ) : user && <>
           {settingsPanel && <WorkspaceSettings panel={settingsPanel} available={canOpenSetting}
-            onSelect={setSettings} onClose={() => setSettings(null)}>
+            onSelect={panel => {
+              setSettings(panel);
+              if (panel === 'accounts' && canManage) {
+                void act(async () => setAccounts(await api('admin/accounts')));
+              }
+            }} onClose={() => setSettings(null)}>
             {settingsPanel === 'profile' && <section className="admin profile-settings">
               <h2>계정</h2>
               <dl><dt>이메일</dt><dd>{user.email}</dd>
@@ -323,8 +333,8 @@ export default function Drive() {
                 <button onClick={() => void act(refresh)}>새로고침</button>
               </section>}
           </div>
-        </>}
-        {!user && <nav className="service-links" aria-label="서비스 안내">
+        </>)}
+        {sessionChecked && !user && <nav className="service-links" aria-label="서비스 안내">
           <a href="/about" target="_blank" rel="noopener">서비스 소개</a><a href="/terms" target="_blank" rel="noopener">서비스 이용약관</a><a href="/privacy" target="_blank" rel="noopener">개인정보 처리방침</a>
         </nav>}
       </main>

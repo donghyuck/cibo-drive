@@ -125,3 +125,60 @@ body:has(.drive-view:not([hidden]) .workspace-reader) {overflow:hidden}
 .public-site.shell .archive-button:hover {background:var(--hover);color:var(--ink)}
 .reader-toc-panel[popover]:not(:popover-open) {display:none}
 .reader-toc-panel[popover]:popover-open {display:block;background:var(--surface);border-color:var(--line)}
+
+.drive-navigation {display:grid;gap:4px;min-width:0}
+.drive-navigation > button,.drive-nav-children > button {width:100%}
+.drive-nav-children {margin-inline-start:12px;padding-inline-start:7px;border-inline-start:1px solid var(--line)}
+.desktop-rail.compact .drive-nav-children {margin-inline-start:4px;padding-inline-start:3px}
+.trash-page {max-width:1120px;margin-inline:auto;padding:24px clamp(14px,3vw,32px)}
+.trash-heading {display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:14px;margin-block-end:20px}
+.trash-heading h1 {margin:3px 0;font-size:clamp(1.55rem,3vw,2rem)}
+.trash-heading p {margin:0;color:var(--muted);font-size:.88rem}
+.trash-surface {padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.trash-list {margin:0;padding:0;list-style:none}
+.trash-list li {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 14px;border-block-end:1px solid var(--line)}
+.trash-list li:last-child {border:0}
+.trash-name {display:flex;align-items:flex-start;gap:9px;min-width:0;overflow-wrap:anywhere}
+.trash-name svg {flex:none;margin-block-start:2px;color:var(--accent)}
+.trash-name small {display:block;color:var(--muted)}
+.trash-actions {display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.trash-list .trash-actions {margin-inline-start:auto}
+
+.ebook .ebook-edge {
+  position:absolute;
+  inset-block:0;
+  z-index:2;
+  display:grid;
+  place-items:center;
+  width:clamp(44px,8%,72px);
+  padding:0;
+  border:0;
+  border-radius:0;
+  background:transparent;
+}
+.ebook-edge-prev {inset-inline-start:0}
+.ebook-edge-next {inset-inline-end:0}
+.ebook .ebook-edge:disabled {visibility:hidden}
+.ebook .ebook-edge svg {
+  width:36px;
+  height:36px;
+  padding:6px;
+  border:1px solid var(--rule);
+  border-radius:50%;
+  background:var(--page);
+  color:var(--ink);
+  opacity:0;
+  transition:opacity .15s ease;
+}
+.ebook .ebook-edge:is(:hover,:focus-visible) svg {opacity:1}
+@media (any-hover:none) {.ebook .ebook-edge {display:none}}
+@media (prefers-reduced-motion:reduce) {.ebook .ebook-edge svg {transition:none}}
+
+.session-landing {
+  flex:1;
+  display:grid;
+  place-items:center;
+  min-height:calc(100dvh - 52px);
+  background:var(--canvas);
+  color:var(--muted);
+}

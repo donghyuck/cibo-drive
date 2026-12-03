@@ -296,6 +296,7 @@ export function FilePreview({
           <p role="alert">{preview.message}</p>
         ) : preview.kind === 'epub' ? (
           <EpubReader
+            singlePage
             initialSource={source}
             outlineTarget={outlineTarget}
             fileId={file.id}

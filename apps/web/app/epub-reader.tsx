@@ -33,6 +33,7 @@ export function EpubReader({
   writable,
   readingAccount,
   outlineTarget,
+  singlePage = false,
 }: {
   fileId: string;
   initialSource?: {
@@ -44,6 +45,7 @@ export function EpubReader({
   writable: boolean;
   readingAccount?: string;
   outlineTarget?: HTMLElement | null;
+  singlePage?: boolean;
 }) {
   const path = 'files/' + encodeURIComponent(fileId);
   const [book, setBook] = useState<Contents | null>(null),
@@ -182,8 +184,9 @@ export function EpubReader({
       if (!width || !height) return;
       const margin = Math.min(40, Math.max(16, Math.round(width * 0.037)));
       const gap = 2 * margin;
-      const visible =
-        width >= 2 * (fontSize * 22 + gap) && height >= 260 ? 2 : 1;
+      const landscape = window.matchMedia('(orientation: landscape)').matches;
+      const enoughSpace = width >= 2 * (fontSize * 22 + gap) && height >= 260;
+      const visible = !singlePage && landscape && enoughSpace ? 2 : 1;
       const sheetWidth = Math.min(width, visible * (fontSize * 34 + gap));
       const stride = sheetWidth / visible;
       box.style.setProperty('--sheet-width', sheetWidth + 'px');
@@ -229,12 +232,15 @@ export function EpubReader({
     recalculate();
     const observer = new ResizeObserver(recalculate);
     observer.observe(box);
+    const orientation = window.matchMedia('(orientation: landscape)');
+    orientation.addEventListener('change',recalculate);
     document.fonts.addEventListener('loadingdone', recalculate);
     return () => {
       observer.disconnect();
+      orientation.removeEventListener('change',recalculate);
       document.fonts.removeEventListener('loadingdone', recalculate);
     };
-  }, [text, fontSize]);
+  }, [text, fontSize, singlePage]);
 
   function go(i: number, destination: 'start' | 'end' = 'start') {
     if (i === index) {
@@ -287,6 +293,8 @@ export function EpubReader({
     } else if (direction < 0 && index > 0) go(index - 1, 'end');
     else if (direction > 0 && index + 1 < book.chapters.length) go(index + 1);
   }
+  const atStart = !text || (index === 0 && pages.first === 0);
+  const atEnd = !text || (index === book.chapters.length - 1 && pages.first + pages.visible >= pages.count);
   return (
     <section
       className="ebook"
@@ -412,10 +420,16 @@ export function EpubReader({
             </div>
           )}
         </div>
+        {singlePage && <>
+          <button type="button" className="ebook-edge ebook-edge-prev" aria-label="이전 페이지"
+            disabled={atStart} onClick={()=>turn(-1)}><ChevronLeft aria-hidden="true" /></button>
+          <button type="button" className="ebook-edge ebook-edge-next" aria-label="다음 페이지"
+            disabled={atEnd} onClick={()=>turn(1)}><ChevronRight aria-hidden="true" /></button>
+        </>}
       </div>
       <nav className="ebook-turn" aria-label="전자책 본문 이동">
         <button
-          disabled={!text || (index === 0 && pages.first === 0)}
+          disabled={atStart}
           onClick={() => turn(-1)}
         >
           <ChevronLeft size={16} aria-hidden="true" /> 이전
@@ -426,11 +440,7 @@ export function EpubReader({
             ` · 현재 구간 ${pages.first + 1}${pages.visible === 2 && pages.first + 1 < pages.count ? '–' + Math.min(pages.first + 2, pages.count) : ''} / ${pages.count}쪽`}
         </span>
         <button
-          disabled={
-            !text ||
-            (index === book.chapters.length - 1 &&
-              pages.first + pages.visible >= pages.count)
-          }
+          disabled={atEnd}
           onClick={() => turn(1)}
         >
           다음 <ChevronRight size={16} aria-hidden="true" />

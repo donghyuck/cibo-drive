@@ -166,16 +166,18 @@ export function Sidebar({ user, view, canSearch, canTrash, onNavigate, onSetting
     action();
   }
   const label = compact ? '사이드바 펼치기' : '사이드바 접기';
-  const items = [
-    {key:'files', label:'드라이브', Icon:Files, visible:true},
-    {key:'evidence', label:'지식 검색', Icon:Search, visible:canSearch},
-    {key:'trash', label:'휴지통', Icon:Trash2, visible:canTrash},
-  ] as const;
   const navigation = (
     <nav aria-label="워크스페이스">
-      {items.filter(item => item.visible).map(({key,label,Icon}) =>
-        <button key={key} aria-label={label} title={label} aria-current={view === key ? 'page' : undefined}
-          onClick={() => select(() => onNavigate(key))}><Icon aria-hidden="true" /><span>{label}</span></button>)}
+      <div className="drive-navigation">
+        <button aria-label="드라이브" title="드라이브" aria-current={view === 'files' ? 'page' : undefined}
+          onClick={() => select(() => onNavigate('files'))}><Files aria-hidden="true" /><span>드라이브</span></button>
+        {canTrash && <div className="drive-nav-children" role="group" aria-label="드라이브 하위 메뉴">
+          <button aria-label="휴지통" title="휴지통" aria-current={view === 'trash' ? 'page' : undefined}
+            onClick={() => select(() => onNavigate('trash'))}><Trash2 aria-hidden="true" /><span>휴지통</span></button>
+        </div>}
+      </div>
+      {canSearch && <button aria-label="지식 검색" title="지식 검색" aria-current={view === 'evidence' ? 'page' : undefined}
+        onClick={() => select(() => onNavigate('evidence'))}><Search aria-hidden="true" /><span>지식 검색</span></button>}
     </nav>
   );
   const profile = <AccountMenu user={user} onSettings={() => select(onSettings)} onLogout={() => select(onLogout)} />;

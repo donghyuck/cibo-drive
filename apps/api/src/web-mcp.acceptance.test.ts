@@ -817,13 +817,21 @@ test(
     );
     for (const name of ['get_file_metadata', 'read_file_text'])
       assert.equal((await call(name, { fileId: id })).isError, true);
-    await button(editor, '휴지통').click();
-    await button(editor, renamed + ' 복원').click();
+    const driveGroup=editor.getByRole('group',{name:'드라이브 하위 메뉴'});
+    await driveGroup.getByRole('button',{name:'휴지통',exact:true}).click();
+    const trashPage=editor.getByRole('region',{name:'휴지통',exact:true});
+    await trashPage.getByRole('heading',{name:'휴지통',exact:true}).waitFor();
+    assert.equal(await editor.getByRole('dialog',{name:'휴지통',exact:true}).count(),0);
+    assert.equal(await driveGroup.getByRole('button',{name:'휴지통'}).getAttribute('aria-current'),'page');
+    assert.equal(await trashPage.getByRole('button',{name:'휴지통 비우기'}).count(),0);
+    await trashPage.getByRole('button',{name:renamed+' 복원'}).click();
     await editor
       .getByRole('dialog', { name: '휴지통에서 복원' })
       .getByRole('button', { name: '복원', exact: true })
       .click();
-    await editor.getByText('휴지통이 비어 있습니다.').waitFor();
+    await trashPage.getByText('휴지통이 비어 있습니다.').waitFor();
+    await trashPage.getByRole('button',{name:'드라이브로 돌아가기'}).click();
+    await editor.getByRole('heading',{name:destination,exact:true}).waitFor();
     await accessible();
     await setAccess('active', false);
     await blockedAccount();
@@ -1407,7 +1415,7 @@ test(
     await setPurgeGrant(true);
     await editor.reload();
     await button(editor, '휴지통').click();
-    const trash = editor.getByRole('dialog', { name: '휴지통', exact: true });
+    const trash = editor.getByRole('region', { name: '휴지통', exact: true });
     await trash.getByRole('button', { name: '이관 선택 삭제' }).click();
     await trash.getByText(/과거 버전/).waitFor();
     await trash.getByRole('button', { name: '삭제 확정' }).click();
@@ -1465,11 +1473,17 @@ test(
       ).status(),
       409,
     );
-    await trash.getByRole('button', { name: '닫기' }).click();
-    await button(editor, '휴지통').click();
+    await trash.getByRole('button', { name: '드라이브로 돌아가기' }).click();
+    await editor.setViewportSize({width:390,height:844});
+    await button(editor,'메뉴 열기').click();
+    await editor.getByRole('dialog',{name:'사이드바'}).getByRole('group',{name:'드라이브 하위 메뉴'})
+      .getByRole('button',{name:'휴지통',exact:true}).click();
+    await trash.getByRole('heading',{name:'휴지통',exact:true}).waitFor();
+    assert.ok(await editor.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await trash.getByRole('button', { name: '휴지통 비우기' }).click();
     await trash.getByRole('button', { name: '삭제 확정' }).click();
     await trash.getByText('휴지통이 비어 있습니다.').waitFor();
+    await editor.setViewportSize({width:1400,height:900});
     assert.equal(
       (
         await db.query('SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1', [
@@ -1762,6 +1776,25 @@ test(
     await standalone.goto(readingUrl.href);
     const reading = standalone.getByRole('region',{name:'독서 뷰어'});
     await reading.locator('mark').getByText(quote,{exact:true}).waitFor();
+    const initialHtml = await (await standalone.request.get(readingUrl.href)).text();
+    assert.match(initialHtml,/class="session-landing"/);
+    assert.doesNotMatch(initialHtml,/class="drive-landing"/);
+    const sessionGate = Promise.withResolvers<void>();
+    const sessionPath = origin + '/api/me';
+    await standalone.route(sessionPath, async route => {
+      await sessionGate.promise;
+      await route.continue();
+    });
+    try {
+      await standalone.reload({waitUntil:'domcontentloaded'});
+      await standalone.getByRole('region',{name:'Cibo Drive 시작'})
+        .getByRole('status').filter({hasText:'전용 뷰어를 여는 중…'}).waitFor();
+      assert.equal(await standalone.getByRole('button',{name:'로그인',exact:true}).count(),0);
+    } finally {
+      sessionGate.resolve();
+    }
+    await reading.locator('mark').getByText(quote,{exact:true}).waitFor();
+    await standalone.unroute(sessionPath);
     assert.equal(await standalone.locator('dialog.preview').count(),0);
     await standalone.getByRole('button',{name:'목차 열기'}).click();
     await standalone.getByRole('navigation',{name:'챕터 목차'}).getByRole('button',{name:/Part Two/}).click();
@@ -1810,6 +1843,34 @@ test(
       offset: 10,
       limit: 1,
     });
+    const fileReader = await editor.context().newPage();
+    await fileReader.setViewportSize({width:1440,height:900});
+    const fileLink = new URL(later.citations[0]);
+    fileLink.searchParams.delete('read');
+    await fileReader.goto(fileLink.href);
+    const fileBook=fileReader.locator('.workspace-reader .ebook[data-layout="single"]');
+    await fileBook.locator('.book-flow').waitFor();
+    const paging=fileBook.getByRole('navigation',{name:'전자책 본문 이동'});
+    const status=paging.getByRole('status');
+    await status.filter({hasText:/현재 구간 (?:[2-9]\d*|1\d+) \/ /}).waitFor();
+    const initialPage=await status.textContent();
+    const previous=fileBook.getByRole('button',{name:'이전 페이지',exact:true});
+    await previous.hover();
+    await fileReader.waitForFunction(el=>Number(getComputedStyle(el.querySelector('svg')!).opacity)>0.9,await previous.elementHandle());
+    await previous.click();
+    assert.notEqual(await status.textContent(),initialPage);
+    const next=fileBook.getByRole('button',{name:'다음 페이지',exact:true});
+    await next.hover();
+    await next.click();
+    assert.equal(await status.textContent(),initialPage);
+    await paging.getByRole('button',{name:'이전',exact:true}).click();
+    assert.notEqual(await status.textContent(),initialPage);
+    await paging.getByRole('button',{name:'다음',exact:true}).click();
+    assert.equal(await status.textContent(),initialPage);
+    await fileReader.setViewportSize({width:390,height:844});
+    await fileBook.locator('.book-flow').waitFor();
+    assert.ok(await paging.getByRole('button',{name:'다음',exact:true}).isVisible());
+    await fileReader.close();
     await reader.setViewportSize({ width: 890, height: 800 });
     await reader.goto(later.citations[0]);
     const leafStatus = reader
@@ -1826,13 +1887,13 @@ test(
       }),
     );
     await reader.setViewportSize({ width: 1440, height: 900 });
-    await reader.locator('.ebook[data-layout="spread"]').waitFor();
-    await leafStatus.filter({ hasText: /현재 구간 \d+–\d+ / }).waitFor();
+    await reader.locator('.ebook[data-layout="single"]').waitFor();
+    await leafStatus.filter({ hasText: /현재 구간 \d+ \/ / }).waitFor();
     const readPage = async () =>
       Number((await leafStatus.innerText()).match(/현재 구간 (\d+)/)![1]);
     const before = await readPage();
     await button(reader, '이전').click();
-    assert.equal(await readPage(), before - 2);
+    assert.equal(await readPage(), before - 1);
     await button(reader, '다음').click();
     assert.equal(await readPage(), before);
     await reader.setViewportSize({ width: 390, height: 844 });
@@ -1845,6 +1906,11 @@ test(
     resumeLink.searchParams.set('read','1');
     await standalone.setViewportSize({width:1440,height:900});
     await standalone.goto(resumeLink.href);
+    await reading.locator('.ebook[data-layout="spread"]').waitFor();
+    await standalone.setViewportSize({width:1250,height:1450});
+    await reading.locator('.ebook[data-layout="single"]').waitFor();
+    await standalone.setViewportSize({width:1440,height:900});
+    await reading.locator('.ebook[data-layout="spread"]').waitFor();
     const readingStatus=reading.getByRole('navigation',{name:'전자책 본문 이동'}).getByRole('status');
     await readingStatus.filter({hasText:/현재 구간 (?:[2-9]|[1-9]\d+)(?:–\d+)? /}).waitFor();
     await button(standalone,'이전').click();
