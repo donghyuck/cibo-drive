@@ -1,6 +1,7 @@
 import { useDriveLocale } from './drive-language';
 import { EvidenceTranslation } from './evidence-translation';
-import { LoadingStatus } from './loading-status';
+import { ContentSkeleton } from './content-skeleton';
+import workspaceArchive from './workspace-archive.webp';
 import { CatalogOptions, CatalogTypes } from './catalog-fields';
 import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowUpRight, ArrowUp } from 'lucide-react';
@@ -85,7 +86,8 @@ export function EvidenceSearch({
   }
   return (
     <section className="evidence-workspace" aria-labelledby="evidence-title">
-      <header className="evidence-workspace-bar">
+      <header className="evidence-workspace-bar evidence-illustrated">
+        <img className="folder-top-art" src={workspaceArchive.src} width={workspaceArchive.width} height={workspaceArchive.height} alt="" />
         <h2 id="evidence-title">{label('지식 검색','Knowledge Search')}</h2>
         <small>{label('검색 범위 · 팀 문서 공간','Search scope · Team workspace')}</small>
       </header>
@@ -95,7 +97,7 @@ export function EvidenceSearch({
           <article key={index} ref={index === turns.length - 1 ? newest : undefined}
             className="evidence-turn" aria-labelledby={'evidence-question-' + index}>
             <h3 id={'evidence-question-' + index}>{turn.question}</h3>
-            {turn.state === 'pending' && <LoadingStatus>{label('관련 문단을 찾고 있습니다…','Finding relevant passages…')}</LoadingStatus>}
+            {turn.state === 'pending' && <ContentSkeleton layout="article" label={label('관련 문단을 찾고 있습니다…','Finding relevant passages…')} />}
             {turn.state === 'failed' && <p role="alert">{turn.message}</p>}
             {turn.state === 'done' && (
               turn.groups.length > 0

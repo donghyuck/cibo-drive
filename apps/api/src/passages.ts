@@ -7,6 +7,8 @@ export type Segment = {
   end: number;
   text: string;
   chapterTitle?: string;
+  author?: string;
+  documentTitle?: string;
   titleSource?: string;
   tocPath?: string[];
   href?: string;

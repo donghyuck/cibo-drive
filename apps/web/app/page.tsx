@@ -1,7 +1,7 @@
 'use client';
 
 import { DriveLocale, LanguageSettings, useDriveLanguage } from './drive-language';
-import { LoadingStatus } from './loading-status';
+import { ContentSkeleton } from './content-skeleton';
 import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './drive-theme';
 import { ArrowUpRight, X } from 'lucide-react';
 import { CatalogTypes, type CatalogTypeDefinition } from './catalog-fields';
@@ -241,7 +241,7 @@ export default function Drive() {
         {sessionChecked && !readingQuery && user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setSettings('backup')} />}
         {message && <p role="alert">{message}</p>}
         {!sessionChecked && <section className="session-landing" aria-label="Cibo Drive 시작">
-          <LoadingStatus>{readingQuery ? label('전용 뷰어를 여는 중…','Opening document reader…') : label('세션을 확인하는 중…','Checking session…')}</LoadingStatus>
+          <ContentSkeleton layout="session" label={readingQuery ? label('전용 뷰어를 여는 중…','Opening document reader…') : label('세션을 확인하는 중…','Checking session…')} />
         </section>}
         {sessionChecked && !user && (
           <section className="drive-landing">

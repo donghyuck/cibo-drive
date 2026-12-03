@@ -286,6 +286,7 @@ export function FileTable({
                             {detail}
                           </span>
                         )}
+                        {!!item.location?.length && <small className="search-entry-location">{item.location.join(' / ')}</small>}
                         {!item.folder && <FileKeywords keywords={item.keywords} />}
                       </span>
                       {item.folder && item.file_count !== undefined && (

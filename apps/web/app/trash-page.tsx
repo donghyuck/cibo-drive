@@ -1,4 +1,4 @@
-import { LoadingStatus } from './loading-status';
+import { ContentSkeleton } from './content-skeleton';
 import { ArrowLeft, FileText, Folder, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './drive-api';
@@ -57,7 +57,7 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
       }}/>
     </div> : error ? <div className="trash-surface">
       <p role="alert">{error}</p><button type="button" onClick={()=>setReload(value=>value+1)}>다시 불러오기</button>
-    </div> : loading ? <LoadingStatus>휴지통을 불러오는 중…</LoadingStatus> : !items.length ?
+    </div> : loading ? <ContentSkeleton label="휴지통을 불러오는 중…" /> : !items.length ?
       <p className="trash-surface">휴지통이 비어 있습니다.</p> :
       <ul className="trash-surface trash-list">
         {items.map(item=><li key={item.id}>

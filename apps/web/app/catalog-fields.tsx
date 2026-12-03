@@ -1,6 +1,7 @@
 import { LoadingStatus } from './loading-status';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { api, post } from './drive-api';
+import { useDriveLocale } from './drive-language';
 
 export const catalogLabels = {
   book: '도서',
@@ -80,12 +81,16 @@ export function DocumentCatalog({
   fileId,
   canClassify,
   onSaved,
+  compact = false,
 }: {
   fileId: string;
   canClassify: boolean;
-  onSaved: () => void;
+  onSaved?: () => void;
+  compact?: boolean;
 }) {
   const label = useCatalogLabel();
+  const {label:localeLabel} = useDriveLocale();
+  const definitions = useContext(CatalogTypes);
   const [data, setData] = useState<Catalog>();
   const [type, setType] = useState('');
   const [project, setProject] = useState('');
@@ -133,23 +138,29 @@ export function DocumentCatalog({
     return ()=>{controller.abort(); clearTimeout(timer);};
   },[queued,path]);
 
+  const definition = compact && data ? definitions.find(type=>type.id===data.type) : undefined;
+  const extracts = compact ? data?.extracts.slice(0,1) : data?.extracts;
   return (
-    <section className="catalog-panel" aria-label="자료 분류와 요약">
+    <section className={compact ? 'catalog-panel catalog-panel-compact' : 'catalog-panel'}
+      aria-label={localeLabel('자료 분류와 요약','Classification and summary')}>
       {loading && <LoadingStatus>자료 정보를 불러오는 중…</LoadingStatus>}
       {error && <p role="alert">{error}</p>}
       {data && (
         <>
-          <p>
-            <strong>{label(data.type)}</strong>
-            {data.project && ' · ' + data.project}
-          </p>
+          {compact ? <>
+            <dl className="file-information-fields">
+              <dt>{localeLabel('자료 분류','Document type')}</dt><dd>{label(data.type)}</dd>
+              {data.project && <><dt>{localeLabel('프로젝트','Project')}</dt><dd>{data.project}</dd></>}
+            </dl>
+            {definition?.description && <p className="type-description">{definition.description}</p>}
+          </> : <p><strong>{label(data.type)}</strong>{data.project && ' · ' + data.project}</p>}
           {data.queued && <LoadingStatus>자료 분류와 키워드를 다시 처리하는 중…</LoadingStatus>}
           {data.catalogError && <p role="alert">{data.catalogError}</p>}
           <div className="catalog-keywords">
-            <strong>핵심 키워드</strong>
+            <strong>{localeLabel('핵심 키워드','Keywords')}</strong>
             {data.keywords?.length
               ? <ul>{data.keywords.map(keyword=><li key={keyword}>{keyword}</li>)}</ul>
-              : <p>추출된 키워드가 없습니다.</p>}
+              : <p>{localeLabel('추출된 키워드가 없습니다.','No keywords extracted.')}</p>}
           </div>
           {canClassify && !data.canReprocess && <p>재처리에 사용할 본문이 없습니다.</p>}
           {canClassify && data.catalogError && data.canReprocess && <button type="button" disabled={reprocessing} onClick={async ()=>{
@@ -161,10 +172,11 @@ export function DocumentCatalog({
             } catch (error) { setError((error as Error).message); }
             finally { setReprocessing(false); }
           }}>자료 분류 다시 시도</button>}
-          {data.topics.length > 0 && <p>주제 {data.topics.join(' · ')}</p>}
-          {data.extracts.length > 0 ? (
+          {data.topics.length > 0 && <p>{localeLabel('주제','Topics')} {data.topics.join(' · ')}</p>}
+          {compact && <h3>{localeLabel('요약·대표 발췌','Summary excerpt')}</h3>}
+          {extracts?.length ? (
             <ul>
-              {data.extracts.map((hit, index) => (
+              {extracts.map((hit, index) => (
                 <li key={index}>
                   <p>{hit.text}</p>
                   <a
@@ -172,7 +184,7 @@ export function DocumentCatalog({
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    근거 {index + 1} 열기
+                    {compact ? localeLabel('원문 위치 열기','Open source location') : '근거 ' + (index + 1) + ' 열기'}
                   </a>
                 </li>
               ))}
@@ -180,8 +192,8 @@ export function DocumentCatalog({
           ) : (
             <p>
               {data.ready
-                ? '표시할 대표 발췌가 없습니다.'
-                : '아직 대표 발췌를 준비하지 못했습니다.'}
+                ? localeLabel('표시할 대표 발췌가 없습니다.','No representative excerpt.')
+                : localeLabel('아직 대표 발췌를 준비하지 못했습니다.','The excerpt is not available yet.')}
             </p>
           )}
           {canClassify && (
@@ -200,7 +212,7 @@ export function DocumentCatalog({
                   .then((value: Catalog) => {
                     setData(value);
                     setNotice('자료 분류를 저장했습니다.');
-                    onSaved();
+                    onSaved?.();
                   })
                   .catch((e) => setError(e.message))
                   .finally(() => setBusy(false));

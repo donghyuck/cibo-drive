@@ -325,6 +325,10 @@ test(
     await knowledgeTypes.selectOption({label:'지식 검색 시험 유형'});
     assert.equal(await knowledgeTypes.locator('option').filter({hasText:'교육 운영안'}).count(),0);
     assert.equal(await knowledgeTypes.inputValue(),(await activeType.json()).id);
+    await button(filterPage,'드라이브').click();
+    const driveTypes = filterPage.getByRole('combobox',{name:'자료 유형',exact:true});
+    await driveTypes.selectOption({label:'지식 검색 시험 유형'});
+    assert.equal(await driveTypes.locator('option').filter({hasText:'교육 운영안'}).count(),0);
     await filterPage.close();
     await setting(owner,'계정과 접근');
     assert.equal((await editor.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: deletion })).status(), 403);
@@ -379,18 +383,69 @@ test(
     });
     assert.deepEqual(emptyToast,{width:0,height:0,background:'rgba(0, 0, 0, 0)'});
     await button(editor, existing + ' 미리보기').waitFor();
-    for (const width of [1400,390]) {
+    await editor.setViewportSize({width:390,height:844});
+    await editor.evaluate(()=>localStorage.removeItem('cibo-view'));
+    await editor.reload();
+    const mobileFilters = button(editor,'검색 필터');
+    const mobileGuide = button(editor,'ChatGPT 안내');
+    const mobileScope = editor.getByRole('combobox',{name:'파일 검색 범위'});
+    await mobileFilters.waitFor();
+    await mobileGuide.waitFor();
+    assert.equal(await button(editor,'목록 보기').getAttribute('aria-pressed'),'true');
+    assert.equal(await mobileFilters.getAttribute('aria-expanded'),'false');
+    assert.equal(await mobileGuide.getAttribute('aria-expanded'),'false');
+    assert.equal(await mobileScope.isVisible(),false);
+    assert.equal(await editor.getByRole('searchbox',{name:'파일명 검색'}).isVisible(),true);
+    const mobileHero = await editor.locator('.folder-top-illustrated').boundingBox();
+    assert.ok(mobileHero && mobileHero.height<=116,JSON.stringify(mobileHero));
+    for (const view of ['격자 보기','목록 보기']) {
+      await button(editor,view).click();
+      const title = editor.locator('.workspace .items li').getByText(existing,{exact:true});
+      await title.waitFor();
+      const initialFile = await title.boundingBox();
+      assert.ok(initialFile && initialFile.y>=0 && initialFile.y+initialFile.height<=844,JSON.stringify(initialFile));
+    }
+    await mobileFilters.click();
+    assert.equal(await mobileFilters.getAttribute('aria-expanded'),'true');
+    await mobileScope.selectOption('space');
+    await mobileFilters.click();
+    assert.equal(await mobileScope.isVisible(),false);
+    assert.equal(await mobileFilters.getAttribute('aria-description'),'적용된 필터 1개');
+    await mobileFilters.click();
+    assert.equal(await mobileScope.inputValue(),'space');
+    await mobileScope.selectOption('folder');
+    await mobileFilters.click();
+    await mobileGuide.click();
+    const mobileGuideContent = editor.getByRole('region',{name:'ChatGPT 첫 질문'});
+    await mobileGuideContent.getByRole('link',{name:'ChatGPT에서 연결'}).waitFor();
+    assert.equal(await mobileGuide.getAttribute('aria-expanded'),'true');
+    await mobileGuide.click();
+    assert.equal(await mobileGuide.getAttribute('aria-expanded'),'false');
+    assert.equal(await mobileGuideContent.getByRole('link',{name:'ChatGPT에서 연결'}).isVisible(),false);
+    let previewDownloads = 0;
+    const trackPreview = (request: {url(): string})=>{
+      if (new URL(request.url()).pathname.endsWith('/preview')) previewDownloads++;
+    };
+    editor.on('request',trackPreview);
+    for (const [width,view] of [[1400,'목록 보기'],[390,'목록 보기'],[390,'격자 보기']] as const) {
       await editor.setViewportSize({width,height:900});
-      const details=button(editor,existing+' 정보');
+      await button(editor,view).click();
+      const details = button(editor,existing+' 정보');
       await details.click();
-      const reader=editor.getByRole('region',{name:existing,exact:true});
-      await reader.getByRole('region',{name:'파일 정보',exact:true}).getByText(bytes.length+' B',{exact:true}).waitFor();
-      await reader.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
-      const readerBox=await reader.boundingBox();
-      assert.ok(readerBox && (width===390 ? Math.abs(readerBox.x)<1 : readerBox.x>0),JSON.stringify(readerBox));
-      await reader.getByRole('button',{name:'목록으로 돌아가기'}).click();
+      const info = editor.getByRole('dialog',{name:existing,exact:true});
+      await info.getByText(bytes.length+' B',{exact:true}).waitFor();
+      assert.equal(await editor.locator('.workspace-reader').count(),0);
+      assert.equal(await details.getAttribute('aria-expanded'),'true');
+      await button(editor,existing+' 미리보기').waitFor();
+      const box = await info.boundingBox();
+      assert.ok(box && box.x>=0 && box.x+box.width<=width && box.y+box.height<=900,JSON.stringify(box));
+      if (width===1400) await editor.keyboard.press('Escape');
+      else await info.getByRole('button',{name:'파일 정보 닫기'}).click();
+      await info.waitFor({state:'hidden'});
       assert.ok(await details.evaluate(el=>el===document.activeElement));
     }
+    editor.off('request',trackPreview);
+    assert.equal(previewDownloads,0);
     await editor.setViewportSize({ width: 1400, height: 900 });
     await button(editor, '목록 보기').click();
     const desktopTable = editor.getByRole('table', { name: '파일 목록' });
@@ -816,6 +871,15 @@ test(
     const evidencePage = editor.getByRole('region', {
       name: '지식 검색',
     });
+    const evidenceHero = evidencePage.locator('.evidence-illustrated');
+    for (const width of [1400,390]) {
+      await editor.setViewportSize({width,height:844});
+      const image = evidenceHero.locator('img');
+      await image.evaluate((element: HTMLImageElement)=>element.decode());
+      assert.equal(await image.evaluate(element=>getComputedStyle(element).objectFit),'cover');
+      assert.ok(await evidencePage.getByLabel('내 문서에 질문하기').isVisible());
+    }
+    await editor.setViewportSize({width:1400,height:900});
     await evidencePage
       .getByLabel('내 문서에 질문하기')
       .fill(question.question);
@@ -1015,6 +1079,32 @@ test(
     assert.ok(beforeCatalog.keywords.length);
     const taxonomySearch = await owner.context().newPage();
     await taxonomySearch.goto(origin);
+    const filenameSearch = taxonomySearch.getByRole('searchbox',{name:'파일명 검색'});
+    let releaseSearch!: () => void;
+    const delaySearch = new Promise<void>(resolve=>{releaseSearch=resolve;});
+    const searchRoute = new RegExp('/api/search\\?');
+    await taxonomySearch.route(searchRoute,async route=>{
+      await delaySearch;
+      await route.continue();
+    });
+    await filenameSearch.fill('개정');
+    try {
+      await taxonomySearch.getByRole('status',{name:'파일을 찾고 있습니다…'}).waitFor();
+    } finally { releaseSearch(); }
+    const nestedHit = button(taxonomySearch,'개정.txt 미리보기');
+    await nestedHit.locator('.search-entry-location').getByText('팀 문서 공간 / 이관',{exact:true}).waitFor();
+    await taxonomySearch.unroute(searchRoute);
+    await filenameSearch.fill('');
+    await taxonomySearch.getByRole('button',{name:/^이관/}).first().click();
+    await taxonomySearch.getByRole('heading',{name:'이관',exact:true}).waitFor();
+    await button(taxonomySearch,'키워드 검색').click();
+    const explorer = taxonomySearch.getByRole('region',{name:'키워드 검색'});
+    const chip = explorer.getByRole('button').filter({hasText:beforeCatalog.keywords[0]}).first();
+    await chip.getByLabel('파일 1개').waitFor();
+    await chip.click();
+    assert.equal(await chip.getAttribute('aria-pressed'),'true');
+    await nestedHit.waitFor();
+    await button(taxonomySearch,'드라이브').click();
     await taxonomySearch.getByRole('combobox',{name:'파일 검색 범위'}).selectOption('space');
     await taxonomySearch.getByRole('textbox',{name:'핵심 키워드',exact:true}).fill(beforeCatalog.keywords[0]);
     await button(taxonomySearch,'개정.txt 미리보기').waitFor();
@@ -1025,6 +1115,25 @@ test(
       const labels = entry.locator('.file-keyword');
       await labels.first().waitFor();
       assert.deepEqual(await labels.allTextContents(),beforeCatalog.keywords.slice(0,3));
+      const labelColors = await labels.first().evaluate(element=>{
+        const shell = element.closest('.shell')!;
+        const original = shell.getAttribute('data-appearance')!;
+        try {
+          return ['day','night'].map(theme=>{
+            shell.setAttribute('data-appearance',theme);
+            const style = getComputedStyle(element);
+            return [style.color,style.backgroundColor];
+          });
+        } finally { shell.setAttribute('data-appearance',original); }
+      });
+      const luminance = (color:string) => (color.match(/\d+/gu) ?? []).slice(0,3).reduce((sum,value,index)=>{
+        const channel = Number(value)/255;
+        return sum+[.2126,.7152,.0722][index]*(channel<=.04045?channel/12.92:((channel+.055)/1.055)**2.4);
+      },0);
+      for (const [ink,background] of labelColors) {
+        const levels = [luminance(ink),luminance(background)].sort((a,b)=>a-b);
+        assert.ok((levels[1]+.05)/(levels[0]+.05)>=4.5);
+      }
       assert.match(await entry.getAttribute('aria-description') ?? '',/핵심 키워드/);
     }
     await taxonomySearch.setViewportSize({width:1400,height:900});
@@ -1036,6 +1145,15 @@ test(
     assert.equal((await (await owner.request.get(catalogUrl)).json()).queued,true);
     assert.equal(await catalogNext(db),true);
     await taxonomySearch.getByText('자료 재처리 완료 1개 · 실패 0개 · 자료 없음 0개').waitFor();
+    await button(taxonomySearch,'개정.txt 정보').click();
+    const listInformation = taxonomySearch.getByRole('dialog',{name:'개정.txt',exact:true});
+    await listInformation.getByText('자료 분류',{exact:true}).waitFor();
+    await listInformation.getByText(beforeCatalog.keywords[0],{exact:true}).waitFor();
+    await listInformation.getByRole('heading',{name:'요약·대표 발췌'}).waitFor();
+    await listInformation.getByText(beforeCatalog.extracts[0].text,{exact:true}).waitFor();
+    assert.equal(await listInformation.getByRole('link',{name:'원문 위치 열기'}).getAttribute('href'),
+      beforeCatalog.extracts[0].previewUrl);
+    assert.equal(await taxonomySearch.locator('.workspace-reader').count(),0);
     await taxonomySearch.close();
     assert.equal(beforeCatalog.ready, true);
     assert.equal(beforeCatalog.extracts[0].text, bytes.toString().trim());
@@ -1946,12 +2064,12 @@ test(
     try {
       await standalone.reload({waitUntil:'domcontentloaded'});
       const loading = standalone.getByRole('region',{name:'Cibo Drive 시작'})
-        .getByRole('status').filter({hasText:'전용 뷰어를 여는 중…'});
-      const spinner = loading.locator('.loading-spinner');
-      await spinner.waitFor();
-      assert.equal(await spinner.getAttribute('aria-hidden'),'true');
+        .getByRole('status',{name:'전용 뷰어를 여는 중…'});
+      const skeleton = loading.locator('.content-skeleton-layout');
+      await skeleton.waitFor();
+      assert.equal(await skeleton.getAttribute('aria-hidden'),'true');
       await standalone.emulateMedia({reducedMotion:'reduce'});
-      assert.equal(await spinner.evaluate(el=>getComputedStyle(el).animationName),'none');
+      assert.equal(await skeleton.evaluate(el=>getComputedStyle(el).animationName),'none');
       await standalone.emulateMedia({reducedMotion:'no-preference'});
       assert.equal(await standalone.getByRole('button',{name:'로그인',exact:true}).count(),0);
     } finally {

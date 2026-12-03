@@ -1,4 +1,4 @@
-import { LoadingStatus } from './loading-status';
+import { ContentSkeleton } from './content-skeleton';
 import { useEffect, useState } from 'react';
 import { api, post } from './drive-api';
 
@@ -230,7 +230,7 @@ export function IndexOperations() {
       </header>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {busy && !result && <LoadingStatus>색인 상태를 불러오는 중…</LoadingStatus>}
+      {busy && !result && <ContentSkeleton label="색인 상태를 불러오는 중…" />}
       {result && !result.enabled && (
         <p>서버에 임베딩 모델을 설정하면 임베딩 대기열을 처리합니다.</p>
       )}
