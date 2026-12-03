@@ -341,7 +341,7 @@ test(
     assert.ok(rail && rail.y===0);
     const fileScope = editor.getByRole('combobox',{name:'파일 검색 범위'});
     assert.equal(await fileScope.evaluate(el=>getComputedStyle(el).appearance),'none');
-    const folderHero = editor.locator('.folder-top-illustrated');
+    const folderHero = editor.locator('.folder-top.workspace-hero');
     await folderHero.getByRole('heading',{name:'팀 문서 공간',exact:true}).waitFor();
     assert.equal(await folderHero.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
     assert.equal(await folderHero.locator('img').evaluate(el=>getComputedStyle(el).objectFit),'cover');
@@ -396,7 +396,7 @@ test(
     assert.equal(await mobileGuide.getAttribute('aria-expanded'),'false');
     assert.equal(await mobileScope.isVisible(),false);
     assert.equal(await editor.getByRole('searchbox',{name:'파일명 검색'}).isVisible(),true);
-    const mobileHero = await editor.locator('.folder-top-illustrated').boundingBox();
+    const mobileHero = await editor.locator('.folder-top.workspace-hero').boundingBox();
     assert.ok(mobileHero && mobileHero.height<=116,JSON.stringify(mobileHero));
     for (const view of ['격자 보기','목록 보기']) {
       await button(editor,view).click();
@@ -871,7 +871,7 @@ test(
     const evidencePage = editor.getByRole('region', {
       name: '지식 검색',
     });
-    const evidenceHero = evidencePage.locator('.evidence-illustrated');
+    const evidenceHero = evidencePage.locator('.evidence-workspace-bar.workspace-hero');
     for (const width of [1400,390]) {
       await editor.setViewportSize({width,height:844});
       const image = evidenceHero.locator('img');
@@ -1079,6 +1079,41 @@ test(
     assert.ok(beforeCatalog.keywords.length);
     const taxonomySearch = await owner.context().newPage();
     await taxonomySearch.goto(origin);
+    const heroImages = new Set<string>();
+    for (const [name,scene] of [
+      ['드라이브','drive'], ['키워드 검색','keywords'], ['휴지통','trash'], ['지식 검색','knowledge'],
+    ]) {
+      await button(taxonomySearch,name).click();
+      const art = taxonomySearch.locator(`.workspace-hero-backdrop[data-scene="${scene}"] img`);
+      await art.waitFor({state:'visible'});
+      const result = await art.evaluate(async (image:HTMLImageElement)=>{
+        await image.decode();
+        const backdrop = image.parentElement!;
+        const header = backdrop.parentElement!;
+        const shell = header.closest('.shell')!;
+        const original = shell.getAttribute('data-appearance');
+        const colors: string[] = [];
+        try {
+          for (const theme of ['day','night']) {
+            shell.setAttribute('data-appearance',theme);
+            colors.push(getComputedStyle(header).backgroundColor);
+          }
+        } finally {
+          if (original) shell.setAttribute('data-appearance',original);
+          else shell.removeAttribute('data-appearance');
+        }
+        return {src:image.currentSrc,mask:getComputedStyle(backdrop).maskImage,colors};
+      });
+      assert.match(result.mask,/linear-gradient.*(?:transparent|rgba\(0, 0, 0, 0\))/);
+      assert.notEqual(result.colors[0],result.colors[1]);
+      heroImages.add(result.src);
+      const header = taxonomySearch.locator('.workspace-hero:visible');
+      await taxonomySearch.setViewportSize({width:390,height:844});
+      assert.ok(await header.evaluate(element=>element.scrollWidth<=element.clientWidth+1));
+      await taxonomySearch.setViewportSize({width:1400,height:900});
+    }
+    assert.equal(heroImages.size,4);
+    await button(taxonomySearch,'드라이브').click();
     const filenameSearch = taxonomySearch.getByRole('searchbox',{name:'파일명 검색'});
     let releaseSearch!: () => void;
     const delaySearch = new Promise<void>(resolve=>{releaseSearch=resolve;});
@@ -1106,7 +1141,8 @@ test(
     await nestedHit.waitFor();
     await taxonomySearch.getByRole('status').filter({hasText:'표시된 파일 1개'}).waitFor();
     await taxonomySearch.setViewportSize({width:390,height:844});
-    assert.ok(await explorer.evaluate(element=>element.scrollWidth<=element.clientWidth+1));
+    assert.ok(await explorer.locator('.keyword-discovery').evaluate(element=>element.scrollWidth<=element.clientWidth+1));
+    assert.ok(await taxonomySearch.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await explorer.getByRole('combobox',{name:/검색 범위/}).selectOption('space');
     await nestedHit.waitFor();
     await explorer.getByRole('button',{name:'키워드 선택 해제'}).click();

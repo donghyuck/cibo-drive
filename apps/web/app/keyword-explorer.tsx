@@ -4,6 +4,7 @@ import { api } from './drive-api';
 import { keywordKey } from './catalog-fields';
 import { useDriveLocale } from './drive-language';
 import { ContentSkeleton } from './content-skeleton';
+import { WorkspaceHero } from './workspace-hero';
 
 type KeywordCount = {key: string; label: string; count: number};
 
@@ -45,14 +46,14 @@ export function KeywordExplorer({folderId, folderName, scope, onScopeChange, rev
   };
 
   return <section className="keyword-explorer" aria-labelledby="keyword-explorer-title">
-    <header className="keyword-intro">
+    <WorkspaceHero scene="keywords" className="keyword-intro">
       <div className="keyword-intro-icon"><Tags size={24} aria-hidden="true" /></div>
       <div>
         <h1 id="keyword-explorer-title">{label('키워드 검색','Keyword search')}</h1>
         <p>{label('문서의 핵심 주제를 골라 관련 파일을 모아 보세요.',
           'Pick a topic to find documents that cover it.')}</p>
       </div>
-    </header>
+    </WorkspaceHero>
     <div className="keyword-discovery">
       <form className="keyword-controls" aria-label={label('키워드로 문서 찾기','Find documents by keyword')}
         onSubmit={event=>{

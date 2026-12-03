@@ -36,7 +36,7 @@ import { FilePreview } from './file-preview';
 import { api, post } from './drive-api';
 import type { WorkspaceView } from './sidebar';
 import { indexLabels } from './index-operations';
-import workspaceArchive from './workspace-archive.webp';
+import { WorkspaceHero } from './workspace-hero';
 import { FileTable, fileSize, fileType, type FileSortKey } from './file-table';
 
 
@@ -573,10 +573,8 @@ export function FileBrowser({
       </div>
       <div hidden={mode !== 'files' && !keywordView}>
       <div className="content">
-        {(!keywordView || current.parent_id) && <header className={showWorkspaceImage ? 'folder-top folder-top-illustrated' : 'folder-top'}
-          data-root={current.parent_id===null || undefined}>
-        {showWorkspaceImage && <img className="folder-top-art" src={workspaceArchive.src}
-          width={workspaceArchive.width} height={workspaceArchive.height} alt="" />}
+        {(!keywordView || current.parent_id) && <WorkspaceHero scene={showWorkspaceImage ? 'drive' : undefined} className="folder-top"
+          root={current.parent_id===null}>
         <nav className="crumbs" aria-label={label('폴더 경로','Folder path')}>
           <button
             className="path-shortcut"
@@ -677,7 +675,7 @@ export function FileBrowser({
             )}
           </div>
         </div>}
-        </header>}
+        </WorkspaceHero>}
         {writable && !keywordView && <div className="upload-zone" data-dragging={dragging || undefined}>
           <Upload aria-hidden /><span>{label('이곳에 파일 놓기','Drop files here')}</span>
           <button className="primary" type="button" aria-describedby="upload-hint" disabled={busy} onClick={()=>picker.current?.click()}>{label('파일 선택','Choose files')}</button>
