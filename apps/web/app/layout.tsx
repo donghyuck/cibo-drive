@@ -4,6 +4,7 @@ import './theme.css';
 import './style.css';
 import './drive-interface.css';
 import './workspace-controls.css';
+import './workspace-redesign.css';
 
 export const metadata: Metadata = {
   title: 'Cibo Drive',

@@ -9,6 +9,7 @@ import {
 } from 'pdfjs-dist';
 import { fold, uniqueQuoteRange } from './rendered-text-range';
 import { CitedText, type Citation } from './cited-text';
+import { ReaderOutline } from './reader-outline';
 
 const assets = '/pdfjs/' + version + '/';
 GlobalWorkerOptions.workerSrc = assets + 'pdf.worker.min.mjs';
@@ -40,13 +41,35 @@ export function PdfReader({
   url,
   source,
   bookmark,
+  outlineTarget,
 }: {
   url: string;
   source?: PdfCitation;
   bookmark: string;
+  outlineTarget?: HTMLElement | null;
 }) {
   const citation = source?.unit === 'page' ? source : undefined;
   const [document, setDocument] = useState<PDFDocumentProxy>();
+  type Outline = Awaited<ReturnType<PDFDocumentProxy['getOutline']>>[number];
+  const [outline,setOutline]=useState<Array<Pick<Outline,'title'|'dest'> & {depth:number}>>([]);
+  useEffect(() => {
+    if (!document) return;
+    let active=true;
+    const result:Array<Pick<Outline,'title'|'dest'> & {depth:number}>=[];
+    function collect(items: Outline[],depth=0) {
+      if (depth>64) return;
+      for (const item of items) {
+        if (item.dest) result.push({title:item.title,dest:item.dest,depth});
+        collect(item.items,depth+1);
+      }
+    }
+    void document.getOutline().then(items=>{
+      if (!active) return;
+      if (items) collect(items);
+      setOutline(result);
+    }).catch(()=>{ if (active) setOutline([]); });
+    return ()=>{active=false;};
+  },[document]);
   const [page, setPage] = useState(1);
   const [input, setInput] = useState('1');
   const [fit, setFit] = useState(true);
@@ -189,6 +212,15 @@ export function PdfReader({
     } catch {}
   }
 
+  async function goToDestination(dest: Outline['dest']) {
+    if (!document || !dest) return;
+    try {
+      const anchor = (typeof dest==='string' ? await document.getDestination(dest) : dest)?.[0];
+      if (typeof anchor==='number') go(anchor+1);
+      else if (anchor && typeof anchor==='object') go(await document.getPageIndex(anchor)+1);
+    } catch { setNotice('목차 위치를 열 수 없습니다.'); }
+  }
+
   async function search() {
     const term = fold(query);
     if (!document || !term) return;
@@ -225,6 +257,10 @@ export function PdfReader({
   return (
     <>
       <div className="reading-tools">
+        {outline.length>0 && <ReaderOutline label="PDF 목차" target={outlineTarget}>
+          {outline.map((item,index)=><button type="button" key={index} style={{paddingInlineStart:8+Math.min(5,item.depth)*12}}
+            onClick={()=>void goToDestination(item.dest)}>{item.title}</button>)}
+        </ReaderOutline>}
         <form
           onSubmit={(e) => {
             e.preventDefault();

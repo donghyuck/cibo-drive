@@ -513,7 +513,13 @@ test('team approval, space access and original file lifecycle', async (t) => {
     thumbnail: { image: false, pending: true, excerpt: null },
     document_type: 'unclassified',
     project: null,
+    knowledge_state: 'ready',
   });
+  const info = await (await request('files/' + id + '/info', member)).json();
+  assert.equal(info.name, '회의록.md');
+  assert.equal(info.size, Buffer.byteLength(data));
+  assert.equal(info.knowledge_state, 'ready');
+  assert.equal((await request('files/' + id + '/info', master)).status, 403);
   const key = (
     await db.query(
       'SELECT s3_objt_key AS object_key FROM doc_artcl WHERE artcl_idntfr=$1',

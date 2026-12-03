@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 import { PublicNavigation } from './public-navigation';
+import { PublicTheme } from './public-theme';
 import './public.css';
 
 export default function PublicLayout({ children }: { children: ReactNode }) {
-  return <div className="public-site">
+  return <PublicTheme>
     <a className="archive-skip" href="#public-content">본문으로 건너뛰기</a>
     <header className="archive-rail">
       <a className="public-brand" href="/about">
@@ -13,5 +14,5 @@ export default function PublicLayout({ children }: { children: ReactNode }) {
       <PublicNavigation />
     </header>
     <main id="public-content" className="public-document">{children}</main>
-  </div>;
+  </PublicTheme>;
 }

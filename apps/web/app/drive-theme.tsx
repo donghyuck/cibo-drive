@@ -1,28 +1,121 @@
-import { createContext, useContext } from 'react';
+'use client';
+
+import { createContext, useContext, useEffect, useState, type CSSProperties } from 'react';
 import { Moon, Sun } from 'lucide-react';
 
-export type Appearance = 'night' | 'day';
-export const DriveTheme = createContext<{
-  appearance: Appearance;
-  toggle: () => void;
-  choose: (appearance: Appearance) => void;
-}>({
-  appearance: 'night',
-  toggle: () => {},
-  choose: () => {},
-});
+type ColorMode = 'night' | 'day';
+export type Appearance = ColorMode | 'system';
+type Color = 'accent' | 'background' | 'text';
+type Colors = Record<Color, string>;
+type Overrides = Partial<Record<ColorMode, Partial<Colors>>>;
+const tokens = {accent:'--accent',background:'--canvas',text:'--ink'} as const;
+const defaults = {
+  night:{accent:'#7dd3df',background:'#191a1a',text:'#e8e8e3'},
+  day:{accent:'#176973',background:'#f3f3ee',text:'#13343b'},
+};
+const isHex = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+
+function luminance(hex: string) {
+  const components = [1,3,5].map(offset => {
+    const v = Number.parseInt(hex.slice(offset,offset+2),16)/255;
+    return v <= 0.04045 ? v/12.92 : ((v+0.055)/1.055)**2.4;
+  });
+  return 0.2126*components[0] + 0.7152*components[1] + 0.0722*components[2];
+}
+function contrast(a: string,b: string) {
+  const [first,second] = [luminance(a),luminance(b)];
+  return (Math.max(first,second)+0.05)/(Math.min(first,second)+0.05);
+}
+
+export function useDriveAppearance() {
+  const [mode,setMode] = useState<Appearance>('night');
+  const [system,setSystem] = useState<ColorMode>('night');
+  const [all,setAll] = useState<Overrides>({});
+  useEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setSystem(media.matches?'night':'day');
+    sync();
+    try {
+      const value = localStorage.getItem('cibo.appearance');
+      if (value === 'day' || value === 'night' || value === 'system') setMode(value);
+      const colors = JSON.parse(localStorage.getItem('cibo.appearance.colors') ?? '{}');
+      setAll(Object.fromEntries((['day','night'] as const).map(key => [
+        key,Object.fromEntries(Object.keys(tokens).flatMap(token =>
+          isHex(colors?.[key]?.[token]) ? [[token,colors[key][token]]] : [])),
+      ])));
+    } catch {}
+    media.addEventListener('change',sync);
+    return () => media.removeEventListener('change',sync);
+  }, []);
+  const appearance = mode === 'system' ? system : mode;
+  const custom = all[appearance] ?? {};
+  const colors = {...defaults[appearance],...custom};
+  function choose(value: Appearance) {
+    setMode(value);
+    try { localStorage.setItem('cibo.appearance',value); } catch {}
+  }
+  function save(next: Overrides) {
+    setAll(next);
+    try { localStorage.setItem('cibo.appearance.colors',JSON.stringify(next)); } catch {}
+  }
+  const style = {
+    ...Object.fromEntries(Object.entries(custom).map(([key,value]) => [tokens[key as Color],value])),
+    ...(custom.accent && {'--on-accent':luminance(colors.accent)>0.179?'#000':'#fff',
+      '--accent-hover': 'color-mix(in srgb,var(--accent),var(--ink) 14%)',
+      '--active':'color-mix(in srgb,var(--accent) 18%,var(--surface))'}),
+    ...(custom.background && {
+      '--surface':'color-mix(in srgb,var(--canvas) 94%,white)',
+      '--rail':'color-mix(in srgb,var(--canvas) 96%,var(--ink))',
+      '--toolbar':'var(--surface)','--bar':'var(--rail)','--field':'var(--surface)',
+      '--line':'color-mix(in srgb,var(--canvas) 78%,var(--ink))',
+      '--hover':'color-mix(in srgb,var(--canvas) 89%,var(--ink))',
+    }),
+    ...((custom.background || custom.text) && {'--muted':'color-mix(in srgb,var(--ink) 77%,var(--canvas))'}),
+  } as CSSProperties;
+  return {appearance,mode,choose,colors,style,
+    toggle:() => choose(appearance==='night'?'day':'night'),
+    setColor:(key:Color,value:string) => { if (isHex(value)) save({...all,[appearance]:{...custom,[key]:value}}); },
+    reset:() => save({...all,[appearance]:{}}),
+  };
+}
+
+export const DriveTheme = createContext<ReturnType<typeof useDriveAppearance> | null>(null);
 export function ThemeSwitch() {
-  const { appearance, toggle } = useContext(DriveTheme);
+  const theme = useContext(DriveTheme);
+  if (!theme) return null;
+  const {appearance,toggle} = theme;
   const next = appearance === 'night' ? '주간 테마' : '야간 테마';
-  return (
-    <button
-      className="theme-switch"
-      aria-label={next + '로 전환'}
-      title={next + '로 전환'}
-      onClick={toggle}
-    >
-      {appearance === 'night' ? <Sun size={18} /> : <Moon size={18} />}
-      <span>{next}</span>
-    </button>
-  );
+  return <button className="theme-switch" aria-label={next+'로 전환'} title={next+'로 전환'} onClick={toggle}>
+    {appearance === 'night' ? <Sun size={18} /> : <Moon size={18} />}<span>{next}</span>
+  </button>;
+}
+
+export function ThemeSettings() {
+  const theme = useContext(DriveTheme)!;
+  const labels = {system:'시스템',day:'주간',night:'야간'} as const;
+  const fields = [['accent','액센트'],['background','배경색'],['text','글자색']] as const;
+  const warning = contrast(theme.colors.text,theme.colors.background)<4.5
+    ? '글자색과 배경색의 대비가 낮습니다.'
+    : contrast(theme.colors.accent,theme.colors.background)<4.5 ? '링크에 쓰이는 액센트와 배경색의 대비가 낮습니다.' : '';
+  return <section className="theme-settings">
+    <h2>테마 설정</h2>
+    <fieldset className="theme-modes">
+      <legend>색상 모드</legend>
+      <div className="appearance-options">
+        {Object.entries(labels).map(([value,label]) => <label key={value} data-scheme={value}>
+          <input type="radio" name="appearance" checked={theme.mode===value} onChange={() => theme.choose(value as Appearance)} />
+          <span className="appearance-sample" aria-hidden="true" />
+          <span className="appearance-caption">{label}</span>
+        </label>)}
+      </div>
+    </fieldset>
+    <p className="settings-note">편집 중인 모드 · {labels[theme.appearance]}</p>
+    {fields.map(([key,label]) => <div className="theme-color-row" key={key}>
+      <label htmlFor={'theme-'+key}>{label}</label>
+      <div><input type="color" id={'theme-'+key} value={theme.colors[key]}
+        onChange={event=>theme.setColor(key,event.currentTarget.value)} /><output htmlFor={'theme-'+key}>{theme.colors[key].toUpperCase()}</output></div>
+    </div>)}
+    {warning && <p role="status">{warning}</p>}
+    <button type="button" onClick={theme.reset}>이 모드의 기본 색으로 복원</button>
+  </section>;
 }

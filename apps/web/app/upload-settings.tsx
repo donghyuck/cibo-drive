@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, post } from './drive-api';
 
-export function UploadSettings() {
+export function UploadSettings({onSaved}: {onSaved?: (limitMiB:number) => void}) {
   const [limit, setLimit] = useState('');
   const [max, setMax] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -30,6 +30,8 @@ export function UploadSettings() {
             const p = await post('admin/upload-policy', {
               limitMiB: Number(limit),
             });
+            setLimit(String(p.limitMiB));
+            onSaved?.(p.limitMiB);
             setMessage(
               `파일당 업로드 한도를 ${p.limitMiB} MiB로 저장했습니다.`,
             );
