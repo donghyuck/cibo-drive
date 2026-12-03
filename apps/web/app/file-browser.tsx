@@ -20,7 +20,8 @@ import {
   X,
 } from 'lucide-react';
 import { FileActions, type FileAction } from './file-actions';
-import { EntryTools, SpaceLookup, type DriveItem } from './entry-tools';
+import { EntryTools, type DriveItem } from './entry-tools';
+import { TrashPage } from './trash-page';
 import { MoveConfirmation, type MoveRequest } from './move-confirmation';
 import { EvidenceSearch, type EvidenceHit } from './evidence-search';
 import { FirstQuestion } from './first-question';
@@ -221,6 +222,7 @@ export function FileBrowser({
   }
   useEffect(() => { setPreview(null); }, [active,mode]);
   const current = folder.current;
+  const folderHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!folder.entries.some((e) => e.thumbnail?.pending)) return;
     const controller = new AbortController();
@@ -477,7 +479,7 @@ export function FileBrowser({
         <EvidenceSearch active={active && mode === 'evidence'} initialDocumentType={catalogFilter}
           initialProject={currentProject} open={hit=>openPreview({id:hit.fileId,name:hit.name,source:hit})}/>
       </div>
-      <div hidden={mode === 'evidence'}>
+      <div hidden={mode !== 'files'}>
       <div className="content">
         <nav className="crumbs" aria-label="폴더 경로">
           <button
@@ -540,7 +542,7 @@ export function FileBrowser({
                 <FolderIcon aria-hidden="true" />
               </span>
               <div>
-                <h1>{current.name}</h1>
+                <h1 ref={folderHeading} tabIndex={-1}>{current.name}</h1>
                 <p>
                   폴더 {folder.entries.filter((i) => i.folder).length}개{' '}
                   <span>·</span> 파일{' '}
@@ -805,6 +807,13 @@ export function FileBrowser({
       </div>
       </div>
       </div>
+      {mode === 'trash' && active && (
+        <TrashPage canPurge={canPurge} writable={writable} refreshKey={revision}
+          restore={setManaged} onBack={()=>{
+            onMode('files');
+            requestAnimationFrame(()=>folderHeading.current?.focus());
+          }} />
+      )}
       {move && (
         <MoveConfirmation
           move={move}
@@ -816,17 +825,6 @@ export function FileBrowser({
               setNotice(move.item.name + ' 항목을 이동했습니다.');
             });
           }}
-        />
-      )}
-      {mode === 'trash' && active && (
-        <SpaceLookup
-          mode="trash"
-          canPurge={canPurge}
-          writable={writable}
-          close={() => onMode('files')}
-          refreshKey={revision}
-          manage={setManaged}
-          preview={openPreview}
         />
       )}
       {context && <FileActions item={context.item} point={context.point} writable={writable}
