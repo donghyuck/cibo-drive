@@ -263,7 +263,7 @@ dialog.appearance-dialog {
   --evidence-width: 48rem;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  height: calc(100dvh - 48px);
+  height: calc(100dvh - var(--workspace-topbar-height));
   min-height: 280px;
   background: var(--canvas);
 }
@@ -336,7 +336,6 @@ dialog.appearance-dialog {
   background: var(--canvas);
 }
 @media (max-width: 760px) {
-  .evidence-workspace { height: calc(100dvh - 54px); }
   .evidence-history { padding-top: 16px; }
   .evidence-input { padding: 7px; }
   .composer-controls .catalog-filters > * { flex: 1 1 8rem; }

@@ -73,6 +73,26 @@ class SourceTests(unittest.TestCase):
         self.assertEqual([(s["start"],s["chapterTitle"],s["href"]) for s in parts], [(1,"첫 장","OPS/b.xhtml#one"),(2,"다음","OPS/a.xhtml")])
         self.assertEqual(parts[0]["text"], "첫\xa0본문")
 
+    def test_epub_inline_whitespace_does_not_create_visible_lines(self):
+        book = io.BytesIO()
+        with zipfile.ZipFile(book, "w") as archive:
+            archive.writestr("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+            archive.writestr("book.opf", '<package><metadata/><manifest>'
+                '<item id="body" href="body.xhtml" media-type="application/xhtml+xml"/>'
+                '</manifest><spine><itemref idref="body"/></spine></package>')
+            archive.writestr("body.xhtml", """
+                <html><body><p>전자책 발행 <span>2016</span>
+                    <span>년</span>
+                    <span>05</span><span>월</span> <span>13</span><span>일</span></p>
+                <p>연락처 <span>02</span>
+                    <span>–</span>
+                    <span>325</span><span>–</span><span>5544</span><br/>별도 안내</p>
+                <pre>첫 줄
+                둘째 줄</pre></body></html>
+            """)
+        [part] = extract(book.getvalue(), ".epub")["segments"]
+        self.assertEqual(part["text"], "전자책 발행 2016 년 05월 13일\n연락처 02 – 325–5544\n별도 안내\n첫 줄\n둘째 줄")
+
     def test_toc_provenance_and_legacy_link_coordinates(self):
         book = io.BytesIO()
         with zipfile.ZipFile(book, "w") as archive:

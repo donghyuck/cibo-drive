@@ -1,14 +1,16 @@
+import { LoadingStatus } from './loading-status';
 import { ArrowLeft, FileText, Folder, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './drive-api';
 import type { DriveItem } from './entry-tools';
 import { TrashPurge } from './trash-purge';
 
-export function TrashPage({canPurge,writable,refreshKey,restore,onBack}: {
+export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}: {
   canPurge: boolean;
   writable: boolean;
   refreshKey: number;
   restore: (item: DriveItem) => void;
+  onPurged: () => void;
   onBack: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -43,7 +45,6 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onBack}: {
           <button type="button" onClick={()=>setTarget({name:'이 공간의 휴지통 전체'})}><Trash2 size={17} aria-hidden />휴지통 비우기</button>}
       </div>
     </header>
-    {purged>0 && <p role="status">휴지통에서 삭제했습니다. 원본과 버전의 저장소 정리를 요청했습니다.</p>}
     {target && canPurge ? <div className="trash-surface">
       <TrashPurge key={target.id ?? 'all'} target={target} cancel={()=>{
         setTarget(null);
@@ -51,11 +52,12 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onBack}: {
       }} done={() => {
         setTarget(null);
         setPurged(count=>count+1);
+        onPurged();
         heading.current?.focus({preventScroll:true});
       }}/>
     </div> : error ? <div className="trash-surface">
       <p role="alert">{error}</p><button type="button" onClick={()=>setReload(value=>value+1)}>다시 불러오기</button>
-    </div> : loading ? <p role="status">휴지통을 불러오는 중…</p> : !items.length ?
+    </div> : loading ? <LoadingStatus>휴지통을 불러오는 중…</LoadingStatus> : !items.length ?
       <p className="trash-surface">휴지통이 비어 있습니다.</p> :
       <ul className="trash-surface trash-list">
         {items.map(item=><li key={item.id}>

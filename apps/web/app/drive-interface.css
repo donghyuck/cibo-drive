@@ -124,7 +124,8 @@ dialog.preview::backdrop {
   background: #08090dbb;
 }
 .drive-shell {
-  grid-template-rows: 48px minmax(0, 1fr);
+  --workspace-topbar-height: 0px;
+  grid-template-rows: minmax(0, 1fr);
   background: var(--canvas);
 }
 .drive-shell .rail {
@@ -156,7 +157,7 @@ dialog.preview::backdrop {
 }
 .drive-shell .workspace {
   background: var(--canvas);
-  min-height: calc(100dvh - 110px);
+  min-height: calc(100dvh - var(--workspace-topbar-height));
   color-scheme: inherit;
 }
 .drive-shell main:has(.workspace),
@@ -527,15 +528,13 @@ dialog.preview::backdrop {
 @media (min-width: 761px) {
   .drive-shell .desktop-rail {
     top: 0;
-    height: calc(100dvh - 48px);
+    height: 100dvh;
   }
 }
 @media (max-width: 760px) {
-  .drive-shell .drive-masthead {
-    display: none;
-  }
   .drive-shell {
-    grid-template-rows: auto 1fr;
+    --workspace-topbar-height: 54px;
+    grid-template-rows: var(--workspace-topbar-height) minmax(0, 1fr);
   }
   .drive-shell .mobile-bar {
     background: var(--bar);

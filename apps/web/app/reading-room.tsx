@@ -1,3 +1,4 @@
+import { LoadingStatus } from './loading-status';
 import { useEffect, useState } from 'react';
 import { api } from './drive-api';
 import { MarkdownReader } from './markdown-reader';
@@ -83,7 +84,7 @@ export function ReadingRoom({
     return () => controller.abort();
   }, [query]);
   if (error) return <p role="alert">{error}</p>;
-  if (!file) return <p role="status">문서를 여는 중…</p>;
+  if (!file) return <LoadingStatus>문서를 여는 중…</LoadingStatus>;
   const path = '/api/files/' + file.id;
   const epub = file.name.toLowerCase().endsWith('.epub');
   return (

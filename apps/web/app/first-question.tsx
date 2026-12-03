@@ -1,3 +1,4 @@
+import { LoadingStatus } from './loading-status';
 import { useEffect, useState } from 'react';
 import plugin from './chatgpt-plugin.json';
 import { api } from './drive-api';
@@ -85,13 +86,13 @@ export function FirstQuestion({
     <section className="first-question" aria-label="ChatGPT 첫 질문">
       <div>
         <strong>{doc ? doc.name : 'ChatGPT로 내 문서에 질문하기'}</strong>
-        <p role="status">
+        {doc?.state === 'pending' ? <LoadingStatus>{explanation.pending}</LoadingStatus> : <p role="status">
           {doc
             ? explanation[doc.state]
             : fileId
               ? message || '문서 상태 확인 중…'
               : '편집자는 파일을 업로드하세요. 기존 파일은 작업 메뉴의 ‘이 문서에 질문하기’로 시작할 수 있습니다.'}
-        </p>
+        </p>}
       </div>
       {status && (
         <small>

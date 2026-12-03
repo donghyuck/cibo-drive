@@ -1,5 +1,6 @@
 'use client';
 
+import { LoadingStatus } from './loading-status';
 import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './drive-theme';
 import { ArrowUpRight, X } from 'lucide-react';
 import { BackupAlert } from './backup-alert';
@@ -62,7 +63,7 @@ function AccountForm({
       <strong>{a.email}</strong>
       <label>
         상태{' '}
-        <select
+        <select className="form-select"
           disabled={a.master}
           value={a.status}
           onChange={(e) => set({ ...a, status: e.target.value as Status })}
@@ -74,7 +75,7 @@ function AccountForm({
       </label>
       <label>
         역할{' '}
-        <select
+        <select className="form-select"
           disabled={a.master}
           value={a.role}
           onChange={(e) => set({ ...a, role: e.target.value as Role })}
@@ -198,10 +199,10 @@ export default function Drive() {
   return (
     <DriveTheme.Provider value={theme}>
     <div data-appearance={theme.appearance} style={theme.style} className={!sessionChecked || (user && readingQuery) ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell'}>
-      <header className="drive-masthead">
+      {(!user || readingQuery) && <header className="drive-masthead">
         <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
         {sessionChecked && !user && <ThemeSwitch />}
-      </header>
+      </header>}
       {sessionChecked && user && !readingQuery && <Sidebar user={user} view={settingsPanel ? 'settings' : workspace}
         canSearch={canSearch} canTrash={canTrash}
         onNavigate={next => {
@@ -223,7 +224,7 @@ export default function Drive() {
         {sessionChecked && !readingQuery && user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setSettings('backup')} />}
         {message && <p role="alert">{message}</p>}
         {!sessionChecked && <section className="session-landing" aria-label="Cibo Drive 시작">
-          <p role="status">{readingQuery ? '전용 뷰어를 여는 중…' : '세션을 확인하는 중…'}</p>
+          <LoadingStatus>{readingQuery ? '전용 뷰어를 여는 중…' : '세션을 확인하는 중…'}</LoadingStatus>
         </section>}
         {sessionChecked && !user && (
           <section className="drive-landing">

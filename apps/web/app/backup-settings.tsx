@@ -105,7 +105,7 @@ export function BackupSettings() {
             </label>
             <label>
               주기{' '}
-              <select
+              <select className="form-select"
                 aria-label="주기"
                 value={policy.frequency}
                 onChange={(e) =>
@@ -119,7 +119,7 @@ export function BackupSettings() {
             {policy.frequency === 'weekly' && (
               <label>
                 요일{' '}
-                <select
+                <select className="form-select"
                   aria-label="요일"
                   value={policy.weekday}
                   onChange={(e) =>

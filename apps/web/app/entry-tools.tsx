@@ -36,7 +36,7 @@ export function EntryTools({
   restore: boolean;
   moveFrom: string | null;
   close: () => void;
-  changed: () => void;
+  changed: (action: Action) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [action, setAction] = useState<Action>(
@@ -81,7 +81,7 @@ export function EntryTools({
             ? {}
             : { name },
       );
-      changed();
+      changed(action);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -162,7 +162,7 @@ export function EntryTools({
         {action === 'move' && (
           <label>
             대상 폴더
-            <select
+            <select className="form-select"
               required
               value={parent}
               onChange={(e) => setParent(e.target.value)}

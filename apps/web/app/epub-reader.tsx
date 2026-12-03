@@ -1,3 +1,4 @@
+import { LoadingStatus } from './loading-status';
 import { ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
 import {
   useContext,
@@ -26,6 +27,15 @@ type Contents = {
   reason: string | null;
   chapters: Chapter[];
 };
+
+// Replace only known legacy wrapping patterns. One code point replaces each
+// newline so existing citation offsets and reading bookmarks stay valid.
+function displayBookText(text: string) {
+  return text
+    .replace(/\b\d{4}\n년(?:\n\d{1,2}\n월(?:\n\d{1,2}\n일)?)?/gu,
+      value => value.replace(/\n(?=[년월일])/gu,'\u2060').replaceAll('\n',' '))
+    .replace(/\b\d{2,3}\n[-–]\n\d{3,4}\n[-–]\n\d{4}\b/gu,value => value.replaceAll('\n','\u2060'));
+}
 
 export function EpubReader({
   fileId,
@@ -257,7 +267,7 @@ export function EpubReader({
   }
   if (error) return <p role="alert">{error}</p>;
   if (!book || book.status === 'processing')
-    return <p role="status">책의 목차와 본문을 준비하고 있습니다.</p>;
+    return <LoadingStatus>책의 목차와 본문을 준비하고 있습니다.</LoadingStatus>;
   if (book.status === 'failed')
     return (
       <div>
@@ -381,7 +391,7 @@ export function EpubReader({
       >
         <div className="book-sheet">
           {text === null ? (
-            <p role="status">챕터를 불러오는 중…</p>
+            <LoadingStatus>챕터를 불러오는 중…</LoadingStatus>
           ) : (
             <div className="book-clip">
               <article
@@ -400,6 +410,7 @@ export function EpubReader({
                   <span className="book-segment" key={i} data-book-segment={chapter.offset+i}>
                     <CitedText
                       text={part}
+                      displayText={displayBookText(part)}
                       segment={chapter.offset + i}
                       source={initialSource}
                       scrollToMark={false}

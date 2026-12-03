@@ -1,3 +1,4 @@
+import { LoadingStatus } from './loading-status';
 import { ReaderOutline } from './reader-outline';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import Markdown, { type Components } from 'react-markdown';
@@ -144,7 +145,7 @@ export function MarkdownReader({
   }
 
   if (error) return <p role="alert">{error}</p>;
-  if (raw === undefined) return <p role="status">Markdown을 여는 중…</p>;
+  if (raw === undefined) return <LoadingStatus>Markdown을 여는 중…</LoadingStatus>;
   return (
     <>
       <div className="reading-tools">

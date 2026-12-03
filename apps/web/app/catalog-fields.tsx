@@ -1,3 +1,4 @@
+import { LoadingStatus } from './loading-status';
 import { useEffect, useState } from 'react';
 import { api, post } from './drive-api';
 
@@ -83,7 +84,7 @@ export function DocumentCatalog({
 
   return (
     <section className="catalog-panel" aria-label="자료 분류와 요약">
-      {loading && <p role="status">자료 정보를 불러오는 중…</p>}
+      {loading && <LoadingStatus>자료 정보를 불러오는 중…</LoadingStatus>}
       {error && <p role="alert">{error}</p>}
       {data && (
         <>
@@ -138,7 +139,7 @@ export function DocumentCatalog({
             >
               <label>
                 자료 유형 지정{' '}
-                <select value={type} onChange={(e) => setType(e.target.value)}>
+                <select className="form-select" value={type} onChange={(e) => setType(e.target.value)}>
                   <option value="">자동 분류 사용</option>
                   <CatalogOptions />
                 </select>
