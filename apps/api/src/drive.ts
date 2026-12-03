@@ -8,10 +8,12 @@ import {uploadEndpoint} from './mcp-write.js';
 import { indexOperations } from './index-operations.js';
 import { oauthProtocolRoutes, oauthConsentRoutes } from './mcp-oauth.js';
 import { HttpError, nameOf, transaction } from './drive-db.js';
-import { fileInfo, listFolder, folder, readText, bookContents, tree } from './drive-reads.js';
+import { catalogRefreshStatus, requestCatalogRefresh, fileInfo, listFolder, folder, readText, bookContents, tree } from './drive-reads.js';
 import { searchPassages, previewLink } from './evidence-search.js';
 import { mcpEndpoint, tokenRoutes } from './user-mcp.js';
-import { catalogType, parseDocumentFilters } from './document-catalog.js';
+import { catalogType, currentCatalog, parseDocumentFilters } from './document-catalog.js';
+import { listCatalogTypes, saveCatalogType } from './catalog-types.js';
+import { z } from 'zod';
 import { entryRoutes } from './entry-routes.js';
 import express, { type Request } from 'express';
 import pg from 'pg';
@@ -157,6 +159,33 @@ export function driveRouter(settings: Settings) {
     if (u.role !== 'admin' || u.status !== 'active')
       throw new HttpError(403, '관리 권한이 필요합니다.');
     next();
+  });
+  router.get('/document-types',async (_req,res) => {
+    if (res.locals.user.status !== 'active' || (!res.locals.user.space_id && res.locals.user.role!=='admin')) throw new HttpError(403,'문서 공간 권한이 필요합니다.');
+    const definitions = await listCatalogTypes(db);
+    res.set('Cache-Control','private, no-store').json(res.locals.user.role==='admin'
+      ? definitions : definitions.map(({terms:_terms,...type})=>type));
+  });
+  router.post('/admin/document-types',async (req,res) => {
+    res.status(201).json(await saveCatalogType(db,req.body??{}));
+  });
+  router.post('/admin/document-types/:id',async (req,res) => {
+    res.json(await saveCatalogType(db,req.body??{},req.params.id));
+  });
+  router.post('/admin/catalog/reprocess',async (req,res) => {
+    const space = res.locals.user.space_id;
+    if (!space) throw new HttpError(403,'문서 공간 권한이 필요합니다.');
+    const parsed = z.array(z.uuid()).min(1).max(30).safeParse(req.body?.fileIds);
+    if (!parsed.success) throw new HttpError(400,'재처리할 문서를 1~30개 선택하세요.');
+    res.status(202).json(await requestCatalogRefresh(db,space,[...new Set(parsed.data)]));
+  });
+  router.get('/admin/catalog/reprocess',async (req,res) => {
+    const space = res.locals.user.space_id;
+    if (!space) throw new HttpError(403,'문서 공간 권한이 필요합니다.');
+    const raw = req.query.ids;
+    const parsed = z.array(z.uuid()).min(1).max(30).safeParse(typeof raw==='string' ? raw.split(',') : []);
+    if (!parsed.success) throw new HttpError(400,'재처리 상태를 확인할 문서를 1~30개 선택하세요.');
+    res.set('Cache-Control','private, no-store').json(await catalogRefreshStatus(db,space,[...new Set(parsed.data)]));
   });
   router.post('/admin/upload-policy', async (req, res) => {
     const space = res.locals.user.space_id;
@@ -336,7 +365,9 @@ export function driveRouter(settings: Settings) {
   router.get('/files/:id/catalog',async(req,res)=>{
     const {rows:[row]}=await db.query(tree+` SELECT f.artcl_nm AS name,f.cn_ver_no AS revision,
       ${catalogType('f')} AS type,f.manual_doc_type AS "manualType",f.project_nm AS project,
-      CASE WHEN t.catalog_rev_no=f.cn_ver_no THEN t.catalog_json END AS catalog
+      ${currentCatalog('f')} AS catalog,
+      coalesce(t.catalog_req_yn,false) AS queued,t.catalog_fail_rsn AS "catalogError",
+      coalesce(t.prcs_stts_cd='ready' AND jsonb_array_length(t.src_sctn_list)>0,false) AS "canReprocess"
       FROM tree f LEFT JOIN doc_artcl_txt t USING(artcl_idntfr)
       WHERE f.artcl_idntfr=$2 AND f.s3_objt_key IS NOT NULL`,[res.locals.user.space_id,req.params.id]);
     if(!row)throw new HttpError(404,'파일을 찾을 수 없습니다.');
@@ -345,7 +376,7 @@ export function driveRouter(settings: Settings) {
       ...hit,previewUrl:previewLink(origin,req.params.id,hit.segment,hit.offset,Array.from(hit.text).length,
         row.revision,/\.(md|pdf|epub)$/i.test(row.name))
     }));
-    res.set('Cache-Control','private, no-store').json({...file,ready:Boolean(catalog),topics:catalog?.topics??[],extracts});
+    res.set('Cache-Control','private, no-store').json({...file,ready:Boolean(catalog),topics:catalog?.topics??[],keywords:catalog?.keywords??[],extracts});
   });
   router.post('/files/:id/catalog',async(req,res)=>{
     const user=res.locals.user;
@@ -355,10 +386,19 @@ export function driveRouter(settings: Settings) {
     const {documentType,project}=parseDocumentFilters({
       documentType:req.body.documentType??undefined, project:req.body.project??undefined
     });
-    const result=await db.query(tree+` UPDATE doc_artcl a SET manual_doc_type=$3,project_nm=$4
-      FROM tree f WHERE f.artcl_idntfr=a.artcl_idntfr AND a.artcl_idntfr=$2 AND f.s3_objt_key IS NOT NULL`,
+    const {rows:[result]}=await db.query(tree+`, target AS MATERIALIZED (
+        SELECT artcl_idntfr,manual_doc_type FROM tree WHERE artcl_idntfr=$2 AND s3_objt_key IS NOT NULL
+      ), updated AS (
+        UPDATE doc_artcl a SET manual_doc_type=$3,project_nm=$4
+        FROM target f WHERE f.artcl_idntfr=a.artcl_idntfr AND (
+          $3::text IS NULL OR f.manual_doc_type=$3 OR EXISTS (SELECT FROM doc_type_def WHERE doc_type_cd=$3 AND use_yn)
+        )
+        RETURNING a.artcl_idntfr
+      )
+      SELECT EXISTS(SELECT FROM target) AS found,EXISTS(SELECT FROM updated) AS saved`,
       [user.space_id,req.params.id,documentType??null,project??null]);
-    if(!result.rowCount)throw new HttpError(404,'파일을 찾을 수 없습니다.');
+    if (!result.found) throw new HttpError(404,'파일을 찾을 수 없습니다.');
+    if (!result.saved) throw new HttpError(400,'자료 유형을 확인하세요.');
     res.sendStatus(204);
   });
   router.get('/files/:id/versions',async(req,res)=>{

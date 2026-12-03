@@ -64,3 +64,17 @@
 | 신규 컬럼 | — | `doc_sctn_idx.emb_vctr` | 프로젝트 용어 · 임베딩 벡터 |
 
 `space`는 팀의 문서 공간을 가리키는 프로젝트 단어다. OIDC의 발급자·사용자 클레임, 세션 토큰의 해시 알고리즘, S3 객체 키는 연동 규격상의 의미를 보존한다. 내부 계정 UUID에는 식별자(IDNTFR)를 사용한다. 파일·폴더 항목명은 기존 최대 200자 정책을 유지하므로 명V100과 길이가 다르다. 계정 상태·역할의 실제 코드값은 프로젝트에서 관리한다.
+
+
+공통 자료 유형과 선택 재처리에 쓰는 물리명은 다음과 같습니다. 기존 유형 코드는 파일에 연결된 식별자로 유지합니다.
+
+| 물리명 | 의미 |
+| --- | --- |
+| `doc_type_def.doc_type_cd` | 문서 유형 코드 |
+| `doc_type_def.doc_type_nm` | 문서 유형명 |
+| `doc_type_def.doc_type_expln` | 문서 유형 설명 |
+| `doc_type_def.clsfc_term_list` | 자동 분류에 사용할 분류 단어 목록 |
+| `doc_type_def.use_yn` | 자동 분류 대상 유형 여부 |
+| `doc_artcl_txt.catalog_auto_yn` | 새 원본의 분류·키워드 자동 처리 여부 |
+| `doc_artcl_txt.catalog_req_yn` | 운영자가 요청한 선택 재처리 여부 |
+| `doc_artcl_txt.catalog_fail_rsn` | 분류·키워드 처리 실패 사유 |

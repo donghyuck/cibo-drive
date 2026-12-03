@@ -45,6 +45,7 @@ export const tables = {
   user_acnt: 'acnt_idntfr',
   doc_space: 'doc_space_idntfr',
   doc_space_acs_authrt: 'acnt_idntfr',
+  doc_type_def: 'doc_type_cd',
   doc_artcl: 'artcl_idntfr',
   doc_artcl_ver: 'artcl_idntfr,cn_ver_no',
   doc_artcl_txt: 'artcl_idntfr',
@@ -60,7 +61,7 @@ export async function metadata(db) {
   for (const [name, pk] of Object.entries(tables)) {
     // These tables were introduced after the first supported archives.
     if (
-      ['doc_artcl_ver', 'doc_sctn_idx', 'embed_use_stats'].includes(name) &&
+      ['doc_type_def', 'doc_artcl_ver', 'doc_sctn_idx', 'embed_use_stats'].includes(name) &&
       !(await db.query('SELECT to_regclass($1) AS id', ['public.' + name]))
         .rows[0].id
     )

@@ -4,6 +4,7 @@ import { extname } from 'node:path';
 import { HttpError, lockSpace, nameOf, transaction } from './drive-db.js';
 
 import { tree, searchFiles } from './drive-reads.js';
+import { parseDocumentFilters } from './document-catalog.js';
 const fields =
   'artcl_idntfr AS id, artcl_nm AS name, s3_objt_key IS NULL AS folder';
 function checkedName(input: unknown, existing: string, isFile: boolean) {
@@ -16,10 +17,11 @@ function checkedName(input: unknown, existing: string, isFile: boolean) {
 export function entryRoutes(db: pg.Pool, model?:string) {
   const r = express.Router();
   r.get('/search', async (req, res) => {
-    const q = req.query.q;
-    if (typeof q !== 'string' || !q.trim() || q.length > 200)
+    const q = req.query.q ?? '';
+    const {keyword} = parseDocumentFilters({keyword:req.query.keyword});
+    if (typeof q !== 'string' || q.length > 200 || (!q.trim() && !keyword))
       throw new HttpError(400, '검색어를 확인하세요.');
-    const rows = await searchFiles(db, res.locals.user.space_id, q.trim(),null,0,undefined,req.query.cards==='1'?{model}:undefined);
+    const rows = await searchFiles(db,res.locals.user.space_id,q.trim(),null,0,undefined,req.query.cards==='1'?{model}:undefined,keyword);
     res.json(rows);
   });
   r.get('/destinations/:id', async (req, res) => {

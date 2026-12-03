@@ -369,6 +369,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
     'connection_status',
     'get_comparison_covers',
     'get_file_metadata',
+    'list_document_types',
     'list_file_versions',
     'list_folder',
     'read_file_text',
@@ -514,6 +515,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
     document_type: 'unclassified',
     project: null,
     knowledge_state: 'ready',
+    keywords: [],
   });
   const info = await (await request('files/' + id + '/info', member)).json();
   assert.equal(info.name, '회의록.md');
@@ -1695,8 +1697,96 @@ test('team approval, space access and original file lifecycle', async (t) => {
   });
   assert.ok(!development.isError, JSON.stringify(development.content));
   assert.deepEqual((development.structuredContent as any).books.map((item: any)=>item.fileId), [design]);
+  const typePath = 'admin/document-types';
+  const typeRule = {name:'복구 기준서',description:'운영 복구 방침',terms:['교육 서비스'],active:true};
+  assert.equal((await post(typePath, member, typeRule)).status, 403);
+  const createdType = await post(typePath, master, typeRule);
+  assert.equal(createdType.status, 201);
+  const {id:typeId} = await createdType.json();
+  assert.equal((await post(typePath, master, typeRule)).status, 409);
+  assert.equal((await post(typePath+'/'+typeId, master, {...typeRule,name:'서비스 복구 기준서'})).status, 200);
+  const typeDefinitions = await (await request('document-types',member)).json();
+  assert.equal(typeDefinitions.find((type: {id:string})=>type.id===typeId).name,'서비스 복구 기준서');
+
+  const refreshCatalog = 'admin/catalog/reprocess';
+  assert.equal((await post(refreshCatalog,member,{fileIds:[proposal]})).status,403);
+  assert.equal((await post(refreshCatalog,master,{fileIds:[catalogFolder]})).status,404);
+  const designPath = 'files/'+design+'/catalog';
+  const designBefore = await (await request(designPath,member)).json();
+  const former = await (await request(path,member)).json();
+  for (let i=0;i<2;i++) {
+    const requested = await post(refreshCatalog,master,{fileIds:[proposal,proposal]});
+    assert.equal(requested.status,202);
+    assert.deepEqual(await requested.json(),{queued:[proposal],unavailable:[]});
+  }
+  assert.equal((await (await request(path,member)).json()).queued,true);
+  const refreshStatus = 'admin/catalog/reprocess?ids='+proposal;
+  assert.equal((await request(refreshStatus,member)).status,403);
+  assert.deepEqual(await (await request(refreshStatus,master)).json(),{pending:1,failed:0,completed:0,unavailable:0});
+  assert.equal(await catalogNext(db),true);
+  assert.equal(await catalogNext(db),false);
+  const revised = await (await request(path,member)).json();
+  assert.equal(revised.type,'proposal');
+  assert.equal(revised.manualType,'proposal');
+  assert.equal(revised.revision,former.revision);
+  assert.equal(revised.queued,false);
+  assert.deepEqual(await (await request(refreshStatus,master)).json(),{pending:0,failed:0,completed:1,unavailable:0});
+  assert.deepEqual(revised.extracts,former.extracts);
+  assert.ok(revised.keywords.includes('교육 서비스'));
+  assert.deepEqual(await (await request(designPath,member)).json(),designBefore);
+  const automatic = await workFile('교육 서비스.txt','교육 서비스의 백업 복구 목표를 정리합니다.');
+  while (await extractOne()) {}
+  while (await catalogNext(db)) {}
+  assert.equal((await (await request('files/'+automatic+'/catalog',member)).json()).type,typeId);
+  const keyword = ' 교육 서비스 '.normalize('NFD');
+  const webFiles = await request('search?'+new URLSearchParams({keyword,cards:'1'}),member);
+  assert.equal(webFiles.status,200);
+  const foundIds = (await webFiles.json()).map((file:{id:string})=>file.id).sort();
+  assert.deepEqual(foundIds,[proposal,automatic].sort());
+  const byKeyword = await call('search_files',{keyword,folderId:catalogFolder});
+  assert.ok(!byKeyword.isError,JSON.stringify(byKeyword.content));
+  assert.deepEqual((byKeyword.structuredContent as any).entries.map((file:{id:string})=>file.id).sort(),foundIds);
+  const query = {question:'백업 복구 목표',keyword,documentType:'proposal'};
+  const webEvidence = await post('search/passages',member,query);
+  assert.equal(webEvidence.status,200);
+  const {results:webHits} = await webEvidence.json();
+  assert.deepEqual(webHits.map((item:{fileId:string})=>item.fileId),[proposal]);
+  const mcpEvidence = await call('search_passages',query);
+  assert.ok(!mcpEvidence.isError,JSON.stringify(mcpEvidence.content));
+  assert.deepEqual((mcpEvidence.structuredContent as any).results.map((item:{fileId:string})=>item.fileId),[proposal]);
+  const keywordCompare = await call('compare_documents',{...query,folderId:catalogFolder});
+  assert.ok(!keywordCompare.isError,JSON.stringify(keywordCompare.content));
+  assert.deepEqual((keywordCompare.structuredContent as any).books.map((item:{fileId:string})=>item.fileId),[proposal]);
+  assert.equal((await post(typePath+'/'+typeId,master,{...typeRule,active:false})).status,200);
+  assert.equal((await (await request('files/'+automatic+'/catalog',member)).json()).type,typeId);
+  const afterArchive = await workFile('교육 서비스 확인.txt','교육 서비스의 정기 복구 절차를 확인합니다.');
+  while (await extractOne()) {}
+  while (await catalogNext(db)) {}
+  assert.equal((await (await request('files/'+afterArchive+'/catalog',member)).json()).type,'unclassified');
+  const failingDocument = await workFile('분류 복구 시험.txt','정상 본문을 복원해 재처리합니다.');
+  const unavailable = await post(refreshCatalog,master,{fileIds:[failingDocument]});
+  assert.deepEqual(await unavailable.json(),{queued:[],unavailable:[failingDocument]});
+  await db.query("UPDATE doc_artcl_txt SET prcs_stts_cd='ready',src_sctn_list='[{}]' WHERE artcl_idntfr=$1",[failingDocument]);
+  assert.equal(await catalogNext(db),true);
+  const failingPath = 'files/'+failingDocument+'/catalog';
+  const failure = await (await request(failingPath,member)).json();
+  assert.equal(failure.queued,false);
+  assert.ok(failure.catalogError);
+  assert.equal(await catalogNext(db),false,'failed catalog jobs wait for an operator retry');
+  const retry = await post(refreshCatalog,master,{fileIds:[failingDocument]});
+  assert.deepEqual(await retry.json(),{queued:[failingDocument],unavailable:[]});
+  assert.equal(await catalogNext(db),true);
+  assert.ok((await (await request(failingPath,member)).json()).catalogError);
+  await db.query('UPDATE doc_artcl_txt SET src_sctn_list=$2 WHERE artcl_idntfr=$1',[
+    failingDocument,JSON.stringify([{unit:'line',start:1,end:1,text:'정상 본문을 복원해 재처리합니다.'}]),
+  ]);
+  assert.equal(await catalogNext(db),true);
+  assert.equal((await (await request(failingPath,member)).json()).catalogError,null);
   assert.equal((await change(proposal, 'trash')).status, 204);
   assert.equal((await request(path, member)).status, 404);
+  assert.deepEqual((await (await post('search/passages',member,query)).json()).results,[]);
+  const afterTrash = await call('search_files',{keyword,folderId:catalogFolder});
+  assert.ok(!(afterTrash.structuredContent as any).entries.some((item:{id:string})=>item.id===proposal));
   if (!env.CIBO_TEST_EMBED_URL) {
     const goldenId = await workFile('Synthetic evidence.txt', goldenPassages.map(p=>p.text).join('\n'));
     const sources = goldenPassages.map((p,i)=>({unit:'line', start:i+1, end:i+1, text:p.text}));
@@ -1959,6 +2049,15 @@ test('legacy M1 records and relationships survive physical renaming', async () =
         .rows,
       [{ artcl_idntfr: file, prcs_stts_cd: 'processing' }],
     );
+    await db.query(
+      "UPDATE doc_artcl_txt SET prcs_stts_cd='ready',src_sctn_list=$2 WHERE artcl_idntfr=$1",
+      [file,JSON.stringify([{unit:'line',start:1,end:1,text:'과거 버전에서 저장한 본문'}])],
+    );
+    assert.equal(await catalogNext(db),false,'migration must not queue older documents');
+    const legacyJob = (await db.query(
+      'SELECT catalog_req_yn,catalog_auto_yn,catalog_json FROM doc_artcl_txt WHERE artcl_idntfr=$1',[file],
+    )).rows[0];
+    assert.deepEqual(legacyJob,{catalog_req_yn:false,catalog_auto_yn:false,catalog_json:null});
     const { rows } = await db.query(
       `SELECT a.user_eml_addr, e.s3_objt_key, h.chg_hstry_sn
       FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)

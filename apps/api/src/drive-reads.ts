@@ -1,6 +1,6 @@
 import type pg from 'pg';
-import { catalogType } from './document-catalog.js';
-import { HttpError } from './drive-db.js';
+import { catalogType, currentCatalog, matchesKeyword } from './document-catalog.js';
+import { HttpError, transaction } from './drive-db.js';
 export const tree = `WITH RECURSIVE tree AS (
  SELECT a.*, ARRAY[a.artcl_nm] AS path, ARRAY[a.artcl_idntfr] AS ids FROM doc_artcl a
  WHERE a.doc_space_idntfr=$1 AND a.up_artcl_idntfr IS NULL AND a.del_grp_idntfr IS NULL
@@ -51,7 +51,40 @@ function cardFields(row: 'doc_artcl'|'tree',model: '$5'|'$7') {
       'unclassified') END AS document_type, project_nm AS project,
     CASE WHEN s3_objt_key IS NOT NULL THEN coalesce(
       (SELECT ${indexState(model)} FROM doc_artcl_txt t WHERE t.artcl_idntfr=${row}.artcl_idntfr), 'missing')
-    END AS knowledge_state`;
+    END AS knowledge_state,
+    (SELECT coalesce((${currentCatalog(row)})->'keywords','[]'::jsonb) FROM doc_artcl_txt t WHERE t.artcl_idntfr=${row}.artcl_idntfr) AS keywords`;
+}
+
+export async function requestCatalogRefresh(db: pg.Pool, space: number, ids: string[]) {
+  return transaction(db,async client=>{
+    const {rows} = await client.query<{id:string;ready:boolean}>(tree+`, selected AS MATERIALIZED (
+        SELECT artcl_idntfr FROM tree
+        WHERE s3_objt_key IS NOT NULL AND artcl_idntfr=ANY($2::uuid[])
+        ORDER BY artcl_idntfr
+      )
+      SELECT a.artcl_idntfr AS id,coalesce(t.ready,false) AS ready
+      FROM selected a
+      LEFT JOIN LATERAL (
+        SELECT x.prcs_stts_cd='ready' AND jsonb_array_length(x.src_sctn_list)>0 AS ready
+        FROM doc_artcl_txt x WHERE x.artcl_idntfr=a.artcl_idntfr FOR UPDATE
+      ) t ON true
+      ORDER BY a.artcl_idntfr`,[space,ids]);
+    if (rows.length!==ids.length) throw new HttpError(404,'선택한 문서를 찾을 수 없습니다.');
+    const queued=rows.filter(row=>row.ready).map(row=>row.id);
+    if (queued.length) await client.query('UPDATE doc_artcl_txt SET catalog_req_yn=true,catalog_fail_rsn=NULL WHERE artcl_idntfr=ANY($1::uuid[])',[queued]);
+    return {queued,unavailable:rows.filter(row=>!row.ready).map(row=>row.id)};
+  });
+}
+
+export async function catalogRefreshStatus(db: pg.Pool, space: number, ids: string[]) {
+  const {rows:[status]} = await db.query(tree+`
+    SELECT count(*) FILTER (WHERE t.catalog_req_yn)::int AS pending,
+      count(*) FILTER (WHERE t.catalog_fail_rsn IS NOT NULL)::int AS failed,
+      count(*) FILTER (WHERE NOT t.catalog_req_yn AND t.catalog_fail_rsn IS NULL
+        AND t.catalog_rev_no=a.cn_ver_no)::int AS completed
+    FROM tree a JOIN doc_artcl_txt t USING(artcl_idntfr)
+    WHERE a.s3_objt_key IS NOT NULL AND a.artcl_idntfr=ANY($2::uuid[])`,[space,ids]);
+  return {...status,unavailable:ids.length-status.pending-status.failed-status.completed};
 }
 
 export async function listFolder(
@@ -94,9 +127,11 @@ export async function searchFiles(
   offset = 0,
   folderId?: string,
   cards?: { model?:string },
+  keyword?: string,
 ) {
   if (folderId) await folder(db, folderId, space);
   const query = q.normalize('NFC');
+  const keywordParam = cards ? '$8' : '$7';
   const compact = /[가-힣]/u.test(query) ? query.replace(/\s+/gu, '') : null;
   const { rows } = await db.query(
     tree +
@@ -104,13 +139,14 @@ export async function searchFiles(
     (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at ${cards ? ',up_artcl_idntfr AS parent_id'+cardFields('tree','$7') : ''} FROM tree
     CROSS JOIN LATERAL (SELECT lower(normalize(artcl_nm, NFC)) AS filename) n
     WHERE s3_objt_key IS NOT NULL AND ($5::uuid IS NULL OR $5=ANY(ids))
-      AND (strpos(n.filename,lower($2))>0 OR
+      ${keyword? `AND EXISTS (SELECT FROM doc_artcl_txt t WHERE t.artcl_idntfr=tree.artcl_idntfr AND ${matchesKeyword('tree',keywordParam)})` : ''}
+      AND ($2='' OR strpos(n.filename,lower($2))>0 OR
            ($6::text IS NOT NULL AND strpos(regexp_replace(n.filename,'[[:space:]]+','','g'),lower($6))>0))
     ORDER BY CASE WHEN n.filename=lower($2) THEN 0
                   WHEN regexp_replace(n.filename,'[.][^.]+$','')=lower($2) THEN 1
                   WHEN strpos(n.filename,lower($2))>0 THEN 2 ELSE 3 END,
              path, artcl_idntfr LIMIT $3 OFFSET $4`,
-    [space, query, limit, offset, folderId ?? null, compact, ...(cards?[cards.model??null]:[])],
+    [space, query, limit, offset, folderId ?? null, compact, ...(cards?[cards.model??null]:[]), ...(keyword?[keyword]:[])],
   );
   return rows;
 }

@@ -1,4 +1,5 @@
-import { documentTypes } from './document-catalog.js';
+import { catalogType, currentCatalog } from './document-catalog.js';
+import { documentTypeCode, listCatalogTypes, normalizeKeyword } from './catalog-types.js';
 import { mcpTrace, timed, timedSync, traceEnabled } from './mcp-timing.js';
 import { compareDocuments, comparisonTable, comparisonCovers, compactComparison } from './compare-documents.js';
 import { bookCardsHtml, bookCardsMime, bookCardsUri } from './book-cards.js';
@@ -347,27 +348,33 @@ function userServer(
         return { folder: current, ...page(entries, limit, offset) };
       }),
   );
+  const keywordInput = z.string().trim().min(1).max(80).transform(normalizeKeyword).optional()
+    .describe('Exact extracted keyword shown in a file’s metadata');
+  const typeInput = z.string().regex(documentTypeCode).optional()
+    .describe('Stable type ID from list_document_types');
+  server.registerTool('list_document_types',{
+    description:'List the common document type IDs, names and descriptions. Use active types in current searches.',
+    annotations,
+  },()=>tool(async()=>({types:(await listCatalogTypes(db)).map(({id,name,description,active})=>({id,name,description,active}))})));
   server.registerTool(
     'search_files',
     {
       description:
         'Find filenames within the permitted folder subtree. Exact and literal substring matches come before Korean spacing variants.',
       inputSchema: {
-        query: z.string().trim().min(1).max(200),
+        query: z.string().trim().max(200).default(''),
+        keyword: keywordInput,
         folderId: z.uuid().optional(),
         limit,
         offset,
       },
       annotations,
     },
-    ({ query, folderId, limit, offset }) =>
-      tool(async () =>
-        page(
-          await searchFiles(db, space, query, limit + 1, offset, folderId),
-          limit,
-          offset,
-        ),
-      ),
+    ({ query, keyword, folderId, limit, offset }) =>
+      tool(async () => {
+        if (!query && !keyword) throw new HttpError(400,'파일명 또는 핵심 키워드를 입력하세요.');
+        return page(await searchFiles(db,space,query,limit+1,offset,folderId,undefined,keyword),limit,offset);
+      }),
   );
   if (embeddings) {
     server.registerResource(
@@ -391,7 +398,8 @@ function userServer(
           'Request responseMode=compact for ordinary ChatGPT book discovery and cited summaries in one call. Compare accessible materials with one question embedding per page. For work documents including DOCX, Markdown and text, use includeWorkDocuments=true or filter by documentType or project. The default is EPUB and PDF. For subject discovery pass a short topic and optionally folderId. Title and contents matches help identify documents. Cite the first question-focused evidence excerpt. Contents excerpts are prioritized only for contents questions. Documents can also qualify through semantically related evidence in multiple sections. Explain which passages justify each suggestion. For a selected set pass fileIds. Report every candidate, sampled coverage, missing evidence and nextOffset. Use excerpts to make a cited comparison table. For full-book requests continue read_file_text for every file until nextOffset is null.',
         inputSchema: {
           question: z.string().trim().min(1).max(2000),
-          documentType: z.enum(documentTypes).optional(),
+          documentType: typeInput,
+          keyword: keywordInput,
           includeWorkDocuments: z.boolean().optional(),
           project: z.string().trim().min(1).max(80).transform(value=>value.normalize('NFC')).optional(),
           responseMode: z.enum(['compact','detailed']).optional(),
@@ -466,6 +474,8 @@ function userServer(
         inputSchema: {
           fileId: z.uuid().optional(),
           range: rangeSchema.optional(),
+          keyword: keywordInput,
+          documentType: typeInput,
           question: z.string().trim().min(1).max(2000),
           limit: z.number().int().min(1).max(10).default(5),
         },
@@ -496,7 +506,7 @@ function userServer(
         },
         annotations: { ...annotations, openWorldHint: true },
       },
-      ({ question, limit, fileId, range }) =>
+      ({ question, limit, fileId, range, keyword, documentType }) =>
         tool(async () => {
           const trace = mcpTrace.getStore();
           if (trace) trace.tool = 'search_passages';
@@ -510,6 +520,7 @@ function userServer(
             limit,
             fileId,
             range,
+            {keyword,documentType},
           );
           if (result.results.length) await recordChatRead();
           return result;
@@ -530,6 +541,8 @@ function userServer(
         } = await db.query(
           tree +
             ` SELECT artcl_nm AS name,path,cn_ver_no AS revision,up_artcl_idntfr AS parent,s3_objt_key AS key,t.prcs_stts_cd AS extraction_status,
+      ${catalogType('f')} AS document_type,
+      coalesce((${currentCatalog('f')})->'keywords','[]'::jsonb) AS keywords,
       (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=f.artcl_idntfr) AS modified_at
       FROM tree f LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE f.artcl_idntfr=$2 AND f.s3_objt_key IS NOT NULL`,
           [space, fileId],
@@ -550,6 +563,8 @@ function userServer(
           size: head.ContentLength,
           modified_at: file.modified_at,
           extraction_status: file.extraction_status ?? 'unsupported',
+          documentType: file.document_type,
+          keywords: file.keywords,
           downloadUrl: new URL('/api/files/' + fileId, origin).href,
         };
       }),

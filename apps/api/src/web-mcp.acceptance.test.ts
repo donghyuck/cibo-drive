@@ -285,6 +285,14 @@ test(
       assert.equal(response.status(), 204);
     }
     await setAccess('active', true);
+    await setting(owner,'자료 유형');
+    await owner.getByLabel('유형명').fill('교육 운영안');
+    await owner.getByLabel('설명',{exact:true}).fill('교육 서비스 운영 문서');
+    await owner.getByLabel('분류 단어 (한 줄에 하나, 최대 30개)').fill('교육 운영');
+    await button(owner,'자료 유형 저장').click();
+    await owner.getByText('자료 유형을 저장했습니다.').waitFor();
+    assert.ok(await owner.getByLabel('편집할 자료 유형').inputValue());
+    await setting(owner,'계정과 접근');
     assert.equal((await editor.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: deletion })).status(), 403);
     assert.equal((await editor.request.post(backupUrl, { headers: { Origin: origin }, data: persisted })).status(), 403);
     await editor.reload();
@@ -484,6 +492,18 @@ test(
     await button(editor, '새 폴더').click();
     await editor.getByLabel('폴더 이름').fill(destination);
     await button(editor, '만들기').click();
+    for (const width of [390,1400]) {
+      await editor.setViewportSize({width,height:900});
+      const folderCard = editor.locator('.workspace .grid li').filter({hasText:destination});
+      const gridIcon = folderCard.locator('.file-icon.folder .cover-glyph svg');
+      assert.ok((await gridIcon.boundingBox())!.width>=64);
+      await button(editor,'목록 보기').click();
+      const listIcon=width===390
+        ? editor.locator('.workspace .items:not(.grid) li').filter({hasText:destination}).locator('.file-icon.folder > svg')
+        : editor.getByRole('row').filter({hasText:destination}).locator('.file-table-thumb svg');
+      assert.ok((await listIcon.boundingBox())!.width>=27);
+      await button(editor,'격자 보기').click();
+    }
     await setting(editor,'AI 연결');
     const connectLink = editor.getByRole('link', { name: 'ChatGPT에서 연결' });
     assert.equal(
@@ -924,12 +944,28 @@ test(
     while (await catalogNext(db)) {}
     const catalogUrl = origin + '/api/files/' + id + '/catalog';
     const beforeCatalog = (await (await owner.request.get(catalogUrl)).json());
+    assert.ok(beforeCatalog.keywords.length);
+    const taxonomySearch = await owner.context().newPage();
+    await taxonomySearch.goto(origin);
+    await taxonomySearch.getByRole('combobox',{name:'파일 검색 범위'}).selectOption('space');
+    await taxonomySearch.getByRole('textbox',{name:'핵심 키워드',exact:true}).fill(beforeCatalog.keywords[0]);
+    await button(taxonomySearch,'개정.txt 미리보기').waitFor();
+    const reprocess = button(taxonomySearch,'자료 재처리 선택');
+    await reprocess.click();
+    await taxonomySearch.getByRole('checkbox',{name:'개정.txt 재처리 선택'}).check();
+    await button(taxonomySearch,'선택한 1개 재처리').click();
+    await taxonomySearch.getByText('재처리 요청 1개 · 처리할 본문 없음 0개').waitFor();
+    assert.equal((await (await owner.request.get(catalogUrl)).json()).queued,true);
+    assert.equal(await catalogNext(db),true);
+    await taxonomySearch.getByText('자료 재처리 완료 1개 · 실패 0개 · 자료 없음 0개').waitFor();
+    await taxonomySearch.close();
     assert.equal(beforeCatalog.ready, true);
     assert.equal(beforeCatalog.extracts[0].text, bytes.toString().trim());
     const catalogPage = await owner.context().newPage();
     await catalogPage.goto(hit.previewUrl);
     const catalogDialog = catalogPage.getByRole('region', { name: '개정.txt' });
     await catalogDialog.getByRole('button', {name:'자료 분류·요약'}).click();
+    await catalogDialog.getByText('핵심 키워드',{exact:true}).waitFor();
     await catalogDialog.getByLabel('자료 유형 지정').selectOption('specification');
     await catalogDialog.getByLabel('프로젝트').fill('승인 절차');
     await catalogDialog.getByRole('button', {name:'자료 분류 저장'}).click();

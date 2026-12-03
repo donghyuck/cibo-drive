@@ -2,6 +2,7 @@ import { navigationPattern, prosePattern } from './comparison-passages.js';
 import {
   catalogType,
   typesForFilter,
+  matchesKeyword,
   type DocumentType,
 } from './document-catalog.js';
 import { questionEmbedding } from './question-embedding.js';
@@ -27,6 +28,7 @@ type Options = {
   documentType?: DocumentType;
   includeWorkDocuments?: boolean;
   project?: string;
+  keyword?: string;
 };
 
 const asksForContents =
@@ -124,7 +126,7 @@ export async function compareDocuments(
   const includeCover = options.includeCover ?? !compact;
   const workMode =
     options.includeWorkDocuments === true ||
-    Boolean(options.documentType || options.project);
+    Boolean(options.documentType || options.project || options.keyword);
   const vector = await questionEmbedding(
     embeddings,
     space,
@@ -160,6 +162,7 @@ export async function compareDocuments(
           (lower(a.artcl_nm) ~ '[.](pdf|epub)$' OR ($15::boolean AND lower(a.artcl_nm) ~ '[.](docx|md|txt)$'))
         AND ($16::text[] IS NULL OR ${catalogType('a')}=ANY($16))
         AND ($17::text IS NULL OR lower(a.project_nm)=lower($17))
+        ${options.keyword ? "AND "+matchesKeyword("a","$23") : ""}
         AND ($3::uuid IS NULL OR $3=ANY(a.ids))
         AND ($4::uuid[] IS NULL OR a.artcl_idntfr=ANY($4))
     ), metadata AS MATERIALIZED (
@@ -312,6 +315,7 @@ export async function compareDocuments(
         termPattern(terms),
         prosePattern,
         literalMatches,
+        ...(options.keyword ? [options.keyword] : []),
       ],
     ),
   );

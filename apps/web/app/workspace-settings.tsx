@@ -1,11 +1,11 @@
-import { ArrowLeft, DatabaseBackup, ListChecks, Plug, SunMoon, UserRound, UsersRound } from 'lucide-react';
+import { ArrowLeft, Tags, DatabaseBackup, ListChecks, Plug, SunMoon, UserRound, UsersRound } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 
-export type SettingsPanel = 'profile' | 'theme' | 'mcp' | 'accounts' | 'indexing' | 'backup';
+export type SettingsPanel = 'profile' | 'theme' | 'mcp' | 'accounts' | 'document-types' | 'indexing' | 'backup';
 const groups = [
   {label:'개인', items:[['profile','계정',UserRound],['theme','테마 설정',SunMoon]]},
   {label:'통합', items:[['mcp','AI 연결',Plug]]},
-  {label:'운영관리', items:[['accounts','계정과 접근',UsersRound],['indexing','색인과 사용량',ListChecks],['backup','백업과 복구',DatabaseBackup]]},
+  {label:'운영관리', items:[['accounts','계정과 접근',UsersRound],['document-types','자료 유형',Tags],['indexing','색인과 사용량',ListChecks],['backup','백업과 복구',DatabaseBackup]]},
 ] as const;
 
 export function WorkspaceSettings({panel, available, onSelect, onClose, children}: {

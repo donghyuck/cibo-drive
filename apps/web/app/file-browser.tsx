@@ -1,6 +1,6 @@
 import { LoadingStatus } from './loading-status';
 import { OperationToast, type OperationNotice } from './operation-toast';
-import { CatalogOptions, catalogLabels, matchesCatalog, type CatalogType } from './catalog-fields';
+import { CatalogOptions, keywordKey, useCatalogLabel, matchesCatalog, type CatalogType } from './catalog-fields';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
 import {
   Eye,
@@ -44,6 +44,7 @@ export type Folder = {
     folder: boolean;
     file_count?: number;
     document_type?:CatalogType;
+    keywords?: string[] | null;
     project?:string|null;
     size: number | null;
     registered_at: string | null;
@@ -108,6 +109,12 @@ export function FileBrowser({
   const [initialAction, setInitialAction] = useState<Exclude<FileAction,'open'|'question'>>();
   const [managed, setManaged] = useState<DriveItem | null>(null);
   const [revision, setRevision] = useState(0);
+  const catalogLabel = useCatalogLabel();
+  const [keyword,setKeyword] = useState("");
+  const [selecting,setSelecting] = useState(false);
+  const [selected,setSelected] = useState<string[]>([]);
+  const [requesting,setRequesting] = useState(false);
+  const [requested,setRequested] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('전체');
   const [descending, setDescending] = useState(false);
@@ -198,12 +205,15 @@ export function FileBrowser({
       });
     return () => c.abort();
   }, []);
-  const spaceQuery = mode === 'files' && active && searchScope === 'space' ? query.trim() : '';
+  const keywordFilter = keywordKey(keyword);
+  const spaceQuery = mode === 'files' && active && searchScope === 'space' && (query.trim() || keywordFilter)
+    ? new URLSearchParams({q:query.trim(),cards:'1',...(keywordFilter ? {keyword:keywordFilter} : {})}).toString()
+    : '';
   useEffect(() => {
     if (!spaceQuery) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void api('search?'+new URLSearchParams({q:spaceQuery,cards:'1'}),{signal:controller.signal})
+      void api('search?'+spaceQuery,{signal:controller.signal})
         .then(items => { if (!controller.signal.aborted) setRemote({query:spaceQuery,items}); })
         .catch(error => { if (!controller.signal.aborted) setRemote({query:spaceQuery,items:[],error:error.message}); });
     },180);
@@ -260,6 +270,34 @@ export function FileBrowser({
   }
   const read = (id: string): Promise<Folder> =>
     api('folder?id=' + encodeURIComponent(id));
+  useEffect(()=>{
+    if (!requested.length || !canClassify) return;
+    const controller = new AbortController();
+    const ids = new URLSearchParams({ids:requested.join(',')});
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      try {
+        const status = await api('admin/catalog/reprocess?'+ids,{signal:controller.signal});
+        if (controller.signal.aborted) return;
+        if (status.pending) {
+          timer = setTimeout(check,2000);
+          return;
+        }
+        const updated = await api('folder?'+new URLSearchParams({id:folder.current.id}),{signal:controller.signal});
+        if (controller.signal.aborted) return;
+        setFolder(updated);
+        setRequested([]);
+        setRevision(n=>n+1);
+        setToast({message:`자료 재처리 완료 ${status.completed}개 · 실패 ${status.failed}개 · 자료 없음 ${status.unavailable}개`});
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setRequested([]);
+        setError((error as Error).message);
+      }
+    }
+    timer = setTimeout(check,2000);
+    return ()=>{controller.abort(); clearTimeout(timer);};
+  },[requested,canClassify,folder.current.id]);
   function navigate(id: string) {
     void perform(async () => {
       const next = await read(id),
@@ -381,10 +419,16 @@ export function FileBrowser({
   const projects = [...new Set(folder.entries.flatMap(item=>item.project?[item.project]:[]))].sort();
   const currentProject = projects.includes(projectFilter) ? projectFilter : '';
   const showWorkspaceImage = !current.parent_id && !spaceQuery;
+  const selectionKey = JSON.stringify([current.id, mode, query, keywordFilter, searchScope, filter, catalogFilter, currentProject]);
+  useEffect(()=>{
+    setSelecting(false);
+    setSelected([]);
+  },[selectionKey]);
   const visible = (spaceQuery ? (remote?.query===spaceQuery ? remote.items : []) : folder.entries)
     .filter(item => (filter === '전체' || (filter === '폴더') === item.folder) && (Boolean(spaceQuery) || nameRank(item.name)<4) &&
       (!catalogFilter || (!item.folder && matchesCatalog(item.document_type,catalogFilter))) &&
-      (!currentProject || item.project===currentProject))
+      (!currentProject || item.project===currentProject) &&
+      (!keywordFilter || item.keywords?.some(value=>keywordKey(value)===keywordFilter)))
     .sort((a, b) => {
       if (spaceQuery && sortKey==='name' && !descending) return 0;
       const relevance = spaceQuery ? 0 : nameRank(a.name)-nameRank(b.name);
@@ -394,7 +438,7 @@ export function FileBrowser({
       if (sortKey === 'date') order = (a.registered_at ?? '').localeCompare(b.registered_at ?? '');
       if (sortKey === 'size') order = (a.size ?? -1) - (b.size ?? -1);
       if (sortKey === 'format') order = fileType(a).localeCompare(fileType(b), 'ko');
-      if (sortKey === 'category') order = catalogLabels[a.document_type ?? 'unclassified'].localeCompare(catalogLabels[b.document_type ?? 'unclassified'], 'ko');
+      if (sortKey === 'category') order = catalogLabel(a.document_type).localeCompare(catalogLabel(b.document_type), 'ko');
       if (sortKey === 'project') order = (a.project ?? '').localeCompare(b.project ?? '', 'ko');
       return (descending ? -1 : 1) * (order || a.name.localeCompare(b.name, 'ko', {numeric:true}));
     });
@@ -429,6 +473,9 @@ export function FileBrowser({
   function entryActions(item: Folder['entries'][number]) {
     return writable || !item.folder ? (
       <span className="item-menu">
+        {selecting && !item.folder && <input className="catalog-select-file" type="checkbox" aria-label={item.name+' 재처리 선택'}
+          checked={selected.includes(item.id)} disabled={requesting || selected.length>=30&&!selected.includes(item.id)}
+          onChange={event=>setSelected(event.target.checked ? [...selected,item.id] : selected.filter(id=>id!==item.id))}/>}
         {!item.folder && <button className="icon file-info-trigger" aria-label={item.name+' 정보'} title="파일 정보"
           onClick={()=>openPreview({...item,showInfo:true})}><Info /></button>}
         {writable && !item.folder && (
@@ -613,6 +660,7 @@ export function FileBrowser({
             ))}
           </div>
           <div className="catalog-filters">
+            <input aria-label="핵심 키워드" placeholder="핵심 키워드" value={keyword} maxLength={48} onChange={event=>setKeyword(event.target.value)}/>
             <select className="form-select" aria-label="자료 유형" value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
               <option value="">모든 자료 유형</option><CatalogOptions/>
             </select>
@@ -620,6 +668,24 @@ export function FileBrowser({
               <option value="">모든 프로젝트</option>{projects.map(project=><option key={project}>{project}</option>)}
             </select>}
           </div>
+          {canClassify && <div className="catalog-reprocess">
+            <button type="button" aria-pressed={selecting} disabled={requesting || requested.length>0} onClick={()=>{
+              setSelecting(!selecting);
+              setSelected([]);
+            }}>{selecting ? '선택 취소' : '자료 재처리 선택'}</button>
+            {requested.length>0 && <LoadingStatus>{requested.length}개 문서 재처리 중…</LoadingStatus>}
+            {selecting && <button type="button" disabled={!selected.length || requesting} onClick={async ()=>{
+              setRequesting(true);
+              try {
+                const result = await post('admin/catalog/reprocess',{fileIds:selected});
+                setToast({message:`재처리 요청 ${result.queued.length}개 · 처리할 본문 없음 ${result.unavailable.length}개`});
+                setSelected([]);
+                setSelecting(false);
+                setRequested(result.queued);
+              } catch (error) { setError((error as Error).message); }
+              finally { setRequesting(false); }
+            }}>선택한 {selected.length}개 재처리</button>}
+          </div>}
           <div className="display">
             <label className="file-sort-label">
               <select className="form-select" aria-label="정렬 기준" value={sortKey} onChange={event => setSort(event.target.value as FileSortKey)}>
@@ -663,7 +729,7 @@ export function FileBrowser({
           : spaceQuery && remote?.error ? <p role="alert">{remote.error}</p>
           : visible.length > 0 ? !grid && desktopList ? (
           <FileTable rows={visible} sortKey={sortKey} descending={descending} writable={writable}
-            sort={setSort} rowProps={rowBindings} open={entryButton} actions={entryActions} />
+            selecting={selecting} sort={setSort} rowProps={rowBindings} open={entryButton} actions={entryActions} />
         ) : (
           <>
             <div className={'list-head' + (grid ? ' hide' : '')}>
@@ -887,7 +953,7 @@ export function FileBrowser({
           source={preview.source}
           writable={writable}
           canClassify={canClassify}
-          onClassified={()=>void read(current.id).then(setFolder).catch(e=>setError(e.message))}
+          onClassified={()=>{setRevision(n=>n+1); void read(current.id).then(setFolder).catch(e=>setError(e.message));}}
           onRestored={(version)=>{
             closePreview();
             setRevision(n=>n+1);

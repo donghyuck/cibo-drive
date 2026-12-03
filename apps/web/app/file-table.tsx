@@ -12,7 +12,7 @@ import {
   FileText,
   Folder as FolderIcon,
 } from 'lucide-react';
-import { catalogLabels } from './catalog-fields';
+import { useCatalogLabel } from './catalog-fields';
 import type { Folder } from './file-browser';
 
 type Entry = Folder['entries'][number];
@@ -57,6 +57,7 @@ export function FileTable({
   sortKey,
   descending,
   writable,
+  selecting = false,
   sort,
   rowProps,
   open,
@@ -66,12 +67,14 @@ export function FileTable({
   sortKey: FileSortKey;
   descending: boolean;
   writable: boolean;
+  selecting?: boolean;
   sort: (key: FileSortKey) => void;
   rowProps: (item: Entry) => HTMLAttributes<HTMLElement>;
   open: (item: Entry, body: ReactNode) => ReactNode;
   actions: (item: Entry) => ReactNode;
 }) {
-  const actionsWidth = writable ? editorActionsWidth : readerActionsWidth;
+  const catalogLabel = useCatalogLabel();
+  const actionsWidth = (writable ? editorActionsWidth : readerActionsWidth) + (selecting ? 28 : 0);
   const [widths, setWidths] = useState<Partial<Record<FileSortKey, number>>>(
     {},
   );
@@ -246,7 +249,7 @@ export function FileTable({
           {rows.map((item) => {
             const category = item.folder
               ? '—'
-              : catalogLabels[item.document_type ?? 'unclassified'];
+              : catalogLabel(item.document_type);
             const detail = [fileType(item), item.folder ? null : category, item.project]
               .filter(Boolean)
               .join(' · ');
