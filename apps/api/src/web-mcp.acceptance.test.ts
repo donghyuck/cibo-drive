@@ -310,13 +310,21 @@ test(
     const filterPage = await editor.context().newPage();
     await filterPage.goto(origin);
     await button(filterPage,'지식 검색').click();
-    const knowledgeTypes = filterPage.getByRole('combobox',{name:'검색 자료 유형'});
+    const knowledgeTypes = filterPage.getByRole('listbox',{name:'검색 자료 유형'});
     const knowledgeFilters = filterPage.getByRole('region',{name:'지식 검색'})
       .getByRole('button',{name:/^자료 유형/});
     assert.equal(await knowledgeTypes.isVisible(),false);
+    await knowledgeFilters.press('ArrowDown');
+    await knowledgeTypes.getByRole('option',{name:'교육 운영안',exact:true}).waitFor();
+    await filterPage.waitForFunction(()=>document.activeElement?.matches('.evidence-type-menu [aria-selected="true"]'));
+    await filterPage.keyboard.press('End');
+    await filterPage.waitForFunction(()=>document.activeElement?.matches('.evidence-type-menu [role="option"]:last-child'));
+    await knowledgeTypes.getByRole('option').last().press('Escape');
+    await knowledgeTypes.waitFor({state:'hidden'});
+    assert.ok(await knowledgeFilters.evaluate(element=>document.activeElement===element));
     await knowledgeFilters.click();
-    await knowledgeTypes.selectOption(savedTypeId);
-    assert.equal(await knowledgeFilters.getAttribute('aria-expanded'),'true');
+    await knowledgeTypes.getByRole('option',{name:'교육 운영안',exact:true}).click();
+    assert.equal(await knowledgeFilters.getAttribute('aria-expanded'),'false');
     await owner.getByLabel('자동 분류에 사용').uncheck();
     await button(owner,'자료 유형 저장').click();
     await owner.getByText('자료 유형을 저장했습니다.').waitFor();
@@ -328,9 +336,11 @@ test(
     await filterPage.reload();
     await button(filterPage,'지식 검색').click();
     await knowledgeFilters.click();
-    await knowledgeTypes.selectOption({label:'지식 검색 시험 유형'});
-    assert.equal(await knowledgeTypes.locator('option').filter({hasText:'교육 운영안'}).count(),0);
-    assert.equal(await knowledgeTypes.inputValue(),(await activeType.json()).id);
+    assert.equal(await knowledgeTypes.getByRole('option',{name:'교육 운영안',exact:true}).count(),0);
+    await knowledgeTypes.getByRole('option',{name:'지식 검색 시험 유형',exact:true}).click();
+    await knowledgeFilters.click();
+    assert.equal(await knowledgeTypes.getByRole('option',{name:'지식 검색 시험 유형',exact:true}).getAttribute('aria-selected'),'true');
+    await knowledgeTypes.getByRole('option',{name:'모든 자료 유형',exact:true}).click();
     await button(filterPage,'드라이브').click();
     const driveTypes = filterPage.getByRole('combobox',{name:'자료 유형',exact:true});
     await driveTypes.selectOption({label:'지식 검색 시험 유형'});
@@ -884,6 +894,7 @@ test(
       const image = evidenceHero.locator('img');
       await image.evaluate((element: HTMLImageElement)=>element.decode());
       assert.equal(await image.evaluate(element=>getComputedStyle(element).objectFit),'cover');
+      assert.equal(await image.evaluate(element=>getComputedStyle(element.parentElement!).opacity),'1');
       assert.ok(await evidencePage.getByLabel('내 문서에 질문하기').isVisible());
       assert.equal(await evidencePage.locator('.evidence-history').isVisible(),false);
       const firstComposer=await evidencePage.locator('.evidence-composer').boundingBox();
@@ -894,7 +905,7 @@ test(
       const keywordToggle=evidencePage.getByRole('button',{name:'키워드',exact:true});
       await keywordToggle.click();
       assert.ok(await evidencePage.getByRole('textbox',{name:'검색 핵심 키워드'}).isVisible());
-      assert.equal(await evidencePage.getByRole('combobox',{name:'검색 자료 유형'}).isVisible(),false);
+      assert.equal(await evidencePage.getByRole('listbox',{name:'검색 자료 유형'}).isVisible(),false);
       await keywordToggle.click();
     }
     await editor.setViewportSize({width:1400,height:900});
@@ -967,6 +978,16 @@ test(
     await translatedPage.close();
 
     await editor.locator('.workspace-reader').getByRole('button',{name:/돌아가기/}).click();
+    await editor.setViewportSize({width:390,height:820});
+    const followupType=evidencePage.getByRole('button',{name:'자료 유형',exact:true});
+    await followupType.click();
+    const mobileTypeList=evidencePage.getByRole('listbox',{name:'검색 자료 유형'});
+    const [mobileMenuBox,mobileButtonBox]=await Promise.all([mobileTypeList.boundingBox(),followupType.boundingBox()]);
+    assert.ok(mobileMenuBox && mobileButtonBox && mobileMenuBox.y>=0 &&
+      mobileMenuBox.y+mobileMenuBox.height<mobileButtonBox.y && mobileMenuBox.x>=0 &&
+      mobileMenuBox.x+mobileMenuBox.width<=390);
+    await mobileTypeList.getByRole('option',{name:'모든 자료 유형',exact:true}).click();
+    await editor.setViewportSize({width:1400,height:900});
     const questionInput = evidencePage.getByLabel('내 문서에 질문하기');
     await questionInput.fill('인수시험에서 확인하는 항목은 무엇인가요?');
     await evidencePage.getByRole('button', { name: '검색', exact: true }).click();
