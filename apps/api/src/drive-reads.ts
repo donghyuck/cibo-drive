@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { catalogType, currentCatalog, matchesKeyword } from './document-catalog.js';
-import { browseTopicsSql } from './catalog-topics.js';
+import { browseTopicsSql, relationTopicsSql } from './catalog-topics.js';
 import { HttpError, transaction } from './drive-db.js';
 export const tree = `WITH RECURSIVE tree AS (
  SELECT a.*, ARRAY[a.artcl_nm] AS path, ARRAY[a.artcl_idntfr] AS ids FROM doc_artcl a
@@ -140,7 +140,7 @@ export async function searchFiles(
   const keywordFilter = cards?.topicsOnly ? `t.catalog_rev_no=tree.cn_ver_no AND EXISTS (
     SELECT FROM jsonb_array_elements_text(${browseTopicsSql('tree')}) AS topic(label)
     WHERE lower(topic.label)=${keywordParam}::text)
-    ${related ? `AND EXISTS (SELECT FROM jsonb_array_elements_text(${browseTopicsSql('tree')}) AS topic(label)
+    ${related ? `AND EXISTS (SELECT FROM jsonb_array_elements_text(${relationTopicsSql('tree')}) AS topic(label)
       WHERE lower(topic.label)=$9::text)` : ''}` : matchesKeyword('tree',keywordParam);
   const compact = /[가-힣]/u.test(query) ? query.replace(/\s+/gu, '') : null;
   const ancestry = cards?.includeFolders ? ',ids[1:cardinality(ids)-1] AS ancestor_ids' : '';

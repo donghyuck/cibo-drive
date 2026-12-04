@@ -1864,14 +1864,14 @@ test('team approval, space access and original file lifecycle', async (t) => {
     folderId:catalogFolder,cards:'1',topics:'1',keyword:'API',
   }),member)).json();
   assert.ok(topicMatches.some((file:{id:string})=>file.id===annotated));
-  for (const [id,topics] of [
-    [historical,['연관성 기준','공통 주제']],
-    [unrelated,['의미 근접']],
+  for (const [id,topics,detail,vector] of [
+    [historical,['연관성 기준'],['연관성 기준','공통 주제'],[0,1]],
+    [unrelated,['의미 근접'],['의미 근접'],[Math.sqrt(1-.781**2),.781]],
   ] as const) {
-    await db.query(`UPDATE doc_artcl_txt SET catalog_json=jsonb_set(catalog_json,'{browseTopics}',$2::jsonb),
-        idx_stts_cd='ready',idx_mdl_nm=$3 WHERE artcl_idntfr=$1`,[id,JSON.stringify(topics),provider.model]);
-    await db.query(`INSERT INTO doc_sctn_idx(artcl_idntfr,sctn_sn,emb_vctr) VALUES ($1,0,ARRAY[1,0]::real[])
-      ON CONFLICT (artcl_idntfr,sctn_sn) DO UPDATE SET emb_vctr=excluded.emb_vctr`,[id]);
+    await db.query(`UPDATE doc_artcl_txt SET catalog_json=jsonb_set(jsonb_set(catalog_json,'{browseTopics}',$2::jsonb),'{topics}',$3::jsonb),
+        idx_stts_cd='ready',idx_mdl_nm=$4 WHERE artcl_idntfr=$1`,[id,JSON.stringify(topics),JSON.stringify(detail),provider.model]);
+    await db.query(`INSERT INTO doc_sctn_idx(artcl_idntfr,sctn_sn,emb_vctr) VALUES ($1,0,$2::real[])
+      ON CONFLICT (artcl_idntfr,sctn_sn) DO UPDATE SET emb_vctr=excluded.emb_vctr`,[id,vector]);
   }
   const relationPath='keywords/relations?'+new URLSearchParams({folderId:catalogFolder,keyword:'연관성 기준'});
   assert.equal((await request(relationPath)).status,401);
@@ -1884,8 +1884,8 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(jointlyTagged?.co,1);
   assert.ok(Math.abs(jointlyTagged?.weight-1)<1e-9);
   const semantic=related.related.find((item:{label:string})=>item.label==='의미 근접');
-  assert.equal(semantic?.shared,0);
-  assert.equal(semantic?.weight,.3);
+  assert.equal(semantic?.shared,0,JSON.stringify(related));
+  assert.ok(Math.abs(semantic?.weight-.2343)<1e-6);
   const pairPath='search?'+new URLSearchParams({
     folderId:catalogFolder,cards:'1',topics:'1',keyword:'연관성 기준',related:'공통 주제',
   });
@@ -1897,6 +1897,25 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal((await change(historical,'trash')).status,204);
   assert.equal((await (await request(relationPath,member)).json()).center,null);
   assert.deepEqual(await (await request(pairPath,member)).json(),[]);
+  const legacyRelation = await workFile('AI Engineering 사례.txt',
+    'REST API design requires a stable contract and clear error codes.\nREST API requests use JSON and validate the operation.');
+  while (await extractOne()) {}
+  while (await catalogNext(db)) {}
+  const legacyExtracts=[
+    {unit:'line',start:1,text:'REST API design requires a stable contract and clear error codes.'},
+    {unit:'line',start:4,text:'REST API requests use JSON and validate the operation.'},
+  ];
+  await db.query(`UPDATE doc_artcl_txt SET catalog_json=(catalog_json-'browseTopics')
+    || jsonb_build_object('topics','["AI","API","역사"]'::jsonb,'extracts',$2::jsonb)
+    WHERE artcl_idntfr=$1`,[legacyRelation,JSON.stringify(legacyExtracts)]);
+  const legacyScope=new URLSearchParams({folderId:catalogFolder,keyword:'AI 엔지니어링'});
+  const legacyTopics=await (await request('keywords/relations?'+legacyScope,member)).json();
+  assert.equal(legacyTopics.related.find((topic:{label:string})=>topic.label==='API')?.shared,1);
+  assert.ok(!legacyTopics.related.some((topic:{label:string;shared:number})=>topic.label==='AI' || (topic.label==='역사' && topic.shared>0)));
+  const legacyPair='search?'+new URLSearchParams({...Object.fromEntries(legacyScope),cards:'1',topics:'1',related:'API'});
+  assert.deepEqual((await (await request(legacyPair,member)).json()).map((file:{id:string})=>file.id),[legacyRelation]);
+  assert.equal((await change(legacyRelation,'trash')).status,204);
+
 
   const {rows:modelUsage}=await db.query(`SELECT usage_type_cd AS purpose, token_cnt::int AS tokens
     FROM embed_use_stats WHERE mdl_nm=$1 ORDER BY usage_type_cd`,['fixture-topic']);

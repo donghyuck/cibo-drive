@@ -311,7 +311,12 @@ test(
     await filterPage.goto(origin);
     await button(filterPage,'지식 검색').click();
     const knowledgeTypes = filterPage.getByRole('combobox',{name:'검색 자료 유형'});
+    const knowledgeFilters = filterPage.getByRole('region',{name:'지식 검색'})
+      .getByRole('button',{name:/^자료 유형/});
+    assert.equal(await knowledgeTypes.isVisible(),false);
+    await knowledgeFilters.click();
     await knowledgeTypes.selectOption(savedTypeId);
+    assert.equal(await knowledgeFilters.getAttribute('aria-expanded'),'true');
     await owner.getByLabel('자동 분류에 사용').uncheck();
     await button(owner,'자료 유형 저장').click();
     await owner.getByText('자료 유형을 저장했습니다.').waitFor();
@@ -322,6 +327,7 @@ test(
     assert.equal(activeType.status(),201);
     await filterPage.reload();
     await button(filterPage,'지식 검색').click();
+    await knowledgeFilters.click();
     await knowledgeTypes.selectOption({label:'지식 검색 시험 유형'});
     assert.equal(await knowledgeTypes.locator('option').filter({hasText:'교육 운영안'}).count(),0);
     assert.equal(await knowledgeTypes.inputValue(),(await activeType.json()).id);
@@ -872,12 +878,24 @@ test(
       name: '지식 검색',
     });
     const evidenceHero = evidencePage.locator('.evidence-workspace-bar.workspace-hero');
+    await evidencePage.getByRole('heading',{name:'무엇을 알고 싶으세요?',exact:true}).waitFor();
     for (const width of [1400,390]) {
       await editor.setViewportSize({width,height:844});
       const image = evidenceHero.locator('img');
       await image.evaluate((element: HTMLImageElement)=>element.decode());
       assert.equal(await image.evaluate(element=>getComputedStyle(element).objectFit),'cover');
       assert.ok(await evidencePage.getByLabel('내 문서에 질문하기').isVisible());
+      assert.equal(await evidencePage.locator('.evidence-history').isVisible(),false);
+      const firstComposer=await evidencePage.locator('.evidence-composer').boundingBox();
+      assert.ok(firstComposer && firstComposer.y<300);
+      const inputBox=await evidencePage.locator('.evidence-input').boundingBox();
+      const banner=await evidenceHero.boundingBox();
+      assert.ok(inputBox && banner && Math.abs(inputBox.x+inputBox.width/2-banner.x-banner.width/2)<2);
+      const keywordToggle=evidencePage.getByRole('button',{name:'키워드',exact:true});
+      await keywordToggle.click();
+      assert.ok(await evidencePage.getByRole('textbox',{name:'검색 핵심 키워드'}).isVisible());
+      assert.equal(await evidencePage.getByRole('combobox',{name:'검색 자료 유형'}).isVisible(),false);
+      await keywordToggle.click();
     }
     await editor.setViewportSize({width:1400,height:900});
     await evidencePage
@@ -889,6 +907,10 @@ test(
     await evidencePage
       .getByRole('button', { name: new RegExp(existing) })
       .click();
+    assert.equal(await evidencePage.locator('.evidence-history').isVisible(),true);
+    const followup = await evidencePage.locator('.evidence-composer').boundingBox();
+    assert.ok(followup && followup.y>500);
+    await evidencePage.getByText('문서 1개 · 근거 1개',{exact:true}).waitFor();
     const cited = editor.getByRole('region', { name: existing });
     await cited.getByText('1줄', { exact: true }).waitFor();
     await cited.getByText(bytes.toString(), { exact: true }).waitFor();
@@ -924,6 +946,24 @@ test(
       await translatedSearch.getByRole('button',{name:new RegExp(original)}).waitFor();
     }
     assert.equal(await translatedSearch.locator('.evidence-translation[lang=ko]').count(),2);
+    await translatedPage.unroute(origin+'/api/search/passages');
+    let releasePending!:()=>void;
+    const pendingResponse = new Promise<void>(resolve=>{releasePending=resolve;});
+    await translatedPage.route(origin+'/api/search/passages',async route=>{
+      await pendingResponse;
+      await route.fulfill({json:{results:[]}}).catch(()=>{});
+    });
+    const pendingQuestion = translatedSearch.getByLabel('내 문서에 질문하기');
+    await pendingQuestion.fill('중단 동작 시험');
+    await pendingQuestion.press('Enter');
+    try {
+      await translatedSearch.getByRole('button',{name:'검색 중단',exact:true}).click();
+      await translatedSearch.getByText('검색을 중단했습니다.',{exact:true}).waitFor();
+      assert.equal(await pendingQuestion.inputValue(),'중단 동작 시험');
+    } finally { releasePending(); }
+    await pendingQuestion.press('Enter');
+    await translatedSearch.getByText('검색할 수 있는 문단이 없습니다.',{exact:true}).waitFor();
+    assert.equal(await translatedSearch.getByRole('article').count(),3);
     await translatedPage.close();
 
     await editor.locator('.workspace-reader').getByRole('button',{name:/돌아가기/}).click();
@@ -1116,13 +1156,15 @@ test(
       for (const [width,overlap] of [[1400,24],[390,16]]) {
         await taxonomySearch.setViewportSize({width,height:900});
         const layout = await header.evaluate(element=>{
-          const panel = element.nextElementSibling!;
+          const adjacent = element.nextElementSibling as HTMLElement;
+          const panel = adjacent.hidden ? adjacent.nextElementSibling! : adjacent;
           const banner = element.getBoundingClientRect();
           return {overlap:banner.bottom-panel.getBoundingClientRect().top,
             fits:element.scrollWidth<=element.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth};
         });
         assert.ok(layout.fits);
-        assert.ok(Math.abs(layout.overlap-overlap)<1,`${scene} at ${width}px: ${layout.overlap}px`);
+        const expected = scene==='knowledge' ? (width===1400 ? 86 : 50) : overlap;
+        assert.ok(Math.abs(layout.overlap-expected)<1,`${scene} at ${width}px: ${layout.overlap}px`);
       }
       await taxonomySearch.setViewportSize({width:1400,height:900});
     }
@@ -1138,7 +1180,15 @@ test(
     });
     await filenameSearch.fill('개정');
     try {
-      await taxonomySearch.getByRole('status',{name:'파일을 찾고 있습니다…'}).waitFor();
+      const loadingFiles=taxonomySearch.getByRole('status',{name:'파일을 찾고 있습니다…'});
+      await loadingFiles.waitFor();
+      const backgroundLayers=await loadingFiles.evaluate(element=>[
+        getComputedStyle(element).backgroundColor,
+        getComputedStyle(element.querySelector('.content-skeleton-layout')!).backgroundColor,
+        getComputedStyle(element.querySelector('.skeleton-thumbnail')!).backgroundColor,
+      ]);
+      assert.deepEqual(backgroundLayers.slice(0,2),['rgba(0, 0, 0, 0)','rgba(0, 0, 0, 0)']);
+      assert.notEqual(backgroundLayers[2],'rgba(0, 0, 0, 0)');
     } finally { releaseSearch(); }
     const nestedHit = button(taxonomySearch,'개정.txt 미리보기');
     await nestedHit.locator('.search-entry-location').getByText('팀 문서 공간 / 이관',{exact:true}).waitFor();
@@ -1181,10 +1231,18 @@ test(
     await explorer.getByRole('button',{name:'검색',exact:true}).click();
     await nestedHit.waitFor();
     await taxonomySearch.setViewportSize({width:1400,height:900});
+    await button(taxonomySearch,'격자 보기').click();
+    const readThumbnailStyle=()=>nestedHit.locator('.file-icon').evaluate(element=>{
+      const style=getComputedStyle(element);
+      return {height:style.height,aspect:style.aspectRatio,border:style.borderBottomWidth};
+    });
+    const keywordCardLayout=await readThumbnailStyle();
     await button(taxonomySearch,'드라이브').click();
     await taxonomySearch.getByRole('combobox',{name:'파일 검색 범위'}).selectOption('space');
     await taxonomySearch.getByRole('textbox',{name:'핵심 키워드',exact:true}).fill(beforeCatalog.keywords[0]);
-    await button(taxonomySearch,'개정.txt 미리보기').waitFor();
+    await nestedHit.waitFor();
+    assert.deepEqual(await readThumbnailStyle(),keywordCardLayout);
+
     for (const [width,view] of [[1400,'목록 보기'],[390,'목록 보기'],[390,'격자 보기']] as const) {
       await taxonomySearch.setViewportSize({width,height:844});
       await button(taxonomySearch,view).click();
