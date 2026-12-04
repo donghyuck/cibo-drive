@@ -2,6 +2,7 @@ import { ChevronDown, Database, KeyRound, Pencil, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, post } from './drive-api';
 import { useDriveLocale } from './drive-language';
+import { CredentialsFields, StorageRegistration } from './storage-registration';
 
 type Store = {
   id: number;
@@ -12,6 +13,8 @@ type Store = {
   state: string;
   testedAt: string | null;
   writesPaused: boolean;
+  configurationSource: 'database' | 'environment' | 'recovery';
+  canImportEnvironment: boolean;
 };
 type Embedding = {
   model: string | null;
@@ -28,33 +31,6 @@ export type StorageRoot = {
   provider: string | null;
 };
 
-function CredentialsFields() {
-  return (
-    <>
-      <label>
-        Access Key ID
-        <input
-          name="accessKeyId"
-          type="password"
-          autoComplete="new-password"
-          required
-          maxLength={512}
-        />
-      </label>
-      <label>
-        Secret Access Key
-        <input
-          name="secretAccessKey"
-          type="password"
-          autoComplete="new-password"
-          required
-          maxLength={2048}
-        />
-      </label>
-    </>
-  );
-}
-
 export function StorageSettings({
   onRootsChanged,
 }: {
@@ -63,7 +39,6 @@ export function StorageSettings({
   const { label, language } = useDriveLocale();
   const [stores, setStores] = useState<Store[]>([]);
   const [loading, setLoading] = useState(true);
-  const [provider, setProvider] = useState('oci');
   const [adding, setAdding] = useState(false);
   const [managedId, setManagedId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -71,7 +46,7 @@ export function StorageSettings({
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<{
     id: number;
-    field: 'name' | 'credentials';
+    field: 'name' | 'credentials' | 'import';
   } | null>(null);
   const date = new Intl.DateTimeFormat(language === 'ko' ? 'ko-KR' : 'en-US', {
     dateStyle: 'medium',
@@ -121,7 +96,6 @@ export function StorageSettings({
       async () => {
         await post('admin/storage', values);
         setAdding(false);
-        setProvider('oci');
       },
       label(
         '저장소를 등록했습니다. 연결을 시험하세요.',
@@ -201,67 +175,11 @@ export function StorageSettings({
       )}
       <div id="storage-add" hidden={!adding}>
         {adding && (
-          <form className="storage-form storage-add-form" onSubmit={register}>
-            <label>
-              {label('표시 이름', 'Display name')}
-              <input name="displayName" autoFocus required maxLength={100} />
-            </label>
-            <label>
-              {label('사업자', 'Provider')}
-              <select
-                name="provider"
-                value={provider}
-                onChange={(e) => setProvider(e.target.value)}
-              >
-                <option value="oci">OCI</option>
-                <option value="naver">NAVER Cloud</option>
-              </select>
-            </label>
-            {provider === 'oci' ? (
-              <>
-                <label>
-                  {label('OCI 리전', 'OCI region')}
-                  <input name="region" placeholder="ap-seoul-1" required />
-                </label>
-                <label>
-                  {label('OCI 네임스페이스', 'OCI namespace')}
-                  <input name="namespace" required />
-                </label>
-              </>
-            ) : (
-              <label>
-                {label('NAVER 리전', 'NAVER region')}
-                <select name="region">
-                  {[
-                    'kr-standard',
-                    'us-standard',
-                    'sg-standard',
-                    'jp-standard',
-                    'de-standard',
-                  ].map((region) => (
-                    <option key={region}>{region}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label>
-              {label('버킷 이름', 'Bucket name')}
-              <input name="bucket" required />
-            </label>
-            <CredentialsFields />
-            <div className="storage-form-actions">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setAdding(false)}
-              >
-                {label('취소', 'Cancel')}
-              </button>
-              <button className="primary" disabled={busy}>
-                {label('저장소 등록', 'Register storage')}
-              </button>
-            </div>
-          </form>
+          <StorageRegistration
+            busy={busy}
+            onRegister={register}
+            onCancel={() => setAdding(false)}
+          />
         )}
       </div>
       <div className="storage-list">
@@ -279,6 +197,8 @@ export function StorageSettings({
             editing?.id === row.id && editing.field === 'name';
           const editingKeys =
             editing?.id === row.id && editing.field === 'credentials';
+          const importing =
+            editing?.id === row.id && editing.field === 'import';
           const providerName =
             row.provider === 'naver'
               ? 'NAVER Cloud'
@@ -410,6 +330,16 @@ export function StorageSettings({
               >
                 <dl className="storage-details">
                   <div>
+                    <dt>{label('연결 설정', 'Configuration source')}</dt>
+                    <dd>
+                      {row.configurationSource === 'database'
+                        ? label('DB 관리', 'Database')
+                        : row.configurationSource === 'recovery'
+                          ? label('복원 환경', 'Recovery configuration')
+                          : label('환경 설정', 'Server environment')}
+                    </dd>
+                  </div>
+                  <div>
                     <dt>{label('버킷', 'Bucket')}</dt>
                     <dd>{row.bucket || '—'}</dd>
                   </div>
@@ -427,6 +357,21 @@ export function StorageSettings({
                   </div>
                 </dl>
                 <div className="storage-actions storage-management-actions">
+                  {row.canImportEnvironment && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-expanded={importing}
+                      aria-controls={'storage-import-' + row.id}
+                      onClick={() =>
+                        setEditing(
+                          importing ? null : { id: row.id, field: 'import' },
+                        )
+                      }
+                    >
+                      {label('DB 관리로 전환', 'Switch to database management')}
+                    </button>
+                  )}
                   {active && (
                     <button
                       type="button"
@@ -481,6 +426,49 @@ export function StorageSettings({
                         : label('파일 쓰기 중지', 'Pause file writes')}
                     </button>
                   )}
+                </div>
+                <div
+                  id={'storage-import-' + row.id}
+                  className="storage-import"
+                  hidden={!importing}
+                >
+                  <p>
+                    {label(
+                      '현재 OCI 버킷과 키를 그대로 사용합니다. 기존 파일과 원문 링크가 유지됩니다.',
+                      'This uses the current OCI bucket and credentials. Existing files and source links stay available.',
+                    )}
+                  </p>
+                  <div className="storage-form-actions">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setEditing(null)}
+                    >
+                      {label('취소', 'Cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={busy}
+                      onClick={() =>
+                        void action(
+                          async () => {
+                            await post(
+                              'admin/storage/' + row.id + '/import-environment',
+                              {},
+                            );
+                            setEditing(null);
+                          },
+                          label(
+                            '검증한 OCI 연결을 DB에 저장했습니다.',
+                            'Verified OCI connection saved to the database.',
+                          ),
+                        )
+                      }
+                    >
+                      {label('연결 시험 후 전환', 'Test and switch')}
+                    </button>
+                  </div>
                 </div>
                 {editingKeys && (
                   <form

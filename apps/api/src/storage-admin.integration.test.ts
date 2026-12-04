@@ -20,7 +20,11 @@ import {
 import { migrate } from './database.js';
 import { driveRouter } from './drive.js';
 import { objectStorage } from './object-storage.js';
-import { storageTarget } from '../../../scripts/recovery/storage.mjs';
+import {
+  credentialContext,
+  openSecret,
+  storageTarget,
+} from '../../../scripts/recovery/storage.mjs';
 import { embeddingProvider, indexNext } from './embeddings.js';
 import { readText } from './drive-reads.js';
 import { previewLink } from './evidence-search.js';
@@ -29,7 +33,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 test(
-  'administrator renames storage, verifies connections, activates roots and rotates working credentials',
+  'administrator manages and discovers storage while preserving existing file links and versions',
   { timeout: 100000 },
   async (t) => {
     const base = process.env;
@@ -70,6 +74,7 @@ test(
       CIBO_EMBED_API_KEY: 'initial-key',
     };
     let blockedBucket: string | undefined;
+    let blockBucketListing = false;
     const makeTarget: typeof storageTarget = (coords, creds) => {
       const target = storageTarget(
         { ...coords, endpoint: base.S3_ENDPOINT! },
@@ -77,6 +82,11 @@ test(
       );
       target.s3.middlewareStack.add(
         (next, context) => async (args) => {
+          if (
+            blockBucketListing &&
+            context.commandName === 'ListBucketsCommand'
+          )
+            throw new Error('Fixture account cannot list buckets');
           if (
             target.bucket === blockedBucket &&
             context.commandName === 'GetObjectCommand'
@@ -278,6 +288,29 @@ test(
       await initialStorage.getByText(env.S3_BUCKET).isVisible(),
       true,
     );
+    await initialStorage.getByText('환경 설정', { exact: true }).waitFor();
+    const store = async () =>
+      (await db.query('SELECT * FROM object_storage WHERE storage_id=1'))
+        .rows[0];
+    const initialBinding = await store();
+    const importPath = 'admin/storage/1/import-environment';
+    assert.equal(
+      (
+        await ctx.request.post(origin + '/api/' + importPath, {
+          headers: { Origin: origin },
+          data: {},
+        })
+      ).status(),
+      403,
+    );
+    blockedBucket = env.S3_BUCKET;
+    try {
+      assert.equal((await api(importPath)).status(), 422);
+    } finally {
+      blockedBucket = undefined;
+    }
+    assert.deepEqual(await store(), initialBinding);
+    assert.deepEqual(await roots(), before);
     await management.click();
     assert.equal(await page.getByLabel('표시 이름').isVisible(), false);
 
@@ -328,13 +361,54 @@ test(
     await button('저장소 추가').click();
     await page.getByLabel('표시 이름').fill('프로젝트 자료');
     await page.getByLabel('사업자').selectOption('naver');
-    await page.getByLabel('버킷 이름').fill(buckets[1]);
     await page
       .getByLabel('Access Key ID', { exact: true })
       .fill(keys.accessKeyId);
     await page
       .getByLabel('Secret Access Key', { exact: true })
       .fill(keys.secretAccessKey);
+    const listPath = 'admin/storage/buckets';
+    assert.equal(
+      (
+        await ctx.request.post(origin + '/api/' + listPath, {
+          headers: { Origin: origin },
+          data: {},
+        })
+      ).status(),
+      403,
+    );
+    blockBucketListing = true;
+    await button('버킷 목록 불러오기').click();
+    await page
+      .getByText('목록을 확인할 수 없습니다.', { exact: false })
+      .waitFor();
+    assert.equal(
+      await page.getByLabel('버킷 목록', { exact: true }).isVisible(),
+      false,
+    );
+    await page.getByLabel('버킷 이름').fill(buckets[2]);
+    blockBucketListing = false;
+    const listResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/' + listPath,
+    );
+    await button('버킷 목록 불러오기').click();
+    const listed = await listResponse;
+    assert.equal(listed.status(), 200, await listed.text());
+    assert.ok((await listed.json()).buckets.includes(buckets[1]));
+    const picker = page.getByRole('combobox', {
+      name: '버킷 목록',
+      exact: true,
+    });
+    await picker.selectOption(buckets[1], { timeout: 4000 });
+    assert.equal(await page.getByLabel('버킷 이름').inputValue(), buckets[1]);
+    assert.deepEqual(await roots(), renamedRoots);
+    assert.equal(
+      (await db.query('SELECT count(*)::int AS n FROM object_storage')).rows[0]
+        .n,
+      1,
+    );
     await button('저장소 등록').click();
     const card = page
       .locator('.storage-settings article')
@@ -343,6 +417,10 @@ test(
     await activate.waitFor();
     assert.ok(await activate.isDisabled());
     assert.equal((await api('admin/storage/2/activate')).status(), 409);
+    assert.equal(
+      (await api('admin/storage/2/import-environment')).status(),
+      409,
+    );
     assert.equal(
       (await rename(page.request, 2, ' ' + newName + ' ')).status(),
       409,
@@ -654,6 +732,83 @@ test(
           [0, checksum(originalText)],
         ],
       );
+      const versionList = async () => {
+        const response = await page.request.get(
+          origin + '/api/files/' + legacyId + '/versions',
+        );
+        assert.equal(response.status(), 200);
+        return response.json();
+      };
+      const beforeVersions = await versionList();
+      const beforeImportRoots = await roots();
+      await seedSource(legacyId, replacement);
+      const sourceBeforeImport = await readText(db, 1, legacyId, 0, 1);
+      const linkBeforeImport = previewLink(
+        origin,
+        legacyId,
+        0,
+        0,
+        [...replacement].length,
+        sourceBeforeImport.revision,
+        true,
+      );
+      await page
+        .locator('#desktop-sidebar summary[aria-label="계정 메뉴"]')
+        .click();
+      await button('설정').click();
+      await button('저장소 연결').click();
+      const ociConnection = page.locator('.storage-entry').filter({
+        has: page.getByRole('heading', { name: newName, exact: true }),
+      });
+      await ociConnection.getByRole('button', { name: '연결 관리' }).click();
+      await ociConnection
+        .getByRole('button', { name: 'DB 관리로 전환' })
+        .click();
+      await ociConnection
+        .getByRole('button', { name: '연결 시험 후 전환' })
+        .click();
+      await ociConnection.getByText('DB 관리', { exact: true }).waitFor();
+      await page.getByText('검증한 OCI 연결을 DB에 저장했습니다.').waitFor();
+      const imported = await store();
+      assert.equal(imported.storage_id, 1);
+      assert.equal(imported.bucket, env.S3_BUCKET);
+      assert.equal(imported.endpoint, env.S3_ENDPOINT);
+      assert.equal(imported.region, env.S3_REGION);
+      assert.ok(imported.sealed_credentials);
+      assert.equal(
+        imported.sealed_credentials.includes(keys.secretAccessKey),
+        false,
+      );
+      assert.deepEqual(
+        openSecret(
+          env,
+          credentialContext(imported),
+          imported.sealed_credentials,
+        ),
+        keys,
+      );
+      assert.equal((await api(importPath)).status(), 200);
+      assert.equal(
+        (await store()).sealed_credentials,
+        imported.sealed_credentials,
+      );
+      assert.deepEqual(await roots(), beforeImportRoots);
+      assert.deepEqual(await versionList(), beforeVersions);
+      const currentFile = await page.request.get(
+        origin + '/api/files/' + legacyId,
+      );
+      assert.equal(await currentFile.text(), replacement);
+      const sourcePage = await page.context().newPage();
+      try {
+        await sourcePage.goto(linkBeforeImport);
+        await sourcePage
+          .locator('.markdown-paper [data-citation="true"]')
+          .filter({ hasText: replacement })
+          .first()
+          .waitFor({ timeout: 6000 });
+      } finally {
+        await sourcePage.close();
+      }
       const restored = await api('files/' + legacyId + '/versions/restore', {
         sourceRevision: 0,
         expectedRevision: 1,

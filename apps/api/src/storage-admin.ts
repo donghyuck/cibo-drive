@@ -4,6 +4,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  paginateListBuckets,
   PutObjectCommand,
 } from '@aws-sdk/client-s3';
 import { z } from 'zod';
@@ -13,9 +14,9 @@ import { HttpError, nameOf, transaction } from './drive-db.js';
 import { storageFor, type StorageTarget } from './object-storage.js';
 import {
   credentialContext,
+  legacyStorageId,
   sealSecret,
   storageTarget,
-  type Coordinates,
 } from '../../../scripts/recovery/storage.mjs';
 
 const naverRegions: Record<string, string> = {
@@ -30,17 +31,17 @@ const keys = z.object({
   secretAccessKey: z.string().min(1).max(2048),
 });
 const displayNameSchema = z.string().min(1).max(100);
-const registration = keys.extend({
+const connection = keys.extend({
   provider: z.enum(['oci', 'naver']),
   region: z.string().trim().toLowerCase().max(64),
   namespace: z.string().trim().toLowerCase().max(64).optional(),
+});
+const registration = connection.extend({
   bucket: z.string().trim().min(1).max(255),
   displayName: displayNameSchema,
 });
-function coordinates(input: z.infer<typeof registration>): Coordinates {
-  const { region, bucket, provider, namespace } = input;
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(bucket))
-    throw new HttpError(400, '버킷 이름을 확인하세요.');
+function connectionCoordinates(input: z.infer<typeof connection>) {
+  const { region, provider, namespace } = input;
   let host: string;
   if (provider === 'naver') {
     if (!Object.hasOwn(naverRegions, region))
@@ -56,7 +57,7 @@ function coordinates(input: z.infer<typeof registration>): Coordinates {
     host =
       namespace + '.compat.objectstorage.' + region + '.oci.customer-oci.com';
   }
-  return { region, bucket, endpoint: 'https://' + host };
+  return { region, endpoint: 'https://' + host };
 }
 
 function physicalAddress(endpoint: string, bucket: string) {
@@ -155,29 +156,72 @@ export function storageAdmin(settings: Settings) {
     db = settings.db,
     env = settings.serverEnv ?? process.env;
   const makeTarget = settings.makeStorageTarget ?? storageTarget;
+  const recovery = env.CIBO_STORAGE_BINDING_MODE === 'recovery';
   router.get('/', async (_req, res) => {
     const { rows } =
       await db.query(`SELECT storage_id AS id, display_name AS name,provider,region,bucket,
-      connection_state AS state,tested_at AS "testedAt",writes_paused AS "writesPaused" FROM object_storage ORDER BY storage_id`);
+      connection_state AS state,tested_at AS "testedAt",writes_paused AS "writesPaused",
+      sealed_credentials IS NOT NULL AS managed FROM object_storage ORDER BY storage_id`);
     res.json(
-      rows.map((row) => {
+      rows.map(({ managed, ...row }) => {
         const coord = environmentCoordinates(env, row.id);
         return {
           ...row,
-          provider: row.provider ?? (row.id === 1 ? 'oci' : null),
-          region: row.region ?? coord?.region ?? null,
-          bucket: row.bucket ?? coord?.bucket ?? null,
+          provider: row.provider ?? (row.id === legacyStorageId ? 'oci' : null),
+          region: (!recovery ? row.region : null) ?? coord?.region ?? null,
+          bucket: (!recovery ? row.bucket : null) ?? coord?.bucket ?? null,
+          configurationSource: recovery
+            ? 'recovery'
+            : managed
+              ? 'database'
+              : 'environment',
+          canImportEnvironment:
+            row.id === legacyStorageId &&
+            !recovery &&
+            !managed &&
+            (!row.provider || row.provider === 'oci') &&
+            Boolean(coord),
         };
       }),
     );
   });
   router.use((_req, _res, next) => {
-    if (env.CIBO_STORAGE_BINDING_MODE === 'recovery')
+    if (recovery)
       throw new HttpError(
         409,
         '복원용 버킷 매핑 중에는 연결 설정을 변경할 수 없습니다.',
       );
     next();
+  });
+  router.post('/buckets', async (req, res) => {
+    const parsed = connection.safeParse(req.body);
+    if (!parsed.success)
+      throw new HttpError(400, '리전과 인증 키 등 연결 정보를 확인하세요.');
+    // The account-level paginator uses only the provider endpoint and credentials.
+    const { s3 } = makeTarget(
+      { ...connectionCoordinates(parsed.data), bucket: '' },
+      keys.parse(parsed.data),
+    );
+    try {
+      const buckets = new Set<string>();
+      const signal = AbortSignal.timeout(8000);
+      for await (const page of paginateListBuckets(
+        { client: s3 },
+        {},
+        { abortSignal: signal },
+      )) {
+        for (const bucket of page.Buckets ?? [])
+          if (bucket.Name) buckets.add(bucket.Name);
+      }
+      res.json({ buckets: [...buckets].sort() });
+    } catch {
+      throw new HttpError(
+        422,
+        '버킷 목록을 불러오지 못했습니다. 버킷 이름을 직접 입력할 수 있습니다.',
+      );
+    } finally {
+      s3.destroy();
+    }
   });
   router.post('/', async (req, res) => {
     const parsed = registration.safeParse(req.body);
@@ -187,8 +231,10 @@ export function storageAdmin(settings: Settings) {
         '표시 이름, 저장소 정보와 인증 키를 확인하세요.',
       );
     requireMasterKey(env);
-    const input = parsed.data,
-      coord = coordinates(input),
+    const input = parsed.data;
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(input.bucket))
+      throw new HttpError(400, '버킷 이름을 확인하세요.');
+    const coord = { ...connectionCoordinates(input), bucket: input.bucket },
       displayName = nameOf(input.displayName);
     const physical = physicalAddress(coord.endpoint, coord.bucket);
     const id = await transaction(db, async (tx) => {
@@ -278,7 +324,12 @@ export function storageAdmin(settings: Settings) {
     if (!rowCount) throw new HttpError(404, '활성 저장소를 찾을 수 없습니다.');
     res.sendStatus(204);
   });
-  for (const action of ['test', 'credentials', 'activate'] as const) {
+  for (const action of [
+    'test',
+    'credentials',
+    'activate',
+    'import-environment',
+  ] as const) {
     router.post('/:id/' + action, async (req, res) => {
       const id = Number(req.params.id);
       const ok = await transaction(db, async (tx) => {
@@ -304,15 +355,40 @@ export function storageAdmin(settings: Settings) {
           );
           return true;
         }
-        if (action === 'credentials') {
+        if (action === 'credentials' || action === 'import-environment') {
+          const importing = action === 'import-environment';
+          if (
+            importing &&
+            (id !== legacyStorageId || (row.provider && row.provider !== 'oci'))
+          )
+            throw new HttpError(
+              409,
+              '기존 OCI 기본 저장소만 전환할 수 있습니다.',
+            );
+          // A retry or a concurrent key rotation must never replace a saved key.
+          if (importing && row.sealed_credentials) return true;
           requireMasterKey(env);
-          const result = keys.safeParse(req.body);
-          if (!result.success)
-            throw new HttpError(400, '새 인증 키를 확인하세요.');
-          const coords = row.endpoint ? row : environmentCoordinates(env, id);
+          let credentials;
+          if (importing) {
+            const accessKeyId = env.S3_ACCESS_KEY_ID;
+            const secretAccessKey = env.S3_SECRET_ACCESS_KEY;
+            if (!accessKeyId || !secretAccessKey)
+              throw new HttpError(
+                409,
+                '서버의 기존 OCI 인증 키가 설정되어 있지 않습니다.',
+              );
+            credentials = { accessKeyId, secretAccessKey };
+          } else {
+            const result = keys.safeParse(req.body);
+            if (!result.success)
+              throw new HttpError(400, '새 인증 키를 확인하세요.');
+            credentials = result.data;
+          }
+          const coords =
+            !importing && row.endpoint ? row : environmentCoordinates(env, id);
           if (!coords)
             throw new HttpError(409, '저장소의 기존 연결 설정이 없습니다.');
-          const target = makeTarget(coords, result.data);
+          const target = makeTarget(coords, { ...credentials });
           try {
             await testBucket(target);
           } finally {
@@ -321,7 +397,7 @@ export function storageAdmin(settings: Settings) {
           const sealed = sealSecret(
             env,
             credentialContext({ ...coords, storage_id: id }),
-            result.data,
+            credentials,
           );
           await tx.query(
             `UPDATE object_storage SET sealed_credentials=$2,endpoint=$3,bucket=$4,region=$5,

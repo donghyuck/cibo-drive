@@ -83,6 +83,15 @@ export function BackupSettings() {
   return (
     <section className="admin backup-settings">
       <h1>백업 관리</h1>
+      <p>
+        <strong>백업 대상</strong> Cibo Drive가 관리하는 Object Storage의 파일
+        원본과 보관 버전, PostgreSQL의 파일 정보·폴더·접근 권한·검색 색인을 함께
+        저장합니다.
+      </p>
+      <p>
+        <strong>보관 위치</strong> 암호화 사본은 백업 서버에 보관합니다. 원격
+        백업이 설정되어 있으면 전용 백업 버킷에도 저장합니다.
+      </p>
       {message && <p role="status">{message}</p>}
       {policy && (
         <>
@@ -105,7 +114,8 @@ export function BackupSettings() {
             </label>
             <label>
               주기{' '}
-              <select className="form-select"
+              <select
+                className="form-select"
                 aria-label="주기"
                 value={policy.frequency}
                 onChange={(e) =>
@@ -119,7 +129,8 @@ export function BackupSettings() {
             {policy.frequency === 'weekly' && (
               <label>
                 요일{' '}
-                <select className="form-select"
+                <select
+                  className="form-select"
                   aria-label="요일"
                   value={policy.weekday}
                   onChange={(e) =>
