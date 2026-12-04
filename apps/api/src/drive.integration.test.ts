@@ -1864,6 +1864,40 @@ test('team approval, space access and original file lifecycle', async (t) => {
     folderId:catalogFolder,cards:'1',topics:'1',keyword:'API',
   }),member)).json();
   assert.ok(topicMatches.some((file:{id:string})=>file.id===annotated));
+  for (const [id,topics] of [
+    [historical,['연관성 기준','공통 주제']],
+    [unrelated,['의미 근접']],
+  ] as const) {
+    await db.query(`UPDATE doc_artcl_txt SET catalog_json=jsonb_set(catalog_json,'{browseTopics}',$2::jsonb),
+        idx_stts_cd='ready',idx_mdl_nm=$3 WHERE artcl_idntfr=$1`,[id,JSON.stringify(topics),provider.model]);
+    await db.query(`INSERT INTO doc_sctn_idx(artcl_idntfr,sctn_sn,emb_vctr) VALUES ($1,0,ARRAY[1,0]::real[])
+      ON CONFLICT (artcl_idntfr,sctn_sn) DO UPDATE SET emb_vctr=excluded.emb_vctr`,[id]);
+  }
+  const relationPath='keywords/relations?'+new URLSearchParams({folderId:catalogFolder,keyword:'연관성 기준'});
+  assert.equal((await request(relationPath)).status,401);
+  const relationResponse=await request(relationPath,member);
+  assert.equal(relationResponse.status,200);
+  const related=await relationResponse.json();
+  assert.equal(related.center.count,1);
+  const jointlyTagged=related.related.find((item:{label:string})=>item.label==='공통 주제');
+  assert.equal(jointlyTagged?.shared,1);
+  assert.equal(jointlyTagged?.co,1);
+  assert.ok(Math.abs(jointlyTagged?.weight-1)<1e-9);
+  const semantic=related.related.find((item:{label:string})=>item.label==='의미 근접');
+  assert.equal(semantic?.shared,0);
+  assert.equal(semantic?.weight,.3);
+  const pairPath='search?'+new URLSearchParams({
+    folderId:catalogFolder,cards:'1',topics:'1',keyword:'연관성 기준',related:'공통 주제',
+  });
+  const pairResponse=await request(pairPath,member);
+  assert.equal(pairResponse.status,200);
+  assert.deepEqual((await pairResponse.json()).map((item:{id:string})=>item.id),[historical]);
+  assert.equal((await change(unrelated,'trash')).status,204);
+  assert.ok(!(await (await request(relationPath,member)).json()).related.some((item:{label:string})=>item.label==='의미 근접'));
+  assert.equal((await change(historical,'trash')).status,204);
+  assert.equal((await (await request(relationPath,member)).json()).center,null);
+  assert.deepEqual(await (await request(pairPath,member)).json(),[]);
+
   const {rows:modelUsage}=await db.query(`SELECT usage_type_cd AS purpose, token_cnt::int AS tokens
     FROM embed_use_stats WHERE mdl_nm=$1 ORDER BY usage_type_cd`,['fixture-topic']);
   assert.deepEqual(modelUsage,[{purpose:'topic_generation',tokens:100},{purpose:'topic_verification',tokens:100}]);

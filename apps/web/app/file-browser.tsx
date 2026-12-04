@@ -126,10 +126,12 @@ export function FileBrowser({
   const catalogLabel = useCatalogLabel();
   const [driveKeyword,setDriveKeyword] = useState('');
   const [explorerKeyword,setExplorerKeyword] = useState('');
+  const [topicPair,setTopicPair] = useState<{scope:string;label:string}>();
   const [topicScope,setTopicScope] = useState<'folder'|'space'>('folder');
   const keywordView = mode === 'keywords';
   const keyword = keywordView ? explorerKeyword : driveKeyword;
-  const setKeyword = keywordView ? setExplorerKeyword : setDriveKeyword;
+  const selectTopic = (label:string)=>{setTopicPair(undefined);setExplorerKeyword(label);};
+  const setKeyword = keywordView ? selectTopic : setDriveKeyword;
   const [selecting,setSelecting] = useState(false);
   const [selected,setSelected] = useState<string[]>([]);
   const [requesting,setRequesting] = useState(false);
@@ -231,10 +233,15 @@ export function FileBrowser({
   const keywordFilter = keywordKey(keyword);
   const filenameQuery = keywordView ? '' : query.trim();
   const scopedFolder = (keywordView ? topicScope : searchScope) === 'folder' ? folder.current.id : undefined;
+  const pairScope=JSON.stringify([scopedFolder,keywordFilter]);
+  const relatedTopic=keywordView && topicPair?.scope===pairScope ? topicPair.label : '';
+  const relatedKey=keywordKey(relatedTopic);
+  const shownTopic=relatedTopic ? keyword+' + '+relatedTopic : keyword;
   const searchQuery = active && (mode === 'files' || keywordView) && (filenameQuery || keywordFilter)
     ? new URLSearchParams({
       q:filenameQuery,cards:'1',folders:'1',
       ...(keywordView ? {topics:'1'} : {}),
+      ...(relatedKey ? {related:relatedKey} : {}),
       ...(scopedFolder ? {folderId:scopedFolder} : {}),
       ...(keywordFilter ? {keyword:keywordFilter} : {}),
     }).toString()
@@ -456,7 +463,7 @@ export function FileBrowser({
     Number(!!keywordFilter) + Number(!!catalogFilter) + Number(!!currentProject);
   const effectiveFilter = keywordView ? '전체' : filter;
   const showWorkspaceImage = !keywordView && !current.parent_id && !searchQuery;
-  const selectionKey = JSON.stringify([current.id,mode,filenameQuery,keywordFilter,searchScope,filter,catalogFilter,currentProject]);
+  const selectionKey = JSON.stringify([current.id,mode,filenameQuery,keywordFilter,relatedKey,searchScope,filter,catalogFilter,currentProject]);
   useEffect(()=>{setFileInformation(null);},[selectionKey,active,grid,desktopList]);
   useEffect(()=>{
     setSelecting(false);
@@ -682,15 +689,16 @@ export function FileBrowser({
           <small id="upload-hint">{uploadHint}</small>
         </div>}
         {keywordView && active && <KeywordExplorer folderId={scopedFolder} revision={revision}
-          folderName={current.name} scope={topicScope} onScopeChange={setTopicScope}
-          selected={keywordFilter} onSelect={setExplorerKeyword}/>}
+          folderName={current.name} scope={topicScope} onScopeChange={scope=>{setTopicPair(undefined);setTopicScope(scope);}}
+          selected={keywordFilter} paired={relatedKey} onSelect={selectTopic}
+          onPair={label=>setTopicPair(label ? {scope:pairScope,label} : undefined)}/>}
         {(!keywordView || searchQuery) && <div className={keywordView ? 'tools keyword-results-tools' : 'tools drive-controls'} data-filters-open={filtersOpen}>
           {keywordView ? <div className="keyword-results-heading">
             <h2 id="keyword-results-title">{label('관련 문서','Related documents')}</h2>
             <p role="status">{remote?.query===searchQuery && !remote.error
-              ? label(`‘${keyword}’ · 표시된 파일 ${visible.length}개`,
-                `“${keyword}” · ${visible.length} ${visible.length===1 ? 'file' : 'files'} shown`)
-              : keyword}</p>
+              ? label(`‘${shownTopic}’ · 표시된 파일 ${visible.length}개`,
+                `“${shownTopic}” · ${visible.length} ${visible.length===1 ? 'file' : 'files'} shown`)
+              : shownTopic}</p>
           </div> : <div className="file-search-controls">
             <select className="form-select drive-search-scope" id={filterPanelId+'-scope'} aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
               <option value="folder">{label('현재 폴더와 하위 폴더','This folder and subfolders')}</option><option value="space">{label('팀 전체','Entire workspace')}</option>

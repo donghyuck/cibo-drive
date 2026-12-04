@@ -2,7 +2,7 @@
   background: var(--canvas);
 }
 .drive-shell .rail {
-  background: var(--canvas);
+  background: var(--rail);
 }
 .drive-shell .rail nav {
   min-height: 0;

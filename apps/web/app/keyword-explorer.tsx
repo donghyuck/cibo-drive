@@ -1,26 +1,30 @@
 import { Check, Search, Tags, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from './drive-api';
 import { keywordKey } from './catalog-fields';
 import { useDriveLocale } from './drive-language';
 import { ContentSkeleton } from './content-skeleton';
 import { WorkspaceHero } from './workspace-hero';
+import { KeywordRelations } from './keyword-relations';
 
 type KeywordCount = {key: string; label: string; count: number};
 
-export function KeywordExplorer({folderId, folderName, scope, onScopeChange, revision, selected, onSelect}: {
+export function KeywordExplorer({folderId, folderName, scope, onScopeChange, revision, selected, paired, onSelect, onPair}: {
   folderId?: string;
   folderName: string;
   scope: 'folder' | 'space';
   onScopeChange: (scope: 'folder' | 'space') => void;
   revision: number;
   selected: string;
+  paired: string;
+  onPair: (label: string) => void;
   onSelect: (keyword: string) => void;
 }) {
   const {label,language} = useDriveLocale();
   const requestKey = (folderId ?? '')+':'+revision;
   const [result,setResult] = useState<{key: string; items: KeywordCount[]; error?: string}>();
   const [query,setQuery] = useState('');
+  const field = useRef<HTMLInputElement>(null);
   const [showAll,setShowAll] = useState(false);
   useEffect(()=>{
     const request = new AbortController();
@@ -75,7 +79,7 @@ export function KeywordExplorer({folderId, folderName, scope, onScopeChange, rev
           <label htmlFor="keyword-topic-query">{label('키워드','Keyword')}</label>
           <div className="keyword-input-group">
             <div className="keyword-input"><Search size={17} aria-hidden="true" />
-              <input id="keyword-topic-query" type="search" maxLength={48}
+              <input ref={field} id="keyword-topic-query" type="search" maxLength={48}
                 placeholder={label('키워드 입력','Enter a keyword')}
                 value={query} onChange={event=>setQuery(event.currentTarget.value)} />
             </div>
@@ -113,6 +117,8 @@ export function KeywordExplorer({folderId, folderName, scope, onScopeChange, rev
           <X size={15} aria-hidden="true" />{label('키워드 선택 해제','Clear selected keyword')}
         </button>}
       </div>
+      <KeywordRelations folderId={folderId} revision={revision} selected={selected} paired={paired}
+        onPair={onPair} onTopic={value=>{apply(value);field.current?.focus({preventScroll:true});}}/>
     </div>
   </section>;
 }
