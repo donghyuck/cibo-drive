@@ -199,13 +199,16 @@ test(
     await page.getByText('루트를 활성화했습니다.').waitFor();
     assert.equal((await api('admin/storage/2/activate')).status(), 200);
     const root = (await roots()).find((r) => r.name === '프로젝트 자료')!;
-    await page
-      .locator('#desktop-sidebar')
-      .getByRole('button', { name: root.name, exact: true })
-      .click();
-    await page
-      .getByRole('heading', { name: root.name, level: 1, exact: true })
-      .waitFor();
+    assert.equal((await api('folders', {name:'NAVER 교차 검색', parent:root.id})).status(), 201);
+    await button('작업 공간으로 돌아가기').click();
+    const sidebarRoot = page.locator('#desktop-sidebar').getByRole('button', { name: root.name, exact: true });
+    await page.getByLabel('파일 검색 범위').selectOption('space');
+    await page.getByLabel('파일명 검색').fill('NAVER 교차 검색');
+    await button('NAVER 교차 검색').click();
+    await page.getByRole('heading', { name: 'NAVER 교차 검색', level: 1, exact: true }).waitFor();
+    assert.equal(await sidebarRoot.getAttribute('aria-current'), 'page');
+    await button('최상위로').click();
+    await page.getByRole('heading', { name: root.name, level: 1, exact: true }).waitFor();
     const upload = page.waitForResponse(
       (r) =>
         r.request().method() === 'POST' &&
@@ -218,12 +221,13 @@ test(
     });
     const uploaded = await upload;
     assert.equal(uploaded.status(), 201, await uploaded.text());
+    const uploadedFile = await uploaded.json();
     await page.getByText('note.md', { exact: true }).first().waitFor();
     const {
       rows: [file],
     } = await db.query(
-      'SELECT storage_id,s3_objt_key,artcl_idntfr FROM doc_artcl WHERE up_artcl_idntfr=$1',
-      [root.id],
+      'SELECT storage_id,s3_objt_key,artcl_idntfr FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_idntfr=$2',
+      [root.id, uploadedFile.id],
     );
     assert.equal(file.storage_id, 2);
     const bytes = await storage.s3.send(

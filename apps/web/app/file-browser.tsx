@@ -72,6 +72,7 @@ export function FileBrowser({
   writable,
   mode,
   onMode,
+  onRootChange,
   active,
   uploadLimit,
 }: {
@@ -82,6 +83,7 @@ export function FileBrowser({
   writable: boolean;
   mode: WorkspaceView;
   onMode: (mode: WorkspaceView) => void;
+  onRootChange: (rootId: string) => void;
   active: boolean;
   uploadLimit?: number;
 }) {
@@ -347,7 +349,9 @@ export function FileBrowser({
           ? ids.map((ancestor,position)=>({id:ancestor,name:names[position],parent_id:ids[position-1]??null}))
           : trail;
         setFolder(next);
-        setTrail(index < 0 ? [...ancestors,next.current] : trail.slice(0,index+1));
+        const nextTrail = index < 0 ? [...ancestors, next.current] : trail.slice(0, index + 1);
+        setTrail(nextTrail);
+        onRootChange(nextTrail[0].id);
         setQuery('');
         setKeyword('');
         setProjectFilter('');
@@ -586,8 +590,8 @@ export function FileBrowser({
           <button
             className="path-shortcut"
             disabled={busy || !current.parent_id}
-            onClick={() => navigate(initial.current.id)}
-            {...dropTarget(initial.current.id, trail[0].name)}
+            onClick={() => navigate(trail[0].id)}
+            {...dropTarget(trail[0].id, trail[0].name)}
           >
             <Home />
             {label('최상위로','Go to root')}
@@ -1011,7 +1015,7 @@ export function FileBrowser({
                 setFolder(await read(current.id));
               } catch (e) {
                 if ((e as { status?: number }).status !== 404) throw e;
-                const root = await read(initial.current.id);
+                const root = await read(trail[0].id);
                 setFolder(root);
                 setTrail([root.current]);
               }

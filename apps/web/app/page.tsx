@@ -110,6 +110,7 @@ export default function Drive() {
   const [folder, setFolder] = useState<Folder | null>(null);
   const [roots, setRoots] = useState<StorageRoot[]>([]);
   const [rootVisit, setRootVisit] = useState(0);
+  const [browsedRoot, setBrowsedRoot] = useState<string>();
   const navigationRequest = useRef(0);
   const [rootLoading, setRootLoading] = useState(false);
   async function refreshRoots() {
@@ -126,6 +127,7 @@ export default function Drive() {
       const url = new URL(location.href);
       if (url.searchParams.has('file')) history.replaceState(null, '', url.pathname);
       setFolder(next);
+      setBrowsedRoot(next.current.id);
       setRootVisit(n => n + 1);
     } finally {
       if (request === navigationRequest.current) setRootLoading(false);
@@ -189,6 +191,8 @@ export default function Drive() {
     if (request !== navigationRequest.current) return;
     setRoots(current?.roots ?? []);
     setFolder(current);
+    setBrowsedRoot(current?.current.id);
+    setRootVisit(n => n + 1);
     setAccounts(
       me.status === 'active' && me.role === 'admin'
         ? await api('admin/accounts')
@@ -248,7 +252,7 @@ export default function Drive() {
         {sessionChecked && !user && <ThemeSwitch />}
       </header>}
       {sessionChecked && user && !readingQuery && <Sidebar user={user} view={settingsPanel ? 'settings' : workspace}
-        roots={canSearch ? roots : []} currentRoot={folder?.current.id} onRoot={id=>void act(()=>selectRoot(id))}
+        roots={canSearch ? roots : []} currentRoot={browsedRoot} onRoot={id=>void act(()=>selectRoot(id))}
         canSearch={canSearch} canTrash={canTrash}
         onNavigate={next => {
           navigationRequest.current++;
@@ -376,7 +380,7 @@ export default function Drive() {
           <div className="drive-view" hidden={!!settingsPanel || rootLoading}>
             {folder && canSearch ? <FileBrowser key={user.id+folder.current.id+rootVisit} initial={folder} accountId={user.id}
               canClassify={user.role === 'admin'} canPurge={user.role === 'admin' || !!user.purge}
-              writable={user.role !== 'viewer'} mode={workspace} onMode={setWorkspace}
+              writable={user.role !== 'viewer'} mode={workspace} onMode={setWorkspace} onRootChange={setBrowsedRoot}
               active={!settingsPanel} uploadLimit={uploadLimit} />
             : <section className="welcome">
                 <h1>팀 문서 공간</h1>
