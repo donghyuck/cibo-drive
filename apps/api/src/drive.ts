@@ -1,3 +1,4 @@
+import { compareDocuments } from './compare-documents.js';
 import { embeddingKeyAdmin } from './embedding-key.js';
 import { storageAdmin, storageRoots } from './storage-admin.js';
 import type { storageTarget } from '../../../scripts/recovery/storage.mjs';
@@ -310,11 +311,21 @@ export function driveRouter(settings: Settings) {
       question.trim().length > 2000
     )
       throw new HttpError(400, '질문을 1~2,000자로 입력하세요.');
+    const folderId = z.uuid().optional().safeParse(req.body?.folderId);
+    if (!folderId.success) throw new HttpError(400,'검색할 저장소 루트를 확인하세요.');
     if (!settings.embeddings)
       throw new HttpError(
         503,
         '질문 검색용 임베딩 모델이 설정되지 않았습니다.',
       );
+    if (req.body?.compare === true) {
+      res.json(await compareDocuments(db,settings.embeddings,origin,res.locals.user.space_id,
+        {kind:'web',hash:digest(req)},{
+          ...parseDocumentFilters(req.body),question:question.trim(),folderId:folderId.data,
+          includeWorkDocuments:true,includeToc:false,includeCover:false,limit:5,offset:0,evidencePerBook:2,
+        }));
+      return;
+    }
     res.json(
       await searchPassages(
         db,
@@ -324,7 +335,7 @@ export function driveRouter(settings: Settings) {
         { kind: 'web', hash: digest(req) },
         question.trim(),
         5,
-        undefined, undefined, parseDocumentFilters(req.body),
+        undefined, undefined, parseDocumentFilters(req.body), folderId.data,
       ),
     );
   });

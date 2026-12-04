@@ -1,4 +1,5 @@
 import { useDriveLocale } from './drive-language';
+import type { StorageRoot } from './storage-settings';
 import { ListFileInformation, listFileInfoId } from './file-information';
 import { ContentSkeleton } from './content-skeleton';
 import { KeywordExplorer } from './keyword-explorer';
@@ -73,6 +74,7 @@ export function FileBrowser({
   mode,
   onMode,
   onRootChange,
+  roots,
   active,
   uploadLimit,
 }: {
@@ -84,6 +86,7 @@ export function FileBrowser({
   mode: WorkspaceView;
   onMode: (mode: WorkspaceView) => void;
   onRootChange: (rootId: string) => void;
+  roots: StorageRoot[];
   active: boolean;
   uploadLimit?: number;
 }) {
@@ -579,7 +582,7 @@ export function FileBrowser({
     >
       <div className="workspace-flow" inert={!!preview && active}>
       <div hidden={mode !== 'evidence'}>
-        <EvidenceSearch active={active && mode === 'evidence'} initialDocumentType={catalogFilter}
+        <EvidenceSearch roots={roots} active={active && mode === 'evidence'} initialDocumentType={catalogFilter}
           initialProject={currentProject} open={hit=>openPreview({id:hit.fileId,name:hit.name,source:hit})}/>
       </div>
       <div hidden={mode !== 'files' && !keywordView}>

@@ -10,7 +10,12 @@ import { timed, timedSync } from './mcp-timing.js';
 import type pg from 'pg';
 import type { EmbeddingProvider } from './embeddings.js';
 import { tree } from './drive-reads.js';
-import { previewLink, questionTerms, tokenAccess } from './evidence-search.js';
+import {
+  previewLink,
+  questionTerms,
+  sessionAccess,
+  tokenAccess,
+} from './evidence-search.js';
 import { epubSourceLabel } from './passages.js';
 
 type Options = {
@@ -74,13 +79,20 @@ export async function compareDocuments(
   embeddings: EmbeddingProvider,
   origin: string,
   space: number,
-  hash: string,
+  credential: { kind: 'web' | 'mcp'; hash: string },
   options: Options,
 ) {
+  const paired =
+    !options.fileIds &&
+    !options.documentType &&
+    /제안\s*요청서|\brfp\b|request for proposal/iu.test(options.question) &&
+    /회의\s*록|meeting minutes/iu.test(options.question) &&
+    /최근|최신|\blatest\b|most recent/iu.test(options.question) &&
+    !/모든|전체|\b(?:all|every)\b/iu.test(options.question);
   const terms = questionTerms(options.question);
   const discoveryTerms = options.topic
     ? [options.topic]
-    : options.fileIds || options.folderId
+    : options.fileIds || (options.folderId && !paired)
       ? []
       : terms.filter(
           (term) =>
@@ -117,7 +129,8 @@ export async function compareDocuments(
   // Korean literals have no case variants and need no word-boundary checks.
   const topicTerms = [...topics];
   const literalMatches =
-    topicTerms.length > 0 && topicTerms.every((term) => /^[가-힣 ]+$/u.test(term))
+    topicTerms.length > 0 &&
+    topicTerms.every((term) => /^[가-힣 ]+$/u.test(term))
       ? topicTerms.flatMap((term) => [term, term.normalize('NFD')])
       : null;
   const contentsRequested = asksForContents.test(options.question);
@@ -125,13 +138,15 @@ export async function compareDocuments(
   const includeToc = options.includeToc ?? (!compact || contentsRequested);
   const includeCover = options.includeCover ?? !compact;
   const workMode =
+    paired ||
     options.includeWorkDocuments === true ||
     Boolean(options.documentType || options.project || options.keyword);
   const vector = await questionEmbedding(
     embeddings,
     space,
     options.question,
-    'compare',
+    credential.kind === 'web' ? 'compare-web' : 'compare',
+    options.folderId,
   );
   // PostgreSQL stores real[] values. Use the same precision for the norm, which
   // is independent of the passage and needs to be computed only once.
@@ -141,9 +156,10 @@ export async function compareDocuments(
       return sum + value * value;
     }, 0),
   );
-  const cosine = process.env.CIBO_PGVECTOR === 'true'
-    ? `SELECT nullif(1 - (i.emb_vctr::public.vector OPERATOR(public.<=>) ($2::real[])::public.vector), 'NaN'::float8) AS sim WHERE $14::float8 > 0`
-    : `SELECT sum(x::float8*($2::real[])[n])/nullif(sqrt(sum(x::float8*x))*$14::float8,0) AS sim
+  const cosine =
+    process.env.CIBO_PGVECTOR === 'true'
+      ? `SELECT nullif(1 - (i.emb_vctr::public.vector OPERATOR(public.<=>) ($2::real[])::public.vector), 'NaN'::float8) AS sim WHERE $14::float8 > 0`
+      : `SELECT sum(x::float8*($2::real[])[n])/nullif(sqrt(sum(x::float8*x))*$14::float8,0) AS sim
         FROM unnest(i.emb_vctr) WITH ORDINALITY v(x,n)`;
   const {
     rows: [page],
@@ -151,22 +167,38 @@ export async function compareDocuments(
     db.query(
       tree +
         `,
-    permitted AS (${tokenAccess('$5')}),
+    permitted AS (${credential.kind === 'web' ? sessionAccess : tokenAccess('$5')}),
     scoped AS MATERIALIZED (
       SELECT a.artcl_idntfr AS id,a.artcl_nm AS name,a.cn_ver_no AS revision,
         CASE WHEN $15::boolean THEN a.project_nm END AS project,
-        CASE WHEN $15::boolean THEN ${catalogType('a')} END AS document_type
-      FROM tree a LEFT JOIN doc_artcl_txt t ON $15::boolean AND t.artcl_idntfr=a.artcl_idntfr
+        CASE WHEN $24::boolean AND ${catalogType('a')}='unclassified' THEN
+          CASE WHEN a.artcl_nm ~* '제안[ ]*요청서|rfp' THEN 'proposal'
+               WHEN a.artcl_nm ~* '회의[ ]*록|meeting minutes' THEN 'meeting'
+               ELSE 'unclassified' END
+          WHEN $15::boolean THEN ${catalogType('a')} END AS document_type,
+        CASE WHEN $24::boolean THEN substring(
+          t.src_sctn_list->0->>'text' FROM '(?:회의일시?|일시|meeting date)[[:space:]:：]*(20[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01]))'
+        ) END AS meeting_date,
+        os.display_name AS root
+      FROM tree a JOIN object_storage os USING(storage_id) LEFT JOIN doc_artcl_txt t ON $15::boolean AND t.artcl_idntfr=a.artcl_idntfr
       WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
         AND a.s3_objt_key IS NOT NULL AND
           (lower(a.artcl_nm) ~ '[.](pdf|epub)$' OR ($15::boolean AND lower(a.artcl_nm) ~ '[.](docx|md|txt)$'))
         AND ($16::text[] IS NULL OR ${catalogType('a')}=ANY($16))
-        AND ($17::text IS NULL OR lower(a.project_nm)=lower($17))
-        ${options.keyword ? "AND "+matchesKeyword("a","$23") : ""}
+        AND ($17::text IS NULL OR lower(a.project_nm)=lower($17)
+          OR ($24 AND a.project_nm IS NULL AND strpos(lower(concat_ws(' ',a.artcl_nm,t.src_sctn_list->0->>'text')),lower($17))>0))
+        AND ${matchesKeyword('a', '$23')}
         AND ($3::uuid IS NULL OR $3=ANY(a.ids))
         AND ($4::uuid[] IS NULL OR a.artcl_idntfr=ANY($4))
+    ), named_project AS (
+      SELECT project FROM scoped WHERE $24::boolean AND project IS NOT NULL
+        AND strpos(lower($25::text),lower(project))>0
+      ORDER BY length(project) DESC,project LIMIT 1
+    ), requested_project AS (
+      SELECT coalesce($17::text,(SELECT project FROM named_project)) AS name WHERE $24
     ), metadata AS MATERIALIZED (
-      SELECT f.*,t.srch_sctn_list,t.cmp_sctn_ready,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
+      SELECT f.*,coalesce(f.project,(SELECT name FROM requested_project)) AS comparison_project,
+        t.srch_sctn_list,t.cmp_sctn_ready,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
         CASE WHEN $6::text IS NOT NULL AND
           concat_ws(' ',f.name,t.cmp_src_meta->>'title') COLLATE "C" ~* $6 THEN 0
           WHEN $6::text IS NOT NULL AND CASE WHEN lower(f.name) LIKE '%.pdf' THEN
@@ -175,8 +207,16 @@ export async function compareDocuments(
               WHERE s.heading COLLATE "C" ~* $6)
             END THEN 1 ELSE 4 END AS metadata_rank
       FROM scoped f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
+      WHERE (SELECT name FROM requested_project) IS NULL
+        OR lower(f.project)=(SELECT lower(name) FROM requested_project)
+        OR (f.project IS NULL AND strpos(lower(concat_ws(' ',f.name,t.src_sctn_list->0->>'text')),
+          (SELECT lower(name) FROM requested_project))>0)
     ), passage_rows AS MATERIALIZED (
       SELECT f.id,p.ordinal,p.unit,p.start_pos,
+        CASE WHEN $24::boolean THEN
+          (SELECT count(*)::int FROM unnest($10::text[]) AS query(term)
+            WHERE strpos(lower(normalize(p.body,NFC)),query.term)>0)
+          ELSE 0 END AS lexical_matches,
         CASE WHEN $22::text[] IS NOT NULL AND p.body IS NOT NULL THEN
           EXISTS (
             SELECT FROM unnest($22::text[]) AS topic(term)
@@ -197,12 +237,16 @@ export async function compareDocuments(
       FROM passage_rows WHERE topical GROUP BY id
     ), scored_scope AS MATERIALIZED (
       SELECT f.id FROM metadata f LEFT JOIN body_signals b ON b.id=f.id
-      ORDER BY f.metadata_rank,b.sections DESC NULLS LAST,f.name,f.id
+      ORDER BY CASE WHEN $24 THEN row_number() OVER (
+        PARTITION BY f.document_type ORDER BY
+          CASE WHEN f.document_type='meeting' THEN f.meeting_date END DESC NULLS LAST,
+          f.metadata_rank,b.sections DESC NULLS LAST,f.name,f.id) ELSE 1 END,
+        f.metadata_rank,b.sections DESC NULLS LAST,f.name,f.id
       LIMIT 40
     ), candidate_passages AS MATERIALIZED (
-      SELECT id,ordinal,unit,start_pos,topical FROM (
+      SELECT id,ordinal,unit,start_pos,topical,lexical_matches FROM (
         SELECT p.*,row_number() OVER (PARTITION BY p.id,p.topical
-          ORDER BY p.section_choice,mod(p.ordinal*997,1543),p.ordinal) AS n
+          ORDER BY p.lexical_matches DESC,p.section_choice,mod(p.ordinal*997,1543),p.ordinal) AS n
         FROM (SELECT r.*,row_number() OVER (PARTITION BY r.id,r.unit,r.start_pos
           ORDER BY r.ordinal) AS section_choice
           FROM passage_rows r JOIN scored_scope f ON f.id=r.id) p
@@ -223,7 +267,7 @@ export async function compareDocuments(
     ), samples AS MATERIALIZED (
       SELECT id,ordinal,unit,start_pos,topical,passage,navigation FROM (
         SELECT p.*,row_number() OVER (PARTITION BY p.id
-          ORDER BY (p.navigation=$18) DESC,p.question_match DESC,p.topical DESC,
+          ORDER BY (p.navigation=$18) DESC,p.lexical_matches DESC,p.question_match DESC,p.topical DESC,
             p.section_choice,mod(p.ordinal*997,1543),p.ordinal) AS n
         FROM (SELECT r.*,row_number() OVER (PARTITION BY r.id,r.unit,r.start_pos
           ORDER BY (r.navigation=$18) DESC,r.question_match DESC,r.topical DESC,r.ordinal) AS section_choice
@@ -241,21 +285,45 @@ export async function compareDocuments(
         WHERE strongest>=0.42
       ) hits WHERE position<=3 GROUP BY id HAVING count(*)>=2
     ), candidates AS MATERIALIZED (
-      SELECT a.id,a.name,a.revision,a.project,a.document_type,matched.rank,theme.strength,coalesce(body.sections,0) AS topical_sections
+      SELECT a.id,a.name,a.revision,a.comparison_project AS project,a.document_type,a.meeting_date,a.root,matched.rank,theme.strength,coalesce(body.sections,0) AS topical_sections
       FROM metadata a LEFT JOIN thematic theme ON theme.id=a.id
       LEFT JOIN body_signals body ON body.id=a.id
       CROSS JOIN LATERAL (SELECT CASE
         WHEN $6::text IS NULL THEN 4
         WHEN a.metadata_rank<2 THEN a.metadata_rank
-        WHEN body.sections>=2 OR (body.sections>=1 AND theme.strength IS NOT NULL) THEN 2
+        WHEN ($24 AND a.document_type IN ('proposal','meeting') AND body.sections>=1) OR body.sections>=2 OR (body.sections>=1 AND theme.strength IS NOT NULL) THEN 2
         WHEN theme.strength IS NOT NULL THEN 3 ELSE 4 END AS rank) matched
       WHERE $6::text IS NULL OR matched.rank<4 OR $4 IS NOT NULL
+    ), available_pairs AS (
+      SELECT lower(project) AS project FROM candidates
+      WHERE $24 AND project IS NOT NULL AND document_type IN ('proposal','meeting')
+      GROUP BY lower(project) HAVING count(DISTINCT document_type)=2
+    ), paired_project AS (
+      SELECT coalesce((SELECT lower(name) FROM requested_project),
+        (SELECT min(project) FROM available_pairs HAVING count(*)=1)) AS name
+    ), ordered_candidates AS (
+      SELECT *,row_number() OVER (ORDER BY type_position,least(rank,2),
+        topical_sections DESC,strength DESC NULLS LAST,rank,name,id) AS display_order
+      FROM (
+        SELECT *,CASE WHEN $24 AND (SELECT name FROM paired_project) IS NOT NULL THEN
+          row_number() OVER (PARTITION BY document_type ORDER BY
+            CASE WHEN document_type='meeting' THEN meeting_date END DESC NULLS LAST,
+            least(rank,2),topical_sections DESC,strength DESC NULLS LAST,rank,name,id)
+          ELSE row_number() OVER (ORDER BY least(rank,2),topical_sections DESC,strength DESC NULLS LAST,rank,name,id)
+          END AS type_position
+        FROM candidates
+        WHERE NOT $24 OR (document_type IN ('proposal','meeting') AND
+          ((SELECT name FROM paired_project) IS NULL OR lower(project)=(SELECT name FROM paired_project)))
+      ) ranked
+      WHERE NOT $24 OR type_position=1
     ), selected AS (
-      SELECT * FROM candidates ORDER BY least(rank,2),topical_sections DESC,strength DESC NULLS LAST,rank,name,id LIMIT $7 OFFSET $8
+      SELECT * FROM ordered_candidates ORDER BY display_order LIMIT $7 OFFSET $8
     ), evidence_passages AS MATERIALIZED (
       SELECT i.*,lower(normalize(i.passage->>'text',NFC)) AS body
       FROM selected f JOIN scores i ON i.id=f.id
       WHERE ($18::boolean OR NOT i.navigation)
+        AND (NOT $24 OR (i.passage->>'text') !~ '^[[:blank:]]*#[^
+]+[[:space:]]*$')
         AND ($6::text IS NULL OR $4 IS NOT NULL OR f.rank<2 OR i.sim>=0.42 OR i.topical)
     ), books AS (
       SELECT f.*,t.idx_stts_cd,t.prcs_stts_cd,t.idx_mdl_nm,
@@ -289,15 +357,15 @@ export async function compareDocuments(
           ORDER BY i.unit,i.start_pos,(i.navigation=$18) DESC,rank DESC,i.ordinal
         ) diverse ORDER BY (navigation=$18) DESC,rank DESC,ordinal LIMIT $13) AS samples
       FROM selected f LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.id
-    ) SELECT (SELECT count(*)::int FROM candidates) AS total, (SELECT count(*) FROM scoped)>40 AS limited,
+    ) SELECT (SELECT count(*)::int FROM ordered_candidates) AS total, (SELECT count(*) FROM scoped)>40 AS limited,
       EXISTS(SELECT 1 FROM candidates WHERE rank<2) AS direct_metadata,
-      coalesce((SELECT json_agg(books ORDER BY least(rank,2),topical_sections DESC,strength DESC NULLS LAST,rank,name,id) FROM books),'[]') AS books`,
+      coalesce((SELECT json_agg(books ORDER BY display_order) FROM books),'[]') AS books`,
       [
         space,
         vector,
         options.folderId ?? null,
         options.fileIds ?? null,
-        hash,
+        credential.hash,
         pattern,
         options.limit,
         options.offset,
@@ -315,7 +383,9 @@ export async function compareDocuments(
         termPattern(terms),
         prosePattern,
         literalMatches,
-        ...(options.keyword ? [options.keyword] : []),
+        options.keyword ?? null,
+        paired,
+        options.question.normalize('NFC'),
       ],
     ),
   );
@@ -324,6 +394,8 @@ export async function compareDocuments(
     id: string;
     name: string;
     revision: number;
+    root: string;
+    meeting_date: string | null;
     cover: boolean;
     rank: number;
     topical_sections: number;
@@ -386,6 +458,9 @@ export async function compareDocuments(
     });
     return {
       fileId: book.id,
+      root: book.root,
+      ...(paired &&
+        book.document_type === 'meeting' && { meetingDate: book.meeting_date }),
       revision: book.revision,
       name: book.name,
       title: book.title || book.name,
@@ -435,21 +510,23 @@ export async function compareDocuments(
       ...(workMode || book.catalog?.topics.length
         ? { topics: book.catalog?.topics ?? [] }
         : {}),
-      ...(book.catalog?.extracts[0] ? {
-        summary: {
-          text: book.catalog.extracts[0].text,
-          previewUrl: readerLink(
-            origin,
-            book.id,
-            book.catalog.extracts[0].segment,
-            book.catalog.extracts[0].offset,
-            Array.from(book.catalog.extracts[0].text).length,
-            book.revision,
-            dedicated,
-          ),
-          coverage: 'sampled',
-        },
-      } : {}),
+      ...(book.catalog?.extracts[0]
+        ? {
+            summary: {
+              text: book.catalog.extracts[0].text,
+              previewUrl: readerLink(
+                origin,
+                book.id,
+                book.catalog.extracts[0].segment,
+                book.catalog.extracts[0].offset,
+                Array.from(book.catalog.extracts[0].text).length,
+                book.revision,
+                dedicated,
+              ),
+              coverage: 'sampled',
+            },
+          }
+        : {}),
       evidence,
       totalSegments: book.segments,
       coverage: evidence.length ? 'sampled' : 'no_evidence',
@@ -542,6 +619,8 @@ export function compactComparison(result: Comparison, offset: number) {
   const short = (value: string, size: number) =>
     Array.from(value.normalize('NFC')).slice(0, size).join('');
   const books = result.books.map((book) => ({
+    root: short(book.root, 64),
+    ...(book.meetingDate !== undefined && { meetingDate: book.meetingDate }),
     fileId: book.fileId,
     revision: book.revision,
     // Already-installed widgets may use the filename extension rather than format.
@@ -583,15 +662,26 @@ export function compactComparison(result: Comparison, offset: number) {
   };
   const present = () =>
     [
-      '도서 ' + data.totalCandidates + '권 후보 · 질문 근거',
+      (data.books.some((book) => book.documentType)
+        ? '문서 후보 '
+        : '도서 후보 ') +
+        data.totalCandidates +
+        ' · 질문 근거',
       ...data.books.map((book) => {
         const hit = book.evidence[0];
         const metadata =
           (book.documentType
-            ? ' · 유형 ' + book.documentType +
-              (book.project ? ' · 프로젝트 ' + comparisonCell(book.project) : '')
+            ? ' · 저장소 ' +
+              comparisonCell(book.root) +
+              ' · 유형 ' +
+              book.documentType +
+              (book.project
+                ? ' · 프로젝트 ' + comparisonCell(book.project)
+                : '')
             : '') +
-          (book.topics?.length ? ' · 주제 ' + comparisonCell(book.topics.join(', ')) : '');
+          (book.topics?.length
+            ? ' · 주제 ' + comparisonCell(book.topics.join(', '))
+            : '');
         const summary =
           book.summary && book.summary.previewUrl !== hit?.previewUrl
             ? '\n  - 문서 개요 참고: ' +
@@ -607,6 +697,9 @@ export function compactComparison(result: Comparison, offset: number) {
           metadata +
           ' — ' +
           (hit ? comparisonCell(hit.text) : '확인된 근거 없음') +
+          (book.meetingDate !== undefined
+            ? ' · ' + (book.meetingDate ?? '회의일 미확인')
+            : '') +
           ' [' +
           (hit ? '근거' : '원문') +
           '](' +
@@ -670,7 +763,10 @@ export function compactComparison(result: Comparison, offset: number) {
       book.topics = catalog.topics.slice(0, 2);
       if (size() > 4800) book.topics = undefined;
     }
-    if (catalog.summary && catalog.summary.previewUrl !== book.evidence[0]?.previewUrl) {
+    if (
+      catalog.summary &&
+      catalog.summary.previewUrl !== book.evidence[0]?.previewUrl
+    ) {
       book.summary = catalog.summary;
       if (size() > 4800) book.summary = undefined;
     }
@@ -680,7 +776,11 @@ export function compactComparison(result: Comparison, offset: number) {
 
 export function comparisonTable(result: Comparison) {
   const lines = [
-    '| 도서 | 대표 근거 | 출처 | 확인 범위 |',
+    result.books.some(
+      (book) => book.documentType && book.documentType !== 'book',
+    )
+      ? '| 문서 | 대표 근거 | 출처 | 확인 범위 |'
+      : '| 도서 | 대표 근거 | 출처 | 확인 범위 |',
     '|---|---|---|---|',
   ];
   for (const book of result.books) {
@@ -688,6 +788,8 @@ export function comparisonTable(result: Comparison) {
     lines.push(
       '| ' +
         comparisonCell(book.title) +
+        ' · ' +
+        comparisonCell(book.root) +
         ' | ' +
         comparisonCell(hit?.text ?? '확인된 근거 없음') +
         ' | ' +

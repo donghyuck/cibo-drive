@@ -19,7 +19,7 @@ export const tokenAccess = (
       LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr
       WHERE t.tkn_sha256=${parameter} AND t.expry_dt>now() AND t.pkce_challenge IS NULL`;
 
-const sessionAccess = `SELECT a.acnt_stts_cd AS status,m.doc_space_idntfr AS space,m.acnt_idntfr AS member
+export const sessionAccess = `SELECT a.acnt_stts_cd AS status,m.doc_space_idntfr AS space,m.acnt_idntfr AS member
   FROM lgn_ssn s JOIN user_acnt a USING(acnt_idntfr)
   JOIN doc_space_acs_authrt m USING(acnt_idntfr)
   WHERE s.ssn_tkn_sha256=$5 AND s.expry_dt>now()`;
@@ -114,12 +114,14 @@ export async function searchPassages(
   fileId?: string,
   range?: SourceRange,
   filters: DocumentFilters = {},
+  folderId?: string,
 ) {
   const vector = await questionEmbedding(
     embeddings,
     space,
     question,
     credential.kind,
+    folderId,
   );
   // OpenAI v3 embeddings support shortening by retaining the leading dimensions.
   // Other models and short vectors keep exact search across every passage.
@@ -165,6 +167,7 @@ export async function searchPassages(
       : null;
   const supportParam = nativeCosine ? '$16' : '$18';
   const keywordParam = nativeCosine ? '$17' : '$19';
+  const folderParam = nativeCosine ? '$18' : '$20';
   const supportMaterialization = supportTerms ? 'MATERIALIZED' : 'NOT MATERIALIZED';
   const storedPrefix = spaceSearch ? 'i.prefix' : 'i.emb_vctr[1:cardinality($14::real[])]';
   const prefixScore = nativeCosine
@@ -210,9 +213,10 @@ export async function searchPassages(
           WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
             AND t.idx_stts_cd='ready' AND t.prcs_stts_cd='ready' AND t.idx_mdl_nm=$3
             AND f.s3_objt_key IS NOT NULL AND ($6::uuid IS NULL OR f.artcl_idntfr=$6)
+            AND (${folderParam}::uuid IS NULL OR ${folderParam}=ANY(f.ids))
             AND ($12::text[] IS NULL OR ${catalogType('f')}=ANY($12))
             AND ($13::text IS NULL OR lower(f.project_nm)=lower($13))
-            ${filters.keyword ? 'AND '+matchesKeyword('f',keywordParam) : ''}
+            AND ${matchesKeyword('f',keywordParam)}
         ), ${candidates} passages AS MATERIALIZED (
           SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path,
             p.sctn_sn,p.passage,p.body
@@ -287,8 +291,8 @@ export async function searchPassages(
           ORDER BY relevance DESC,p.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
         )
         SELECT r.artcl_idntfr AS "fileId",r.artcl_nm AS name,r.path,r.score,r.relevance AS "rankScore",
-          r.cn_ver_no AS revision,r.passage
-        FROM ranked r
+          r.cn_ver_no AS revision,r.passage,os.display_name AS root
+        FROM ranked r JOIN doc_artcl a USING(artcl_idntfr) JOIN object_storage os USING(storage_id)
         ORDER BY r.relevance DESC,r.score DESC,r.artcl_idntfr,r.sctn_sn`,
         [
           space,
@@ -308,7 +312,8 @@ export async function searchPassages(
           shortlistSize,
           ...(nativeCosine ? [] : [queryNorm, coarseNorm]),
           supportTerms,
-          ...(filters.keyword?[filters.keyword]:[]),
+          filters.keyword ?? null,
+          folderId ?? null,
         ],
       );
     }),
