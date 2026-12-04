@@ -7,10 +7,49 @@ import { ObjectStorageClient } from 'oci-objectstorage';
 import { digest, digestFile } from '../state.mjs';
 
 const prefix = 'server/';
+const partBytes = 16 * 1024 ** 2;
+const multipartThreshold = 64 * 1024 ** 2;
 const archivePattern = /^cibo-\d{8}T\d{6}Z\.tar\.gz\.age$/;
 function key(name) {
   if (!archivePattern.test(name)) throw Error('Invalid backup archive name');
   return prefix + name;
+}
+
+async function uploadArchive(client, bucket, path, objectName, expected) {
+  const opcMeta = { sha256: expected.sha256 };
+  if (expected.size <= multipartThreshold) {
+    await client.putObject({
+      ...bucket, objectName, ifNoneMatch: '*', contentLength: expected.size,
+      putObjectBody: createReadStream(path), opcMeta,
+    });
+    return;
+  }
+
+  // Limit in-flight data per operation so a large archive cannot exhaust the worker.
+  const { multipartUpload } = await client.createMultipartUpload({
+    ...bucket, ifNoneMatch: '*', createMultipartUploadDetails: { object: objectName, opcMeta },
+  });
+  const upload = { ...bucket, objectName, uploadId: multipartUpload.uploadId };
+  const partsToCommit = [];
+  try {
+    for (let start = 0; start < expected.size; start += partBytes) {
+      const contentLength = Math.min(partBytes, expected.size - start);
+      const partNum = partsToCommit.length + 1;
+      const { eTag } = await client.uploadPart({
+        ...upload, uploadPartNum: partNum, contentLength,
+        uploadPartBody: createReadStream(path, { start, end: start + contentLength - 1 }),
+      });
+      if (!eTag) throw Error('Multipart upload part did not return an ETag');
+      partsToCommit.push({ partNum, etag: eTag });
+    }
+    await client.commitMultipartUpload({
+      ...upload, ifNoneMatch: '*', commitMultipartUploadDetails: { partsToCommit },
+    });
+  } catch (error) {
+    try { await client.abortMultipartUpload(upload); }
+    catch { console.error('Unable to abort incomplete OCI backup multipart upload'); }
+    throw error;
+  }
 }
 
 export async function publish(client, bucket, path, retentionDays, budget) {
@@ -40,14 +79,7 @@ export async function publish(client, bucket, path, retentionDays, budget) {
     const total = objects.reduce((n, o) => n + o.size, 0);
     if (!Number.isSafeInteger(total) || total + expected.size > budget)
       throw Error('Remote backup capacity exceeded');
-    await client.putObject({
-      ...bucket,
-      objectName,
-      ifNoneMatch: '*',
-      contentLength: expected.size,
-      putObjectBody: createReadStream(path),
-      opcMeta: { sha256: expected.sha256 },
-    });
+    await uploadArchive(client, bucket, path, objectName, expected);
   }
   const copy = await client.getObject({ ...bucket, objectName });
   const actual = await digest(copy.value);
