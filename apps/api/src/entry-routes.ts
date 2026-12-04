@@ -102,7 +102,7 @@ export async function changeEntry(
     rows: [item],
   } = await client.query(
     `SELECT artcl_nm AS name,up_artcl_idntfr AS parent,s3_objt_key IS NOT NULL AS file,
-        del_grp_idntfr AS batch FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2`,
+        storage_id,del_grp_idntfr AS batch FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2`,
     [id, u.space_id],
   );
   if (!item || (action === 'restore' ? item.batch !== id : item.batch !== null))
@@ -130,10 +130,12 @@ export async function changeEntry(
       rows: [dest],
     } = await client.query(
       tree +
-        ' SELECT $3::uuid=ANY(ids) AS cycle FROM tree WHERE artcl_idntfr=$2 AND s3_objt_key IS NULL',
+        ' SELECT storage_id,$3::uuid=ANY(ids) AS cycle FROM tree WHERE artcl_idntfr=$2 AND s3_objt_key IS NULL',
       [u.space_id, parent, id],
     );
     if (!dest) throw new HttpError(404, '대상 폴더를 찾을 수 없습니다.');
+    if (dest.storage_id !== item.storage_id)
+      throw new HttpError(409, '저장소 간 이동은 지원하지 않습니다.');
     if (dest.cycle)
       throw new HttpError(400, '자기 자신이나 하위 폴더로 이동할 수 없습니다.');
     await client.query(

@@ -5,7 +5,7 @@ import { objectStorage } from './object-storage.js';
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString)
   throw new Error('DATABASE_URL is required for extraction');
-const { s3, bucket } = objectStorage(process.env);
+const storage = objectStorage(process.env);
 const db = new pg.Pool({
   connectionString,
   max: 1,
@@ -20,8 +20,8 @@ process.once('SIGTERM', stop);
 process.once('SIGINT', stop);
 console.info('Cibo extraction worker started');
 try {
-  await runExtraction(db, s3, bucket, { signal: shutdown.signal });
+  await runExtraction(db, storage, { signal: shutdown.signal });
 } finally {
   await db.end();
-  s3.destroy();
+  storage.closeStorage();
 }

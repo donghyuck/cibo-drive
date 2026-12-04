@@ -10,7 +10,7 @@ import { driveRouter } from '../../apps/api/src/drive.ts';
 import { tree } from '../../apps/api/src/drive-reads.ts';
 import { digest } from './state.mjs';
 
-export async function verifyApp(db, s3, bucket, manifest) {
+export async function verifyApp(db, s3, bucket, manifest, resolveStorage) {
   const app = express(),
     server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -24,6 +24,7 @@ export async function verifyApp(db, s3, bucket, manifest) {
         db,
         s3,
         bucket,
+        resolveStorage,
         clientId: 'rehearsal',
         masterSubject: '',
         verify: async () => {
@@ -67,7 +68,9 @@ export async function verifyApp(db, s3, bucket, manifest) {
     await page.route('https://accounts.google.com/**', (r) => r.abort());
     await page.goto(origin);
     const btn = (name) => page.getByRole('button', { name, exact: true });
-    await btn('MCP 연결').click();
+    await page.locator('#desktop-sidebar summary[aria-label="계정 메뉴"]').click();
+    await btn('설정').click();
+    await page.getByRole('navigation', { name: '설정 메뉴' }).getByRole('button', { name: 'AI 연결' }).click();
     await page.getByText('수동 토큰으로 연결', { exact: true }).click();
     await page.getByLabel('연결 이름').fill('복원 연습');
     await btn('읽기 전용 토큰 발급').click();
@@ -86,7 +89,7 @@ export async function verifyApp(db, s3, bucket, manifest) {
     const files = (
       await db.query(
         tree +
-          ' SELECT artcl_idntfr id,artcl_nm name,ids FROM tree WHERE s3_objt_key IS NOT NULL',
+          ' SELECT artcl_idntfr id,artcl_nm name,path,ids FROM tree WHERE s3_objt_key IS NOT NULL',
         [user.doc_space_idntfr],
       )
     ).rows;
@@ -98,15 +101,11 @@ export async function verifyApp(db, s3, bucket, manifest) {
       assert.ok(expected);
       const meta = await read('get_file_metadata', { fileId: file.id });
       assert.equal(meta.name, file.name);
+      assert.deepEqual(meta.path, file.path);
       assert.equal(new URL(meta.downloadUrl).origin, origin);
-      // Navigate using the restored folder path, then download via the actual web UI.
-      await page
-        .getByRole('navigation', { name: '워크스페이스' })
-        .getByRole('button', { name: '팀 문서 공간', exact: true })
-        .click();
-      await page
-        .getByRole('heading', { name: meta.path[0], exact: true })
-        .waitFor();
+      await page.goto(origin);
+      await page.locator('.folder-top').getByRole('heading', { name: meta.path[0], exact: true }).waitFor();
+      await btn('격자 보기').click();
       for (let depth = 1; depth < meta.path.length - 1; depth++) {
         const name = meta.path[depth],
           count = files.filter((f) => f.ids.includes(file.ids[depth])).length;
@@ -133,7 +132,7 @@ export async function verifyApp(db, s3, bucket, manifest) {
         size: expected.size,
         sha256: expected.sha256,
       });
-      await btn('미리보기 닫기').click();
+
       const {
         rows: [source],
       } = await db.query(
@@ -148,14 +147,14 @@ export async function verifyApp(db, s3, bucket, manifest) {
           offset,
           limit: 10,
         });
-        assert.equal(result.status, source.status);
+        assert.equal(result.status, source?.status ?? 'unsupported');
         assert.equal(result.fileId, file.id);
         assert.equal(result.offset, offset);
         collected.push(...result.segments);
         assert.ok(result.nextOffset === null || result.nextOffset > offset);
         offset = result.nextOffset;
       } while (offset !== null);
-      assert.deepEqual(collected, source.chunks);
+      assert.deepEqual(collected, source?.chunks ?? []);
       if (collected.length) {
         readable++;
         segments += collected.length;

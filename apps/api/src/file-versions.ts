@@ -40,8 +40,8 @@ export async function pruneHistory(
       ORDER BY cn_ver_no DESC OFFSET 3
     ), removed AS (
       DELETE FROM doc_artcl_ver WHERE artcl_idntfr=$1 AND cn_ver_no IN (SELECT cn_ver_no FROM excess)
-      RETURNING s3_objt_key
-    ) INSERT INTO objt_del_wait(s3_objt_key) SELECT s3_objt_key::text FROM removed`,
+      RETURNING storage_id,s3_objt_key
+    ) INSERT INTO objt_del_wait(storage_id,s3_objt_key) SELECT storage_id,s3_objt_key::text FROM removed`,
     [fileId],
   );
   await client.query(
@@ -50,8 +50,8 @@ export async function pruneHistory(
       SELECT bckp_sn, sum(file_sz) OVER (ORDER BY bckp_sn DESC) AS used FROM doc_artcl_ver
     ), removed AS (
       DELETE FROM doc_artcl_ver WHERE bckp_sn IN (SELECT bckp_sn FROM newest WHERE used > $1)
-      RETURNING s3_objt_key
-    ) INSERT INTO objt_del_wait(s3_objt_key) SELECT s3_objt_key::text FROM removed`,
+      RETURNING storage_id,s3_objt_key
+    ) INSERT INTO objt_del_wait(storage_id,s3_objt_key) SELECT storage_id,s3_objt_key::text FROM removed`,
     [byteLimit],
   );
 }
@@ -61,8 +61,8 @@ export async function archiveOriginal(client: pg.PoolClient, fileId: string) {
   await client.query('LOCK TABLE doc_artcl_ver IN SHARE ROW EXCLUSIVE MODE');
   await client.query(
     `
-    INSERT INTO doc_artcl_ver(artcl_idntfr,cn_ver_no,s3_objt_key,file_sz,file_sha256,creatr_acnt_idntfr,reg_dt)
-    SELECT a.artcl_idntfr,a.cn_ver_no,a.s3_objt_key,a.file_sz,a.file_sha256,
+    INSERT INTO doc_artcl_ver(artcl_idntfr,cn_ver_no,storage_id,s3_objt_key,file_sz,file_sha256,creatr_acnt_idntfr,reg_dt)
+    SELECT a.artcl_idntfr,a.cn_ver_no,a.storage_id,a.s3_objt_key,a.file_sz,a.file_sha256,
       CASE WHEN a.cn_ver_no=0 THEN a.creatr_acnt_idntfr ELSE h.oprtr_acnt_idntfr END,
       CASE WHEN a.cn_ver_no=0 THEN coalesce(a.reg_dt,h.rcd_dt) ELSE h.rcd_dt END
     FROM doc_artcl a LEFT JOIN LATERAL (

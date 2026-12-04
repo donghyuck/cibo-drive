@@ -5,13 +5,15 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { join, resolve } from 'node:path';
 import pg from 'pg';
-import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { configuredStorage, legacyStorageId } from './storage.mjs';
+import { GetObjectCommand } from '@aws-sdk/client-s3';
 import {
   command,
   digestFile,
   metadata,
   pgEnv,
   tables,
+  optionalTables,
   versionObjects,
 } from './state.mjs';
 
@@ -23,15 +25,7 @@ await mkdir(dir, { mode: 0o700 });
 await mkdir(join(dir, 'objects'));
 const e = process.env;
 const db = new pg.Client({ connectionString: e.DATABASE_URL });
-const s3 = new S3Client({
-  endpoint: e.S3_ENDPOINT,
-  region: e.S3_REGION || 'us-east-1',
-  forcePathStyle: true,
-  credentials: {
-    accessKeyId: e.S3_ACCESS_KEY_ID,
-    secretAccessKey: e.S3_SECRET_ACCESS_KEY,
-  },
-});
+const stores = configuredStorage(e);
 await db.connect();
 try {
   await db.query('SELECT pg_advisory_lock_shared(73041, 16)');
@@ -49,7 +43,7 @@ try {
     [
       ...Object.keys(tables).filter(
         (name) =>
-          !['doc_sctn_idx', 'doc_artcl_ver', 'embed_use_stats'].includes(name) ||
+          !optionalTables.has(name) ||
           names.includes(name),
       ),
       'lgn_ssn',
@@ -66,10 +60,13 @@ try {
   )
     throw new Error('Review public table coverage before backup');
   const state = await metadata(db);
-  const { rows: files } = await db.query(
-    'SELECT artcl_idntfr AS id,s3_objt_key AS key,file_sz::float8 AS size FROM public.doc_artcl WHERE s3_objt_key IS NOT NULL ORDER BY artcl_idntfr',
-  );
-  const versions = state.doc_artcl_ver ? await versionObjects(db) : [];
+  const scoped = Boolean(state.object_storage);
+  const { rows: files } = await db.query(`
+    SELECT artcl_idntfr AS id,s3_objt_key AS key,file_sz::float8 AS size,
+           ${scoped ? 'storage_id AS "storageId",' : ''}
+           ${state.doc_artcl_ver ? 'file_sha256' : 'NULL'} AS sha256
+    FROM public.doc_artcl WHERE s3_objt_key IS NOT NULL ORDER BY artcl_idntfr`);
+  const versions = state.doc_artcl_ver ? await versionObjects(db, scoped) : [];
   if (e.CIBO_BACKUP_DISK_CHECK === 'true') {
     const { rows: [dbSize] } = await db.query('SELECT pg_database_size(current_database()) AS bytes');
     const objectBytes = [...files, ...versions].reduce((n, f) => n + Number(f.size ?? 64 * 1024 ** 2), 0);
@@ -100,9 +97,12 @@ try {
   await db.query('COMMIT');
   // Object keys are random, immutable and not deleted by normal trash/move.
   for (const f of [...files, ...versions]) {
-    const path = join(dir, 'objects', f.key);
+    const directory = scoped ? join(dir, 'objects', String(f.storageId)) : join(dir, 'objects');
+    if (scoped) await mkdir(directory, { recursive: true });
+    const path = join(directory, f.key);
+    const { s3, bucket } = stores.resolveStorage(scoped ? f.storageId : legacyStorageId);
     const object = await s3.send(
-      new GetObjectCommand({ Bucket: e.S3_BUCKET, Key: f.key }),
+      new GetObjectCommand({ Bucket: bucket, Key: f.key }),
     );
     const received = createHash('sha256');
     await pipeline(
@@ -118,7 +118,7 @@ try {
     const actual = await digestFile(path);
     if (
       received.digest('hex') !== actual.sha256 ||
-      (f.sha256 !== undefined && f.sha256 !== actual.sha256) ||
+      (f.sha256 != null && f.sha256 !== actual.sha256) ||
       (f.size !== null && f.size !== actual.size) ||
       actual.size !== object.ContentLength
     )
@@ -126,7 +126,7 @@ try {
     Object.assign(f, actual);
   }
   const manifest = {
-    version: state.doc_artcl_ver ? 2 : 1,
+    version: scoped ? 3 : state.doc_artcl_ver ? 2 : 1,
     ...(state.doc_artcl_ver && { versions }),
     at: point.at,
     database: point.database,
@@ -147,5 +147,5 @@ try {
   );
 } finally {
   await db.end();
-  s3.destroy();
+  stores.closeStorage();
 }

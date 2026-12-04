@@ -25,8 +25,8 @@ if (process.env.DATABASE_URL) {
     await db.query('SELECT ARRAY[1]::real[]::public.vector OPERATOR(public.<=>) ARRAY[1]::real[]::public.vector');
   }
   const env = process.env;
-  const { s3, bucket } = objectStorage(env);
-  void fillMissingFileSizes(db, s3, bucket).catch(() =>
+  const storage = objectStorage(env);
+  void fillMissingFileSizes(db, storage).catch(() =>
     console.warn('File size backfill unavailable'),
   );
   const origin = env.CIBO_WEB_ORIGIN ?? 'http://127.0.0.1:3000';
@@ -34,14 +34,13 @@ if (process.env.DATABASE_URL) {
   const provider = embeddingProvider(env, (usage) => recordUsage(db, usage));
   if (provider) startIndexing(db, provider);
   if (env.CIBO_INLINE_EXTRACTION !== 'false')
-    void runExtraction(db, s3, bucket, { ref: false });
+    void runExtraction(db, storage, { ref: false });
   app.use(
     '/api',
     driveRouter({
       embeddings: provider,
       db,
-      s3,
-      bucket,
+      ...storage,
       origin,
       clientId: env.GOOGLE_CLIENT_ID ?? '',
       backupDirectory: env.CIBO_BACKUP_SETTINGS_DIR,
