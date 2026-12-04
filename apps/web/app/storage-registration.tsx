@@ -37,6 +37,16 @@ const connectionFields = [
   'secretAccessKey',
 ];
 
+type BucketLookup = { buckets: string[]; unavailable: boolean };
+
+function isConnectionField(target: EventTarget | null) {
+  return (
+    (target instanceof HTMLInputElement ||
+      target instanceof HTMLSelectElement) &&
+    connectionFields.includes(target.name)
+  );
+}
+
 export function StorageRegistration({
   busy,
   onRegister,
@@ -49,30 +59,70 @@ export function StorageRegistration({
   const { label } = useDriveLocale();
   const [provider, setProvider] = useState('oci');
   const [bucket, setBucket] = useState('');
-  const [buckets, setBuckets] = useState<string[]>([]);
+  const [preferManual, setPreferManual] = useState(false);
+  const [lookup, setLookup] = useState<BucketLookup | null>(null);
   const [listing, setListing] = useState(false);
-  const [listMessage, setListMessage] = useState('');
+  const [needsDetails, setNeedsDetails] = useState(false);
   const pending = useRef<AbortController | null>(null);
+  const buckets = lookup?.buckets ?? [];
+  const canSelect = buckets.length > 0;
+  const manual = preferManual || (lookup !== null && !canSelect);
+  const selectedBucket = manual || buckets.includes(bucket) ? bucket : '';
+  let listMessage = '';
+  if (listing)
+    listMessage = label(
+      '연결 권한을 확인하고 버킷 목록을 불러오는 중입니다.',
+      'Checking access and loading buckets…',
+    );
+  else if (lookup?.unavailable)
+    listMessage = label(
+      '버킷 목록을 조회할 수 없습니다. 버킷 이름을 직접 입력할 수 있습니다.',
+      'Could not list buckets. You can enter a bucket name manually.',
+    );
+  else if (lookup && !canSelect)
+    listMessage = label(
+      '선택할 버킷이 없습니다. 버킷 이름을 직접 입력할 수 있습니다.',
+      'No buckets were listed. You can enter a bucket name manually.',
+    );
+  else if (needsDetails)
+    listMessage = label(
+      '리전과 인증 키 등 연결 정보를 먼저 입력하세요.',
+      'Enter the region and credentials first.',
+    );
+  else if (!lookup)
+    listMessage = label(
+      '연결 정보를 입력하고 입력란을 벗어나면 버킷 목록을 조회합니다.',
+      'Bucket lookup starts when you finish entering the connection details.',
+    );
 
   useEffect(() => () => pending.current?.abort(), []);
 
-  function clearBuckets() {
+  function clearLookup() {
     pending.current?.abort();
+    pending.current = null;
     setListing(false);
-    setListMessage('');
-    setBuckets([]);
-    if (buckets.includes(bucket)) setBucket('');
+    setNeedsDetails(false);
+    setLookup(null);
+    if (!manual) setBucket('');
   }
 
-  async function list(form: HTMLFormElement) {
+  async function list(form: HTMLFormElement, requested = false) {
+    if (busy || pending.current || (!requested && lookup !== null)) return;
     const { provider, region, namespace, accessKeyId, secretAccessKey } =
       Object.fromEntries(new FormData(form));
+    const required = [provider, region, accessKeyId, secretAccessKey];
+    if (provider === 'oci') required.push(namespace);
+    if (required.some((value) => !String(value ?? '').trim())) {
+      if (requested) setNeedsDetails(true);
+      return;
+    }
+
     const controller = new AbortController();
     pending.current = controller;
     setListing(true);
-    setListMessage('');
+    setNeedsDetails(false);
     try {
-      const { buckets } = (await api('admin/storage/buckets', {
+      const { buckets: found } = (await api('admin/storage/buckets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -84,26 +134,13 @@ export function StorageRegistration({
         }),
         signal: controller.signal,
       })) as { buckets: string[] };
-      if (controller.signal.aborted) return;
-      setBuckets(buckets);
-      if (buckets.length === 0)
-        setListMessage(
-          label(
-            '표시할 버킷이 없습니다. 버킷 이름을 직접 입력할 수 있습니다.',
-            'No buckets were listed. You can enter a bucket name manually.',
-          ),
-        );
+      if (!controller.signal.aborted)
+        setLookup({ buckets: found, unavailable: false });
     } catch {
-      if (controller.signal.aborted) return;
-      setBuckets([]);
-      setListMessage(
-        label(
-          '목록을 확인할 수 없습니다. 연결 정보를 확인하거나 버킷 이름을 직접 입력하세요.',
-          'Could not list buckets. Check the connection details or enter a bucket name manually.',
-        ),
-      );
+      if (!controller.signal.aborted)
+        setLookup({ buckets: [], unavailable: true });
     } finally {
-      if (!controller.signal.aborted) {
+      if (pending.current === controller) {
         pending.current = null;
         setListing(false);
       }
@@ -113,13 +150,21 @@ export function StorageRegistration({
   return (
     <form
       className="storage-form storage-add-form"
-      onSubmit={onRegister}
+      onSubmit={(event) => {
+        if (busy || listing || !selectedBucket.trim()) event.preventDefault();
+        else onRegister(event);
+      }}
       onChange={(event) => {
+        if (isConnectionField(event.target)) clearLookup();
+      }}
+      onBlur={(event) => {
         if (
-          event.target instanceof HTMLInputElement ||
-          event.target instanceof HTMLSelectElement
+          isConnectionField(event.target) &&
+          !isConnectionField(event.relatedTarget) &&
+          (!event.relatedTarget ||
+            event.currentTarget.contains(event.relatedTarget))
         ) {
-          if (connectionFields.includes(event.target.name)) clearBuckets();
+          void list(event.currentTarget);
         }
       }}
     >
@@ -167,44 +212,64 @@ export function StorageRegistration({
       )}
       <CredentialsFields />
       <div className="storage-bucket-fields">
-        <label>
-          {label('버킷 이름', 'Bucket name')}
-          <input
-            name="bucket"
-            value={bucket}
-            onChange={(event) => setBucket(event.target.value)}
-            required
-            maxLength={255}
-          />
-        </label>
+        {manual ? (
+          <label>
+            {label('버킷 이름', 'Bucket name')}
+            <input
+              name="bucket"
+              value={bucket}
+              onChange={(event) => {
+                setPreferManual(true);
+                setBucket(event.target.value);
+              }}
+              required
+              maxLength={255}
+            />
+          </label>
+        ) : (
+          <label>
+            {label('버킷 목록', 'Bucket list')}
+            <select
+              name="bucket"
+              value={selectedBucket}
+              disabled={!canSelect || listing || busy}
+              onChange={(event) => setBucket(event.target.value)}
+              required
+            >
+              <option value="" disabled>
+                {label('버킷 선택', 'Choose a bucket')}
+              </option>
+              {buckets.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="storage-bucket-search">
-          {buckets.length > 0 && (
-            <label>
-              {label('버킷 목록', 'Bucket list')}
-              <select
-                value={buckets.includes(bucket) ? bucket : ''}
-                onChange={(event) => setBucket(event.target.value)}
-              >
-                <option value="" disabled>
-                  {label('목록에서 선택', 'Choose a bucket')}
-                </option>
-                {buckets.map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
-              </select>
-            </label>
-          )}
           <button
             type="button"
             disabled={busy || listing}
             onClick={(event) => {
-              if (event.currentTarget.form) void list(event.currentTarget.form);
+              if (event.currentTarget.form)
+                void list(event.currentTarget.form, true);
             }}
           >
-            {listing
-              ? label('불러오는 중…', 'Loading…')
-              : label('버킷 목록 불러오기', 'List buckets')}
+            {label('버킷 목록 불러오기', 'List buckets')}
           </button>
+          {(!manual || canSelect) && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setPreferManual(!manual);
+                if (manual && !buckets.includes(bucket)) setBucket('');
+              }}
+            >
+              {manual
+                ? label('목록에서 선택', 'Choose from list')
+                : label('직접 입력', 'Enter manually')}
+            </button>
+          )}
         </div>
         {listMessage && (
           <p role="status" className="storage-bucket-feedback">
@@ -216,7 +281,10 @@ export function StorageRegistration({
         <button type="button" disabled={busy} onClick={onCancel}>
           {label('취소', 'Cancel')}
         </button>
-        <button className="primary" disabled={busy || listing}>
+        <button
+          className="primary"
+          disabled={busy || listing || !selectedBucket.trim()}
+        >
           {label('저장소 등록', 'Register storage')}
         </button>
       </div>
