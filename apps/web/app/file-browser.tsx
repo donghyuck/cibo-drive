@@ -108,7 +108,12 @@ export function FileBrowser({
     try {if(id) sessionStorage.setItem(guideKey,id); else sessionStorage.removeItem(guideKey);} catch {}
   }
   const uploadHint = `파일당 최대 ${folder.uploadLimitMiB} MiB · PDF, DOCX, TXT, MD, EPUB`;
-  const [trail, setTrail] = useState([initial.current]);
+  const [savedTrail, setTrail] = useState([initial.current]);
+  function withRootName(part: Folder['current']) {
+    const name = roots.find(root => root.id === part.id)?.folderName;
+    return name && name !== part.name ? { ...part, name } : part;
+  }
+  const trail = savedTrail.map(withRootName);
   const [preview, setPreview] = useState<
     (Pick<DriveItem, 'id' | 'name'> & { source?: EvidenceHit; replaced?: boolean }) | null
   >(null);
@@ -275,7 +280,7 @@ export function FileBrowser({
     }
   }
   useEffect(() => { setPreview(null); }, [active,mode]);
-  const current = folder.current;
+  const current = withRootName(folder.current);
   const folderHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!folder.entries.some((e) => e.thumbnail?.pending)) return;

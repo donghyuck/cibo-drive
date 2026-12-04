@@ -29,7 +29,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 test(
-  'administrator verifies storage, activates roots and rotates working credentials',
+  'administrator renames storage, verifies connections, activates roots and rotates working credentials',
   { timeout: 100000 },
   async (t) => {
     const base = process.env;
@@ -177,7 +177,12 @@ test(
     const roots = async () =>
       (await (
         await page.request.get(origin + '/api/storage-roots')
-      ).json()) as { id: string; name: string; storageId: number }[];
+      ).json()) as {
+        id: string;
+        name: string;
+        folderName: string;
+        storageId: number;
+      }[];
     const before = await roots();
     assert.equal(before.length, 1);
     assert.equal(
@@ -256,15 +261,71 @@ test(
     await button('설정').click();
     await button('저장소 연결').click();
     const initialStorage = page.locator('.storage-settings article');
-    await initialStorage.getByRole('heading', {name:'OCI', exact:true}).waitFor();
-    assert.equal(await initialStorage.count(),1);
+    await initialStorage
+      .getByRole('heading', { name: 'OCI', exact: true })
+      .waitFor();
+    assert.equal(await initialStorage.count(), 1);
     assert.match(await initialStorage.innerText(), /활성 루트/);
-    assert.ok((await initialStorage.innerText()).includes(env.S3_BUCKET));
+    const management = initialStorage.getByRole('button', {
+      name: '연결 관리',
+    });
+    assert.equal(
+      await initialStorage.getByText(env.S3_BUCKET).isVisible(),
+      false,
+    );
+    await management.click();
+    assert.equal(
+      await initialStorage.getByText(env.S3_BUCKET).isVisible(),
+      true,
+    );
+    await management.click();
+    assert.equal(await page.getByLabel('표시 이름').isVisible(), false);
+
+    const rename = (
+      subject: typeof page.request,
+      id: number,
+      displayName: string,
+    ) =>
+      subject.post(origin + '/api/admin/storage/' + id + '/name', {
+        headers: { Origin: origin },
+        data: { displayName },
+      });
+    assert.equal(
+      (await rename(ctx.request, 1, '허용되지 않은 이름')).status(),
+      403,
+    );
+    assert.equal((await rename(page.request, 1, '   ')).status(), 400);
+    assert.equal((await rename(page.request, 1, 'invalid/name')).status(), 400);
+    await initialStorage.getByRole('button', { name: '이름 변경' }).click();
+    const newName = '운영 문서';
+    await page.getByLabel('새 저장소 이름').fill(newName);
+    await button('이름 저장').click();
+    await initialStorage
+      .getByRole('heading', { name: newName, exact: true })
+      .waitFor();
+    const renamedRoots = [{ ...before[0], name: newName, folderName: newName }];
+    assert.deepEqual(await roots(), renamedRoots);
+    await button('작업 공간으로 돌아가기').click();
+    await page
+      .locator('#desktop-sidebar')
+      .getByRole('button', { name: newName, exact: true })
+      .waitFor();
+    await page
+      .getByRole('heading', { name: newName, level: 1, exact: true })
+      .waitFor();
+    await assertObject(legacyId, 1, env.S3_BUCKET, originalText);
+
+    await page
+      .locator('#desktop-sidebar summary[aria-label="계정 메뉴"]')
+      .click();
+    await button('설정').click();
+    await button('저장소 연결').click();
 
     const keys = {
       accessKeyId: base.S3_ACCESS_KEY_ID!,
       secretAccessKey: base.S3_SECRET_ACCESS_KEY!,
     };
+    await button('저장소 추가').click();
     await page.getByLabel('표시 이름').fill('프로젝트 자료');
     await page.getByLabel('사업자').selectOption('naver');
     await page.getByLabel('버킷 이름').fill(buckets[1]);
@@ -282,7 +343,11 @@ test(
     await activate.waitFor();
     assert.ok(await activate.isDisabled());
     assert.equal((await api('admin/storage/2/activate')).status(), 409);
-    assert.deepEqual(await roots(), before);
+    assert.equal(
+      (await rename(page.request, 2, ' ' + newName + ' ')).status(),
+      409,
+    );
+    assert.deepEqual(await roots(), renamedRoots);
     await card.getByRole('button', { name: '연결 시험' }).click();
     await page.getByText('연결 시험을 통과했습니다.').waitFor();
     await activate.click();
@@ -744,9 +809,14 @@ test(
     const missing = await page.request.get(origin + '/api/files/' + pdfId);
     assert.equal(missing.status(), 502);
     assert.match((await missing.json()).error, /프로젝트 자료/);
-    const failedPreview = await page.request.head(origin + '/api/files/' + file.artcl_idntfr + '/preview');
+    const failedPreview = await page.request.head(
+      origin + '/api/files/' + file.artcl_idntfr + '/preview',
+    );
     assert.equal(failedPreview.status(), 502);
-    assert.match(decodeURIComponent(failedPreview.headers()['x-cibo-storage-error']), /프로젝트 자료/);
+    assert.match(
+      decodeURIComponent(failedPreview.headers()['x-cibo-storage-error']),
+      /프로젝트 자료/,
+    );
 
     assert.equal(
       (await page.request.get(origin + '/api/files/' + legacyId)).status(),
