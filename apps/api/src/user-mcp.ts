@@ -262,12 +262,12 @@ function userServer(
   }
   if(writable) {
     server.registerTool('create_folder',{
-      description:'Create a folder in the authorized space, or return the existing folder. Omit parentId for root.',
+      description:'Create a folder in the authorized space, or return the existing folder. Use a root or folder ID from list_folder as parentId. Omit parentId for the existing OCI root.',
       inputSchema:{parentId:z.uuid().optional(),name:z.string().min(1).max(200)},
       annotations:{...annotations,readOnlyHint:false},
     },args=>tool(()=>createMcpFolder(settings,tokenHash,args.parentId,args.name)));
     server.registerTool('prepare_file_upload',{
-      description:`Prepare a 10-minute upload of exact bytes (${limitMiB} MiB max). Supply size and lowercase SHA-256. PUT the binary to uploadUrl with Authorization: Bearer <uploadToken> and the returned content type. Never display the upload token. The PUT returns id, size and SHA-256. Identical content at the same path is reused; different content is rejected.`,
+      description:`Prepare a 10-minute upload of exact bytes (${limitMiB} MiB max). Supply size and lowercase SHA-256. Pass the selected root or subfolder ID as parentId, or omit it for the existing OCI root. PUT the binary to uploadUrl with Authorization: Bearer <uploadToken> and the returned content type. Never display the upload token. The PUT returns id, size and SHA-256. Identical content at the same path is reused; different content is rejected.`,
       inputSchema:{parentId:z.uuid().optional(),name:z.string().min(1).max(200),size:z.number().int().min(0).max(limitMiB*MiB),sha256:z.string().regex(/^[a-f0-9]{64}$/)},
       annotations:{...annotations,readOnlyHint:false,idempotentHint:false},
     },args=>tool(()=>prepareUpload(settings,tokenHash,args)));

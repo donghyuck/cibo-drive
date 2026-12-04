@@ -7,6 +7,7 @@ import type pg from 'pg';
 import type { Settings } from './drive.js';
 import { createEntry, fileName, sha256 } from './drive-create.js';
 import { HttpError, nameOf, transaction, lockSpace } from './drive-db.js';
+import { requireStorageWrite } from './object-storage.js';
 import { folder } from './drive-reads.js';
 
 const writable = (
@@ -104,13 +105,13 @@ export async function prepareUpload(
     );
     await writer(c, hash, true, replacement ? 'edit' : undefined);
     checkUploadSize(input.size, await uploadLimit(c,user.space_id));
-    let parentId: string, name: string;
+    let parentId: string, name: string, storageId: number;
     if ('fileId' in input) {
       const {
         rows: [file],
       } = await c.query(
         tree +
-          ' SELECT artcl_nm,up_artcl_idntfr,cn_ver_no FROM tree WHERE artcl_idntfr=$2 AND s3_objt_key IS NOT NULL',
+          ' SELECT artcl_nm,up_artcl_idntfr,cn_ver_no,storage_id FROM tree WHERE artcl_idntfr=$2 AND s3_objt_key IS NOT NULL',
         [user.space_id, input.fileId],
       );
       if (!file) throw new HttpError(404, '교체할 파일을 찾을 수 없습니다.');
@@ -123,16 +124,21 @@ export async function prepareUpload(
         throw new HttpError(409, '파일 버전이 바뀌었습니다.');
       name = file.artcl_nm;
       parentId = file.up_artcl_idntfr;
+      storageId = file.storage_id;
     } else {
       name = fileName(input.name);
-      parentId = (await folder(c, input.parentId, user.space_id)).id;
+      const target = await folder(c, input.parentId, user.space_id, true);
+      parentId = target.id;
+      storageId = target.storage_id;
     }
+    const generation = await requireStorageWrite(c, storageId);
     await c.query('DELETE FROM mcp_upld_req WHERE expry_dt<=now()');
     if (
       Number(
         (
           await c.query(
-            'SELECT count(*) FROM mcp_upld_req WHERE tkn_idntfr=$1',
+            `SELECT count(*) FROM mcp_upld_req u JOIN object_storage s USING(storage_id)
+             WHERE u.tkn_idntfr=$1 AND NOT s.writes_paused AND u.write_generation=s.write_generation`,
             [user.token_id],
           )
         ).rows[0].count,
@@ -140,7 +146,7 @@ export async function prepareUpload(
     )
       throw new HttpError(429, '진행 중인 업로드를 마친 뒤 다시 요청하세요.');
     await c.query(
-      'INSERT INTO mcp_upld_req(req_sha256,tkn_idntfr,up_artcl_idntfr,artcl_nm,file_sz,file_sha256,repl_artcl_idntfr,prev_ver_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      'INSERT INTO mcp_upld_req(req_sha256,tkn_idntfr,up_artcl_idntfr,artcl_nm,file_sz,file_sha256,repl_artcl_idntfr,prev_ver_no,storage_id,write_generation) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
       [
         sha256(ticket),
         user.token_id,
@@ -150,6 +156,8 @@ export async function prepareUpload(
         input.sha256,
         replacement?.fileId ?? null,
         replacement?.revision ?? null,
+        storageId,
+        generation,
       ],
     );
   });
@@ -175,7 +183,7 @@ export function uploadEndpoint(settings: Settings) {
       if (!ticket) return res.sendStatus(401);
       const digest = sha256(ticket[1]);
       const query =
-        'SELECT t.acnt_idntfr AS id,t.doc_space_idntfr AS space_id,u.up_artcl_idntfr,u.artcl_nm,u.file_sz,u.file_sha256,u.repl_artcl_idntfr,u.prev_ver_no' +
+        'SELECT t.acnt_idntfr AS id,t.doc_space_idntfr AS space_id,u.up_artcl_idntfr,u.artcl_nm,u.file_sz,u.file_sha256,u.repl_artcl_idntfr,u.prev_ver_no,u.storage_id,u.write_generation' +
         writable(true) +
         ' AND (u.repl_artcl_idntfr IS NULL OR t.edit_aprv_yn) AND u.req_sha256=$1 AND u.expry_dt>now()';
       const item = (await settings.db.query(query, [digest])).rows[0];
@@ -212,6 +220,7 @@ export function uploadEndpoint(settings: Settings) {
             item.repl_artcl_idntfr
               ? { id: item.repl_artcl_idntfr, revision: item.prev_ver_no }
               : undefined,
+            { storageId: item.storage_id, generation: item.write_generation },
           ),
         );
     },

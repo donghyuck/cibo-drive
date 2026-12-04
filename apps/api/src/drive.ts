@@ -351,19 +351,24 @@ export function driveRouter(settings: Settings) {
   });
   async function findFile(id: string, space: number) {
     const { rows } = await db.query(
-      'SELECT storage_id, s3_objt_key AS object_key,artcl_nm AS name FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL',
+      `SELECT storage_id,s3_objt_key AS object_key,artcl_nm AS name,display_name AS storage_name
+       FROM doc_artcl JOIN object_storage USING(storage_id)
+       WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL`,
       [id, space],
     );
     if (!rows.length) throw new HttpError(404, '파일을 찾을 수 없습니다.');
-    return rows[0] as { storage_id: number; object_key: string; name: string };
+    return rows[0] as { storage_id: number; object_key: string; name: string; storage_name: string };
   }
-  async function original(file: { storage_id: number; object_key: string }) {
-    const { s3, bucket } = await storageFor(settings, file.storage_id);
-    const object = await s3.send(
-      new GetObjectCommand({ Bucket: bucket, Key: file.object_key }),
-    );
-    if (!object.Body) throw new HttpError(502, '원본을 읽을 수 없습니다.');
-    return object.Body as Readable;
+  async function original(file: Awaited<ReturnType<typeof findFile>>) {
+    try {
+      const { s3, bucket } = await storageFor(settings, file.storage_id);
+      const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: file.object_key }),
+        { abortSignal: AbortSignal.timeout(60_000) });
+      if (object.Body) return object.Body as Readable;
+    } catch {
+      // Provider errors can contain request and credential details.
+    }
+    throw new HttpError(502, `'${file.storage_name}' 저장소에서 원본을 읽을 수 없습니다.`);
   }
   router.get('/files/:id/info',async (req,res) => {
     const info = await fileInfo(db,res.locals.user.space_id,req.params.id,settings.embeddings?.model);

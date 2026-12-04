@@ -1,4 +1,4 @@
-import { storageFor, type StorageSettings } from './object-storage.js';
+import { requireStorageWrite, storageFor, type StorageSettings } from './object-storage.js';
 import { archiveOriginal, measureOriginal } from './file-versions.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
@@ -92,6 +92,7 @@ export async function createEntry(
   bytes: Buffer | null,
   authorize?: (client: pg.PoolClient) => Promise<void>,
   replacement?: { id: string; revision: number; sourceRevision?: number },
+  reservation?: { storageId: number; generation: number },
 ) {
   const { db } = settings;
   let storageId = 1;
@@ -117,6 +118,8 @@ export async function createEntry(
         )
       ).rows[0];
       storageId = existing?.storage_id ?? live.rows[0].storage_id;
+      if (bytes !== null || replacement)
+        await requireStorageWrite(client, storageId, reservation);
       if (replacement) {
         if (
           !existing ||

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { once } from 'node:events';
-import { randomUUID, randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import type { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { extractNext } from './document-text.js';
+import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import pg from 'pg';
 import express from 'express';
@@ -18,6 +22,8 @@ import { driveRouter } from './drive.js';
 import { objectStorage } from './object-storage.js';
 import { storageTarget } from '../../../scripts/recovery/storage.mjs';
 import { embeddingProvider, indexNext } from './embeddings.js';
+import { readText } from './drive-reads.js';
+import { previewLink } from './evidence-search.js';
 import { currentEmbeddingKey } from './embedding-key.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -56,20 +62,38 @@ test(
     });
     const env = {
       ...base,
+      S3_BUCKET: 'legacy-' + run,
       CIBO_STORAGE_MASTER_KEY: randomBytes(32).toString('hex'),
       CIBO_EMBED_MODEL: 'text-embedding-3-small',
       CIBO_EMBED_DIMENSIONS: '1536',
       CIBO_EMBED_URL: origin + '/embedding',
       CIBO_EMBED_API_KEY: 'initial-key',
     };
-    const makeTarget: typeof storageTarget = (coords, creds) =>
-      storageTarget({ ...coords, endpoint: base.S3_ENDPOINT! }, creds);
+    let blockedBucket: string | undefined;
+    const makeTarget: typeof storageTarget = (coords, creds) => {
+      const target = storageTarget(
+        { ...coords, endpoint: base.S3_ENDPOINT! },
+        creds,
+      );
+      target.s3.middlewareStack.add(
+        (next, context) => async (args) => {
+          if (
+            target.bucket === blockedBucket &&
+            context.commandName === 'GetObjectCommand'
+          )
+            throw new Error('Fixture bucket unavailable');
+          return next(args);
+        },
+        { step: 'initialize', name: 'simulateUnavailableBucket' },
+      );
+      return target;
+    };
     const storage = objectStorage(env, db, makeTarget);
     const buckets = ['oci-' + run, 'naver-' + run, 'naver-other-' + run];
-    for (const bucket of buckets)
+    for (const bucket of [env.S3_BUCKET, ...buckets])
       await storage.s3.send(new CreateBucketCommand({ Bucket: bucket }));
     t.after(async () => {
-      for (const Bucket of buckets) {
+      for (const Bucket of [env.S3_BUCKET, ...buckets]) {
         const list = await storage.s3.send(
           new ListObjectsV2Command({ Bucket }),
         );
@@ -122,9 +146,10 @@ test(
     app.use(express.static('apps/web/out'));
     const browser = await chromium.launch({ channel: 'chrome' });
     t.after(() => browser.close());
-    const page = await browser.newPage({
+    const ownerContext = await browser.newContext({
       viewport: { width: 1440, height: 960 },
     });
+    const page = await ownerContext.newPage();
     const login = async (subject: string) => {
       const ctx = await browser.newContext();
       await ctx.request.post(origin + '/api/login', {
@@ -164,6 +189,65 @@ test(
       403,
     );
     await page.goto(origin);
+    const originalText = '기존 OCI 원문과 인용 위치를 보존합니다.';
+    const checksum = (text: string) =>
+      createHash('sha256').update(text).digest('hex');
+    async function webUpload(name: string, body: string) {
+      const response = page.waitForResponse(
+        (r) =>
+          r.request().method() === 'POST' &&
+          new URL(r.url()).pathname === '/api/files',
+      );
+      await page.getByLabel('업로드할 파일').setInputFiles({
+        name,
+        mimeType: 'text/markdown',
+        buffer: Buffer.from(body),
+      });
+      const uploaded = await response;
+      assert.equal(uploaded.status(), 201, await uploaded.text());
+      await page.getByText(name, { exact: true }).first().waitFor();
+      return (await uploaded.json()).id as string;
+    }
+    const legacyId = await webUpload('legacy.md', originalText);
+    const seedSource = (id: string, text: string) =>
+      db.query(
+        "UPDATE doc_artcl_txt SET prcs_stts_cd='ready',src_sctn_list=$2 WHERE artcl_idntfr=$1",
+        [id, JSON.stringify([{ unit: 'line', start: 1, end: 1, text }])],
+      );
+    await seedSource(legacyId, originalText);
+    const historicalPage = await readText(db, 1, legacyId, 0, 1);
+    const legacyLink = previewLink(
+      origin,
+      legacyId,
+      0,
+      0,
+      [...originalText].length,
+      historicalPage.revision,
+      true,
+    );
+    async function assertObject(
+      id: string,
+      storageId: number,
+      bucket: string,
+      body: string,
+    ) {
+      const {
+        rows: [entry],
+      } = await db.query(
+        'SELECT storage_id,s3_objt_key FROM doc_artcl WHERE artcl_idntfr=$1',
+        [id],
+      );
+      assert.equal(entry.storage_id, storageId);
+      assert.equal(
+        await (
+          await storage.s3.send(
+            new GetObjectCommand({ Bucket: bucket, Key: entry.s3_objt_key }),
+          )
+        ).Body!.transformToString(),
+        body,
+      );
+    }
+    await assertObject(legacyId, 1, env.S3_BUCKET, originalText);
     await page
       .locator('#desktop-sidebar summary[aria-label="계정 메뉴"]')
       .click();
@@ -199,16 +283,27 @@ test(
     await page.getByText('루트를 활성화했습니다.').waitFor();
     assert.equal((await api('admin/storage/2/activate')).status(), 200);
     const root = (await roots()).find((r) => r.name === '프로젝트 자료')!;
-    assert.equal((await api('folders', {name:'NAVER 교차 검색', parent:root.id})).status(), 201);
+    assert.equal(
+      (
+        await api('folders', { name: 'NAVER 교차 검색', parent: root.id })
+      ).status(),
+      201,
+    );
     await button('작업 공간으로 돌아가기').click();
-    const sidebarRoot = page.locator('#desktop-sidebar').getByRole('button', { name: root.name, exact: true });
+    const sidebarRoot = page
+      .locator('#desktop-sidebar')
+      .getByRole('button', { name: root.name, exact: true });
     await page.getByLabel('파일 검색 범위').selectOption('space');
     await page.getByLabel('파일명 검색').fill('NAVER 교차 검색');
     await button('NAVER 교차 검색').click();
-    await page.getByRole('heading', { name: 'NAVER 교차 검색', level: 1, exact: true }).waitFor();
+    await page
+      .getByRole('heading', { name: 'NAVER 교차 검색', level: 1, exact: true })
+      .waitFor();
     assert.equal(await sidebarRoot.getAttribute('aria-current'), 'page');
     await button('최상위로').click();
-    await page.getByRole('heading', { name: root.name, level: 1, exact: true }).waitFor();
+    await page
+      .getByRole('heading', { name: root.name, level: 1, exact: true })
+      .waitFor();
     const upload = page.waitForResponse(
       (r) =>
         r.request().method() === 'POST' &&
@@ -269,7 +364,10 @@ test(
     assert.equal((await roots()).length, 4);
     const token = await api('mcp-tokens', { name: 'Root discovery' });
     assert.ok(token.ok());
-    const mcp = new Client({ name: 'stage2', version: '1' });
+    await db.query(
+      "UPDATE mcp_acs_tkn SET wrt_aprv_yn=true,edit_aprv_yn=true WHERE tkn_nm='Root discovery'",
+    );
+    const mcp = new Client({ name: 'storage-root-integration', version: '1' });
     await mcp.connect(
       new StreamableHTTPClientTransport(new URL(origin + '/api/mcp'), {
         requestInit: {
@@ -283,6 +381,226 @@ test(
       ).structuredContent as { roots: unknown[]; folder: { id: string } };
       assert.deepEqual(listing.roots, await roots());
       assert.equal(listing.folder.id, before[0].id);
+      const original = await page.context().newPage();
+      await original.goto(legacyLink);
+      await original
+        .locator('.markdown-paper [data-citation="true"]')
+        .filter({ hasText: originalText })
+        .first()
+        .waitFor();
+      await original.close();
+
+      async function reserve(name: string, text: string, parentId?: string) {
+        const ticket = await mcp.callTool({
+          name: 'prepare_file_upload',
+          arguments: {
+            name,
+            parentId,
+            size: Buffer.byteLength(text),
+            sha256: checksum(text),
+          },
+        });
+        assert.ok(!ticket.isError, JSON.stringify(ticket.content));
+        return ticket.structuredContent!;
+      }
+      const send = (ticket: Record<string, unknown>, text: string) =>
+        page.request.put(String(ticket.uploadUrl), {
+          headers: {
+            Authorization: 'Bearer ' + ticket.uploadToken,
+            'Content-Type': 'application/octet-stream',
+          },
+          data: Buffer.from(text),
+        });
+      async function mcpUpload(name: string, text: string, parentId?: string) {
+        const uploaded = await send(await reserve(name, text, parentId), text);
+        assert.equal(uploaded.status(), 200, await uploaded.text());
+        return (await uploaded.json()).id as string;
+      }
+      const alternateOci = (await roots()).find((r) => r.storageId === 3)!;
+      await assertObject(
+        await mcpUpload('explicit-oci.md', 'explicit OCI', alternateOci.id),
+        3,
+        buckets[0],
+        'explicit OCI',
+      );
+      await assertObject(
+        await mcpUpload('default-oci.md', 'default OCI fallback'),
+        1,
+        env.S3_BUCKET,
+        'default OCI fallback',
+      );
+      const folder = await mcp.callTool({
+        name: 'create_folder',
+        arguments: { name: 'MCP projects', parentId: root.id },
+      });
+      assert.ok(!folder.isError);
+      const child = String(folder.structuredContent!.id);
+      const naverId = await mcpUpload('mcp-naver.md', 'MCP NAVER', child);
+      await assertObject(naverId, 2, buckets[1], 'MCP NAVER');
+
+      assert.equal(
+        (
+          await api('entries/' + naverId + '/move', { parent: before[0].id })
+        ).status(),
+        409,
+      );
+      const move = await mcp.callTool({
+        name: 'move_entry',
+        arguments: { id: naverId, parent: before[0].id, expectedParent: child },
+      });
+      assert.ok(move.isError);
+      const targets = await (
+        await page.request.get(origin + '/api/destinations/' + naverId)
+      ).json();
+      assert.ok(targets.some((x: { id: string }) => x.id === root.id));
+      assert.ok(!targets.some((x: { id: string }) => x.id === before[0].id));
+
+      const suspendedBody = 'blocked reserved body',
+        pending = await reserve('blocked.md', suspendedBody, root.id);
+      const reserveReplacement = async (
+        id: string,
+        name: string,
+        parent: string,
+        text: string,
+      ) => {
+        const ticket = await mcp.callTool({
+          name: 'prepare_file_replacement',
+          arguments: {
+            fileId: id,
+            expectedName: name,
+            expectedParent: parent,
+            revision: 0,
+            size: Buffer.byteLength(text),
+            sha256: checksum(text),
+          },
+        });
+        assert.ok(!ticket.isError, JSON.stringify(ticket.content));
+        return ticket.structuredContent!;
+      };
+      const pendingEdit = await reserveReplacement(
+        naverId,
+        'mcp-naver.md',
+        child,
+        'blocked edit',
+      );
+      for (let i = 0; i < 27; i++)
+        await reserve('pending-' + i + '.md', suspendedBody, root.id);
+      const capped = await mcp.callTool({
+        name: 'prepare_file_upload',
+        arguments: {
+          name: 'reservation-cap.md',
+          parentId: root.id,
+          size: Buffer.byteLength(suspendedBody),
+          sha256: checksum(suspendedBody),
+        },
+      });
+      assert.ok(capped.isError);
+      assert.match(JSON.stringify(capped.content), /진행 중인 업로드/);
+      assert.equal(
+        (await api('admin/storage/2/write-state', { paused: true })).status(),
+        204,
+      );
+      assert.equal((await send(pending, suspendedBody)).status(), 409);
+      assert.equal((await send(pendingEdit, 'blocked edit')).status(), 409);
+      await assertObject(
+        await mcpUpload('oci-while-naver-paused.md', 'OCI during NAVER pause'),
+        1,
+        env.S3_BUCKET,
+        'OCI during NAVER pause',
+      );
+      const blockedWeb = await page.request.post(
+        origin + '/api/files?parent=' + root.id + '&name=web-blocked.md',
+        {
+          headers: {
+            Origin: origin,
+            'Content-Type': 'application/octet-stream',
+          },
+          data: Buffer.from('blocked web'),
+        },
+      );
+      assert.equal(blockedWeb.status(), 409);
+      await assertObject(naverId, 2, buckets[1], 'MCP NAVER');
+      assert.equal(
+        (await page.request.get(origin + '/api/files/' + legacyId)).status(),
+        200,
+      );
+      assert.equal(
+        (await api('admin/storage/2/write-state', { paused: false })).status(),
+        204,
+      );
+      assert.equal((await send(pending, suspendedBody)).status(), 409);
+      await assertObject(
+        await mcpUpload('resumed.md', 'new reservation after resume', root.id),
+        2,
+        buckets[1],
+        'new reservation after resume',
+      );
+
+      const naverReplacement = 'new NAVER version';
+      const naverReplaced = await send(
+        await reserveReplacement(
+          naverId,
+          'mcp-naver.md',
+          child,
+          naverReplacement,
+        ),
+        naverReplacement,
+      );
+      assert.equal(naverReplaced.status(), 200, await naverReplaced.text());
+      await assertObject(naverId, 2, buckets[1], naverReplacement);
+      const navRestore = await api('files/' + naverId + '/versions/restore', {
+        sourceRevision: 0,
+        expectedRevision: 1,
+      });
+      assert.equal(navRestore.status(), 200, await navRestore.text());
+      await assertObject(naverId, 2, buckets[1], 'MCP NAVER');
+
+      const replacement = '교체한 OCI 원문';
+      const replaced = await send(
+        await reserveReplacement(
+          legacyId,
+          'legacy.md',
+          before[0].id,
+          replacement,
+        ),
+        replacement,
+      );
+      assert.equal(replaced.status(), 200, await replaced.text());
+      await assertObject(legacyId, 1, env.S3_BUCKET, replacement);
+      const versions = await mcp.callTool({
+        name: 'list_file_versions',
+        arguments: { fileId: legacyId },
+      });
+      assert.deepEqual(
+        (
+          versions.structuredContent!.versions as {
+            revision: number;
+            sha256: string;
+          }[]
+        ).map((v) => [v.revision, v.sha256]),
+        [
+          [1, checksum(replacement)],
+          [0, checksum(originalText)],
+        ],
+      );
+      const restored = await api('files/' + legacyId + '/versions/restore', {
+        sourceRevision: 0,
+        expectedRevision: 1,
+      });
+      assert.equal(restored.status(), 200, await restored.text());
+      assert.equal((await restored.json()).id, legacyId);
+      await assertObject(legacyId, 1, env.S3_BUCKET, originalText);
+      const doubleRestore = await mcp.callTool({
+        name: 'restore_file_version',
+        arguments: {
+          fileId: legacyId,
+          sourceRevision: 1,
+          expectedRevision: 2,
+        },
+      });
+      assert.ok(!doubleRestore.isError, JSON.stringify(doubleRestore.content));
+      assert.equal(doubleRestore.structuredContent!.revision, 3);
+      await assertObject(legacyId, 1, env.S3_BUCKET, replacement);
     } finally {
       await mcp.close();
     }
@@ -377,5 +695,52 @@ test(
     );
     await embeddings.embed(['uncached question']);
     assert.equal(seen.at(-1), 'Bearer second-key');
+
+    const python = fileURLToPath(
+      new URL('../extraction/.venv/bin/python', import.meta.url),
+    );
+    const fixture = fileURLToPath(
+      new URL('../fixtures/comparison.py', import.meta.url),
+    );
+    const documents = JSON.parse(
+      execFileSync(python, [fixture], { encoding: 'utf8' }),
+    );
+    const pdf = Buffer.from(documents.at(-1), 'base64');
+    const response = await page.request.post(
+      origin + '/api/files?parent=' + root.id + '&name=naver-preview.pdf',
+      {
+        headers: { Origin: origin, 'Content-Type': 'application/octet-stream' },
+        data: pdf,
+      },
+    );
+    assert.equal(response.status(), 201, await response.text());
+    const pdfId = (await response.json()).id;
+    while (
+      await extractNext(db, async (key, id, tx) => {
+        const { s3, bucket } = await storage.resolveStorage(id, tx);
+        const bytes = await s3.send(
+          new GetObjectCommand({ Bucket: bucket, Key: key }),
+        );
+        return bytes.Body as Readable;
+      })
+    ) {}
+    const pdfContent = await readText(db, 1, pdfId, 0, 1);
+    assert.equal(pdfContent.status, 'ready');
+    assert.match(pdfContent.segments[0].text, /Robotics reference guide/);
+    const preview = await page.request.get(
+      origin + '/api/files/' + pdfId + '/preview',
+      { headers: { Range: 'bytes=0-4' } },
+    );
+    assert.equal(preview.status(), 206);
+    assert.equal(await preview.text(), '%PDF-');
+
+    blockedBucket = buckets[1];
+    const missing = await page.request.get(origin + '/api/files/' + pdfId);
+    assert.equal(missing.status(), 502);
+    assert.match((await missing.json()).error, /프로젝트 자료/);
+    assert.equal(
+      (await page.request.get(origin + '/api/files/' + legacyId)).status(),
+      200,
+    );
   },
 );

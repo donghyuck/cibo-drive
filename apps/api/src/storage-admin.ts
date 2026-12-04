@@ -141,7 +141,7 @@ export function storageAdmin(settings: Settings) {
   router.get('/', async (_req, res) => {
     const { rows } =
       await db.query(`SELECT storage_id AS id, display_name AS name,provider,region,bucket,
-      connection_state AS state,tested_at AS "testedAt" FROM object_storage ORDER BY storage_id`);
+      connection_state AS state,tested_at AS "testedAt",writes_paused AS "writesPaused" FROM object_storage ORDER BY storage_id`);
     res.json(
       rows.map((row) => {
         const coord = environmentCoordinates(env, row.id);
@@ -229,6 +229,19 @@ export function storageAdmin(settings: Settings) {
     if (!/^[1-9][0-9]{0,9}$/.test(value) || Number(value) > 2147483647)
       return next(new HttpError(400, '저장소 ID를 확인하세요.'));
     next();
+  });
+  router.post('/:id/write-state', async (req, res) => {
+    const paused = req.body?.paused;
+    if (typeof paused !== 'boolean')
+      throw new HttpError(400, '저장소 쓰기 상태를 확인하세요.');
+    const { rowCount } = await db.query(
+      `UPDATE object_storage SET writes_paused=$2,
+        write_generation=write_generation+CASE WHEN writes_paused<>$2 THEN 1 ELSE 0 END
+        WHERE storage_id=$1 AND (storage_id=1 OR connection_state='active')`,
+      [Number(req.params.id), paused],
+    );
+    if (!rowCount) throw new HttpError(404, '활성 저장소를 찾을 수 없습니다.');
+    res.sendStatus(204);
   });
   for (const action of ['test', 'credentials', 'activate'] as const) {
     router.post('/:id/' + action, async (req, res) => {
