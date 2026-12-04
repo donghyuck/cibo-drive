@@ -44,3 +44,5 @@ jobs:
       - run: npm run test:acceptance
       - name: Verify storage registration and root activation
         run: node --env-file=.env --import tsx --test apps/api/src/storage-admin.integration.test.ts
+      - name: Verify cross-storage evidence and citations
+        run: node --env-file=.env --import tsx --test apps/api/src/cross-storage-search.integration.test.ts

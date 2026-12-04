@@ -182,3 +182,9 @@ API·추출 워커·백업 작업에 동일한 `CIBO_STORAGE_MASTER_KEY`(임의�
 [OCI S3 호환 엔드포인트](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/s3compatibleapi.htm) · [NAVER Cloud 리전별 엔드포인트](https://api.ncloud-docs.com/docs/storage-objectstorage)
 
 활성 루트에서 **파일 쓰기 중지**를 선택하면 업로드·내용 교체·이전 버전을 새 현재 버전으로 복원하는 작업이 중지됩니다. 이전에 발급한 MCP 업로드 토큰은 쓰기를 재개한 뒤에도 사용할 수 없으므로 새로 예약해야 합니다. 기존 문서 열람과 버전 목록 조회는 계속 가능합니다.
+
+### 두 저장소의 문서 비교
+
+웹 **지식 검색**의 **문서 비교**에서 질문하면 문서마다 근거와 원문 링크를 표시합니다. **검색 저장소**에서 특정 루트로 좁힐 수 있습니다. MCP의 `compare_documents` 또는 `search_passages`에 루트의 폴더 ID를 `folderId`로 지정하면 같은 범위를 사용합니다. 전체 비교에서는 값을 생략합니다.
+
+제안요청서와 회의록을 함께 묻는 경우 프로젝트명과 문서 유형으로 후보를 좁힙니다. 회의일은 본문 첫 구간에 `회의일: YYYY-MM-DD`처럼 명시하면 확인할 수 있습니다. 출처의 날짜가 확인되지 않으면 해당 상태를 표시합니다.

@@ -1,3 +1,4 @@
+import type { StorageRoot } from './storage-settings';
 import { useDriveLocale } from './drive-language';
 import { EvidenceTranslation } from './evidence-translation';
 import { ContentSkeleton } from './content-skeleton';
@@ -13,25 +14,36 @@ export type EvidenceHit = Section & {
   fileId: string;
   name: string;
   path: string[];
+  root?: string;
   segment: number;
   revision?: number;
   offset: number;
 };
 
+type ComparisonDocument = {
+  fileId: string;
+  title: string;
+  root: string;
+  meetingDate?: string | null;
+  evidence: { text:string; location:string; previewUrl:string }[];
+};
 type SearchTurn = { question: string } & (
   | { state: 'pending' }
   | { state: 'done'; groups: EvidenceHit[][] }
+  | { state: 'compared'; books: ComparisonDocument[] }
   | { state: 'failed'; message: string }
   | { state: 'cancelled' }
 );
 
 export function EvidenceSearch({
   active,
+  roots,
   open,
   initialDocumentType = '',
   initialProject = '',
 }: {
   active: boolean;
+  roots: StorageRoot[];
   initialDocumentType?:string;
   initialProject?:string;
   open: (hit: EvidenceHit) => void;
@@ -43,6 +55,8 @@ export function EvidenceSearch({
   }, [active]);
   const newest = useRef<HTMLElement>(null);
   const request = useRef<AbortController | null>(null);
+  const [rootId, setRootId] = useState('');
+  const [compare, setCompare] = useState(false);
   const [question, setQuestion] = useState('');
   const [keyword,setKeyword] = useState("");
   const [selectedType,setDocumentType] = useState(initialDocumentType);
@@ -73,15 +87,20 @@ export function EvidenceSearch({
       setTurns(previous => [...previous.slice(0, -1), turn]);
     }
     try {
-      const data: { results: EvidenceHit[]; groups?: number[][] } = await api('search/passages', {
+      const data = await api('search/passages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: submitted, keyword: keyword.trim() || undefined, documentType: documentType || undefined, project: project.trim() || undefined }),
+        body: JSON.stringify({ question: submitted, keyword: keyword.trim() || undefined, documentType: documentType || undefined, project: project.trim() || undefined, folderId: rootId || undefined, compare }),
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
-        const indexes = data.groups ?? data.results.map((_, i) => [i]);
-        const groups = indexes.map(group => group.map(i => data.results[i])).filter(group => group.length);
+        if (compare) {
+          finish({ question: submitted, state: 'compared', books: data.books });
+          return;
+        }
+        const result: { results: EvidenceHit[]; groups?: number[][] } = data;
+        const indexes = result.groups ?? result.results.map((_, i) => [i]);
+        const groups = indexes.map(group => group.map(i => result.results[i])).filter(group => group.length);
         finish({ question: submitted, state: 'done', groups });
       }
     } catch (e) {
@@ -120,6 +139,7 @@ export function EvidenceSearch({
             {turn.state === 'pending' && <ContentSkeleton layout="article" label={label('관련 문단을 찾고 있습니다…','Finding relevant passages…')} />}
             {turn.state === 'failed' && <p role="alert">{turn.message}</p>}
             {turn.state === 'cancelled' && <p role="status">{label('검색을 중단했습니다.','Search stopped.')}</p>}
+            {turn.state === 'compared' && <ComparisonSources books={turn.books} />}
             {turn.state === 'done' && (
               turn.groups.length > 0
                 ? <EvidenceSources groups={turn.groups} open={open} />
@@ -152,6 +172,13 @@ export function EvidenceSearch({
           />
           <div className="composer-controls">
             <div className="evidence-filter-triggers">
+              {roots.length > 1 && <select aria-label={label('검색 저장소','Search storage')} value={rootId}
+                onChange={e => setRootId(e.target.value)}>
+                <option value="">{label('모든 저장소','All storage roots')}</option>
+                {roots.map(root => <option key={root.id} value={root.id}>{root.name}</option>)}
+              </select>}
+              <button type="button" className="evidence-filter-toggle" aria-pressed={compare}
+                onClick={() => setCompare(value => !value)}>{label('문서 비교','Compare documents')}</button>
               <EvidenceTypeMenu definitions={definitions} selected={documentType} onSelect={setDocumentType}
                 onOpen={()=>setKeywordsOpen(false)}/>
               <button type="button" className="evidence-filter-toggle" aria-expanded={keywordsOpen}
@@ -187,6 +214,23 @@ export function EvidenceSearch({
   );
 }
 
+function ComparisonSources({books}: {books: ComparisonDocument[]}) {
+  const {label} = useDriveLocale();
+  if (!books.length) return <p role="status">{label('비교할 문서를 찾지 못했습니다.','No documents found to compare.')}</p>;
+  return <div className="evidence-sources" aria-label={label('문서별 비교 근거','Evidence by document')}>
+    {books.filter(book=>book.evidence.length).length < 2 && <p role="status">
+      {label('두 문서를 비교할 근거가 부족합니다.','There is insufficient evidence to compare two documents.')}</p>}
+    <ul>{books.map(book => <li key={book.fileId} className="evidence-source-group">
+      <strong>{book.title}</strong>
+      <small>{book.root}{book.meetingDate !== undefined && ' · '+(book.meetingDate ?? label('회의일 미확인','Meeting date unverified'))}</small>
+      {book.evidence.map(hit => <div key={hit.previewUrl} className="evidence-hit">
+        <a href={hit.previewUrl} target="_blank" rel="noopener">{book.title} · {hit.location} <ArrowUpRight size={14} aria-hidden="true" /></a>
+        <span className="evidence-excerpt">{hit.text}</span>
+      </div>)}
+    </li>)}</ul>
+  </div>;
+}
+
 function EvidenceSources({ groups, open }: {
   groups: EvidenceHit[][];
   open: (hit: EvidenceHit) => void;
@@ -205,7 +249,9 @@ function EvidenceSources({ groups, open }: {
           <li className="evidence-source-group"
             key={[group[0].fileId, group[0].segment, group[0].offset].join(':')}>
             <strong>{group[0].name}</strong>
-            {group[0].path.length > 1 && <small>{group[0].path.slice(0, -1).join(' / ')}</small>}
+            {group[0].path.length > 1 && <small>{[
+              group[0].root ?? group[0].path[0], ...group[0].path.slice(1, -1),
+            ].join(' / ')}</small>}
             {group.map(hit => (
               <div key={[hit.fileId, hit.segment, hit.offset].join(':')}>
                 <button type="button"

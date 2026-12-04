@@ -379,7 +379,7 @@ export default function Drive() {
           <div className="drive-view" hidden={!!settingsPanel || rootLoading}>
             {folder && canSearch ? <FileBrowser key={user.id+folder.current.id+rootVisit} initial={folder} accountId={user.id}
               canClassify={user.role === 'admin'} canPurge={user.role === 'admin' || !!user.purge}
-              writable={user.role !== 'viewer'} mode={workspace} onMode={setWorkspace} onRootChange={setBrowsedRoot}
+              writable={user.role !== 'viewer'} mode={workspace} onMode={setWorkspace} onRootChange={setBrowsedRoot} roots={roots}
               active={!settingsPanel} uploadLimit={uploadLimit} />
             : <section className="welcome">
                 <h1>팀 문서 공간</h1>

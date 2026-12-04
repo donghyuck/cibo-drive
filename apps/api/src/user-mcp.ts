@@ -397,7 +397,7 @@ function userServer(
       'compare_documents',
       {
         description:
-          'Request responseMode=compact for ordinary ChatGPT book discovery and cited summaries in one call. Compare accessible materials with one question embedding per page. For work documents including DOCX, Markdown and text, use includeWorkDocuments=true or filter by documentType or project. The default is EPUB and PDF. For subject discovery pass a short topic and optionally folderId. Title and contents matches help identify documents. Cite the first question-focused evidence excerpt. Contents excerpts are prioritized only for contents questions. Documents can also qualify through semantically related evidence in multiple sections. Explain which passages justify each suggestion. For a selected set pass fileIds. Report every candidate, sampled coverage, missing evidence and nextOffset. Use excerpts to make a cited comparison table. For full-book requests continue read_file_text for every file until nextOffset is null.',
+          'Request responseMode=compact for ordinary ChatGPT book discovery and cited summaries in one call. Compare accessible materials with one question embedding per page. For work documents including DOCX, Markdown and text, use includeWorkDocuments=true or filter by documentType or project. The default is EPUB and PDF. Omit folderId to compare across storage roots, or pass a root from list_folder. For proposal-versus-meeting questions use the full question, with a project filter if known. For subject discovery pass a short topic. Title and contents matches help identify documents. Cite the first question-focused evidence excerpt. Contents excerpts are prioritized only for contents questions. Documents can also qualify through semantically related evidence in multiple sections. Explain which passages justify each suggestion. For a selected set pass fileIds. Report every candidate, sampled coverage, missing evidence and nextOffset. Use excerpts to make a cited comparison table. For full-book requests continue read_file_text for every file until nextOffset is null.',
         inputSchema: {
           question: z.string().trim().min(1).max(2000),
           documentType: typeInput,
@@ -423,7 +423,7 @@ function userServer(
         if(trace) trace.tool='compare_documents';
         let summary='';
         const result=await tool(async()=>{
-          const value=await compareDocuments(db,embeddings,origin,space,tokenHash,args);
+          const value=await compareDocuments(db,embeddings,origin,space,{kind:'mcp',hash:tokenHash},args);
           if (value.books.length) await recordChatRead();
           if(args.responseMode==='compact') {
             const compact=timedSync('response_encoding',()=>compactComparison(value,args.offset));
@@ -475,6 +475,7 @@ function userServer(
           'Find supporting passages by natural-language question. The question is sent to the configured embedding provider. Results combine semantic and keyword relevance and include a permission-checked citation URL. groups contains zero-based result indexes sharing a source; cite distinct supporting passages separately.',
         inputSchema: {
           fileId: z.uuid().optional(),
+          folderId: z.uuid().optional().describe('Limit evidence to a storage root or folder from list_folder'),
           range: rangeSchema.optional(),
           keyword: keywordInput,
           documentType: typeInput,
@@ -508,7 +509,7 @@ function userServer(
         },
         annotations: { ...annotations, openWorldHint: true },
       },
-      ({ question, limit, fileId, range, keyword, documentType }) =>
+      ({ question, limit, fileId, folderId, range, keyword, documentType }) =>
         tool(async () => {
           const trace = mcpTrace.getStore();
           if (trace) trace.tool = 'search_passages';
@@ -523,6 +524,7 @@ function userServer(
             fileId,
             range,
             {keyword,documentType},
+            folderId,
           );
           if (result.results.length) await recordChatRead();
           return result;
