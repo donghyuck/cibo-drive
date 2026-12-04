@@ -132,13 +132,16 @@ export async function searchFiles(
   folderId?: string,
   cards?: { model?:string; includeFolders?:boolean; topicsOnly?:boolean },
   keyword?: string,
+  related?: string,
 ) {
   if (folderId) await folder(db, folderId, space);
   const query = q.normalize('NFC');
   const keywordParam = cards ? '$8' : '$7';
   const keywordFilter = cards?.topicsOnly ? `t.catalog_rev_no=tree.cn_ver_no AND EXISTS (
     SELECT FROM jsonb_array_elements_text(${browseTopicsSql('tree')}) AS topic(label)
-    WHERE lower(topic.label)=${keywordParam}::text)` : matchesKeyword('tree',keywordParam);
+    WHERE lower(topic.label)=${keywordParam}::text)
+    ${related ? `AND EXISTS (SELECT FROM jsonb_array_elements_text(${browseTopicsSql('tree')}) AS topic(label)
+      WHERE lower(topic.label)=$9::text)` : ''}` : matchesKeyword('tree',keywordParam);
   const compact = /[가-힣]/u.test(query) ? query.replace(/\s+/gu, '') : null;
   const ancestry = cards?.includeFolders ? ',ids[1:cardinality(ids)-1] AS ancestor_ids' : '';
   const fileCondition = cards?.includeFolders && !keyword ? 'true' : 's3_objt_key IS NOT NULL';
@@ -155,7 +158,7 @@ export async function searchFiles(
                   WHEN regexp_replace(n.filename,'[.][^.]+$','')=lower($2) THEN 1
                   WHEN strpos(n.filename,lower($2))>0 THEN 2 ELSE 3 END,
              path, artcl_idntfr LIMIT $3 OFFSET $4`,
-    [space, query, limit, offset, folderId ?? null, compact, ...(cards?[cards.model??null]:[]), ...(keyword?[keyword]:[])],
+    [space, query, limit, offset, folderId ?? null, compact, ...(cards?[cards.model??null]:[]), ...(keyword?[keyword]:[]), ...(related?[related]:[])],
   );
   if (cards?.includeFolders) await addFolderCounts(db,space,rows);
   return rows;

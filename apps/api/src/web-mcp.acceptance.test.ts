@@ -1077,6 +1077,8 @@ test(
     const catalogUrl = origin + '/api/files/' + id + '/catalog';
     const beforeCatalog = (await (await owner.request.get(catalogUrl)).json());
     assert.ok(beforeCatalog.keywords.length);
+    await db.query(`UPDATE doc_artcl_txt SET catalog_json=jsonb_set(catalog_json,'{browseTopics}',
+      (catalog_json->'browseTopics') || '["같은 자료"]'::jsonb) WHERE artcl_idntfr=$1`,[id]);
     const taxonomySearch = await owner.context().newPage();
     await taxonomySearch.goto(origin);
     const heroImages = new Set<string>();
@@ -1093,19 +1095,22 @@ test(
         const shell = header.closest('.shell')!;
         const original = shell.getAttribute('data-appearance');
         const colors: string[] = [];
+        const railColors: string[] = [];
         try {
           for (const theme of ['day','night']) {
             shell.setAttribute('data-appearance',theme);
             colors.push(getComputedStyle(header).backgroundColor);
+            railColors.push(getComputedStyle(shell.querySelector('.desktop-rail')!).backgroundColor);
           }
         } finally {
           if (original) shell.setAttribute('data-appearance',original);
           else shell.removeAttribute('data-appearance');
         }
-        return {src:image.currentSrc,mask:getComputedStyle(backdrop).maskImage,colors};
+        return {src:image.currentSrc,mask:getComputedStyle(backdrop).maskImage,colors,railColors};
       });
       assert.equal(result.mask,'none');
-      assert.notEqual(result.colors[0],result.colors[1]);
+      assert.deepEqual(result.colors,['rgb(255, 255, 255)','rgb(12, 17, 24)']);
+      assert.deepEqual(result.railColors,['rgb(242, 242, 242)','rgb(21, 28, 38)']);
       heroImages.add(result.src);
       const header = taxonomySearch.locator('.workspace-hero:visible');
       for (const [width,overlap] of [[1400,24],[390,16]]) {
@@ -1149,7 +1154,18 @@ test(
     assert.equal(await chip.getAttribute('aria-pressed'),'true');
     await nestedHit.waitFor();
     await taxonomySearch.getByRole('status').filter({hasText:'표시된 파일 1개'}).waitFor();
+    const sharedNode = taxonomySearch.locator('.topic-map-node').filter({hasText:'같은 자료'});
+    await sharedNode.hover();
+    await sharedNode.getByRole('tooltip').filter({hasText:'함께 태깅된 문서 1개 보기'}).waitFor();
+    await sharedNode.click();
+    await taxonomySearch.getByRole('status').filter({hasText:' + 같은 자료'}).waitFor();
+    assert.equal(await sharedNode.getAttribute('aria-pressed'),'true');
     await taxonomySearch.setViewportSize({width:390,height:844});
+    const sharedList=taxonomySearch.locator('.topic-relation-list').getByRole('button',{name:/같은 자료/});
+    await sharedList.waitFor();
+    assert.equal(await sharedNode.isVisible(),false);
+    await sharedList.click();
+    assert.equal(await sharedList.getAttribute('aria-pressed'),'false');
     assert.ok(await explorer.locator('.keyword-discovery').evaluate(element=>element.scrollWidth<=element.clientWidth+1));
     assert.ok(await taxonomySearch.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await explorer.getByRole('combobox',{name:/검색 범위/}).selectOption('space');

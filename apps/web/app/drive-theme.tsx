@@ -11,8 +11,8 @@ type Colors = Record<Color, string>;
 type Overrides = Partial<Record<ColorMode, Partial<Colors>>>;
 const tokens = {accent:'--accent',background:'--canvas',text:'--ink'} as const;
 const defaults = {
-  night:{accent:'#7dd3df',background:'#191a1a',text:'#e8e8e3'},
-  day:{accent:'#176973',background:'#f3f3ee',text:'#13343b'},
+  night:{accent:'#79addb',background:'#0c1118',text:'#d0d9e3'},
+  day:{accent:'#245c91',background:'#ffffff',text:'#293748'},
 };
 const isHex = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 
@@ -65,13 +65,17 @@ export function useDriveAppearance() {
       '--accent-hover': 'color-mix(in srgb,var(--accent),var(--ink) 14%)',
       '--active':'color-mix(in srgb,var(--accent) 18%,var(--surface))'}),
     ...(custom.background && {
-      '--surface':'color-mix(in srgb,var(--canvas) 94%,white)',
+      '--surface':'color-mix(in srgb,var(--canvas) 94%,var(--ink))',
       '--rail':'color-mix(in srgb,var(--canvas) 96%,var(--ink))',
       '--toolbar':'var(--surface)','--bar':'var(--rail)','--field':'var(--surface)',
       '--line':'color-mix(in srgb,var(--canvas) 78%,var(--ink))',
       '--hover':'color-mix(in srgb,var(--canvas) 89%,var(--ink))',
     }),
-    ...((custom.background || custom.text) && {'--muted':'color-mix(in srgb,var(--ink) 77%,var(--canvas))'}),
+    ...((custom.background || custom.text) && {
+      '--muted':'color-mix(in srgb,var(--ink) 77%,var(--canvas))',
+      '--placeholder':'var(--muted)',
+      '--control-line':'color-mix(in srgb,var(--ink) 64%,var(--canvas))',
+    }),
   } as CSSProperties;
   return {appearance,mode,choose,colors,style,
     toggle:() => choose(appearance==='night'?'day':'night'),

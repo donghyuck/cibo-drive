@@ -6,6 +6,7 @@ import { HttpError, lockSpace, nameOf, transaction } from './drive-db.js';
 
 import { tree, searchFiles, keywordCounts } from './drive-reads.js';
 import { parseDocumentFilters } from './document-catalog.js';
+import { topicRelations } from './topic-relations.js';
 const fields =
   'artcl_idntfr AS id, artcl_nm AS name, s3_objt_key IS NULL AS folder';
 function checkedName(input: unknown, existing: string, isFile: boolean) {
@@ -30,8 +31,10 @@ export function entryRoutes(db: pg.Pool, model?:string) {
     if (typeof q !== 'string' || q.length > 200 || (!q.trim() && !keyword))
       throw new HttpError(400, '검색어를 확인하세요.');
     const folderId = searchFolder(req.query.folderId);
+    const {keyword:related} = parseDocumentFilters({keyword:req.query.related});
     const cards = req.query.cards==='1' ? {model,includeFolders:req.query.folders==='1',topicsOnly:req.query.topics==='1'} : undefined;
-    const rows = await searchFiles(db,res.locals.user.space_id,q.trim(),null,0,folderId,cards,keyword);
+    if (related && (!keyword || !cards?.topicsOnly)) throw new HttpError(400,'연관 키워드 검색 조건을 확인하세요.');
+    const rows = await searchFiles(db,res.locals.user.space_id,q.trim(),null,0,folderId,cards,keyword,related);
     res.set('Cache-Control','private, no-store');
     res.json(rows);
   });
@@ -39,6 +42,13 @@ export function entryRoutes(db: pg.Pool, model?:string) {
     const folderId = searchFolder(req.query.folderId);
     const counts = await keywordCounts(db,res.locals.user.space_id,folderId,req.query.topics==='1');
     res.set('Cache-Control','private, no-store').json(counts);
+  });
+  r.get('/keywords/relations', async (req,res) => {
+    const {keyword} = parseDocumentFilters({keyword:req.query.keyword});
+    if (!keyword) throw new HttpError(400,'핵심 키워드를 확인하세요.');
+    const folderId = searchFolder(req.query.folderId);
+    const relations = await topicRelations(db,res.locals.user.space_id,keyword,folderId,model);
+    res.set('Cache-Control','private, no-store').json(relations);
   });
   r.get('/destinations/:id', async (req, res) => {
     const { rows } = await db.query(
