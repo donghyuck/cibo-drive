@@ -294,18 +294,11 @@ export async function compareDocuments(
         WHEN ($24 AND a.document_type IN ('proposal','meeting') AND body.sections>=1) OR body.sections>=2 OR (body.sections>=1 AND theme.strength IS NOT NULL) THEN 2
         WHEN theme.strength IS NOT NULL THEN 3 ELSE 4 END AS rank) matched
       WHERE $6::text IS NULL OR matched.rank<4 OR $4 IS NOT NULL
-    ), available_pairs AS (
-      SELECT lower(project) AS project FROM candidates
-      WHERE $24 AND project IS NOT NULL AND document_type IN ('proposal','meeting')
-      GROUP BY lower(project) HAVING count(DISTINCT document_type)=2
-    ), paired_project AS (
-      SELECT coalesce((SELECT lower(name) FROM requested_project),
-        (SELECT min(project) FROM available_pairs HAVING count(*)=1)) AS name
     ), ordered_candidates AS (
       SELECT *,row_number() OVER (ORDER BY type_position,least(rank,2),
         topical_sections DESC,strength DESC NULLS LAST,rank,name,id) AS display_order
       FROM (
-        SELECT *,CASE WHEN $24 AND (SELECT name FROM paired_project) IS NOT NULL THEN
+        SELECT *,CASE WHEN $24 THEN
           row_number() OVER (PARTITION BY document_type ORDER BY
             CASE WHEN document_type='meeting' THEN meeting_date END DESC NULLS LAST,
             least(rank,2),topical_sections DESC,strength DESC NULLS LAST,rank,name,id)
@@ -313,7 +306,7 @@ export async function compareDocuments(
           END AS type_position
         FROM candidates
         WHERE NOT $24 OR (document_type IN ('proposal','meeting') AND
-          ((SELECT name FROM paired_project) IS NULL OR lower(project)=(SELECT name FROM paired_project)))
+          lower(project)=(SELECT lower(name) FROM requested_project))
       ) ranked
       WHERE NOT $24 OR type_position=1
     ), selected AS (
@@ -547,6 +540,7 @@ export async function compareDocuments(
   return {
     books,
     totalCandidates: page.total,
+    ...(paired && !books.length && { comparisonNotice: '비교할 사업을 확인할 수 없거나 이 범위에 근거가 없습니다. 사업명을 확인하세요.' }),
     ...(page.limited ? { semanticScopeLimited: true } : {}),
     nextOffset:
       options.offset + books.length < page.total
@@ -655,6 +649,7 @@ export function compactComparison(result: Comparison, offset: number) {
   const data = {
     books,
     totalCandidates: result.totalCandidates,
+    comparisonNotice: result.comparisonNotice,
     nextOffset: result.nextOffset,
     semanticScopeLimited: result.semanticScopeLimited,
     outlineOmitted: undefined as boolean | undefined,
@@ -708,6 +703,7 @@ export function compactComparison(result: Comparison, offset: number) {
           summary
         );
       }),
+      ...(data.comparisonNotice ? [data.comparisonNotice] : []),
       ...(data.nextOffset === null ? [] : ['다음 offset ' + data.nextOffset]),
     ].join('\n');
   const size = () =>

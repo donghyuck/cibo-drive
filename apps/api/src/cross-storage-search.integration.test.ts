@@ -408,6 +408,12 @@ test(
         .waitFor();
       await reader.close();
     }
+    const unknown = await client.callTool({name:'compare_documents',arguments:{
+      question:'제우스 사업의 검수 기한은 제안요청서와 최근 회의록에서 어떻게 다른가요?',
+      responseMode:'compact',limit:2,
+    }});
+    assert.equal((unknown.structuredContent as Comparison).books.length,0);
+
     await document(
       second.id,
       'other-proposal.md',
