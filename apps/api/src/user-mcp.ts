@@ -1,3 +1,4 @@
+import { storageRoots } from './storage-admin.js';
 import { storageFor } from './object-storage.js';
 import { catalogType, currentCatalog } from './document-catalog.js';
 import { documentTypeCode, listCatalogTypes, normalizeKeyword } from './catalog-types.js';
@@ -333,7 +334,7 @@ function userServer(
     'list_folder',
     {
       description:
-        'List accessible children. Omit folderId for the space root.',
+        'List accessible children. Omit folderId for the existing OCI root and the list of available storage roots. Pass a root ID to browse it.',
       inputSchema: { folderId: z.uuid().optional(), limit, offset },
       annotations,
     },
@@ -346,7 +347,7 @@ function userServer(
           limit + 1,
           offset,
         );
-        return { folder: current, ...page(entries, limit, offset) };
+        return { folder: current, ...page(entries, limit, offset), ...(!folderId && {roots:await storageRoots(db,space)}) };
       }),
   );
   const keywordInput = z.string().trim().min(1).max(80).transform(normalizeKeyword).optional()
@@ -549,7 +550,7 @@ function userServer(
           [space, fileId],
         );
         if (!file) throw new HttpError(404, '파일을 찾을 수 없습니다.');
-        const { s3, bucket } = storageFor(settings, file.storage_id);
+        const { s3, bucket } = await storageFor(settings, file.storage_id);
         const head = await s3.send(
           new HeadObjectCommand({ Bucket: bucket, Key: file.key }),
         );

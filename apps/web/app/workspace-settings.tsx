@@ -1,8 +1,8 @@
-import { ArrowLeft, Languages, Tags, DatabaseBackup, ListChecks, Plug, SunMoon, UserRound, UsersRound } from 'lucide-react';
+import { ArrowLeft, Database, Languages, Tags, DatabaseBackup, ListChecks, Plug, SunMoon, UserRound, UsersRound } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useDriveLocale } from './drive-language';
 
-export type SettingsPanel = 'profile' | 'theme' | 'language' | 'mcp' | 'accounts' | 'document-types' | 'indexing' | 'backup';
+export type SettingsPanel = 'profile' | 'theme' | 'language' | 'mcp' | 'accounts' | 'document-types' | 'indexing' | 'storage' | 'backup';
 const groups = [
   {label:['개인','Personal'], items:[
     ['profile','계정','Account',UserRound],
@@ -14,6 +14,7 @@ const groups = [
     ['accounts','계정과 접근','Accounts and access',UsersRound],
     ['document-types','자료 유형','Document types',Tags],
     ['indexing','색인과 사용량','Indexing and usage',ListChecks],
+    ['storage','저장소 연결','Storage connections',Database],
     ['backup','백업과 복구','Backup and recovery',DatabaseBackup],
   ]},
 ] as const;

@@ -7,6 +7,8 @@ x-runtime: &runtime
     options: {max-size: "5m", max-file: "2"}
 
 x-object-storage: &object-storage
+  CIBO_STORAGE_BINDING_MODE: ${CIBO_STORAGE_BINDING_MODE:-managed}
+  CIBO_STORAGE_MASTER_KEY: ${CIBO_STORAGE_MASTER_KEY:-}
   S3_ENDPOINT: ${S3_ENDPOINT:-http://objects:8333}
   S3_REGION: ${S3_REGION:-us-east-1}
   S3_BUCKET: ${S3_BUCKET:?Set S3_BUCKET}

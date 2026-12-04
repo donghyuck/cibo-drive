@@ -61,6 +61,8 @@ try {
     throw new Error('Review public table coverage before backup');
   const state = await metadata(db);
   const scoped = Boolean(state.object_storage);
+  const registry = scoped ? (await db.query('SELECT * FROM public.object_storage')).rows : [];
+  const bindings = new Map(registry.map(row => [row.storage_id,row]));
   const { rows: files } = await db.query(`
     SELECT artcl_idntfr AS id,s3_objt_key AS key,file_sz::float8 AS size,
            ${scoped ? 'storage_id AS "storageId",' : ''}
@@ -100,7 +102,7 @@ try {
     const directory = scoped ? join(dir, 'objects', String(f.storageId)) : join(dir, 'objects');
     if (scoped) await mkdir(directory, { recursive: true });
     const path = join(directory, f.key);
-    const { s3, bucket } = stores.resolveStorage(scoped ? f.storageId : legacyStorageId);
+    const { s3, bucket } = scoped ? stores.fromRecord(bindings.get(f.storageId)) : stores.resolveStorage(legacyStorageId);
     const object = await s3.send(
       new GetObjectCommand({ Bucket: bucket, Key: f.key }),
     );
@@ -126,6 +128,7 @@ try {
     Object.assign(f, actual);
   }
   const manifest = {
+    ...(scoped && { storageIds: [...bindings.keys()].sort((a,b)=>a-b) }),
     version: scoped ? 3 : state.doc_artcl_ver ? 2 : 1,
     ...(state.doc_artcl_ver && { versions }),
     at: point.at,

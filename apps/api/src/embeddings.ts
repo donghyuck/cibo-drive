@@ -1,17 +1,21 @@
 import type pg from 'pg';
 import { timed } from './mcp-timing.js';
-import { transaction } from './drive-db.js';
+import { HttpError, transaction } from './drive-db.js';
 
 import type { Usage, UsageScope } from './embedding-usage.js';
+class MissingEmbeddingKey extends HttpError {
+  constructor() { super(503,'운영관리에서 임베딩 API 키를 등록하세요.'); }
+}
 export function embeddingProvider(
   env: NodeJS.ProcessEnv,
   record?: (usage: Usage) => Promise<void>,
+  currentKey?: (tx?:pg.PoolClient) => Promise<string | undefined>,
 ) {
   const model = env.CIBO_EMBED_MODEL;
   if (!model) return;
   const endpoint = env.CIBO_EMBED_URL || 'https://api.openai.com/v1/embeddings';
-  const key = env.CIBO_EMBED_API_KEY;
-  if (new URL(endpoint).hostname === 'api.openai.com' && !key)
+  const initialKey = env.CIBO_EMBED_API_KEY;
+  if (new URL(endpoint).hostname === 'api.openai.com' && !initialKey && !currentKey)
     throw new Error('CIBO_EMBED_API_KEY is required for OpenAI');
   const dimensions = Number(env.CIBO_EMBED_DIMENSIONS || 1536);
   if (!Number.isInteger(dimensions) || dimensions < 1 || dimensions > 8192)
@@ -32,7 +36,9 @@ export function embeddingProvider(
     throw new Error('Invalid embedding price');
   return {
     model: model + '@' + dimensions,
-    async embed(input: string[], scope?: UsageScope): Promise<number[][]> {
+    async embed(input: string[], scope?: UsageScope, tx?:pg.PoolClient): Promise<number[][]> {
+      const key = currentKey ? await currentKey(tx) : initialKey;
+      if (isOpenAI && !key) throw new MissingEmbeddingKey();
       const result = await timed('embedding_http', async () => {
         const res = await fetch(endpoint, {
           method: 'POST',
@@ -125,9 +131,10 @@ export async function indexNext(db: pg.Pool, provider: EmbeddingProvider) {
       try {
         vectors = await provider.embed(
           rows.map((r) => r.text),
-          { space: job.space, purpose: 'index' },
+          { space: job.space, purpose: 'index' }, client,
         );
       } catch (err) {
+        if (err instanceof MissingEmbeddingKey) throw err;
         // Provider error bodies may contain document content or credentials.
         const message =
           err instanceof Error && /^Embedding HTTP \d{3}$/.test(err.message)
@@ -154,6 +161,10 @@ export async function indexNext(db: pg.Pool, provider: EmbeddingProvider) {
       ],
     );
     return true;
+  }).catch(error=>{
+    // Roll back all job mutations until the first managed key is available.
+    if (error instanceof MissingEmbeddingKey) return false;
+    throw error;
   });
 }
 

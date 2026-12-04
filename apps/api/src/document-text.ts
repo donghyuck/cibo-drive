@@ -112,7 +112,7 @@ async function extractWithFallback(
 // leaving a pending row for the next worker. No lock is held on the original.
 export async function extractNext(
   db: pg.Pool,
-  read: (key: string, storageId: number) => Promise<Readable>,
+  read: (key: string, storageId: number, tx: pg.PoolClient) => Promise<Readable>,
 ) {
   return transaction(db, async (client) => {
     const {
@@ -125,7 +125,7 @@ export async function extractNext(
     if (!job) return false;
     let result: Result;
     try {
-      result = await extractWithFallback(key => read(key, job.storage_id), job.key, extname(job.name).toLowerCase());
+      result = await extractWithFallback(key => read(key, job.storage_id, client), job.key, extname(job.name).toLowerCase());
     } catch {
       result = {
         status: 'failed',
@@ -149,7 +149,7 @@ export async function extractNext(
 }
 export async function thumbnailNext(
   db: pg.Pool,
-  read: (key: string, storageId: number) => Promise<Readable>,
+  read: (key: string, storageId: number, tx: pg.PoolClient) => Promise<Readable>,
 ) {
   return transaction(db, async (client) => {
     const {
@@ -165,7 +165,7 @@ export async function thumbnailNext(
     if (['.pdf', '.epub', '.docx'].includes(ext)) {
       try {
         const result = await parse<{ image?: string }>(
-          await read(job.key, job.storage_id),
+          await read(job.key, job.storage_id, client),
           ext,
           '--thumbnail',
         );
@@ -186,8 +186,8 @@ export async function runExtraction(
   settings: StorageSettings,
   { signal, ref = true }: { signal?: AbortSignal; ref?: boolean } = {},
 ) {
-  async function read(key: string, storageId: number) {
-    const { s3, bucket } = storageFor(settings, storageId);
+  async function read(key: string, storageId: number, tx: pg.PoolClient) {
+    const { s3, bucket } = await storageFor(settings, storageId, tx);
     const object = await s3.send(
       new GetObjectCommand({ Bucket: bucket, Key: key }),
       { abortSignal: AbortSignal.timeout(30_000) },
@@ -204,8 +204,8 @@ export async function runExtraction(
     () => catalogNext(db,topicModel,signal),
     () => thumbnailNext(db, read),
     () =>
-      disposeReplacedObject(db, async (key, storageId) => {
-        const { s3, bucket } = storageFor(settings, storageId);
+      disposeReplacedObject(db, async (key, storageId, tx) => {
+        const { s3, bucket } = await storageFor(settings, storageId, tx);
         await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), {
           abortSignal: AbortSignal.timeout(30_000),
         });

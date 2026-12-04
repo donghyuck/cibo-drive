@@ -1,3 +1,4 @@
+import type { StorageRoot } from './storage-settings';
 import { useDriveLocale } from './drive-language';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
@@ -9,6 +10,7 @@ import {
   ShieldCheck,
   ChevronUp,
   Settings2,
+  Database,
   Files,
   Search,
   Trash2,
@@ -26,6 +28,7 @@ type SidebarProps = {
   view: WorkspaceView | 'settings' | null;
   canSearch: boolean;
   canTrash: boolean;
+  roots:StorageRoot[]; currentRoot?:string; onRoot:(id:string)=>void;
   onNavigate: (view: WorkspaceView) => void;
   onSettings: () => void;
   onLogout: () => void;
@@ -120,7 +123,7 @@ const minWidth = 184;
 const maxWidth = 420;
 const clampWidth = (width: number) => Math.max(minWidth, Math.min(maxWidth, width));
 
-export function Sidebar({ user, view, canSearch, canTrash, onNavigate, onSettings, onLogout }: SidebarProps) {
+export function Sidebar({ user, view, canSearch, canTrash, roots, currentRoot, onRoot, onNavigate, onSettings, onLogout }: SidebarProps) {
   const [compact, setCompact] = useState(false);
   const [width, setWidth] = useState(initialWidth);
   const [open, setOpen] = useState(false);
@@ -177,6 +180,9 @@ export function Sidebar({ user, view, canSearch, canTrash, onNavigate, onSetting
           onClick={() => select(() => onNavigate('files'))}><Files aria-hidden="true" /><span>{label('드라이브','Drive')}</span></button>
         {(canSearch || canTrash) && <div className="drive-nav-children" role="group"
           aria-label={label('드라이브 하위 메뉴','Drive navigation')}>
+          {roots.map(root=><button key={root.id} data-storage-root={root.id} title={root.name} aria-label={root.name}
+            aria-current={view==='files' && currentRoot===root.id?'page':undefined} onClick={()=>select(()=>onRoot(root.id))}>
+            <Database aria-hidden="true"/><span>{root.name}</span></button>)}
           {canSearch && <button aria-label={label('키워드 검색','Keyword search')} title={label('키워드 검색','Keyword search')}
             aria-current={view === 'keywords' ? 'page' : undefined} onClick={() => select(() => onNavigate('keywords'))}>
             <Tags aria-hidden="true" /><span>{label('키워드 검색','Keyword search')}</span>

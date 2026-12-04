@@ -95,6 +95,11 @@ export async function restoreSnapshot(dir, m, db, url, resolveStorage) {
     assert.deepEqual(await versionObjects(db, scoped), m.versions);
 
   const byStorage = new Map();
+  if (scoped && m.storageIds) {
+    const {rows} = await db.query('SELECT storage_id FROM object_storage ORDER BY storage_id');
+    assert.deepEqual(m.storageIds, rows.map(row => row.storage_id));
+    for (const id of m.storageIds) byStorage.set(id, []);
+  }
   for (const f of objects) {
     const id = idOf(f);
     if (!byStorage.has(id)) byStorage.set(id, []);
