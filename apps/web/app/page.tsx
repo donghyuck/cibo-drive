@@ -361,7 +361,7 @@ export default function Drive() {
             {settingsPanel === 'theme' && <ThemeSettings />}
             {settingsPanel === 'language' && <LanguageSettings />}
             {settingsPanel === 'mcp' && <McpConnections canIssue={canSearch} />}
-            {settingsPanel === 'storage' && <StorageSettings onActivated={refreshRoots} />}
+            {settingsPanel === 'storage' && <StorageSettings onRootsChanged={refreshRoots} />}
             {settingsPanel === 'backup' && <BackupSettings />}
             {settingsPanel === 'indexing' && <><IndexOperations /><EmbeddingKeySettings /></>}
             {settingsPanel === 'document-types' && <DocumentTypeSettings onSaved={setCatalogTypes} />}

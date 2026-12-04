@@ -29,12 +29,13 @@ const keys = z.object({
   accessKeyId: z.string().trim().min(1).max(512),
   secretAccessKey: z.string().min(1).max(2048),
 });
+const displayNameSchema = z.string().min(1).max(100);
 const registration = keys.extend({
   provider: z.enum(['oci', 'naver']),
   region: z.string().trim().toLowerCase().max(64),
   namespace: z.string().trim().toLowerCase().max(64).optional(),
   bucket: z.string().trim().min(1).max(255),
-  displayName: z.string().min(1).max(100),
+  displayName: displayNameSchema,
 });
 function coordinates(input: z.infer<typeof registration>): Coordinates {
   const { region, bucket, provider, namespace } = input;
@@ -120,10 +121,26 @@ async function testBucket({ s3, bucket }: StorageTarget) {
   }
 }
 
+function assertAvailableName(
+  rows: { storage_id: number; display_name: string }[],
+  name: string,
+  exceptId?: number,
+) {
+  const normalized = name.normalize('NFC').toLowerCase();
+  if (
+    rows.some(
+      (row) =>
+        row.storage_id !== exceptId &&
+        row.display_name.normalize('NFC').toLowerCase() === normalized,
+    )
+  )
+    throw new HttpError(409, '사용 중인 저장소 이름입니다.');
+}
+
 export async function storageRoots(db: pg.Pool, space: number) {
   return (
     await db.query(
-      `SELECT a.artcl_idntfr AS id,a.storage_id AS "storageId",s.display_name AS name,
+      `SELECT a.artcl_idntfr AS id,a.storage_id AS "storageId",s.display_name AS name,a.artcl_nm AS "folderName",
       coalesce(s.provider,CASE WHEN s.storage_id=1 THEN 'oci' END) AS provider
     FROM doc_artcl a JOIN object_storage s USING(storage_id)
     WHERE a.doc_space_idntfr=$1 AND a.up_artcl_idntfr IS NULL AND a.del_grp_idntfr IS NULL
@@ -191,14 +208,7 @@ export function storageAdmin(settings: Settings) {
         })
       )
         throw new HttpError(409, '이미 등록한 버킷입니다.');
-      if (
-        rows.some(
-          (row) =>
-            row.display_name.normalize('NFC').toLowerCase() ===
-            displayName.normalize('NFC').toLowerCase(),
-        )
-      )
-        throw new HttpError(409, '사용 중인 저장소 이름입니다.');
+      assertAvailableName(rows, displayName);
       const {
         rows: [row],
       } = await tx.query(
@@ -229,6 +239,31 @@ export function storageAdmin(settings: Settings) {
     if (!/^[1-9][0-9]{0,9}$/.test(value) || Number(value) > 2147483647)
       return next(new HttpError(400, '저장소 ID를 확인하세요.'));
     next();
+  });
+  router.post('/:id/name', async (req, res) => {
+    const parsed = displayNameSchema.safeParse(req.body?.displayName);
+    if (!parsed.success) throw new HttpError(400, '저장소 이름을 확인하세요.');
+    const name = nameOf(parsed.data);
+    const id = Number(req.params.id);
+    await transaction(db, async (tx) => {
+      // Coordinate name uniqueness with concurrent registrations and other renames.
+      await tx.query('SELECT pg_advisory_xact_lock(73041, 30)');
+      const { rows } = await tx.query(
+        'SELECT storage_id,display_name FROM object_storage',
+      );
+      if (!rows.some((row) => row.storage_id === id))
+        throw new HttpError(404, '저장소를 찾을 수 없습니다.');
+      assertAvailableName(rows, name, id);
+      await tx.query(
+        'UPDATE object_storage SET display_name=$2 WHERE storage_id=$1',
+        [id, name],
+      );
+      await tx.query(
+        'UPDATE doc_artcl SET artcl_nm=$2 WHERE storage_id=$1 AND up_artcl_idntfr IS NULL',
+        [id, name],
+      );
+    });
+    res.json({ id, name });
   });
   router.post('/:id/write-state', async (req, res) => {
     const paused = req.body?.paused;
