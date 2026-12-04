@@ -587,3 +587,15 @@ dialog.appearance-dialog {
   .storage-row-heading { flex-wrap: wrap; }
   .storage-row-identity { flex-basis: calc(100% - 55px); }
 }
+.storage-bucket-fields {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .8rem;
+  align-items: end;
+}
+.storage-bucket-search { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.storage-bucket-search label { flex: 1 1 9rem; min-width: 0; }
+.storage-bucket-feedback { grid-column: 1 / -1; }
+.storage-import { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.storage-import p { margin: 0 0 10px; color: var(--muted); }
