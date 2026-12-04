@@ -1104,12 +1104,21 @@ test(
         }
         return {src:image.currentSrc,mask:getComputedStyle(backdrop).maskImage,colors};
       });
-      assert.match(result.mask,/linear-gradient.*(?:transparent|rgba\(0, 0, 0, 0\))/);
+      assert.equal(result.mask,'none');
       assert.notEqual(result.colors[0],result.colors[1]);
       heroImages.add(result.src);
       const header = taxonomySearch.locator('.workspace-hero:visible');
-      await taxonomySearch.setViewportSize({width:390,height:844});
-      assert.ok(await header.evaluate(element=>element.scrollWidth<=element.clientWidth+1));
+      for (const [width,overlap] of [[1400,24],[390,16]]) {
+        await taxonomySearch.setViewportSize({width,height:900});
+        const layout = await header.evaluate(element=>{
+          const panel = element.nextElementSibling!;
+          const banner = element.getBoundingClientRect();
+          return {overlap:banner.bottom-panel.getBoundingClientRect().top,
+            fits:element.scrollWidth<=element.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth};
+        });
+        assert.ok(layout.fits);
+        assert.ok(Math.abs(layout.overlap-overlap)<1,`${scene} at ${width}px: ${layout.overlap}px`);
+      }
       await taxonomySearch.setViewportSize({width:1400,height:900});
     }
     assert.equal(heroImages.size,4);

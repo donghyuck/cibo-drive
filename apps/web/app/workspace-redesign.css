@@ -53,14 +53,16 @@
 .settings-content .metric-track > span {background:var(--accent)}
 .settings-content .metric-track[data-tone=pending] > span {background:#b28138}
 .settings-content .metric-track[data-tone=failed] > span {background:#c76568}
-.workspace { --content-gutter: clamp(16px, 2.4vw, 36px); }
+.workspace {
+  --content-gutter: clamp(16px, 2.4vw, 36px);
+  --hero-overlap: 24px;
+}
 .workspace .content { padding-inline: var(--content-gutter); }
 .workspace .workspace-hero {
-  --hero-fade: 44px;
   position: relative;
   isolation: isolate;
   min-height: clamp(168px, 16vw, 224px);
-  padding: 20px var(--content-gutter) calc(var(--hero-fade) + 4px);
+  padding: 20px var(--content-gutter) calc(var(--hero-overlap) + 20px);
   overflow: hidden;
   border: 0;
   background: var(--canvas);
@@ -72,7 +74,6 @@
   z-index: -1;
   pointer-events: none;
   background: #132225;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--hero-fade)), transparent);
 }
 .workspace-hero-backdrop img { width: 100%; height: 100%; object-fit: cover; object-position: 75% center; }
 .workspace-hero-backdrop::after {
@@ -85,7 +86,7 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  margin: -20px calc(-1 * var(--content-gutter)) 10px;
+  margin: -20px calc(-1 * var(--content-gutter)) 0;
 }
 .workspace .workspace-hero :is(.crumbs, .crumbs button, .heading p, .keyword-intro p, h1 + p, small) { color: #e0e9ea; }
 .workspace .workspace-hero .folder-heading-icon { color: #a1dbe0; background: transparent; }
@@ -96,8 +97,8 @@
 }
 .workspace .workspace-hero :is(.actions, .trash-actions) button:hover:enabled { background: #253639; }
 @media (max-width: 760px) {
+  .workspace { --hero-overlap: 16px; }
   .workspace .workspace-hero {
-    --hero-fade: 30px;
     min-height: 120px;
     padding-block-start: 12px;
   }
@@ -178,7 +179,7 @@ body:has(.drive-view:not([hidden]) .workspace-reader) {overflow:hidden}
 .drive-nav-children {margin-inline-start:12px;padding-inline-start:7px;border-inline-start:1px solid var(--line)}
 .desktop-rail.compact .drive-nav-children {margin-inline-start:4px;padding-inline-start:3px}
 .trash-content {max-width:1120px;margin-inline:auto;padding:0 var(--content-gutter) 24px}
-.trash-heading {display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:14px;margin-block-end:12px}
+.trash-heading {display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:14px}
 .trash-heading h1 {margin:3px 0;font-size:clamp(1.55rem,3vw,2rem)}
 .workspace .trash-heading p {margin:0;color:#e0e9ea;font-size:.88rem}
 .trash-surface {padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
@@ -654,7 +655,6 @@ body:has(.drive-view:not([hidden]) .workspace-reader) {overflow:hidden}
   .workspace .content .folder-top.workspace-hero {
     min-height: 110px;
     justify-content: center;
-    margin-block-end: 6px;
   }
   .workspace .content .folder-top.workspace-hero .cover h1 { font-size: 1.28rem; }
   .workspace .upload-zone { margin-block: 8px; padding-block: 6px; gap: 4px 8px; }
@@ -724,4 +724,34 @@ body:has(.drive-view:not([hidden]) .workspace-reader) {overflow:hidden}
   }
   .first-question[data-expanded="true"] .first-question-toggle svg { transform: rotate(180deg); }
   .first-question[data-expanded="false"] .first-question-body { display: none; }
+}
+
+/* Let the first surface cross the image edge while its controls stay on an opaque background. */
+.workspace .workspace-hero + :is(.upload-zone, .drive-controls, .keyword-discovery, .trash-content, .evidence-history) {
+  position: relative;
+  z-index: 1;
+  margin-block-start: calc(-1 * var(--hero-overlap));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 8px 22px rgb(0 0 0 / .09);
+}
+.workspace .workspace-hero + .upload-zone[data-dragging] {
+  border-color: var(--accent);
+  background: var(--active);
+}
+.workspace .workspace-hero + .drive-controls { padding: 10px 12px; }
+.workspace .workspace-hero + .trash-content {
+  width: min(1120px, calc(100% - 2 * var(--content-gutter)));
+  padding: 0;
+}
+.trash-content > .trash-surface { margin: 0; border: 0; background: transparent; }
+.workspace .workspace-hero + .evidence-history {
+  margin-inline: var(--content-gutter);
+  overscroll-behavior-y: contain;
+}
+@media (max-width: 760px) {
+  .workspace .workspace-hero + :is(.upload-zone, .drive-controls, .keyword-discovery, .trash-content, .evidence-history) {
+    border-radius: 12px;
+  }
 }
