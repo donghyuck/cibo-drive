@@ -2,7 +2,8 @@ import { useDriveLocale } from './drive-language';
 import { EvidenceTranslation } from './evidence-translation';
 import { ContentSkeleton } from './content-skeleton';
 import { WorkspaceHero } from './workspace-hero';
-import { CatalogOptions, CatalogTypes } from './catalog-fields';
+import { CatalogTypes } from './catalog-fields';
+import { EvidenceTypeMenu } from './evidence-type-menu';
 import { useContext, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ArrowUpRight, ArrowUp, ChevronDown, LoaderCircle, Square } from 'lucide-react';
 import { api } from './drive-api';
@@ -48,7 +49,7 @@ export function EvidenceSearch({
   const definitions = useContext(CatalogTypes);
   const documentType = definitions.some(type=>type.id===selectedType && type.active) ? selectedType : '';
   const [project,setProject] = useState(initialProject);
-  const [openFilter,setOpenFilter] = useState<'type'|'keywords'|null>(null);
+  const [keywordsOpen,setKeywordsOpen] = useState(false);
   const filtersId = useId();
   const keywordFilterCount = [keyword.trim(),project.trim()].filter(Boolean).length;
   const [turns, setTurns] = useState<SearchTurn[]>([]);
@@ -67,7 +68,7 @@ export function EvidenceSearch({
     request.current = controller;
     setTurns(previous => [...previous, { question: submitted, state: 'pending' }]);
     setQuestion('');
-    setOpenFilter(null);
+    setKeywordsOpen(false);
     function finish(turn: SearchTurn) {
       setTurns(previous => [...previous.slice(0, -1), turn]);
     }
@@ -151,14 +152,10 @@ export function EvidenceSearch({
           />
           <div className="composer-controls">
             <div className="evidence-filter-triggers">
-              <button type="button" className="evidence-filter-toggle" aria-expanded={openFilter==='type'}
-                aria-controls={filtersId+'-type'} onClick={()=>setOpenFilter(open=>open==='type' ? null : 'type')}>
-                {label('자료 유형','Document type')}
-                {documentType && <span className="drive-filter-count">1</span>}
-                <ChevronDown size={13} aria-hidden="true" />
-              </button>
-              <button type="button" className="evidence-filter-toggle" aria-expanded={openFilter==='keywords'}
-                aria-controls={filtersId+'-keywords'} onClick={()=>setOpenFilter(open=>open==='keywords' ? null : 'keywords')}>
+              <EvidenceTypeMenu definitions={definitions} selected={documentType} onSelect={setDocumentType}
+                onOpen={()=>setKeywordsOpen(false)}/>
+              <button type="button" className="evidence-filter-toggle" aria-expanded={keywordsOpen}
+                aria-controls={filtersId+'-keywords'} onClick={()=>setKeywordsOpen(open=>!open)}>
                 {label('키워드','Keywords')}
                 {keywordFilterCount>0 && <span className="drive-filter-count">{keywordFilterCount}</span>}
                 <ChevronDown size={13} aria-hidden="true" />
@@ -180,12 +177,7 @@ export function EvidenceSearch({
               </button>}
             </div>
           </div>
-          <div className="catalog-filters evidence-filters" id={filtersId+'-type'} hidden={openFilter!=='type'}>
-            <select className="form-select" aria-label={label('검색 자료 유형','Search document type')} value={documentType} onChange={e=>setDocumentType(e.target.value)}>
-              <option value="">{label('모든 자료 유형','All document types')}</option><CatalogOptions activeOnly/>
-            </select>
-          </div>
-          <div className="catalog-filters evidence-filters" id={filtersId+'-keywords'} hidden={openFilter!=='keywords'}>
+          <div className="catalog-filters evidence-filters" id={filtersId+'-keywords'} hidden={!keywordsOpen}>
             <input aria-label={label('검색 핵심 키워드','Search keywords')} placeholder={label('핵심 키워드','Keywords')} value={keyword} maxLength={48} onChange={e=>setKeyword(e.target.value)}/>
             <input aria-label={label('검색 프로젝트','Search project')} placeholder={label('프로젝트 이름','Project name')} value={project} maxLength={80} onChange={e=>setProject(e.target.value)}/>
           </div>

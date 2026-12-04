@@ -916,7 +916,6 @@ body:has(.drive-view:not([hidden]) .workspace-reader) {overflow:hidden}
 .workspace .evidence-workspace[data-started="false"] .workspace-hero {
   min-height: clamp(175px,21vw,288px);
 }
-.evidence-workspace[data-started="false"] .workspace-hero-backdrop { opacity: .52; }
 .evidence-welcome {
   display: grid;
   justify-items: center;
