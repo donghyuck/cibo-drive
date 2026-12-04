@@ -180,3 +180,5 @@ API·추출 워커·백업 작업에 동일한 `CIBO_STORAGE_MASTER_KEY`(임의�
 4. **인증 키 교체**는 새 키로 같은 버킷을 시험한 뒤 적용합니다. 실패하면 기존 키와 파일 링크가 유지됩니다. 임베딩 키는 **색인과 사용량**에서 같은 모델·차원으로 검증한 뒤 교체합니다.
 
 [OCI S3 호환 엔드포인트](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/s3compatibleapi.htm) · [NAVER Cloud 리전별 엔드포인트](https://api.ncloud-docs.com/docs/storage-objectstorage)
+
+활성 루트에서 **파일 쓰기 중지**를 선택하면 업로드·내용 교체·이전 버전을 새 현재 버전으로 복원하는 작업이 중지됩니다. 이전에 발급한 MCP 업로드 토큰은 쓰기를 재개한 뒤에도 사용할 수 없으므로 새로 예약해야 합니다. 기존 문서 열람과 버전 목록 조회는 계속 가능합니다.

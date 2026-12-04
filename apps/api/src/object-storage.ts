@@ -1,3 +1,4 @@
+import { HttpError } from './drive-db.js';
 import type pg from 'pg';
 import type { S3Client } from '@aws-sdk/client-s3';
 import {
@@ -49,4 +50,30 @@ export async function storageFor(
 
 export function objectIdentity(storageId: number, key: string) {
   return storageId + '/' + key;
+}
+
+export async function requireStorageWrite(
+  tx: pg.PoolClient,
+  storageId: number,
+  reservation?: { storageId: number; generation: number },
+) {
+  // Hold the shared row lock through the object upload and metadata commit.
+  const {
+    rows: [storage],
+  } = await tx.query(
+    'SELECT writes_paused,write_generation FROM object_storage WHERE storage_id=$1 FOR SHARE',
+    [storageId],
+  );
+  if (!storage || storage.writes_paused)
+    throw new HttpError(409, '이 저장소의 파일 쓰기가 중지되었습니다.');
+  if (
+    reservation &&
+    (reservation.storageId !== storageId ||
+      reservation.generation !== storage.write_generation)
+  )
+    throw new HttpError(
+      409,
+      '저장소의 쓰기 상태가 바뀌었습니다. 업로드를 다시 예약하세요.',
+    );
+  return storage.write_generation as number;
 }

@@ -111,7 +111,9 @@ export function FilePreview({
             ? '파일을 볼 권한이 없습니다.'
             : response.status === 503
               ? '다른 미리보기를 닫고 잠시 후 다시 열어주세요.'
-              : '미리보기를 불러올 수 없습니다.',
+              : response.status === 502
+                ? decodeURIComponent(response.headers.get('X-Cibo-Storage-Error') ?? '이 파일의 저장소에서 원본을 읽을 수 없습니다.')
+                : '미리보기를 불러올 수 없습니다.',
         );
       if (pdf) {
         if (!signal.aborted) setPreview({ kind: 'pdf' });

@@ -10,6 +10,7 @@ type Store = {
   bucket: string | null;
   state: string;
   testedAt: string | null;
+  writesPaused: boolean;
 };
 type Embedding = {
   model: string | null;
@@ -131,7 +132,42 @@ export function StorageSettings({
                 : label('등록됨', 'Registered')}
             {row.testedAt && ' · ' + new Date(row.testedAt).toLocaleString()}
           </p>
+          {row.writesPaused && (
+            <p>
+              {label(
+                '파일 쓰기 중지 · 기존 파일 열람 가능',
+                'Writes paused · Existing files readable',
+              )}
+            </p>
+          )}
           <div className="storage-actions">
+            {(row.id === 1 || row.state === 'active') && (
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void action(
+                    async () => {
+                      await post('admin/storage/' + row.id + '/write-state', {
+                        paused: !row.writesPaused,
+                      });
+                    },
+                    row.writesPaused
+                      ? label(
+                          '파일 쓰기를 재개했습니다.',
+                          'File writes resumed.',
+                        )
+                      : label(
+                          '파일 쓰기를 중지했습니다.',
+                          'File writes paused.',
+                        ),
+                  )
+                }
+              >
+                {row.writesPaused
+                  ? label('파일 쓰기 재개', 'Resume file writes')
+                  : label('파일 쓰기 중지', 'Pause file writes')}
+              </button>
+            )}
             <button
               disabled={busy}
               onClick={() =>

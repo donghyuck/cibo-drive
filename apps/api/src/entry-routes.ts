@@ -57,7 +57,8 @@ export function entryRoutes(db: pg.Pool, model?:string) {
         CROSS JOIN LATERAL unnest(ids[1:cardinality(ids)-1]) AS ancestors(parent)
         WHERE s3_objt_key IS NOT NULL GROUP BY parent)
       SELECT artcl_idntfr AS id,path,coalesce(files,0) AS file_count FROM tree LEFT JOIN counts ON parent=artcl_idntfr
-      WHERE s3_objt_key IS NULL AND NOT ($2::uuid=ANY(ids)) ORDER BY path`,
+      WHERE s3_objt_key IS NULL AND NOT ($2::uuid=ANY(ids))
+        AND storage_id=(SELECT storage_id FROM tree WHERE artcl_idntfr=$2) ORDER BY path`,
       [res.locals.user.space_id, req.params.id],
     );
     res.json(rows);
