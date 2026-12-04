@@ -274,6 +274,20 @@ test('existing file links and retained versions survive storage migration and al
     };
     await restoreSnapshot(dir, m, restored.db, restored.url, resolveStorage);
     await migrate(restored.db);
+    if (m.version === 2) {
+      const tokenId = (await restored.db.query(
+        "INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256) VALUES($1,1,'legacy OCI upload',$2) RETURNING tkn_idntfr",
+        [user,hash('legacy upload test')],
+      )).rows[0].tkn_idntfr;
+      const legacyTicket = await restored.db.query(
+        `INSERT INTO mcp_upld_req(req_sha256,tkn_idntfr,up_artcl_idntfr,artcl_nm,file_sz,file_sha256)
+         VALUES($1,$2,$3,'legacy.txt',3,$4) RETURNING storage_id,write_generation`,
+        [hash('legacy ticket test'),tokenId,root,hash('OCI')],
+      );
+      assert.deepEqual(legacyTicket.rows,[{storage_id:1,write_generation:0}]);
+      await restored.db.query('DELETE FROM mcp_acs_tkn WHERE tkn_idntfr=$1',[tokenId]);
+    }
+
     assert.deepEqual(
       (
         await restored.db.query(
