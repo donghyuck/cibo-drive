@@ -738,6 +738,10 @@ test(
     const missing = await page.request.get(origin + '/api/files/' + pdfId);
     assert.equal(missing.status(), 502);
     assert.match((await missing.json()).error, /프로젝트 자료/);
+    const failedPreview = await page.request.head(origin + '/api/files/' + file.artcl_idntfr + '/preview');
+    assert.equal(failedPreview.status(), 502);
+    assert.match(decodeURIComponent(failedPreview.headers()['x-cibo-storage-error']), /프로젝트 자료/);
+
     assert.equal(
       (await page.request.get(origin + '/api/files/' + legacyId)).status(),
       200,

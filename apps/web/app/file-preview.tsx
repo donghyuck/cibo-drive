@@ -112,7 +112,7 @@ export function FilePreview({
             : response.status === 503
               ? '다른 미리보기를 닫고 잠시 후 다시 열어주세요.'
               : response.status === 502
-                ? '이 파일의 저장소에서 원본을 읽을 수 없습니다.'
+                ? decodeURIComponent(response.headers.get('X-Cibo-Storage-Error') ?? '이 파일의 저장소에서 원본을 읽을 수 없습니다.')
                 : '미리보기를 불러올 수 없습니다.',
         );
       if (pdf) {

@@ -33,6 +33,12 @@ import type { Readable } from 'node:stream';
 
 import type { EmbeddingProvider } from './embeddings.js';
 
+class StorageReadError extends HttpError {
+  constructor(storageName: string) {
+    super(502, `'${storageName}' 저장소에서 원본을 읽을 수 없습니다.`);
+  }
+}
+
 export interface Identity {
   picture?: string;
   subject: string;
@@ -360,15 +366,20 @@ export function driveRouter(settings: Settings) {
     return rows[0] as { storage_id: number; object_key: string; name: string; storage_name: string };
   }
   async function original(file: Awaited<ReturnType<typeof findFile>>) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60_000).unref();
     try {
       const { s3, bucket } = await storageFor(settings, file.storage_id);
       const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: file.object_key }),
-        { abortSignal: AbortSignal.timeout(60_000) });
+        { abortSignal: controller.signal });
       if (object.Body) return object.Body as Readable;
     } catch {
       // Provider errors can contain request and credential details.
+    } finally {
+      // The download stream can outlive the S3 response headers.
+      clearTimeout(timer);
     }
-    throw new HttpError(502, `'${file.storage_name}' 저장소에서 원본을 읽을 수 없습니다.`);
+    throw new StorageReadError(file.storage_name);
   }
   router.get('/files/:id/info',async (req,res) => {
     const info = await fileInfo(db,res.locals.user.space_id,req.params.id,settings.embeddings?.model);
@@ -554,6 +565,8 @@ export function driveRouter(settings: Settings) {
                 : error.status === 400
                   ? 400
                   : 500;
+    if (error instanceof StorageReadError)
+      res.set('X-Cibo-Storage-Error', encodeURIComponent(error.message));
     res.status(status).json({
       error:
         error instanceof HttpError
