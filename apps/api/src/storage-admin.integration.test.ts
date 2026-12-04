@@ -358,15 +358,6 @@ test(
       accessKeyId: base.S3_ACCESS_KEY_ID!,
       secretAccessKey: base.S3_SECRET_ACCESS_KEY!,
     };
-    await button('저장소 추가').click();
-    await page.getByLabel('표시 이름').fill('프로젝트 자료');
-    await page.getByLabel('사업자').selectOption('naver');
-    await page
-      .getByLabel('Access Key ID', { exact: true })
-      .fill(keys.accessKeyId);
-    await page
-      .getByLabel('Secret Access Key', { exact: true })
-      .fill(keys.secretAccessKey);
     const listPath = 'admin/storage/buckets';
     assert.equal(
       (
@@ -377,32 +368,95 @@ test(
       ).status(),
       403,
     );
-    blockBucketListing = true;
-    await button('버킷 목록 불러오기').click();
-    await page
-      .getByText('목록을 확인할 수 없습니다.', { exact: false })
-      .waitFor();
-    assert.equal(
-      await page.getByLabel('버킷 목록', { exact: true }).isVisible(),
-      false,
-    );
-    await page.getByLabel('버킷 이름').fill(buckets[2]);
-    blockBucketListing = false;
-    const listResponse = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' &&
-        new URL(response.url()).pathname === '/api/' + listPath,
-    );
-    await button('버킷 목록 불러오기').click();
-    const listed = await listResponse;
-    assert.equal(listed.status(), 200, await listed.text());
-    assert.ok((await listed.json()).buckets.includes(buckets[1]));
     const picker = page.getByRole('combobox', {
       name: '버킷 목록',
       exact: true,
     });
+    const secretKey = page.getByLabel('Secret Access Key', { exact: true });
+    const listResponse = () =>
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          new URL(response.url()).pathname === '/api/' + listPath,
+      );
+    const beginRegistration = async () => {
+      await button('저장소 추가').click();
+      await page.getByLabel('표시 이름').fill('프로젝트 자료');
+      await page.getByLabel('사업자').selectOption('naver');
+      await page
+        .getByLabel('Access Key ID', { exact: true })
+        .fill(keys.accessKeyId);
+      await secretKey.fill(keys.secretAccessKey);
+      assert.equal(await picker.isDisabled(), true);
+    };
+
+    let discoveryCalls = 0;
+    page.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        new URL(request.url()).pathname === '/api/' + listPath
+      )
+        discoveryCalls++;
+    });
+    await beginRegistration();
+    await page
+      .locator('.storage-add-form')
+      .getByRole('button', { name: '취소' })
+      .click();
+
+    await button('저장소 추가').click();
+    await page.getByLabel('OCI 리전').fill('ap-seoul-1');
+    await page.getByLabel('OCI 네임스페이스').fill('testnamespace');
+    await page
+      .getByLabel('Access Key ID', { exact: true })
+      .fill(keys.accessKeyId);
+    await secretKey.fill(keys.secretAccessKey);
+    const ociList = listResponse();
+    await secretKey.press('Tab');
+    assert.equal((await ociList).status(), 200);
+    assert.equal(discoveryCalls, 1);
+    await page.waitForFunction(
+      () =>
+        document.activeElement instanceof HTMLSelectElement &&
+        document.activeElement.name === 'bucket',
+    );
+    await picker.selectOption(buckets[0]);
+    assert.equal(await picker.inputValue(), buckets[0]);
+    await page
+      .locator('.storage-add-form')
+      .getByRole('button', { name: '취소' })
+      .click();
+
+    blockBucketListing = true;
+    await beginRegistration();
+    const denied = listResponse();
+    await secretKey.press('Tab');
+    assert.equal((await denied).status(), 422);
+    await page
+      .getByText('버킷 목록을 조회할 수 없습니다.', { exact: false })
+      .waitFor();
+    await page.getByLabel('버킷 이름').fill(buckets[2]);
+    assert.equal(await page.getByLabel('버킷 이름').inputValue(), buckets[2]);
+    assert.equal(await button('저장소 등록').isEnabled(), true);
+    await page
+      .locator('.storage-add-form')
+      .getByRole('button', { name: '취소' })
+      .click();
+
+    blockBucketListing = false;
+    await beginRegistration();
+    const listed = listResponse();
+    await secretKey.press('Tab');
+    const result = await listed;
+    assert.equal(result.status(), 200, await result.text());
+    assert.ok((await result.json()).buckets.includes(buckets[1]));
     await picker.selectOption(buckets[1], { timeout: 4000 });
-    assert.equal(await page.getByLabel('버킷 이름').inputValue(), buckets[1]);
+    assert.equal(await picker.inputValue(), buckets[1]);
+    await button('직접 입력').click();
+    await page.getByLabel('버킷 이름').fill(buckets[2]);
+    await button('목록에서 선택').click();
+    assert.equal(await picker.inputValue(), buckets[2]);
+    await picker.selectOption(buckets[1]);
     assert.deepEqual(await roots(), renamedRoots);
     assert.equal(
       (await db.query('SELECT count(*)::int AS n FROM object_storage')).rows[0]
