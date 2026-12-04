@@ -390,6 +390,20 @@ test(
       assert.equal(await picker.isDisabled(), true);
     };
 
+    let discoveryCalls = 0;
+    page.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        new URL(request.url()).pathname === '/api/' + listPath
+      )
+        discoveryCalls++;
+    });
+    await beginRegistration();
+    await page
+      .locator('.storage-add-form')
+      .getByRole('button', { name: '취소' })
+      .click();
+
     await button('저장소 추가').click();
     await page.getByLabel('OCI 리전').fill('ap-seoul-1');
     await page.getByLabel('OCI 네임스페이스').fill('testnamespace');
@@ -400,6 +414,12 @@ test(
     const ociList = listResponse();
     await secretKey.press('Tab');
     assert.equal((await ociList).status(), 200);
+    assert.equal(discoveryCalls, 1);
+    await page.waitForFunction(
+      () =>
+        document.activeElement instanceof HTMLSelectElement &&
+        document.activeElement.name === 'bucket',
+    );
     await picker.selectOption(buckets[0]);
     assert.equal(await picker.inputValue(), buckets[0]);
     await page

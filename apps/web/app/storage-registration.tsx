@@ -64,6 +64,8 @@ export function StorageRegistration({
   const [listing, setListing] = useState(false);
   const [needsDetails, setNeedsDetails] = useState(false);
   const pending = useRef<AbortController | null>(null);
+  const bucketPicker = useRef<HTMLSelectElement>(null);
+  const lookupButton = useRef<HTMLButtonElement>(null);
   const buckets = lookup?.buckets ?? [];
   const canSelect = buckets.length > 0;
   const manual = preferManual || (lookup !== null && !canSelect);
@@ -91,11 +93,20 @@ export function StorageRegistration({
     );
   else if (!lookup)
     listMessage = label(
-      '연결 정보를 입력하고 입력란을 벗어나면 버킷 목록을 조회합니다.',
-      'Bucket lookup starts when you finish entering the connection details.',
+      '연결 정보를 입력하고 버킷 입력 영역으로 이동하면 목록을 조회합니다.',
+      'Move to the bucket controls after entering the connection details to list buckets.',
     );
 
   useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    if (
+      canSelect &&
+      !manual &&
+      !listing &&
+      document.activeElement === lookupButton.current
+    )
+      bucketPicker.current?.focus();
+  }, [canSelect, manual, listing]);
 
   function clearLookup() {
     pending.current?.abort();
@@ -158,11 +169,12 @@ export function StorageRegistration({
         if (isConnectionField(event.target)) clearLookup();
       }}
       onBlur={(event) => {
+        const nextFocus = event.relatedTarget;
         if (
           isConnectionField(event.target) &&
-          !isConnectionField(event.relatedTarget) &&
-          (!event.relatedTarget ||
-            event.currentTarget.contains(event.relatedTarget))
+          nextFocus instanceof HTMLElement &&
+          event.currentTarget.contains(nextFocus) &&
+          nextFocus.closest('.storage-bucket-fields')
         ) {
           void list(event.currentTarget);
         }
@@ -230,6 +242,7 @@ export function StorageRegistration({
           <label>
             {label('버킷 목록', 'Bucket list')}
             <select
+              ref={bucketPicker}
               name="bucket"
               value={selectedBucket}
               disabled={!canSelect || listing || busy}
@@ -247,8 +260,9 @@ export function StorageRegistration({
         )}
         <div className="storage-bucket-search">
           <button
+            ref={lookupButton}
             type="button"
-            disabled={busy || listing}
+            aria-disabled={busy || listing}
             onClick={(event) => {
               if (event.currentTarget.form)
                 void list(event.currentTarget.form, true);
