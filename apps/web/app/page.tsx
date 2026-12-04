@@ -190,9 +190,8 @@ export default function Drive() {
     const current = me.status === 'active' && me.space_id ? await api('folder') : null;
     if (request !== navigationRequest.current) return;
     setRoots(current?.roots ?? []);
-    setFolder(current);
-    setBrowsedRoot(current?.current.id);
-    setRootVisit(n => n + 1);
+    setFolder(previous => current ? (previous ?? current) : null);
+    setBrowsedRoot(previous => current ? (previous ?? current.current.id) : undefined);
     setAccounts(
       me.status === 'active' && me.role === 'admin'
         ? await api('admin/accounts')
@@ -264,7 +263,7 @@ export default function Drive() {
         onSettings={() => setSettings('profile')}
         onLogout={() => void act(async () => {
           await post('logout', {});
-          navigationRequest.current++;setRootLoading(false);setRoots([]);setUser(null);
+          navigationRequest.current++;setRootLoading(false);setRoots([]);setBrowsedRoot(undefined);setUser(null);
           setFolder(null);
           setAccounts([]);
           setUploadLimit(undefined);
