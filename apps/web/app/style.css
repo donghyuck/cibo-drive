@@ -616,7 +616,7 @@ input[type='checkbox'] {
   accent-color: var(--green);
 }
 [role='alert'],
-[role='status'] {
+[role='status']:not(:where(.content-skeleton)) {
   margin: 12px 0;
   padding: 10px 14px;
   border-radius: 8px;
@@ -626,7 +626,7 @@ input[type='checkbox'] {
   background: #fff0ed;
   color: #953d32;
 }
-[role='status'] {
+[role='status']:not(:where(.content-skeleton)) {
   background: #edf6ef;
   color: #285f41;
 }

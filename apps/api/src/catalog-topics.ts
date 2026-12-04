@@ -88,3 +88,29 @@ export function browseTopicsSql(file: string, text = 't') {
       LIMIT CASE WHEN ${book} THEN 1 ELSE NULL END
     ) chosen),'[]'::jsonb) END`;
 }
+
+const relatedRules = rules.filter(rule=>rule.label!=='AI')
+  .map(rule=>`(${literal(rule.label)},${literal(rule.body)})`).join(',');
+
+// Old catalog labels were based on loose token matches. Only reuse a legacy
+// label as a secondary topic when two distinct sampled locations support it.
+export function relationTopicsSql(file: string, text='t', includeBrowse=true) {
+  const json = `${text}.catalog_json`;
+  const terms = `CASE WHEN jsonb_typeof(${json}->'topics')='array' THEN ${json}->'topics' ELSE '[]'::jsonb END`;
+  return `${includeBrowse ? browseTopicsSql(file,text)+" || " : ''}(CASE
+    WHEN jsonb_typeof(${json}->'browseTopics')='array' THEN ${terms}
+    ELSE coalesce((
+      WITH samples AS MATERIALIZED (
+        SELECT part->>'unit' AS unit,part->>'start' AS location,
+          lower(normalize(left(part->>'text',6000),NFC)) AS body
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${json}->'extracts')='array'
+          THEN ${json}->'extracts' ELSE '[]'::jsonb END) AS excerpt(part)
+        WHERE coalesce(part->>'chapterTitle','') !~* '^(목차|차례|판권|참고문헌|contents|copyright|bibliography|references)[[:space:]:]*$'
+        LIMIT 3
+      )
+      SELECT jsonb_agg(rule.label) FROM (VALUES ${relatedRules}) AS rule(label,pattern)
+      WHERE (${terms}) ? rule.label
+        AND (SELECT count(DISTINCT (s.unit,s.location)) FROM samples s
+          WHERE s.location IS NOT NULL AND s.body ~ rule.pattern)>=2
+    ),'[]'::jsonb) END)`;
+}
