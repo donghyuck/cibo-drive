@@ -42,6 +42,9 @@ export function pgEnv(connectionString) {
   };
 }
 export const tables = {
+  object_storage: 'storage_id',
+  doc_sctn_prefix: 'artcl_idntfr,sctn_sn',
+  doc_cmp_sctn: 'artcl_idntfr,sctn_sn',
   user_acnt: 'acnt_idntfr',
   doc_space: 'doc_space_idntfr',
   doc_space_acs_authrt: 'acnt_idntfr',
@@ -55,13 +58,18 @@ export const tables = {
 };
 // Hash canonical per-row digests in primary-key order. Payloads, including
 // extracted text and thumbnail bytes, stay in PostgreSQL during comparison.
+export const optionalTables = new Set([
+  'object_storage', 'doc_cmp_sctn', 'doc_sctn_prefix', 'doc_type_def',
+  'doc_artcl_ver', 'doc_sctn_idx', 'embed_use_stats',
+]);
+
 export async function metadata(db) {
   await db.query("SET TIME ZONE 'UTC'");
   const result = {};
   for (const [name, pk] of Object.entries(tables)) {
     // These tables were introduced after the first supported archives.
     if (
-      ['doc_type_def', 'doc_artcl_ver', 'doc_sctn_idx', 'embed_use_stats'].includes(name) &&
+      optionalTables.has(name) &&
       !(await db.query('SELECT to_regclass($1) AS id', ['public.' + name]))
         .rows[0].id
     )
@@ -75,10 +83,11 @@ export async function metadata(db) {
   return result;
 }
 
-export async function versionObjects(db) {
+export async function versionObjects(db, scoped) {
   return (
     await db.query(`
     SELECT artcl_idntfr AS id, cn_ver_no AS revision, s3_objt_key AS key,
+           ${scoped ? 'storage_id AS "storageId",' : ''}
            file_sz::float8 AS size, file_sha256 AS sha256
     FROM public.doc_artcl_ver ORDER BY artcl_idntfr,cn_ver_no`)
   ).rows;

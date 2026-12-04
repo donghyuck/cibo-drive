@@ -1,3 +1,4 @@
+import { storageFor, type StorageSettings } from './object-storage.js';
 import { materializeComparisonPassages } from './comparison-passages.js';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +8,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
-  type S3Client,
 } from '@aws-sdk/client-s3';
 import type { Readable } from 'node:stream';
 import type pg from 'pg';
@@ -112,20 +112,20 @@ async function extractWithFallback(
 // leaving a pending row for the next worker. No lock is held on the original.
 export async function extractNext(
   db: pg.Pool,
-  read: (key: string) => Promise<Readable>,
+  read: (key: string, storageId: number) => Promise<Readable>,
 ) {
   return transaction(db, async (client) => {
     const {
       rows: [job],
     } =
-      await client.query(`SELECT t.artcl_idntfr AS id,a.artcl_nm AS name,a.s3_objt_key AS key
+      await client.query(`SELECT t.artcl_idntfr AS id,a.artcl_nm AS name,a.storage_id,a.s3_objt_key AS key
       FROM doc_artcl_txt t JOIN doc_artcl a USING(artcl_idntfr)
       WHERE t.prcs_stts_cd='processing' AND a.del_grp_idntfr IS NULL
       ORDER BY t.artcl_idntfr LIMIT 1 FOR UPDATE OF t SKIP LOCKED`);
     if (!job) return false;
     let result: Result;
     try {
-      result = await extractWithFallback(read, job.key, extname(job.name).toLowerCase());
+      result = await extractWithFallback(key => read(key, job.storage_id), job.key, extname(job.name).toLowerCase());
     } catch {
       result = {
         status: 'failed',
@@ -149,13 +149,13 @@ export async function extractNext(
 }
 export async function thumbnailNext(
   db: pg.Pool,
-  read: (key: string) => Promise<Readable>,
+  read: (key: string, storageId: number) => Promise<Readable>,
 ) {
   return transaction(db, async (client) => {
     const {
       rows: [job],
     } =
-      await client.query(`SELECT t.artcl_idntfr AS id,a.artcl_nm AS name,a.s3_objt_key AS key,
+      await client.query(`SELECT t.artcl_idntfr AS id,a.artcl_nm AS name,a.storage_id,a.s3_objt_key AS key,
       left(t.src_sctn_list->0->>'text',180) AS excerpt FROM doc_artcl_txt t JOIN doc_artcl a USING(artcl_idntfr)
       WHERE NOT t.thmb_prcs_yn AND t.prcs_stts_cd<>'processing' AND a.del_grp_idntfr IS NULL
       ORDER BY t.artcl_idntfr LIMIT 1 FOR UPDATE OF t SKIP LOCKED`);
@@ -165,7 +165,7 @@ export async function thumbnailNext(
     if (['.pdf', '.epub', '.docx'].includes(ext)) {
       try {
         const result = await parse<{ image?: string }>(
-          await read(job.key),
+          await read(job.key, job.storage_id),
           ext,
           '--thumbnail',
         );
@@ -183,11 +183,11 @@ export async function thumbnailNext(
 }
 export async function runExtraction(
   db: pg.Pool,
-  s3: S3Client,
-  bucket: string,
+  settings: StorageSettings,
   { signal, ref = true }: { signal?: AbortSignal; ref?: boolean } = {},
 ) {
-  async function read(key: string) {
+  async function read(key: string, storageId: number) {
+    const { s3, bucket } = storageFor(settings, storageId);
     const object = await s3.send(
       new GetObjectCommand({ Bucket: bucket, Key: key }),
       { abortSignal: AbortSignal.timeout(30_000) },
@@ -204,7 +204,8 @@ export async function runExtraction(
     () => catalogNext(db,topicModel,signal),
     () => thumbnailNext(db, read),
     () =>
-      disposeReplacedObject(db, async (key) => {
+      disposeReplacedObject(db, async (key, storageId) => {
+        const { s3, bucket } = storageFor(settings, storageId);
         await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), {
           abortSignal: AbortSignal.timeout(30_000),
         });

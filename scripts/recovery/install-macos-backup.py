@@ -33,7 +33,7 @@ if not modules.is_dir():
     raise SystemExit("Install project dependencies with npm ci first.")
 runtime = backup_dir / ".runtime"
 runtime.mkdir(mode=0o700, exist_ok=True)
-for name in ("run-scheduled-backup.sh", "backup.mjs", "state.mjs"):
+for name in ("run-scheduled-backup.sh", "backup.mjs", "state.mjs", "storage.mjs", "coverage.mjs"):
     shutil.copyfile(source_scripts / name, runtime / name)
     (runtime / name).chmod(0o600)
 runtime_modules = runtime / "node_modules"

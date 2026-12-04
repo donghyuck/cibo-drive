@@ -4,7 +4,7 @@ import { join } from 'node:path';
 const [manifestPath, directory, archive] = process.argv.slice(2);
 const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
 const keys = [...manifest.files, ...(manifest.versions ?? [])].map(
-  (o) => o.key,
+  (o) => ({ storageId: manifest.version >= 3 ? o.storageId : 1, key: o.key }),
 );
 await mkdir(directory, { recursive: true, mode: 0o700 });
 const path = join(directory, archive + '.json');

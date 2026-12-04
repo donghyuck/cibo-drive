@@ -1,3 +1,4 @@
+import { storageFor, objectIdentity, type StorageSettings } from './object-storage.js';
 import {maxUploadMiB,uploadBody,uploadLimit} from './upload-policy.js';
 import { purgeRoutes } from './trash-purge.js';
 import { backupAdmin } from './backup-admin.js';
@@ -22,7 +23,6 @@ import { extname } from 'node:path';
 import { OAuth2Client } from 'google-auth-library';
 import {
   GetObjectCommand,
-  S3Client,
 } from '@aws-sdk/client-s3';
 import { PreviewCache, byteRange, readSlice } from './preview-cache.js';
 import { pipeline } from 'node:stream/promises';
@@ -35,11 +35,9 @@ export interface Identity {
   subject: string;
   email: string;
 }
-export interface Settings {
+export interface Settings extends StorageSettings {
   db: pg.Pool;
   embeddings?: EmbeddingProvider;
-  s3: S3Client;
-  bucket: string;
   origin: string;
   clientId: string;
   masterSubject: string;
@@ -82,7 +80,7 @@ function hash(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }
 export function driveRouter(settings: Settings) {
-  const { db, origin, masterSubject, clientId, s3, bucket } = settings;
+  const { db, origin, masterSubject, clientId } = settings;
   const router = express.Router();
   router.use('/oauth', oauthProtocolRoutes(settings));
   router.use('/mcp-uploads',uploadEndpoint(settings));
@@ -345,15 +343,16 @@ export function driveRouter(settings: Settings) {
   });
   async function findFile(id: string, space: number) {
     const { rows } = await db.query(
-      'SELECT s3_objt_key AS object_key,artcl_nm AS name FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL',
+      'SELECT storage_id, s3_objt_key AS object_key,artcl_nm AS name FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL',
       [id, space],
     );
     if (!rows.length) throw new HttpError(404, '파일을 찾을 수 없습니다.');
-    return rows[0] as { object_key: string; name: string };
+    return rows[0] as { storage_id: number; object_key: string; name: string };
   }
-  async function original(key: string) {
+  async function original(file: { storage_id: number; object_key: string }) {
+    const { s3, bucket } = storageFor(settings, file.storage_id);
     const object = await s3.send(
-      new GetObjectCommand({ Bucket: bucket, Key: key }),
+      new GetObjectCommand({ Bucket: bucket, Key: file.object_key }),
     );
     if (!object.Body) throw new HttpError(502, '원본을 읽을 수 없습니다.');
     return object.Body as Readable;
@@ -420,7 +419,7 @@ export function driveRouter(settings: Settings) {
   });
   router.get('/files/:id', async (req, res) => {
     const file = await findFile(req.params.id, res.locals.user.space_id);
-    const stream = await original(file.object_key);
+    const stream = await original(file);
     res
       .attachment(file.name)
       .type('application/octet-stream')
@@ -479,8 +478,8 @@ export function driveRouter(settings: Settings) {
     const ext = extname(file.name).toLowerCase();
     if (!['.pdf', '.md', '.txt', '.docx'].includes(ext))
       throw new HttpError(415, '미리보기를 지원하지 않는 형식입니다.');
-    const cached = await previews.acquire(file.object_key, () =>
-      original(file.object_key),
+    const cached = await previews.acquire(objectIdentity(file.storage_id, file.object_key), () =>
+      original(file),
     );
     try {
       if (ext === '.pdf') {

@@ -1,45 +1,26 @@
-// Restore only into containers created by this process. No source credentials required.
 import assert from 'node:assert/strict';
+// Restore only into containers created by this process. No source credentials required.
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import {
   S3Client,
-  GetObjectCommand,
-  PutObjectCommand,
+  CreateBucketCommand,
   HeadBucketCommand,
-  ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
-import {
-  command,
-  digest,
-  digestFile,
-  metadata,
-  pgEnv,
-  versionObjects,
-} from './state.mjs';
+import { command } from './state.mjs';
+import { loadArchive, restoreSnapshot } from './restore-snapshot.mjs';
 import { migrate } from '../../apps/api/src/database.ts';
 import { verifyApp } from './verify-app.mjs';
 
 process.umask(0o077);
 if (!process.argv[2]) throw new Error('Usage: rehearse.mjs BACKUP_DIRECTORY');
 const dir = resolve(process.argv[2]),
-  m = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
-assert.ok(m.version === 1 || m.version === 2);
-const versions = m.version === 2 ? m.versions : [];
+  m = await loadArchive(dir);
+const versions = m.versions ?? [];
 const objects = [...m.files, ...versions];
-assert.deepEqual(await digestFile(join(dir, 'database.dump')), m.dump);
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-for (const f of objects) {
-  assert.match(f.key, uuid);
-  assert.deepEqual(await digestFile(join(dir, 'objects', f.key)), {
-    size: f.size,
-    sha256: f.sha256,
-  });
-}
 const run = 'cibo-restore-' + randomUUID().slice(0, 12),
   bucket = 'cibo-restore',
   ids = [];
@@ -113,65 +94,14 @@ try {
   await admin.query("CREATE ROLE cibo LOGIN PASSWORD '" + appPassword + "'");
   await admin.query('CREATE DATABASE cibo OWNER cibo');
   const url = 'postgresql://cibo:' + appPassword + '@' + addr + '/cibo';
-  await command(
-    'pg_restore',
-    [
-      '--dbname=cibo',
-      '--single-transaction',
-      '--clean',
-      '--if-exists',
-      '--no-owner',
-      '--no-privileges',
-      join(dir, 'database.dump'),
-    ],
-    pgEnv(url),
-  );
-  db = new pg.Pool({ connectionString: url });
-  const restored = await metadata(db);
-  assert.deepEqual(restored, m.state);
-  assert.equal(
-    (
-      await db.query(
-        'SELECT (SELECT count(*) FROM lgn_ssn)+(SELECT count(*) FROM mcp_acs_tkn) n',
-      )
-    ).rows[0].n,
-    '0',
-  );
-  for (const f of objects) {
-    await s3.send(
-      new PutObjectCommand({
-        Bucket: bucket,
-        Key: f.key,
-        ContentLength: f.size,
-        Body: createReadStream(join(dir, 'objects', f.key)),
-      }),
-    );
-    const o = await s3.send(
-      new GetObjectCommand({ Bucket: bucket, Key: f.key }),
-    );
-    assert.deepEqual(await digest(o.Body), { size: f.size, sha256: f.sha256 });
+  const resolveStorage = id => ({ s3, bucket: id === 1 ? bucket : bucket + '-' + id });
+  for (const id of new Set(objects.map(f => m.version === 3 ? f.storageId : 1))) {
+    if (id !== 1) await s3.send(new CreateBucketCommand({Bucket: resolveStorage(id).bucket}));
   }
-  const references = await db.query(
-    'SELECT artcl_idntfr AS id,s3_objt_key AS key FROM doc_artcl WHERE s3_objt_key IS NOT NULL ORDER BY artcl_idntfr',
-  );
-  assert.deepEqual(
-    references.rows,
-    m.files.map(({ id, key }) => ({ id, key })),
-  );
-  if (m.version === 2) assert.deepEqual(await versionObjects(db), versions);
-  const keys = [];
-  let cursor;
-  do {
-    const list = await s3.send(
-      new ListObjectsV2Command({ Bucket: bucket, ContinuationToken: cursor }),
-    );
-    keys.push(...(list.Contents ?? []).map((x) => x.Key));
-    cursor = list.NextContinuationToken;
-  } while (cursor);
-  assert.deepEqual(keys.sort(), objects.map((f) => f.key).sort());
-  // Verify the snapshot before upgrading the disposable DB for the current app.
+  db = new pg.Pool({ connectionString: url });
+  const restored = await restoreSnapshot(dir, m, db, url, resolveStorage);
   await migrate(db);
-  const checks = await verifyApp(db, s3, bucket, m);
+  const checks = await verifyApp(db, s3, bucket, m, resolveStorage);
   const report = {
     snapshot: m.at,
     verifiedAt: new Date().toISOString(),

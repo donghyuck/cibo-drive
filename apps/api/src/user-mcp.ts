@@ -1,3 +1,4 @@
+import { storageFor } from './object-storage.js';
 import { catalogType, currentCatalog } from './document-catalog.js';
 import { documentTypeCode, listCatalogTypes, normalizeKeyword } from './catalog-types.js';
 import { mcpTrace, timed, timedSync, traceEnabled } from './mcp-timing.js';
@@ -155,7 +156,7 @@ function userServer(
   limitMiB:number,
   firstChatRead: boolean,
 ) {
-  const {db,origin,s3,bucket,embeddings}=settings;
+  const {db,origin,embeddings}=settings;
   async function recordChatRead() {
     if (!firstChatRead) return;
     await timed('first_read',()=>db.query(`UPDATE mcp_acs_tkn SET frst_inq_dt=now()
@@ -540,7 +541,7 @@ function userServer(
           rows: [file],
         } = await db.query(
           tree +
-            ` SELECT artcl_nm AS name,path,cn_ver_no AS revision,up_artcl_idntfr AS parent,s3_objt_key AS key,t.prcs_stts_cd AS extraction_status,
+            ` SELECT artcl_nm AS name,path,cn_ver_no AS revision,up_artcl_idntfr AS parent,storage_id,s3_objt_key AS key,t.prcs_stts_cd AS extraction_status,
       ${catalogType('f')} AS document_type,
       coalesce((${currentCatalog('f')})->'keywords','[]'::jsonb) AS keywords,
       (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=f.artcl_idntfr) AS modified_at
@@ -548,6 +549,7 @@ function userServer(
           [space, fileId],
         );
         if (!file) throw new HttpError(404, '파일을 찾을 수 없습니다.');
+        const { s3, bucket } = storageFor(settings, file.storage_id);
         const head = await s3.send(
           new HeadObjectCommand({ Bucket: bucket, Key: file.key }),
         );

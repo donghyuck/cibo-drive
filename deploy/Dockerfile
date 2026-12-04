@@ -5,6 +5,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 
 FROM manifests AS build
+COPY scripts/recovery/storage.* scripts/recovery/
 RUN npm ci --no-audit --no-fund
 COPY apps/ apps/
 
@@ -25,6 +26,7 @@ RUN python3 -m venv apps/api/extraction/.venv && apps/api/extraction/.venv/bin/p
 ENV NODE_ENV=production
 RUN npm ci --workspace @cibo/api --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY --from=api-build /app/apps/api/dist apps/api/dist
+COPY scripts/recovery/storage.mjs scripts/recovery/
 COPY apps/api/migrations apps/api/migrations
 USER node
 CMD ["node","apps/api/dist/index.js"]

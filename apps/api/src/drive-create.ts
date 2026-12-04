@@ -1,3 +1,4 @@
+import { storageFor, type StorageSettings } from './object-storage.js';
 import { archiveOriginal, measureOriginal } from './file-versions.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
@@ -6,9 +7,7 @@ import {
   PutObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
-  type S3Client,
 } from '@aws-sdk/client-s3';
-import type { Settings } from './drive.js';
 import { HttpError, lockSpace, nameOf, transaction } from './drive-db.js';
 
 import {
@@ -32,6 +31,7 @@ export function fileName(raw: unknown) {
 
 type FingerprintRow = {
   id: string;
+  storage_id: number;
   s3_objt_key: string;
   file_sha256: string | null;
   file_sz: string | null;
@@ -39,12 +39,12 @@ type FingerprintRow = {
 
 async function fingerprint(
   client: pg.PoolClient,
-  s3: S3Client,
-  bucket: string,
+  settings: StorageSettings,
   file: FingerprintRow,
 ) {
   if (file.file_sha256 !== null && file.file_sz !== null)
     return file.file_sha256;
+  const { s3, bucket } = storageFor(settings, file.storage_id);
   const original = await measureOriginal(s3, bucket, file.s3_objt_key);
   if (
     (file.file_sz !== null && Number(file.file_sz) !== original.size) ||
@@ -61,15 +61,14 @@ async function fingerprint(
 // The caller holds the space lock until the object and its row are committed.
 async function rejectDuplicate(
   client: pg.PoolClient,
-  s3: S3Client,
-  bucket: string,
+  settings: StorageSettings,
   space: number,
   checksum: string,
   size: number,
   exclude?: string,
 ) {
   const { rows } = await client.query<FingerprintRow & { name: string }>(
-    `SELECT artcl_idntfr id,artcl_nm name,s3_objt_key,file_sha256,file_sz FROM doc_artcl
+    `SELECT artcl_idntfr id,artcl_nm name,storage_id,s3_objt_key,file_sha256,file_sz FROM doc_artcl
      WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL
        AND artcl_idntfr IS DISTINCT FROM $4::uuid
        AND (file_sha256=$2 OR (file_sha256 IS NULL AND (file_sz=$3 OR file_sz IS NULL)))
@@ -77,7 +76,7 @@ async function rejectDuplicate(
     [space, checksum, size, exclude ?? null],
   );
   for (const candidate of rows) {
-    if ((await fingerprint(client, s3, bucket, candidate)) === checksum)
+    if ((await fingerprint(client, settings, candidate)) === checksum)
       throw new HttpError(
         409,
         `같은 내용의 파일이 이미 있습니다: ${candidate.name}`,
@@ -86,7 +85,7 @@ async function rejectDuplicate(
 }
 
 export async function createEntry(
-  settings: Pick<Settings, 'db' | 's3' | 'bucket'>,
+  settings: StorageSettings & { db: pg.Pool },
   user: { id: string; space_id: number },
   parent: string,
   name: string,
@@ -94,7 +93,8 @@ export async function createEntry(
   authorize?: (client: pg.PoolClient) => Promise<void>,
   replacement?: { id: string; revision: number; sourceRevision?: number },
 ) {
-  const { db, s3, bucket } = settings;
+  const { db } = settings;
+  let storageId = 1;
   let checksum = bytes === null ? null : sha256(bytes);
   let size = bytes?.length ?? null;
   let storedKey: string | null = null;
@@ -105,17 +105,18 @@ export async function createEntry(
       if (bytes)
         checkUploadSize(bytes.length, await uploadLimit(client, user.space_id));
       const live = await client.query(
-        'SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL',
+        'SELECT storage_id FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL',
         [parent, user.space_id],
       );
       if (!live.rowCount)
         throw new HttpError(404, '대상 폴더를 찾을 수 없습니다.');
       const existing = (
         await client.query(
-          'SELECT artcl_idntfr AS id,s3_objt_key IS NULL AS folder,file_sz,file_sha256,cn_ver_no,rstr_src_ver_no,s3_objt_key FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL',
+          'SELECT artcl_idntfr AS id,s3_objt_key IS NULL AS folder,file_sz,file_sha256,cn_ver_no,rstr_src_ver_no,storage_id,s3_objt_key FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL',
           [parent, name],
         )
       ).rows[0];
+      storageId = existing?.storage_id ?? live.rows[0].storage_id;
       if (replacement) {
         if (
           !existing ||
@@ -147,11 +148,12 @@ export async function createEntry(
           const {
             rows: [source],
           } = await client.query(
-            'SELECT s3_objt_key,file_sz,file_sha256 FROM doc_artcl_ver WHERE artcl_idntfr=$1 AND cn_ver_no=$2',
+            'SELECT storage_id,s3_objt_key,file_sz,file_sha256 FROM doc_artcl_ver WHERE artcl_idntfr=$1 AND cn_ver_no=$2',
             [existing.id, replacement.sourceRevision],
           );
           if (!source)
             throw new HttpError(404, '보관 중인 버전을 찾을 수 없습니다.');
+          const { s3, bucket } = storageFor(settings, source.storage_id);
           const obj = await s3.send(
             new GetObjectCommand({ Bucket: bucket, Key: source.s3_objt_key }),
             { abortSignal: AbortSignal.timeout(60000) },
@@ -171,7 +173,7 @@ export async function createEntry(
           )
             throw new HttpError(502, '보관 원본의 체크섬이 일치하지 않습니다.');
         }
-        existing.file_sha256 = await fingerprint(client, s3, bucket, existing);
+        existing.file_sha256 = await fingerprint(client, settings, existing);
         if (
           replacement.sourceRevision === undefined &&
           existing.file_sha256 === checksum &&
@@ -193,7 +195,7 @@ export async function createEntry(
         if (existing.folder === (bytes === null)) {
           const sameContent =
             existing.folder ||
-            (await fingerprint(client, s3, bucket, existing)) === checksum;
+            (await fingerprint(client, settings, existing)) === checksum;
           if (sameContent && authorize)
             return { id: existing.id, size, sha256: checksum };
           if (sameContent && bytes !== null)
@@ -208,13 +210,13 @@ export async function createEntry(
         if (replacement?.sourceRevision === undefined)
           await rejectDuplicate(
             client,
-            s3,
-            bucket,
+            settings,
             user.space_id,
             checksum!,
             bytes.length,
             replacement?.id,
           );
+        const { s3, bucket } = storageFor(settings, storageId);
         storedKey = randomUUID();
         await s3.send(
           new PutObjectCommand({ Bucket: bucket, Key: storedKey, Body: bytes }),
@@ -261,8 +263,8 @@ export async function createEntry(
       const {
         rows: [row],
       } = await client.query(
-        'INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz,file_sha256) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING artcl_idntfr AS id',
-        [user.space_id, parent, name, storedKey, user.id, size, checksum],
+        'INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz,file_sha256,storage_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING artcl_idntfr AS id',
+        [user.space_id, parent, name, storedKey, user.id, size, checksum, storageId],
       );
       if (storedKey)
         await client.query(
@@ -280,14 +282,16 @@ export async function createEntry(
       storedKey &&
       !(
         await db.query(
-          'SELECT 1 FROM doc_artcl WHERE s3_objt_key=$1 UNION ALL SELECT 1 FROM doc_artcl_ver WHERE s3_objt_key=$1',
-          [storedKey],
+          'SELECT 1 FROM doc_artcl WHERE storage_id=$2 AND s3_objt_key=$1 UNION ALL SELECT 1 FROM doc_artcl_ver WHERE storage_id=$2 AND s3_objt_key=$1',
+          [storedKey, storageId],
         )
       ).rowCount
-    )
+    ) {
+      const { s3, bucket } = storageFor(settings, storageId);
       await s3.send(
         new DeleteObjectCommand({ Bucket: bucket, Key: storedKey }),
       );
+    }
     throw error;
   }
 }
@@ -295,13 +299,13 @@ export async function createEntry(
 // Delay disposal so in-flight downloads can finish. A failed delete is retried.
 export async function disposeReplacedObject(
   db: pg.Pool,
-  remove: (key: string) => Promise<void>,
+  remove: (key: string, storageId: number) => Promise<void>,
 ) {
   return transaction(db, async (client) => {
     const {
       rows: [row],
     } = await client.query(
-      'SELECT s3_objt_key FROM objt_del_wait WHERE del_after_dt<=now() ORDER BY del_after_dt LIMIT 1 FOR UPDATE SKIP LOCKED',
+      'SELECT storage_id,s3_objt_key FROM objt_del_wait WHERE del_after_dt<=now() ORDER BY del_after_dt LIMIT 1 FOR UPDATE SKIP LOCKED',
     );
     if (!row) return false;
     // The backup client holds the shared session lock while copying its snapshot.
@@ -311,25 +315,25 @@ export async function disposeReplacedObject(
     )
       return false;
     try {
-      await remove(row.s3_objt_key);
+      await remove(row.s3_objt_key, row.storage_id);
     } catch {
       // Keep a failing object retryable without starving the rest of the queue.
       await client.query(
-        "UPDATE objt_del_wait SET del_after_dt=now()+interval '1 minute' WHERE s3_objt_key=$1",
-        [row.s3_objt_key],
+        "UPDATE objt_del_wait SET del_after_dt=now()+interval '1 minute' WHERE s3_objt_key=$1 AND storage_id=$2",
+        [row.s3_objt_key, row.storage_id],
       );
       console.warn('Object deletion deferred for retry');
       return true;
     }
-    await client.query('DELETE FROM objt_del_wait WHERE s3_objt_key=$1', [
-      row.s3_objt_key,
+    await client.query('DELETE FROM objt_del_wait WHERE s3_objt_key=$1 AND storage_id=$2', [
+      row.s3_objt_key, row.storage_id,
     ]);
     return true;
   });
 }
 
 export async function restoreFileVersion(
-  settings: Pick<Settings, 'db' | 's3' | 'bucket'>,
+  settings: StorageSettings & { db: pg.Pool },
   user: { id: string; space_id: number },
   fileId: string,
   sourceRevision: number,

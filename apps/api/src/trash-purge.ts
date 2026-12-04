@@ -1,3 +1,4 @@
+import { objectIdentity } from './object-storage.js';
 import { Router } from 'express';
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -10,10 +11,11 @@ type Entry = {
   batch: string;
   name: string;
   trashed: string;
+  storage_id: number;
   key: string | null;
   size: string | null;
 };
-type ObjectRow = { key: string; size: string | null };
+type ObjectRow = { storage_id: number; key: string; size: string | null };
 
 async function backupCoverage(
   directory: string | undefined,
@@ -43,14 +45,17 @@ async function backupCoverage(
         continue;
       }
       archives++;
-      for (const key of index) keys.add(key);
+      for (const item of index) {
+        // Existing coverage files are arrays of bare keys from the legacy OCI bucket.
+        keys.add(typeof item === 'string' ? objectIdentity(1, item) : objectIdentity(item.storageId, item.key));
+      }
     }
   }
   return {
     archives,
     unknown,
-    currentIncluded: files.filter(o => keys.has(o.key)).length,
-    versionsIncluded: versions.filter(o => keys.has(o.key)).length,
+    currentIncluded: files.filter(o => keys.has(objectIdentity(o.storage_id, o.key))).length,
+    versionsIncluded: versions.filter(o => keys.has(objectIdentity(o.storage_id, o.key))).length,
   };
 }
 
@@ -87,7 +92,7 @@ export function purgeRoutes(
           );
         const { rows: entries } = await client.query<Entry>(
           `SELECT artcl_idntfr id,del_grp_idntfr batch,
-          artcl_nm name,del_dt::text trashed,s3_objt_key key,file_sz size FROM doc_artcl
+          artcl_nm name,del_dt::text trashed,storage_id,s3_objt_key key,file_sz size FROM doc_artcl
           WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NOT NULL AND up_artcl_idntfr IS NOT NULL
           AND ($2::uuid IS NULL OR del_grp_idntfr=$2) ORDER BY artcl_idntfr FOR UPDATE`,
           [user.space_id, id ?? null],
@@ -105,7 +110,7 @@ export function purgeRoutes(
             '따로 휴지통에 넣은 하위 항목이 있습니다. 해당 항목을 먼저 처리하세요.',
           );
         const { rows: versions } = await client.query<ObjectRow>(
-          'SELECT s3_objt_key key,file_sz size FROM doc_artcl_ver WHERE artcl_idntfr=ANY($1::uuid[]) ORDER BY s3_objt_key FOR UPDATE',
+          'SELECT storage_id,s3_objt_key key,file_sz size FROM doc_artcl_ver WHERE artcl_idntfr=ANY($1::uuid[]) ORDER BY storage_id,s3_objt_key FOR UPDATE',
           [ids],
         );
         const files = entries.filter(
@@ -156,8 +161,8 @@ export function purgeRoutes(
             '삭제 대상 또는 백업 상태가 바뀌었습니다. 다시 확인하세요.',
           );
         await client.query(
-          'INSERT INTO objt_del_wait(s3_objt_key,del_after_dt) SELECT unnest($1::text[]),now() ON CONFLICT DO NOTHING',
-          [objects.map((o) => o.key)],
+          'INSERT INTO objt_del_wait(storage_id,s3_objt_key,del_after_dt) SELECT id,key,now() FROM unnest($1::integer[],$2::text[]) AS o(id,key) ON CONFLICT DO NOTHING',
+          [objects.map((o) => o.storage_id), objects.map((o) => o.key)],
         );
         await client.query(
           'DELETE FROM doc_artcl_ver WHERE artcl_idntfr=ANY($1::uuid[])',
@@ -171,7 +176,7 @@ export function purgeRoutes(
           "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) SELECT $1,'entry.purge',unnest($2::uuid[])",
           [user.id, entries.filter((e) => e.id === e.batch).map((e) => e.id)],
         );
-        return { keys: objects.map((o) => o.key) };
+        return { keys: objects.map((o) => objectIdentity(o.storage_id, o.key)) };
       });
       if ('keys' in result && result.keys) {
         invalidate(result.keys);
