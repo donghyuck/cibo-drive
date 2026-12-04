@@ -1,3 +1,4 @@
+import { currentEmbeddingKey } from './embedding-key.js';
 import { recordUsage } from './embedding-usage.js';
 import { oauthDiscovery } from './mcp-oauth.js';
 import { embeddingProvider, startIndexing } from './embeddings.js';
@@ -25,13 +26,13 @@ if (process.env.DATABASE_URL) {
     await db.query('SELECT ARRAY[1]::real[]::public.vector OPERATOR(public.<=>) ARRAY[1]::real[]::public.vector');
   }
   const env = process.env;
-  const storage = objectStorage(env);
+  const storage = objectStorage(env, db);
   void fillMissingFileSizes(db, storage).catch(() =>
     console.warn('File size backfill unavailable'),
   );
   const origin = env.CIBO_WEB_ORIGIN ?? 'http://127.0.0.1:3000';
   app.use('/.well-known', oauthDiscovery(origin));
-  const provider = embeddingProvider(env, (usage) => recordUsage(db, usage));
+  const provider = embeddingProvider(env, (usage) => recordUsage(db, usage), currentEmbeddingKey(db,env));
   if (provider) startIndexing(db, provider);
   if (env.CIBO_INLINE_EXTRACTION !== 'false')
     void runExtraction(db, storage, { ref: false });

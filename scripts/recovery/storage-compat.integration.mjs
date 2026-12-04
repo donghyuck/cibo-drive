@@ -18,6 +18,7 @@ import express from 'express';
 import { chromium } from 'playwright-core';
 import {
   CreateBucketCommand,
+  GetObjectCommand,
   DeleteBucketCommand,
   DeleteObjectCommand,
   ListObjectsV2Command,
@@ -30,6 +31,7 @@ import { objectStorage } from '../../apps/api/src/object-storage.ts';
 import { loadArchive, restoreSnapshot } from './restore-snapshot.mjs';
 import { verifyApp } from './verify-app.mjs';
 import { command } from './state.mjs';
+import { credentialContext, sealSecret } from './storage.mjs';
 
 test('existing file links and retained versions survive storage migration and all archive layouts', async (t) => {
   const env = process.env;
@@ -79,15 +81,8 @@ test('existing file links and retained versions survive storage migration and al
   const src = await database('source');
   const bucketA = await bucket('legacy'),
     bucketB = await bucket('secondary');
-  const sourceEnv = { ...env, DATABASE_URL: src.url, S3_BUCKET: bucketA };
-  for (const key of [
-    'ENDPOINT',
-    'REGION',
-    'ACCESS_KEY_ID',
-    'SECRET_ACCESS_KEY',
-  ])
-    sourceEnv['CIBO_STORAGE_2_S3_' + key] = env['S3_' + key];
-  sourceEnv.CIBO_STORAGE_2_S3_BUCKET = bucketB;
+  const sourceEnv = { ...env, DATABASE_URL: src.url, S3_BUCKET: bucketA,
+    CIBO_STORAGE_MASTER_KEY: createHash('sha256').update(randomUUID()).digest('hex') };
   const sqlDir = new URL('../../apps/api/migrations/', import.meta.url);
   const migrations = (await readdir(sqlDir))
     .filter((f) => f.endsWith('.sql'))
@@ -243,6 +238,15 @@ test('existing file links and retained versions survive storage migration and al
   await src.db.query(
     "INSERT INTO object_storage(display_name) VALUES ('Second test bucket')",
   );
+  const binding={storage_id:2,region:env.S3_REGION||'us-east-1',endpoint:env.S3_ENDPOINT,bucket:bucketB};
+  const sealed=sealSecret(sourceEnv,credentialContext(binding),{
+    accessKeyId:env.S3_ACCESS_KEY_ID,secretAccessKey:env.S3_SECRET_ACCESS_KEY,
+  });
+  await src.db.query("UPDATE object_storage SET region=$1,endpoint=$2,bucket=$3,sealed_credentials=$4,connection_state='active' WHERE storage_id=2",
+    [binding.region,binding.endpoint,binding.bucket,sealed]);
+  await src.db.query("INSERT INTO object_storage(display_name,connection_state) VALUES('Empty root','active')");
+  const emptyRoot=randomUUID();
+  await src.db.query("INSERT INTO doc_artcl(artcl_idntfr,doc_space_idntfr,storage_id,artcl_nm) VALUES($1,1,3,'Empty root')",[emptyRoot]);
   const secondary = 'Other bucket. Same key.';
   await put(bucketB, key, secondary);
   await seedFile(fileB, 'Other.md', secondary, 2);
@@ -259,7 +263,11 @@ test('existing file links and retained versions survive storage migration and al
   for (const { dir, m } of snapshots) {
     const restored = await database('restored' + m.version);
     const targets = new Map([[1, await bucket('v' + m.version + '-a')]]);
-    if (m.version === 3) targets.set(2, await bucket('v3-b'));
+    if (m.version === 3) {
+      assert.deepEqual(m.storageIds,[1,2,3]);
+      targets.set(2, await bucket('v3-b'));
+      targets.set(3, await bucket('v3-empty'));
+    }
     const resolveStorage = (id) => {
       assert.ok(targets.has(id));
       return { s3, bucket: targets.get(id) };
@@ -275,12 +283,21 @@ test('existing file links and retained versions survive storage migration and al
       ).rows,
       [{ storage_id: 1, up_artcl_idntfr: root }],
     );
+    const recoveryEnv = {...env, S3_BUCKET:targets.get(1), CIBO_STORAGE_BINDING_MODE:'recovery'};
+    for (const [id,bucket] of targets) {
+      if(id===1) continue;
+      for(const suffix of ['REGION','ENDPOINT','ACCESS_KEY_ID','SECRET_ACCESS_KEY'])
+        recoveryEnv['CIBO_STORAGE_'+id+'_S3_'+suffix]=env['S3_'+suffix];
+      recoveryEnv['CIBO_STORAGE_'+id+'_S3_BUCKET']=bucket;
+    }
+    const recoveredStorage=objectStorage(recoveryEnv,restored.db);
+    t.after(()=>recoveredStorage.closeStorage());
     const verified = await verifyApp(
       restored.db,
       s3,
       targets.get(1),
       m,
-      resolveStorage,
+      recoveredStorage.resolveStorage,
     );
     assert.equal(verified.webDownloads, m.files.length);
     if (m.version >= 2) {
@@ -300,9 +317,13 @@ test('existing file links and retained versions survive storage migration and al
       assert.deepEqual(vectors.rows[0].emb_vctr, Array(1536).fill(0.25));
       await verifyLinksAndHistory(
         restored.db,
-        { ...resolveStorage(1), resolveStorage },
+        recoveredStorage,
         m.version,
       );
+    }
+    if(m.version===3){
+      const original=await s3.send(new GetObjectCommand({Bucket:bucketB,Key:key}));
+      assert.equal(await original.Body.transformToString(),secondary);
     }
     t.diagnostic(
       'manifest v' +
@@ -388,6 +409,15 @@ test('existing file links and retained versions survive storage migration and al
         current,
       );
       if (version === 3) {
+        const written=await fetch(origin+'/api/files?parent='+emptyRoot+'&name=first.md',{
+          method:'POST',headers:{Cookie:'cibo_session='+cookie,Origin:origin,'Content-Type':'application/octet-stream'},
+          body:'first file in restored empty root',
+        });
+        assert.equal(written.status,201);
+        const first=await written.json();
+        assert.equal(await (await req('files/'+first.id)).text(),'first file in restored empty root');
+        assert.equal((await db.query('SELECT storage_id FROM doc_artcl WHERE artcl_idntfr=$1',[first.id])).rows[0].storage_id,3);
+
         assert.equal(
           await (await req('files/' + fileB + '/preview')).text(),
           secondary,
@@ -443,7 +473,7 @@ test('existing file links and retained versions survive storage migration and al
         const removed = [];
         while (
           await disposeReplacedObject(db, async (key, id) => {
-            const target = storage.resolveStorage(id);
+            const target = await storage.resolveStorage(id);
             await target.s3.send(
               new DeleteObjectCommand({ Bucket: target.bucket, Key: key }),
             );

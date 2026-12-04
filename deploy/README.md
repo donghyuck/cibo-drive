@@ -169,3 +169,14 @@ PostgreSQL 16의 `cibo` DB에 pgvector를 설치한 경우 `CIBO_PGVECTOR=true`�
 도서 비교도 `CIBO_PGVECTOR=true`이면 대표 문단의 코사인 점수를 pgvector로 계산합니다. 마이그레이션 027은 저장된 원문 구간에서 제목, 저자, 목차 검색어와 구간 수를 준비합니다. 새 추출과 원문 교체에 맞춰 갱신하며 외부 임베딩을 호출하지 않습니다.
 
 DB 관리자 세션에서 `SELECT extversion, extnamespace::regnamespace FROM pg_extension WHERE extname='vector';`로 버전과 스키마를 확인합니다. 이 경로는 `public` 스키마에 설치된 확장을 사용합니다. 복원 대상에도 동일 버전의 확장 파일을 설치하고 DB에서 활성화한 뒤 설정을 켭니다. 설정을 끄고 API를 다시 생성하면 기존 SQL 경로를 사용합니다.
+
+### 운영관리에서 저장소 연결
+
+API·추출 워커·백업 작업에 동일한 `CIBO_STORAGE_MASTER_KEY`(임의의 32바이트를 64자리 hex로 인코딩)를 설정합니다. 서버에서 `openssl rand -hex 32`로 한 번 생성해 운영 비밀 저장소에 보관하고 복구 담당자에게 별도로 인계합니다. 운영관리에서 입력한 키는 이 키로 AES-256-GCM 암호화하여 DB에 보관합니다. 마스터 키가 바뀌면 기존 연결을 복호화할 수 있으므로 서비스 재시작 때 같은 값을 사용합니다. 기존 OCI는 ID 1과 기존 S3 설정을 사용합니다.
+
+1. 활성 서비스 관리자가 **설정 → 운영관리 → 저장소 연결**에서 표시 이름, 사업자, 리전, 버킷, 접근 키를 입력합니다. OCI에는 Object Storage 네임스페이스도 입력합니다.
+2. **연결 시험**은 버킷 확인, 임시 객체 쓰기, Range 읽기와 내용 대조, 삭제를 수행합니다. 버전 관리 버킷에서는 시험 객체의 해당 버전도 삭제할 권한이 필요합니다.
+3. 시험을 통과하면 **루트 활성화**를 누릅니다. 공용 팀스페이스 멤버는 드라이브 왼쪽에서 저장소를 선택해 업로드합니다. 같은 사업자의 다른 버킷도 각각 등록할 수 있습니다. MCP는 `list_folder`의 `roots`에 각 폴더 ID를 반환합니다. 위치를 생략한 기존 호출은 OCI 루트를 엽니다.
+4. **인증 키 교체**는 새 키로 같은 버킷을 시험한 뒤 적용합니다. 실패하면 기존 키와 파일 링크가 유지됩니다. 임베딩 키는 **색인과 사용량**에서 같은 모델·차원으로 검증한 뒤 교체합니다.
+
+[OCI S3 호환 엔드포인트](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/s3compatibleapi.htm) · [NAVER Cloud 리전별 엔드포인트](https://api.ncloud-docs.com/docs/storage-objectstorage)

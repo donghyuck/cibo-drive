@@ -44,7 +44,7 @@ async function fingerprint(
 ) {
   if (file.file_sha256 !== null && file.file_sz !== null)
     return file.file_sha256;
-  const { s3, bucket } = storageFor(settings, file.storage_id);
+  const { s3, bucket } = await storageFor(settings, file.storage_id, client);
   const original = await measureOriginal(s3, bucket, file.s3_objt_key);
   if (
     (file.file_sz !== null && Number(file.file_sz) !== original.size) ||
@@ -153,7 +153,7 @@ export async function createEntry(
           );
           if (!source)
             throw new HttpError(404, '보관 중인 버전을 찾을 수 없습니다.');
-          const { s3, bucket } = storageFor(settings, source.storage_id);
+          const { s3, bucket } = await storageFor(settings, source.storage_id, client);
           const obj = await s3.send(
             new GetObjectCommand({ Bucket: bucket, Key: source.s3_objt_key }),
             { abortSignal: AbortSignal.timeout(60000) },
@@ -216,7 +216,7 @@ export async function createEntry(
             bytes.length,
             replacement?.id,
           );
-        const { s3, bucket } = storageFor(settings, storageId);
+        const { s3, bucket } = await storageFor(settings, storageId, client);
         storedKey = randomUUID();
         await s3.send(
           new PutObjectCommand({ Bucket: bucket, Key: storedKey, Body: bytes }),
@@ -287,7 +287,7 @@ export async function createEntry(
         )
       ).rowCount
     ) {
-      const { s3, bucket } = storageFor(settings, storageId);
+      const { s3, bucket } = await storageFor(settings, storageId);
       await s3.send(
         new DeleteObjectCommand({ Bucket: bucket, Key: storedKey }),
       );
@@ -299,7 +299,7 @@ export async function createEntry(
 // Delay disposal so in-flight downloads can finish. A failed delete is retried.
 export async function disposeReplacedObject(
   db: pg.Pool,
-  remove: (key: string, storageId: number) => Promise<void>,
+  remove: (key: string, storageId: number, tx: pg.PoolClient) => Promise<void>,
 ) {
   return transaction(db, async (client) => {
     const {
@@ -315,7 +315,7 @@ export async function disposeReplacedObject(
     )
       return false;
     try {
-      await remove(row.s3_objt_key, row.storage_id);
+      await remove(row.s3_objt_key, row.storage_id, client);
     } catch {
       // Keep a failing object retryable without starving the rest of the queue.
       await client.query(

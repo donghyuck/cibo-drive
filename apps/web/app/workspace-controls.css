@@ -471,3 +471,10 @@ dialog.appearance-dialog {
   .account-popover .account-help-links { margin: 3px 0; }
   .account-help[open] > summary svg:last-child { transform: rotate(90deg); }
 }
+
+.storage-settings article { padding-block: .8rem; border-bottom: 1px solid var(--line); }
+.storage-settings article h3, .storage-settings article p { margin-block: .35rem; }
+.storage-actions { display:flex; flex-wrap:wrap; gap:.5rem; }
+.storage-settings .storage-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:.8rem; align-items:end; }
+.storage-form label { display:grid; gap:.3rem; }
+.storage-form :is(input,select) { min-width:0; width:100%; }

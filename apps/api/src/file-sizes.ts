@@ -20,7 +20,7 @@ export async function fillMissingFileSizes(
     for (const row of rows) {
       cursor = row.id;
       try {
-        const { s3, bucket } = storageFor(settings, row.storage_id);
+        const { s3, bucket } = await storageFor(settings, row.storage_id);
         const head = await s3.send(
           new HeadObjectCommand({ Bucket: bucket, Key: row.key }),
           { abortSignal: AbortSignal.timeout(10000) },

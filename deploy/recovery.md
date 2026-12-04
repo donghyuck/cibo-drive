@@ -113,3 +113,7 @@ CIBO_REHEARSAL_VERSION_FILE="$file_id" CIBO_REHEARSAL_SOURCE_REVISION="$revision
 새 사본을 `server/cibo-*.tar.gz.age`로 업로드한 뒤 원격 GET 전체의 SHA-256과 바이트 수를 로컬 암호화 파일과 대조한다. 검증이 끝난 뒤에만 관리자가 지정한 보관 일수를 넘긴 같은 접두사의 원격 사본을 정리한다. 관리자 화면의 개별 사본 삭제는 로컬 사본에 적용한다. 원격 실패도 서버 백업 실패로 표시되며, 로그인 중인 활성 관리자는 웹 화면의 실패 알림에서 백업 메뉴를 열 수 있다.
 
 복원 훈련은 최신 서버 사본을 **원격 버킷에서** 다운로드하고, 개인키가 있는 복구 장비에서 복호화해 수행한다. 예를 들어 서버의 Compose 디렉터리에서 `docker compose exec -T backup node scripts/recovery/oci/offsite.mjs download 파일명`을 SSH로 호출하고 출력 스트림을 로컬 age 복호화에 연결한다. 임시 디렉터리 권한을 0700으로 제한한다. 복구 장비에서 위의 rehearse.mjs로 격리 복원을 확인한 다음에만 Mac LaunchAgent를 해제한다.
+
+### 운영관리 등록 이후 복원 환경의 버킷 매핑
+
+운영관리에서 등록한 버킷 위치와 암호화된 인증 정보는 DB 덤프에 포함됩니다. 운영 위치로 재개할 때는 원래 마스터 키가 필요합니다. **별도 환경으로 복원할 때는 API·추출 워커·백업 작업을 시작하기 전에** 세 프로세스 모두에 `CIBO_STORAGE_BINDING_MODE=recovery`를 설정합니다. OCI ID 1의 `S3_*`와 다른 ID의 `CIBO_STORAGE_<ID>_S3_*`를 복원용 버킷·자격증명으로 지정합니다. Compose에서는 추가 ID의 변수를 해당 서비스의 environment 또는 전용 env_file로 전달합니다. 이 모드에서는 DB에 남아 있는 운영 버킷 인증 정보를 사용하지 않으며 매핑이 빠진 ID의 작업은 실패합니다. 운영관리 연결 변경도 중지됩니다. 빈 활성 루트 역시 복원 버킷을 준비해야 첫 업로드가 가능합니다.

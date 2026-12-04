@@ -6,6 +6,7 @@ import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './dr
 import { ArrowUpRight, X } from 'lucide-react';
 import { CatalogTypes, type CatalogTypeDefinition } from './catalog-fields';
 import { DocumentTypeSettings } from './document-type-settings';
+import { StorageSettings, EmbeddingKeySettings, type StorageRoot } from './storage-settings';
 import { BackupAlert } from './backup-alert';
 import { UploadSettings } from './upload-settings';
 import { BackupSettings } from './backup-settings';
@@ -107,6 +108,29 @@ export default function Drive() {
   const [user, setUser] = useState<Account | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [folder, setFolder] = useState<Folder | null>(null);
+  const [roots, setRoots] = useState<StorageRoot[]>([]);
+  const [rootVisit, setRootVisit] = useState(0);
+  const navigationRequest = useRef(0);
+  const [rootLoading, setRootLoading] = useState(false);
+  async function refreshRoots() {
+    if (canSearch) setRoots(await api('storage-roots'));
+  }
+  async function selectRoot(id: string) {
+    const request = ++navigationRequest.current;
+    setRootLoading(true);
+    setSettings(null);
+    setWorkspace('files');
+    try {
+      const next = await api('folder?id=' + encodeURIComponent(id));
+      if (request !== navigationRequest.current) return;
+      const url = new URL(location.href);
+      if (url.searchParams.has('file')) history.replaceState(null, '', url.pathname);
+      setFolder(next);
+      setRootVisit(n => n + 1);
+    } finally {
+      if (request === navigationRequest.current) setRootLoading(false);
+    }
+  }
   const theme = useDriveAppearance();
   const locale = useDriveLanguage();
   const {label} = locale;
@@ -133,7 +157,7 @@ export default function Drive() {
     return ()=>controller.abort();
   },[canSearch,canManage,accountId]);
   const canOpenSetting = (key:SettingsPanel) => key === 'indexing' ? canViewIndex
-    : key === 'accounts' || key === 'backup' || key === 'document-types' ? canManage : Boolean(user);
+    : key === 'accounts' || key === 'backup' || key === 'storage' || key === 'document-types' ? canManage : Boolean(user);
   const settingsPanel = settings && canOpenSetting(settings) ? settings : settings ? 'profile' : null;
   const [oauthRequest, setOAuthRequest] = useState<Record<
     string,
@@ -156,12 +180,15 @@ export default function Drive() {
   const [uploadLimit, setUploadLimit] = useState<number>();
   const login = useRef<HTMLDivElement>(null);
   async function refresh() {
+    const request = ++navigationRequest.current;
     const me: Account = await api('me');
+    if (request !== navigationRequest.current) return;
     setUser(me);
     if (new URLSearchParams(location.search).get('read') === '1') return;
-    setFolder(
-      me.status === 'active' && me.space_id ? await api('folder') : null,
-    );
+    const current = me.status === 'active' && me.space_id ? await api('folder') : null;
+    if (request !== navigationRequest.current) return;
+    setRoots(current?.roots ?? []);
+    setFolder(current);
     setAccounts(
       me.status === 'active' && me.role === 'admin'
         ? await api('admin/accounts')
@@ -221,8 +248,11 @@ export default function Drive() {
         {sessionChecked && !user && <ThemeSwitch />}
       </header>}
       {sessionChecked && user && !readingQuery && <Sidebar user={user} view={settingsPanel ? 'settings' : workspace}
+        roots={canSearch ? roots : []} currentRoot={folder?.current.id} onRoot={id=>void act(()=>selectRoot(id))}
         canSearch={canSearch} canTrash={canTrash}
         onNavigate={next => {
+          navigationRequest.current++;
+          setRootLoading(false);
           if (next === 'files') void act(refresh);
           setWorkspace(next);
           setSettings(null);
@@ -230,7 +260,7 @@ export default function Drive() {
         onSettings={() => setSettings('profile')}
         onLogout={() => void act(async () => {
           await post('logout', {});
-          setUser(null);
+          navigationRequest.current++;setRootLoading(false);setRoots([]);setUser(null);
           setFolder(null);
           setAccounts([]);
           setUploadLimit(undefined);
@@ -328,8 +358,9 @@ export default function Drive() {
             {settingsPanel === 'theme' && <ThemeSettings />}
             {settingsPanel === 'language' && <LanguageSettings />}
             {settingsPanel === 'mcp' && <McpConnections canIssue={canSearch} />}
+            {settingsPanel === 'storage' && <StorageSettings onActivated={refreshRoots} />}
             {settingsPanel === 'backup' && <BackupSettings />}
-            {settingsPanel === 'indexing' && <IndexOperations />}
+            {settingsPanel === 'indexing' && <><IndexOperations /><EmbeddingKeySettings /></>}
             {settingsPanel === 'document-types' && <DocumentTypeSettings onSaved={setCatalogTypes} />}
             {settingsPanel === 'accounts' && <section className="admin account-settings">
               <h2>계정과 접근</h2>
@@ -341,8 +372,9 @@ export default function Drive() {
               })} />)}
             </section>}
           </WorkspaceSettings>}
-          <div className="drive-view" hidden={!!settingsPanel}>
-            {folder && canSearch ? <FileBrowser key={user.id} initial={folder} accountId={user.id}
+          {rootLoading && !settingsPanel && <p role="status">{label('저장소를 여는 중…','Opening storage…')}</p>}
+          <div className="drive-view" hidden={!!settingsPanel || rootLoading}>
+            {folder && canSearch ? <FileBrowser key={user.id+folder.current.id+rootVisit} initial={folder} accountId={user.id}
               canClassify={user.role === 'admin'} canPurge={user.role === 'admin' || !!user.purge}
               writable={user.role !== 'viewer'} mode={workspace} onMode={setWorkspace}
               active={!settingsPanel} uploadLimit={uploadLimit} />

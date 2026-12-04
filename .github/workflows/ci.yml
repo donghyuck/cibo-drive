@@ -42,3 +42,5 @@ jobs:
           NEXT_TELEMETRY_DISABLED: 1
           CIBO_STATIC_EXPORT: 'true'
       - run: npm run test:acceptance
+      - name: Verify storage registration and root activation
+        run: node --env-file=.env --import tsx --test apps/api/src/storage-admin.integration.test.ts

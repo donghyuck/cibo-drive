@@ -37,7 +37,7 @@ export async function fileInfo(db: pg.Pool, space: number, id: string, model?: s
 export async function folder(db: pg.Pool | pg.PoolClient, id: unknown, space: number) {
   const { rows } = await db.query(
     `SELECT artcl_idntfr AS id,artcl_nm AS name,up_artcl_idntfr AS parent_id FROM doc_artcl WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NULL
-      AND (CASE WHEN $2::uuid IS NULL THEN up_artcl_idntfr IS NULL ELSE artcl_idntfr=$2 END)`,
+      AND (CASE WHEN $2::uuid IS NULL THEN up_artcl_idntfr IS NULL AND storage_id=1 ELSE artcl_idntfr=$2 END)`,
     [space, id ?? null],
   );
   if (!rows.length) throw new HttpError(404, '폴더를 찾을 수 없습니다.');

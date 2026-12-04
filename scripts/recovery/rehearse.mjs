@@ -95,7 +95,8 @@ try {
   await admin.query('CREATE DATABASE cibo OWNER cibo');
   const url = 'postgresql://cibo:' + appPassword + '@' + addr + '/cibo';
   const resolveStorage = id => ({ s3, bucket: id === 1 ? bucket : bucket + '-' + id });
-  for (const id of new Set(objects.map(f => m.version === 3 ? f.storageId : 1))) {
+  for (const id of new Set(m.storageIds ?? objects.map(f => m.version === 3 ? f.storageId : 1))) {
+    assert.ok(Number.isSafeInteger(id) && id > 0);
     if (id !== 1) await s3.send(new CreateBucketCommand({Bucket: resolveStorage(id).bucket}));
   }
   db = new pg.Pool({ connectionString: url });

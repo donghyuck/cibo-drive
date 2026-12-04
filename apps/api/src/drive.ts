@@ -1,3 +1,6 @@
+import { embeddingKeyAdmin } from './embedding-key.js';
+import { storageAdmin, storageRoots } from './storage-admin.js';
+import type { storageTarget } from '../../../scripts/recovery/storage.mjs';
 import { storageFor, objectIdentity, type StorageSettings } from './object-storage.js';
 import {maxUploadMiB,uploadBody,uploadLimit} from './upload-policy.js';
 import { purgeRoutes } from './trash-purge.js';
@@ -42,6 +45,8 @@ export interface Settings extends StorageSettings {
   clientId: string;
   masterSubject: string;
   backupDirectory?: string;
+  serverEnv?: NodeJS.ProcessEnv;
+  makeStorageTarget?: typeof storageTarget;
   verify: (credential: string) => Promise<Identity>;
 }
 export function googleVerifier(clientId: string) {
@@ -200,6 +205,8 @@ export function driveRouter(settings: Settings) {
     );
     res.json({ limitMiB: limit });
   });
+  router.use('/admin/embedding-key', embeddingKeyAdmin(db,settings.serverEnv ?? process.env));
+  router.use('/admin/storage', storageAdmin(settings));
   router.use('/admin/backup', backupAdmin(settings.backupDirectory));
   router.use('/admin/indexing', indexOperations(settings));
   router.get('/admin/accounts', async (_req, res) => {
@@ -262,6 +269,7 @@ export function driveRouter(settings: Settings) {
       throw new HttpError(403, '문서 공간 권한이 필요합니다.');
     next();
   });
+  router.get('/storage-roots', async (_req,res) => res.json(await storageRoots(db,res.locals.user.space_id)));
   router.get('/question-status', async (req,res) => {
     const {id,space_id:space} = res.locals.user;
     const file = req.query.file;
@@ -328,7 +336,7 @@ export function driveRouter(settings: Settings) {
   router.get('/folder', async (req, res) => {
     const space = res.locals.user.space_id;
     const folder = await listFolder(db, space, req.query.id, null, 0, true, settings.embeddings?.model);
-    res.json({ ...folder, uploadLimitMiB: await uploadLimit(db, space) });
+    res.json({ ...folder, ...(!req.query.id && {roots:await storageRoots(db,space)}), uploadLimitMiB: await uploadLimit(db, space) });
   });
   router.post('/folders', async (req, res) => {
     const name = nameOf(req.body?.name);
@@ -350,7 +358,7 @@ export function driveRouter(settings: Settings) {
     return rows[0] as { storage_id: number; object_key: string; name: string };
   }
   async function original(file: { storage_id: number; object_key: string }) {
-    const { s3, bucket } = storageFor(settings, file.storage_id);
+    const { s3, bucket } = await storageFor(settings, file.storage_id);
     const object = await s3.send(
       new GetObjectCommand({ Bucket: bucket, Key: file.object_key }),
     );

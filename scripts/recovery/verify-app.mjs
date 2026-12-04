@@ -104,6 +104,7 @@ export async function verifyApp(db, s3, bucket, manifest, resolveStorage) {
       assert.deepEqual(meta.path, file.path);
       assert.equal(new URL(meta.downloadUrl).origin, origin);
       await page.goto(origin);
+      await page.locator('#desktop-sidebar button[data-storage-root="'+file.ids[0]+'"]').click();
       await page.locator('.folder-top').getByRole('heading', { name: meta.path[0], exact: true }).waitFor();
       await btn('격자 보기').click();
       for (let depth = 1; depth < meta.path.length - 1; depth++) {
