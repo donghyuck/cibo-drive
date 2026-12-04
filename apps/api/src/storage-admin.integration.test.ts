@@ -255,6 +255,12 @@ test(
       page.getByRole('button', { name, exact: true });
     await button('설정').click();
     await button('저장소 연결').click();
+    const initialStorage = page.locator('.storage-settings article');
+    await initialStorage.getByRole('heading', {name:'OCI', exact:true}).waitFor();
+    assert.equal(await initialStorage.count(),1);
+    assert.match(await initialStorage.innerText(), /활성 루트/);
+    assert.ok((await initialStorage.innerText()).includes(env.S3_BUCKET));
+
     const keys = {
       accessKeyId: base.S3_ACCESS_KEY_ID!,
       secretAccessKey: base.S3_SECRET_ACCESS_KEY!,
