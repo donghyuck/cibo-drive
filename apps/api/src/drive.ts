@@ -256,6 +256,28 @@ export function driveRouter(settings: Settings) {
   });
   router.use('/admin/embedding-key', embeddingKeyAdmin(db,settings.serverEnv ?? process.env));
   router.use('/admin/storage', storageAdmin(settings));
+  router.use('/team/storage', storageAdmin(settings, (req, res) => {
+    const user = res.locals.user;
+    if (user.status !== 'active' || !user.space_id || user.role !== 'admin')
+      throw new HttpError(403, '현재 팀의 저장소 관리 권한이 필요합니다.');
+    const spaceId: number = user.space_id;
+    return {
+      spaceId,
+      async lockMembership(tx) {
+        const grant = await tx.query(
+          `SELECT 1 FROM lgn_ssn s JOIN user_acnt a USING(acnt_idntfr)
+           JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr
+             AND m.doc_space_idntfr=s.active_space_idntfr
+           WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND m.doc_space_idntfr=$2
+             AND a.acnt_stts_cd='active' AND m.team_role_cd='admin'
+           FOR SHARE OF s,a,m`,
+          [digest(req), spaceId],
+        );
+        if (!grant.rowCount)
+          throw new HttpError(403, '현재 팀의 저장소 관리 권한이 필요합니다.');
+      },
+    };
+  }));
   router.use('/admin/backup', backupAdmin(settings.backupDirectory));
   router.use('/admin/indexing', indexOperations(settings));
   router.get('/admin/accounts', async (_req, res) => {

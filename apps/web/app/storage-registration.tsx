@@ -48,10 +48,12 @@ function isConnectionField(target: EventTarget | null) {
 }
 
 export function StorageRegistration({
+  storagePath,
   busy,
   onRegister,
   onCancel,
 }: {
+  storagePath: 'admin/storage' | 'team/storage';
   busy: boolean;
   onRegister: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
@@ -133,7 +135,7 @@ export function StorageRegistration({
     setListing(true);
     setNeedsDetails(false);
     try {
-      const { buckets: found } = (await api('admin/storage/buckets', {
+      const { buckets: found } = (await api(storagePath + '/buckets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
