@@ -15,8 +15,11 @@ export async function migrate(db: pg.Pool) {
     const needsWebTeamScope = !(await client.query(
       "SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.lgn_ssn') AND attname='active_space_idntfr' AND NOT attisdropped",
     )).rowCount;
+    const needsTeamStorageManagement = !(await client.query(
+      "SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.object_storage') AND attname='team_managed' AND NOT attisdropped",
+    )).rowCount;
     // Acquire before DDL: an older backup may still be copying its snapshot.
-    if (needsStorageId || needsTeamMembership || needsWebTeamScope)
+    if (needsStorageId || needsTeamMembership || needsWebTeamScope || needsTeamStorageManagement)
       await client.query('SELECT pg_advisory_xact_lock(73041, 16)');
     const catalog = await client.query(`
       SELECT relname FROM pg_class
@@ -210,6 +213,8 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/033-team-membership-and-storage-ownership.sql', import.meta.url), 'utf8'));
     if (needsWebTeamScope)
       await client.query(await readFile(new URL('../migrations/034-web-session-team-scope.sql', import.meta.url), 'utf8'));
+    if (needsTeamStorageManagement)
+      await client.query(await readFile(new URL('../migrations/035-team-managed-storage.sql', import.meta.url), 'utf8'));
     // Preserve account IDs, memberships and history from earlier M1 builds.
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);

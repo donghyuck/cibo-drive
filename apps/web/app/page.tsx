@@ -150,6 +150,7 @@ export default function Drive() {
   const [settings, setSettings] = useState<SettingsPanel | null>(null);
   const canManage = (user?.service_role ?? user?.role) === 'admin' && user?.status === 'active';
   const canViewIndex = canManage && Boolean(user.space_id);
+  const canManageTeamStorage = user?.status === 'active' && user.role === 'admin' && Boolean(user.space_id);
   const canSearch = user?.status === 'active' && Boolean(user.space_id);
   const canTrash = Boolean(canSearch && (user.role !== 'viewer' || user.purge));
   const [catalogTypes,setCatalogTypes] = useState<CatalogTypeDefinition[]>([]);
@@ -162,7 +163,8 @@ export default function Drive() {
     }).catch(()=>{});
     return ()=>controller.abort();
   },[canSearch,canManage,accountId]);
-  const canOpenSetting = (key:SettingsPanel) => key === 'indexing' ? canViewIndex
+  const canOpenSetting = (key:SettingsPanel) => key === 'team-storage' ? canManageTeamStorage
+    : key === 'indexing' ? canViewIndex
     : key === 'accounts' || key === 'backup' || key === 'storage' || key === 'document-types' ? canManage : Boolean(user);
   const settingsPanel = settings && canOpenSetting(settings) ? settings : settings ? 'profile' : null;
   const [oauthRequest, setOAuthRequest] = useState<Record<
@@ -394,6 +396,7 @@ export default function Drive() {
             {settingsPanel === 'language' && <LanguageSettings />}
             {settingsPanel === 'mcp' && <McpConnections canIssue={canSearch} spaceId={user.space_id} />}
             {settingsPanel === 'storage' && <StorageSettings onRootsChanged={refreshRoots} />}
+            {settingsPanel === 'team-storage' && <StorageSettings team onRootsChanged={refreshRoots} />}
             {settingsPanel === 'backup' && <BackupSettings />}
             {settingsPanel === 'indexing' && <><IndexOperations /><EmbeddingKeySettings /></>}
             {settingsPanel === 'document-types' && <DocumentTypeSettings onSaved={setCatalogTypes} />}
