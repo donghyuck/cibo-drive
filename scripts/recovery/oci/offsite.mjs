@@ -78,7 +78,10 @@ async function uploadArchive(client, bucket, path, objectName, expected) {
   const { multipartUpload } = await client.createMultipartUpload({
     ...bucket,
     ifNoneMatch: '*',
-    createMultipartUploadDetails: { object: objectName, opcMeta },
+    createMultipartUploadDetails: {
+      object: objectName,
+      metadata: { 'opc-meta-sha256': expected.sha256 },
+    },
     retryConfiguration: NoRetryConfigurationDetails,
   });
   const upload = { ...bucket, objectName, uploadId: multipartUpload.uploadId };

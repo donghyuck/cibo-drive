@@ -76,10 +76,10 @@ test('large archive uploads bounded parts and aborts an incomplete multipart upl
     listObjects: async () => ({ listObjects: { objects: [] } }),
     createMultipartUpload: async (r) => {
       assert.equal(r.ifNoneMatch, '*');
-      assert.equal(
-        r.createMultipartUploadDetails.object,
-        'server/cibo-20261204T120840Z.tar.gz.age',
-      );
+      assert.deepEqual(r.createMultipartUploadDetails, {
+        object: 'server/cibo-20261204T120840Z.tar.gz.age',
+        metadata: { 'opc-meta-sha256': (await digestFile(path)).sha256 },
+      });
       return { multipartUpload: { uploadId: 'fixture' } };
     },
     uploadPart: async (r) => {
