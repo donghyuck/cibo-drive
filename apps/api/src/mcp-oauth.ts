@@ -156,7 +156,7 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
         pkce_challenge=NULL, oauth_redirect_url=NULL
         WHERE ${condition} AND t.oauth_rsrc_url=$2 AND t.oauth_clnt_id=$${refresh ? 5 : 7}
         AND EXISTS (SELECT 1 FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
-          WHERE a.acnt_idntfr=t.acnt_idntfr AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=t.doc_space_idntfr AND m.default_yn)
+          WHERE a.acnt_idntfr=t.acnt_idntfr AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=t.doc_space_idntfr)
         RETURNING t.tkn_idntfr,t.wrt_aprv_yn,t.edit_aprv_yn,t.trash_aprv_yn`,
           [
             proofHash,
@@ -227,6 +227,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
     }
     if (user.status !== 'active' || !user.space_id)
       throw new HttpError(403, '활성 계정과 문서 공간 접근권한이 필요합니다.');
+    if (req.body.spaceId !== undefined && req.body.spaceId !== user.space_id)
+      throw new HttpError(403, '선택한 팀이 변경되었습니다.');
     if (req.body.approve !== true)
       throw new HttpError(400, '읽기 권한 승인 여부를 확인하세요.');
     const write = request.scope?.split(' ').includes(writeScope) ?? false;
@@ -239,8 +241,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
     const code = secret();
     await transaction(db, async (client) => {
       const locked = await client.query(
-        `SELECT a.role_cd FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
-         WHERE a.acnt_idntfr=$1 AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=$2 AND m.default_yn
+        `SELECT m.team_role_cd AS role_cd FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
+         WHERE a.acnt_idntfr=$1 AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=$2
          FOR UPDATE OF a FOR SHARE OF m`, [user.id,user.space_id],
       );
       if (!locked.rowCount || (write && !['admin','editor'].includes(locked.rows[0].role_cd)))

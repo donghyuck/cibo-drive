@@ -52,17 +52,23 @@ export function objectIdentity(storageId: number, key: string) {
   return storageId + '/' + key;
 }
 
+export function storageOwnedBy(storage: string, space: string) {
+  return `EXISTS (SELECT 1 FROM object_storage owner
+    WHERE owner.storage_id=${storage} AND owner.owner_space_idntfr=${space})`;
+}
+
 export async function requireStorageWrite(
   tx: pg.PoolClient,
   storageId: number,
+  space: number,
   reservation?: { storageId: number; generation: number },
 ) {
   // Hold the shared row lock through the object upload and metadata commit.
   const {
     rows: [storage],
   } = await tx.query(
-    'SELECT writes_paused,write_generation FROM object_storage WHERE storage_id=$1 FOR SHARE',
-    [storageId],
+    'SELECT writes_paused,write_generation FROM object_storage WHERE storage_id=$1 AND owner_space_idntfr=$2 FOR SHARE',
+    [storageId, space],
   );
   if (!storage || storage.writes_paused)
     throw new HttpError(409, '이 저장소의 파일 쓰기가 중지되었습니다.');

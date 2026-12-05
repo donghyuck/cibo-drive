@@ -24,7 +24,9 @@ import {
 
 export type WorkspaceView = 'files' | 'keywords' | 'evidence' | 'trash';
 type SidebarProps = {
-  user: { email: string; picture?: string | null; role: 'admin' | 'editor' | 'viewer' };
+  user: { email: string; picture?: string | null; role: 'admin' | 'editor' | 'viewer'; space_id: number | null; teams?: { id:number; name:string }[] };
+  switchingTeam: boolean;
+  onTeam: (id: number) => void;
   view: WorkspaceView | 'settings' | null;
   canSearch: boolean;
   canTrash: boolean;
@@ -123,7 +125,7 @@ const minWidth = 184;
 const maxWidth = 420;
 const clampWidth = (width: number) => Math.max(minWidth, Math.min(maxWidth, width));
 
-export function Sidebar({ user, view, canSearch, canTrash, roots, currentRoot, onRoot, onNavigate, onSettings, onLogout }: SidebarProps) {
+export function Sidebar({ user, view, canSearch, canTrash, roots, currentRoot, onRoot, onNavigate, onSettings, onLogout, switchingTeam, onTeam }: SidebarProps) {
   const [compact, setCompact] = useState(false);
   const [width, setWidth] = useState(initialWidth);
   const [open, setOpen] = useState(false);
@@ -173,8 +175,19 @@ export function Sidebar({ user, view, canSearch, canTrash, roots, currentRoot, o
   }
   const {label} = useDriveLocale();
   const toggleLabel = compact ? label('사이드바 펼치기','Expand sidebar') : label('사이드바 접기','Collapse sidebar');
+  const teams = user.teams ?? [];
   const navigation = (
     <nav aria-label={label('워크스페이스','Workspace')}>
+      {(teams.length > 1 || (teams.length === 1 && !user.space_id)) && (
+        <label className="team-picker">
+          {label('팀 선택','Select team')}
+          <select value={user.space_id ?? ''} disabled={switchingTeam}
+            onChange={event=>onTeam(Number(event.target.value))}>
+            <option value="" disabled>{label('접근할 팀 선택','Choose a team')}</option>
+            {teams.map(team=><option key={team.id} value={team.id}>{team.name}</option>)}
+          </select>
+        </label>
+      )}
       <div className="drive-navigation">
         <button aria-label={label('드라이브','Drive')} title={label('드라이브','Drive')} aria-current={view === 'files' ? 'page' : undefined}
           onClick={() => select(() => onNavigate('files'))}><Files aria-hidden="true" /><span>{label('드라이브','Drive')}</span></button>

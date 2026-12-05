@@ -15,8 +15,8 @@ const writable = (
 ) => ` FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr)
  JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr)
  ${ticket ? 'JOIN mcp_upld_req u ON u.tkn_idntfr=t.tkn_idntfr' : ''}
- WHERE m.default_yn AND t.wrt_aprv_yn AND t.pkce_challenge IS NULL AND t.expry_dt>now()
- AND a.acnt_stts_cd='active' AND a.role_cd IN ('admin','editor')`;
+ WHERE t.wrt_aprv_yn AND t.pkce_challenge IS NULL AND t.expry_dt>now()
+ AND a.acnt_stts_cd='active' AND m.team_role_cd IN ('admin','editor')`;
 export async function writer(
   db: pg.PoolClient | pg.Pool,
   hash: string,
@@ -131,7 +131,7 @@ export async function prepareUpload(
       parentId = target.id;
       storageId = target.storage_id;
     }
-    const generation = await requireStorageWrite(c, storageId);
+    const generation = await requireStorageWrite(c, storageId, user.space_id);
     await c.query('DELETE FROM mcp_upld_req WHERE expry_dt<=now()');
     if (
       Number(

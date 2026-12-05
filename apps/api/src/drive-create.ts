@@ -1,4 +1,4 @@
-import { requireStorageWrite, storageFor, type StorageSettings } from './object-storage.js';
+import { requireStorageWrite, storageOwnedBy, storageFor, type StorageSettings } from './object-storage.js';
 import { archiveOriginal, measureOriginal } from './file-versions.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
@@ -106,20 +106,26 @@ export async function createEntry(
       if (bytes)
         checkUploadSize(bytes.length, await uploadLimit(client, user.space_id));
       const live = await client.query(
-        'SELECT storage_id FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL',
+        `SELECT storage_id FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2
+          AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL AND ${storageOwnedBy('doc_artcl.storage_id', '$2')}`,
         [parent, user.space_id],
       );
       if (!live.rowCount)
         throw new HttpError(404, '대상 폴더를 찾을 수 없습니다.');
       const existing = (
         await client.query(
-          'SELECT artcl_idntfr AS id,s3_objt_key IS NULL AS folder,file_sz,file_sha256,cn_ver_no,rstr_src_ver_no,storage_id,s3_objt_key FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL',
-          [parent, name],
+          `SELECT artcl_idntfr AS id,doc_space_idntfr,s3_objt_key IS NULL AS folder,file_sz,
+            file_sha256,cn_ver_no,rstr_src_ver_no,storage_id,s3_objt_key,
+            ${storageOwnedBy('doc_artcl.storage_id', '$3')} AS owned
+           FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL`,
+          [parent, name, user.space_id],
         )
       ).rows[0];
+      if (existing && (existing.doc_space_idntfr !== user.space_id || !existing.owned))
+        throw new HttpError(404, '대상 파일을 찾을 수 없습니다.');
       storageId = existing?.storage_id ?? live.rows[0].storage_id;
       if (bytes !== null || replacement)
-        await requireStorageWrite(client, storageId, reservation);
+        await requireStorageWrite(client, storageId, user.space_id, reservation);
       if (replacement) {
         if (
           !existing ||
@@ -151,8 +157,9 @@ export async function createEntry(
           const {
             rows: [source],
           } = await client.query(
-            'SELECT storage_id,s3_objt_key,file_sz,file_sha256 FROM doc_artcl_ver WHERE artcl_idntfr=$1 AND cn_ver_no=$2',
-            [existing.id, replacement.sourceRevision],
+            `SELECT storage_id,s3_objt_key,file_sz,file_sha256 FROM doc_artcl_ver
+             WHERE artcl_idntfr=$1 AND cn_ver_no=$2 AND ${storageOwnedBy('doc_artcl_ver.storage_id', '$3')}`,
+            [existing.id, replacement.sourceRevision, user.space_id],
           );
           if (!source)
             throw new HttpError(404, '보관 중인 버전을 찾을 수 없습니다.');
@@ -354,7 +361,8 @@ export async function restoreFileVersion(
   const {
     rows: [file],
   } = await settings.db.query(
-    'SELECT artcl_nm,up_artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NOT NULL AND del_grp_idntfr IS NULL',
+    `SELECT artcl_nm,up_artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2
+     AND s3_objt_key IS NOT NULL AND del_grp_idntfr IS NULL AND ${storageOwnedBy('doc_artcl.storage_id', '$2')}`,
     [fileId, user.space_id],
   );
   if (!file) throw new HttpError(404, '파일을 찾을 수 없습니다.');

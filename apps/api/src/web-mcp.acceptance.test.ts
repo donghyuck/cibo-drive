@@ -544,7 +544,7 @@ test(
       true,
     );
     await db.query(
-      "INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr) SELECT acnt_idntfr,1 FROM user_acnt WHERE oidc_subject='owner' ON CONFLICT DO NOTHING",
+      "INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,role_cd FROM user_acnt WHERE oidc_subject='owner' ON CONFLICT DO NOTHING",
     );
     await owner.reload();
     await setting(owner,'계정과 접근');
