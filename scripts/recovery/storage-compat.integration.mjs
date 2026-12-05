@@ -158,6 +158,7 @@ test('existing file links and retained versions survive storage migration and al
         {
           ...sourceEnv,
           CIBO_BACKUP_BUCKET: '',
+          S3_SECRET_ACCESS_KEY: 'wrong-environment-key',
           CIBO_BACKUP_COVERAGE_DIR: join(directory, 'published-coverage'),
         },
       );
@@ -238,12 +239,23 @@ test('existing file links and retained versions survive storage migration and al
   await src.db.query(
     "INSERT INTO object_storage(display_name) VALUES ('Second test bucket')",
   );
-  const binding={storage_id:2,region:env.S3_REGION||'us-east-1',endpoint:env.S3_ENDPOINT,bucket:bucketB};
-  const sealed=sealSecret(sourceEnv,credentialContext(binding),{
-    accessKeyId:env.S3_ACCESS_KEY_ID,secretAccessKey:env.S3_SECRET_ACCESS_KEY,
-  });
-  await src.db.query("UPDATE object_storage SET region=$1,endpoint=$2,bucket=$3,sealed_credentials=$4,connection_state='active' WHERE storage_id=2",
-    [binding.region,binding.endpoint,binding.bucket,sealed]);
+  for (const [storageId, bucket] of [[1, bucketA], [2, bucketB]]) {
+    const binding = {
+      storage_id: storageId,
+      region: env.S3_REGION || 'us-east-1',
+      endpoint: env.S3_ENDPOINT,
+      bucket,
+    };
+    const sealed = sealSecret(sourceEnv, credentialContext(binding), {
+      accessKeyId: env.S3_ACCESS_KEY_ID,
+      secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+    });
+    await src.db.query(
+      'UPDATE object_storage SET region=$1,endpoint=$2,bucket=$3,sealed_credentials=$4 WHERE storage_id=$5',
+      [binding.region, binding.endpoint, binding.bucket, sealed, storageId],
+    );
+  }
+  await src.db.query("UPDATE object_storage SET connection_state='active' WHERE storage_id=2");
   await src.db.query("INSERT INTO object_storage(display_name,connection_state) VALUES('Empty root','active')");
   const emptyRoot=randomUUID();
   await src.db.query("INSERT INTO doc_artcl(artcl_idntfr,doc_space_idntfr,storage_id,artcl_nm) VALUES($1,1,3,'Empty root')",[emptyRoot]);
@@ -274,6 +286,20 @@ test('existing file links and retained versions survive storage migration and al
     };
     await restoreSnapshot(dir, m, restored.db, restored.url, resolveStorage);
     await migrate(restored.db);
+    if (m.version === 2) {
+      const tokenId = (await restored.db.query(
+        "INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256) VALUES($1,1,'legacy OCI upload',$2) RETURNING tkn_idntfr",
+        [user,hash('legacy upload test')],
+      )).rows[0].tkn_idntfr;
+      const legacyTicket = await restored.db.query(
+        `INSERT INTO mcp_upld_req(req_sha256,tkn_idntfr,up_artcl_idntfr,artcl_nm,file_sz,file_sha256)
+         VALUES($1,$2,$3,'legacy.txt',3,$4) RETURNING storage_id,write_generation`,
+        [hash('legacy ticket test'),tokenId,root,hash('OCI')],
+      );
+      assert.deepEqual(legacyTicket.rows,[{storage_id:1,write_generation:0}]);
+      await restored.db.query('DELETE FROM mcp_acs_tkn WHERE tkn_idntfr=$1',[tokenId]);
+    }
+
     assert.deepEqual(
       (
         await restored.db.query(
