@@ -1,33 +1,85 @@
 import { createReadStream } from 'node:fs';
-import { basename } from 'node:path';
+import { mkdir, rmdir } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pipeline } from 'node:stream/promises';
-import { InstancePrincipalsAuthenticationDetailsProviderBuilder } from 'oci-common';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  InstancePrincipalsAuthenticationDetailsProviderBuilder,
+  NoRetryConfigurationDetails,
+} from 'oci-common';
 import { ObjectStorageClient } from 'oci-objectstorage';
 import { digest, digestFile } from '../state.mjs';
 
 const prefix = 'server/';
 const partBytes = 16 * 1024 ** 2;
 const multipartThreshold = 64 * 1024 ** 2;
+const transientStatuses = new Set([408, 429, 500, 502, 503, 504]);
+const transientCodes = new Set([
+  'ECONNRESET',
+  'EPIPE',
+  'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
 const archivePattern = /^cibo-\d{8}T\d{6}Z\.tar\.gz\.age$/;
 function key(name) {
   if (!archivePattern.test(name)) throw Error('Invalid backup archive name');
   return prefix + name;
 }
 
+function isTransient(error) {
+  return (
+    transientStatuses.has(error.statusCode) ||
+    transientCodes.has(error.code ?? error.cause?.code)
+  );
+}
+
+async function uploadPart(client, upload, path, start, contentLength, partNum) {
+  for (let attempt = 1; ; attempt++) {
+    const body = createReadStream(path, {
+      start,
+      end: start + contentLength - 1,
+    });
+    try {
+      const { eTag } = await client.uploadPart({
+        ...upload,
+        uploadPartNum: partNum,
+        contentLength,
+        uploadPartBody: body,
+        retryConfiguration: NoRetryConfigurationDetails,
+      });
+      if (!eTag) throw Error('Multipart upload part did not return an ETag');
+      return { partNum, etag: eTag };
+    } catch (error) {
+      if (attempt === 3 || !isTransient(error)) throw error;
+    } finally {
+      body.destroy();
+    }
+    await delay(1000 * attempt);
+  }
+}
+
 async function uploadArchive(client, bucket, path, objectName, expected) {
   const opcMeta = { sha256: expected.sha256 };
   if (expected.size <= multipartThreshold) {
     await client.putObject({
-      ...bucket, objectName, ifNoneMatch: '*', contentLength: expected.size,
-      putObjectBody: createReadStream(path), opcMeta,
+      ...bucket,
+      objectName,
+      ifNoneMatch: '*',
+      contentLength: expected.size,
+      putObjectBody: createReadStream(path),
+      opcMeta,
     });
     return;
   }
 
   // Limit in-flight data per operation so a large archive cannot exhaust the worker.
   const { multipartUpload } = await client.createMultipartUpload({
-    ...bucket, ifNoneMatch: '*', createMultipartUploadDetails: { object: objectName, opcMeta },
+    ...bucket,
+    ifNoneMatch: '*',
+    createMultipartUploadDetails: { object: objectName, opcMeta },
+    retryConfiguration: NoRetryConfigurationDetails,
   });
   const upload = { ...bucket, objectName, uploadId: multipartUpload.uploadId };
   const partsToCommit = [];
@@ -35,34 +87,36 @@ async function uploadArchive(client, bucket, path, objectName, expected) {
     for (let start = 0; start < expected.size; start += partBytes) {
       const contentLength = Math.min(partBytes, expected.size - start);
       const partNum = partsToCommit.length + 1;
-      const { eTag } = await client.uploadPart({
-        ...upload, uploadPartNum: partNum, contentLength,
-        uploadPartBody: createReadStream(path, { start, end: start + contentLength - 1 }),
-      });
-      if (!eTag) throw Error('Multipart upload part did not return an ETag');
-      partsToCommit.push({ partNum, etag: eTag });
+      partsToCommit.push(
+        await uploadPart(client, upload, path, start, contentLength, partNum),
+      );
     }
     await client.commitMultipartUpload({
-      ...upload, ifNoneMatch: '*', commitMultipartUploadDetails: { partsToCommit },
+      ...upload,
+      ifNoneMatch: '*',
+      commitMultipartUploadDetails: { partsToCommit },
+      retryConfiguration: NoRetryConfigurationDetails,
     });
   } catch (error) {
-    try { await client.abortMultipartUpload(upload); }
-    catch { console.error('Unable to abort incomplete OCI backup multipart upload'); }
+    try {
+      await client.abortMultipartUpload(upload);
+    } catch {
+      console.error('Unable to abort incomplete OCI backup multipart upload');
+    }
     throw error;
   }
 }
 
-export async function publish(client, bucket, path, retentionDays, budget) {
-  if (
-    !Number.isInteger(retentionDays) ||
-    retentionDays < 1 ||
-    retentionDays > 365 ||
-    !Number.isSafeInteger(budget) ||
-    budget < 1
-  )
-    throw Error('Invalid remote retention or capacity');
+async function sendAndVerify(client, bucket, path, budget, source) {
+  if (!Number.isSafeInteger(budget) || budget < 1)
+    throw Error('Invalid remote capacity');
   const objectName = key(basename(path));
   const expected = await digestFile(path);
+  if (
+    source &&
+    (expected.size !== source.size || expected.sha256 !== source.sha256)
+  )
+    throw Error('Existing archive does not match its preflight fingerprint');
   const objects = [];
   let start;
   do {
@@ -85,6 +139,22 @@ export async function publish(client, bucket, path, retentionDays, budget) {
   const actual = await digest(copy.value);
   if (actual.size !== expected.size || actual.sha256 !== expected.sha256)
     throw Error('Remote backup checksum mismatch');
+  return { actual, objects, objectName };
+}
+
+export async function publish(client, bucket, path, retentionDays, budget) {
+  if (
+    !Number.isInteger(retentionDays) ||
+    retentionDays < 1 ||
+    retentionDays > 365
+  )
+    throw Error('Invalid remote retention');
+  const { actual, objects, objectName } = await sendAndVerify(
+    client,
+    bucket,
+    path,
+    budget,
+  );
   const cutoff = Date.now() - retentionDays * 86400000;
   for (const o of objects) {
     if (
@@ -104,8 +174,25 @@ export async function publish(client, bucket, path, retentionDays, budget) {
   return actual;
 }
 
+// Replay is a separate path so it cannot reach local or remote retention.
+export async function replayExisting(client, bucket, path, budget, source) {
+  if (
+    !Number.isSafeInteger(source?.size) ||
+    source.size < 1 ||
+    !/^[a-f0-9]{64}$/.test(source.sha256)
+  )
+    throw Error('Expected the archive byte count and SHA-256 from preflight');
+  const lock = join(dirname(path), '.backup-lock');
+  await mkdir(lock, { mode: 0o700 });
+  try {
+    return (await sendAndVerify(client, bucket, path, budget, source)).actual;
+  } finally {
+    await rmdir(lock);
+  }
+}
+
 async function main() {
-  const [action, path, days] = process.argv.slice(2);
+  const [action, path, sizeOrDays, sha256] = process.argv.slice(2);
   // The SDK writes lifecycle messages to console.log. Keep stdout binary-clean for SSH downloads.
   if (action === 'download') console.log = console.error;
   const bucket = {
@@ -129,8 +216,17 @@ async function main() {
         client,
         bucket,
         path,
-        Number(days),
+        Number(sizeOrDays),
         Number(process.env.CIBO_REMOTE_BUDGET_BYTES || 4294967296),
+      );
+      console.log(JSON.stringify({ object: key(basename(path)), ...result }));
+    } else if (action === 'replay-existing') {
+      const result = await replayExisting(
+        client,
+        bucket,
+        path,
+        Number(process.env.CIBO_REMOTE_BUDGET_BYTES || 4294967296),
+        { size: Number(sizeOrDays), sha256 },
       );
       console.log(JSON.stringify({ object: key(basename(path)), ...result }));
     } else if (action === 'download') {
@@ -139,7 +235,7 @@ async function main() {
         objectName: key(path),
       });
       await pipeline(response.value, process.stdout);
-    } else throw Error('Expected publish or download');
+    } else throw Error('Expected publish, replay-existing, or download');
   } finally {
     client.close();
   }
