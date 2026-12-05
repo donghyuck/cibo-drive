@@ -525,6 +525,10 @@ test(
     );
     assert.equal((await web(viewer, 'files/' + mismatchedFile)).status, 404);
     assert.equal(
+      (await web(viewer, 'question-status?file=' + mismatchedFile)).status,
+      404,
+    );
+    assert.equal(
       (await web(viewer, 'files/' + mismatchedFile + '/text')).status,
       404,
     );

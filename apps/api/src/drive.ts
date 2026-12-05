@@ -341,7 +341,8 @@ export function driveRouter(settings: Settings) {
     if (file) {
       const row = (await db.query(`SELECT a.artcl_nm AS name,t.prcs_stts_cd AS extraction,t.idx_stts_cd AS indexing,t.idx_mdl_nm AS model
         FROM doc_artcl a LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE a.artcl_idntfr=$1 AND a.doc_space_idntfr=$2
-        AND a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL`,[file,space])).rows[0];
+        AND a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL
+        AND ${storageOwnedBy('a.storage_id', '$2')}`,[file,space])).rows[0];
       if (!row) throw new HttpError(404,'파일을 찾을 수 없습니다.');
       const state = !settings.embeddings ? 'disabled' : row.extraction==='failed' || row.indexing==='failed' ? 'failed'
         : row.extraction==='empty' ? 'empty' : row.extraction==='ready' && row.indexing==='ready' && row.model===settings.embeddings.model ? 'ready' : 'pending';
