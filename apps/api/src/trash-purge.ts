@@ -81,7 +81,7 @@ export function purgeRoutes(
         await lockSpace(client, user.space_id);
         const grant = await client.query(
           `SELECT 1 FROM doc_space_acs_authrt m JOIN user_acnt a USING(acnt_idntfr)
-          WHERE m.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND a.acnt_stts_cd='active'
+          WHERE m.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND m.default_yn AND a.acnt_stts_cd='active'
           AND (a.role_cd='admin' OR m.trash_purge_yn) FOR SHARE OF m,a`,
           [user.id, user.space_id],
         );

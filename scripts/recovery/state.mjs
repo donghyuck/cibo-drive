@@ -48,7 +48,7 @@ export const tables = {
   doc_cmp_sctn: 'artcl_idntfr,sctn_sn',
   user_acnt: 'acnt_idntfr',
   doc_space: 'doc_space_idntfr',
-  doc_space_acs_authrt: 'acnt_idntfr',
+  doc_space_acs_authrt: 'acnt_idntfr,doc_space_idntfr',
   doc_type_def: 'doc_type_cd',
   doc_artcl: 'artcl_idntfr',
   doc_artcl_ver: 'artcl_idntfr,cn_ver_no',
