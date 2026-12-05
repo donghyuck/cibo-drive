@@ -15,7 +15,7 @@ const writable = (
 ) => ` FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr)
  JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr)
  ${ticket ? 'JOIN mcp_upld_req u ON u.tkn_idntfr=t.tkn_idntfr' : ''}
- WHERE t.wrt_aprv_yn AND t.pkce_challenge IS NULL AND t.expry_dt>now()
+ WHERE m.default_yn AND t.wrt_aprv_yn AND t.pkce_challenge IS NULL AND t.expry_dt>now()
  AND a.acnt_stts_cd='active' AND a.role_cd IN ('admin','editor')`;
 export async function writer(
   db: pg.PoolClient | pg.Pool,

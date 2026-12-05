@@ -159,7 +159,7 @@ export function storageAdmin(settings: Settings) {
   const recovery = env.CIBO_STORAGE_BINDING_MODE === 'recovery';
   router.get('/', async (_req, res) => {
     const { rows } =
-      await db.query(`SELECT storage_id AS id, display_name AS name,provider,region,bucket,
+      await db.query(`SELECT storage_id AS id, display_name AS name,provider,region,bucket,owner_space_idntfr AS "ownerSpaceId",
       connection_state AS state,tested_at AS "testedAt",writes_paused AS "writesPaused",
       sealed_credentials IS NOT NULL AS managed FROM object_storage ORDER BY storage_id`);
     res.json(
@@ -346,8 +346,8 @@ export function storageAdmin(settings: Settings) {
             throw new HttpError(409, '연결 시험을 먼저 통과해야 합니다.');
           await tx.query(
             `INSERT INTO doc_artcl(doc_space_idntfr,storage_id,artcl_nm)
-            VALUES(1,$1,$2)`,
-            [id, row.display_name],
+            VALUES($1,$2,$3)`,
+            [row.owner_space_idntfr, id, row.display_name],
           );
           await tx.query(
             "UPDATE object_storage SET connection_state='active' WHERE storage_id=$1",

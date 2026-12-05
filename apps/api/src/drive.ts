@@ -153,7 +153,7 @@ export function driveRouter(settings: Settings) {
   router.use(async (req, res, next) => {
     const { rows } = await db.query(
       `SELECT a.acnt_idntfr AS id,a.user_eml_addr AS email,a.acnt_stts_cd AS status,a.role_cd AS role,a.oidc_subject AS subject,s.prfl_img_url AS picture,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge FROM user_acnt a
-      JOIN lgn_ssn s ON s.acnt_idntfr=a.acnt_idntfr LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr
+      JOIN lgn_ssn s ON s.acnt_idntfr=a.acnt_idntfr LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.default_yn
       WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now()`,
       [digest(req)],
     );
@@ -218,7 +218,7 @@ export function driveRouter(settings: Settings) {
   router.use('/admin/indexing', indexOperations(settings));
   router.get('/admin/accounts', async (_req, res) => {
     const { rows } = await db.query(
-      'SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,oidc_subject=$1 AS master FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr ORDER BY user_eml_addr',
+      'SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,oidc_subject=$1 AS master FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.default_yn ORDER BY user_eml_addr',
       [masterSubject],
     );
     res.json(rows);
@@ -250,19 +250,29 @@ export function driveRouter(settings: Settings) {
         'UPDATE user_acnt SET acnt_stts_cd=$1,role_cd=$2 WHERE acnt_idntfr=$3',
         [status, role, req.params.id],
       );
-      if (access)
-        await client.query(
-          `INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,trash_purge_yn)
-           VALUES ($1,1,coalesce($2,false)) ON CONFLICT (acnt_idntfr) DO UPDATE
-           SET trash_purge_yn=coalesce($2,doc_space_acs_authrt.trash_purge_yn)
-           WHERE doc_space_acs_authrt.doc_space_idntfr=1`,
-          [req.params.id, purge ?? null],
+      if (access) {
+        const previous = await client.query(
+          `UPDATE doc_space_acs_authrt SET team_role_cd=$3,
+             trash_purge_yn=CASE WHEN doc_space_idntfr=1
+               THEN coalesce($2,trash_purge_yn) ELSE trash_purge_yn END
+           WHERE acnt_idntfr=$1 AND default_yn`,
+          [req.params.id, purge ?? null, role],
         );
-      else
+        if (!previous.rowCount)
+          await client.query(
+            `INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,trash_purge_yn,team_role_cd)
+             VALUES ($1,1,coalesce($2,false),$3)
+             ON CONFLICT (acnt_idntfr,doc_space_idntfr) DO UPDATE
+             SET default_yn=true,team_role_cd=excluded.team_role_cd,
+                 trash_purge_yn=coalesce($2,doc_space_acs_authrt.trash_purge_yn)`,
+            [req.params.id, purge ?? null, role],
+          );
+      } else {
         await client.query(
-          'DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1',
+          'DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND default_yn',
           [req.params.id],
         );
+      }
       await client.query(
         "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES ($1,'account.update',$2)",
         [res.locals.user.id, req.params.id],
@@ -447,7 +457,7 @@ export function driveRouter(settings: Settings) {
     res.json(await restoreFileVersion(settings,user,req.params.id,req.body?.sourceRevision,req.body?.expectedRevision,async c=>{
       const access=await c.query(`SELECT 1 FROM lgn_ssn s JOIN user_acnt a USING(acnt_idntfr)
         JOIN doc_space_acs_authrt m USING(acnt_idntfr)
-        WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND a.acnt_idntfr=$2 AND m.doc_space_idntfr=$3
+        WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND a.acnt_idntfr=$2 AND m.doc_space_idntfr=$3 AND m.default_yn
         AND a.acnt_stts_cd='active' AND a.role_cd IN ('admin','editor') FOR SHARE OF a,s,m`,[digest(req),user.id,user.space_id]);
       if(!access.rowCount) throw new HttpError(403,'문서 편집 권한이 필요합니다.');
     }));
