@@ -19,7 +19,7 @@ export const tokenAccess = (
       LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr
       WHERE t.tkn_sha256=${parameter} AND t.expry_dt>now() AND t.pkce_challenge IS NULL`;
 
-export const sessionAccess = `SELECT a.acnt_stts_cd AS status,m.doc_space_idntfr AS space,m.acnt_idntfr AS member
+export const sessionAccess = `SELECT a.acnt_stts_cd AS status,m.doc_space_idntfr AS space,m.acnt_idntfr AS member,m.team_role_cd AS role
   FROM lgn_ssn s JOIN user_acnt a USING(acnt_idntfr)
   JOIN doc_space_acs_authrt m ON m.acnt_idntfr=s.acnt_idntfr AND m.doc_space_idntfr=s.active_space_idntfr
   WHERE s.ssn_tkn_sha256=$5 AND s.expry_dt>now()`;

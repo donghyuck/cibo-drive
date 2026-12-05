@@ -105,7 +105,10 @@ export function EvidenceSearch({
       }
     } catch (e) {
       if (!controller.signal.aborted) {
-        finish({ question: submitted, state: 'failed', message: (e as Error).message });
+        const error = e as Error & { status?: number };
+        const failure: SearchTurn = { question: submitted, state: 'failed', message: error.message };
+        if (error.status === 401 || error.status === 403) setTurns([failure]);
+        else finish(failure);
         setQuestion(draft => draft || submitted);
       }
     } finally {
