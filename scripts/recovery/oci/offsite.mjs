@@ -4,6 +4,7 @@ import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import {
+  CircuitBreaker,
   InstancePrincipalsAuthenticationDetailsProviderBuilder,
   NoRetryConfigurationDetails,
 } from 'oci-common';
@@ -22,7 +23,11 @@ export function openObjectStorageClient(authenticationDetailsProvider) {
   const agent = new Agent({ keepAlive: true, maxSockets: 1 });
   const client = new ObjectStorageClient(
     { authenticationDetailsProvider },
-    { httpOptions: { agent } },
+    {
+      // Read each error body once and retain the SDK's one-hour request limit.
+      circuitBreaker: new CircuitBreaker({ disableClientCircuitBreaker: true }),
+      httpOptions: { agent, timeout: 60 * 60 * 1000 },
+    },
   );
   return {
     client,
