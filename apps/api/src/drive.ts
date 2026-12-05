@@ -280,6 +280,7 @@ export function driveRouter(settings: Settings) {
   }));
   router.use('/admin/backup', backupAdmin(settings.backupDirectory));
   router.use('/admin/indexing', indexOperations(settings));
+  router.use('/team/indexing', indexOperations(settings, digest));
   router.get('/admin/accounts', async (_req, res) => {
     const { rows } = await db.query(
       'SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,oidc_subject=$1 AS master FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.default_yn ORDER BY user_eml_addr',

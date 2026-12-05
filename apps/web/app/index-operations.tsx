@@ -1,6 +1,7 @@
 import { ContentSkeleton } from './content-skeleton';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, post } from './drive-api';
+import { useDriveLocale } from './drive-language';
 
 export const indexLabels = {
   extraction_failed: '본문 추출 실패',
@@ -175,37 +176,53 @@ function UsageReport({
 }
 type Result = {
   currentModel: string | null;
-  usage: UsageRow[];
+  usage?: UsageRow[];
+  roots?: { id: string; name: string }[];
   enabled: boolean;
   entries: Entry[];
   totals: Partial<Record<Entry['status'], number>>;
   nextOffset: number | null;
 };
 
-export function IndexOperations() {
+export function IndexOperations({ team = false }: { team?: boolean }) {
+  const { label } = useDriveLocale();
+  const path = team ? 'team/indexing' : 'admin/indexing';
+  const [root, setRoot] = useState('');
+  const [roots, setRoots] = useState<NonNullable<Result['roots']>>([]);
   const [result, setResult] = useState<Result | null>(null);
   const [offset, setOffset] = useState(0);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  async function load(next: number, signal?: AbortSignal) {
-    const page = await api('admin/indexing?offset=' + next, { signal });
+  const load = useCallback(async (next: number, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ offset: String(next) });
+    if (root) query.set('root', root);
+    const page: Result = await api(path + '?' + query, { signal });
     if (!signal?.aborted) {
+      setRoots(page.roots ?? []);
       setResult(page);
       setOffset(next);
     }
-  }
+  }, [path, root]);
+  const handleError = useCallback((error: Error & { status?: number }) => {
+    if (team && (error.status === 401 || error.status === 403 || error.status === 404)) {
+      setResult(null);
+      setRoots([]);
+      if (error.status === 404) setRoot('');
+    }
+    setError(error.message);
+  }, [team]);
   useEffect(() => {
     const controller = new AbortController();
     void load(0, controller.signal)
       .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
+        if (!controller.signal.aborted) handleError(e);
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);
       });
     return () => controller.abort();
-  }, []);
+  }, [handleError, load]);
   async function act(work: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -213,7 +230,7 @@ export function IndexOperations() {
     try {
       await work();
     } catch (e) {
-      setError((e as Error).message);
+      handleError(e as Error);
     } finally {
       setBusy(false);
     }
@@ -221,24 +238,38 @@ export function IndexOperations() {
   return (
     <section className="admin index-operations">
       <header>
-        <h2>색인과 사용량</h2>
+        <h2>{team ? label('팀 색인 현황', 'Team indexing status') : label('색인과 사용량', 'Indexing and usage')}</h2>
         <button disabled={busy} onClick={() => void act(() => load(offset))}>
           새로고침
         </button>
       </header>
+      {team && (
+        <label className="usage-filter">
+          {label('저장소 루트', 'Storage root')}
+          <select className="form-select" disabled={busy} value={root} onChange={(event) => {
+            setResult(null);
+            setBusy(true);
+            setError('');
+            setRoot(event.currentTarget.value);
+          }}>
+            <option value="">{label('모든 팀 저장소', 'All team storage')}</option>
+            {roots.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+      )}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {busy && !result && <ContentSkeleton label="색인 상태를 불러오는 중…" />}
       {result && !result.enabled && (
         <p>서버에 임베딩 모델을 설정하면 임베딩 대기열을 처리합니다.</p>
       )}
-      {result && <MetricBars title="전체 문서 색인 상태" unit="개" values={[
+      {result && <MetricBars title={root ? '선택한 루트의 색인 상태' : '전체 문서 색인 상태'} unit="개" values={[
         {label:'완료',value:result.totals.ready??0},
         {label:'처리 중·대기',value:(result.totals.pending??0)+(result.totals.extracting??0)+(result.totals.splitting??0)+(result.totals.model_changed??0),tone:'pending'},
         {label:'실패',value:(result.totals.failed??0)+(result.totals.extraction_failed??0),tone:'failed'},
         {label:'본문 없음·미설정',value:(result.totals.empty??0)+(result.totals.missing??0)+(result.totals.disabled??0)},
       ]}/>}
-      {result && (
+      {result?.usage && (
         <UsageReport rows={result.usage} model={result.currentModel} />
       )}
       {result && result.entries.length === 0 && <p>표시할 문서가 없습니다.</p>}
@@ -248,7 +279,7 @@ export function IndexOperations() {
             <li key={item.id}>
               <div>
                 <strong>{item.name}</strong>
-                {item.location.length > 1 && (
+                {item.location.length > (team ? 0 : 1) && (
                   <small className="index-location">
                     {item.location.join(' / ')}
                   </small>
@@ -260,7 +291,7 @@ export function IndexOperations() {
                 </p>
                 {item.reason && <small>{item.reason}</small>}
               </div>
-              {(item.status === 'extraction_failed' ||
+              {!team && (item.status === 'extraction_failed' ||
                 (result.enabled && item.status === 'failed')) && (
                 <button
                   disabled={busy}

@@ -50,3 +50,5 @@ jobs:
         run: node --env-file=.env --import tsx --test apps/api/src/team-storage.integration.test.ts
       - name: Verify cross-storage evidence and citations
         run: node --env-file=.env --import tsx --test apps/api/src/cross-storage-search.integration.test.ts
+      - name: Verify team search scope, cache, and indexing status
+        run: node --env-file=.env --import tsx --test apps/api/src/team-search-scope.integration.test.ts
