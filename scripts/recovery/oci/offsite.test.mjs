@@ -47,3 +47,23 @@ test('verify remote bytes before expiring only owned archives', async (t) => {
   assert.equal(uploaded, 1);
   assert.deepEqual(deleted, [[old.name, 'first']]);
 });
+
+test('an interrupted streaming upload closes its body and preserves existing backups', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cibo-offsite-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'cibo-20261205T005511Z.tar.gz.age');
+  await writeFile(path, 'fixture');
+  let body;
+  const client = {
+    listObjects: async () => ({ listObjects: { objects: [] } }),
+    async putObject(request) {
+      body = request.putObjectBody;
+      assert.equal(request.retryConfiguration.backupBinaryBody, false);
+      throw new Error('Connection interrupted');
+    },
+    getObject: async () => assert.fail('A failed upload cannot be verified'),
+    deleteObject: async () => assert.fail('A failed upload cannot expire backups'),
+  };
+  await assert.rejects(publish(client, {}, path, 14, 1000), /Connection interrupted/);
+  assert.equal(body.destroyed, true);
+});
