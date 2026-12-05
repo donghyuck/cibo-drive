@@ -1,8 +1,12 @@
 import { createReadStream } from 'node:fs';
+import { Agent } from 'node:https';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pipeline } from 'node:stream/promises';
-import { InstancePrincipalsAuthenticationDetailsProviderBuilder } from 'oci-common';
+import {
+  InstancePrincipalsAuthenticationDetailsProviderBuilder,
+  NoRetryConfigurationDetails,
+} from 'oci-common';
 import { ObjectStorageClient } from 'oci-objectstorage';
 import { digest, digestFile } from '../state.mjs';
 
@@ -11,6 +15,25 @@ const archivePattern = /^cibo-\d{8}T\d{6}Z\.tar\.gz\.age$/;
 function key(name) {
   if (!archivePattern.test(name)) throw Error('Invalid backup archive name');
   return prefix + name;
+}
+
+export function openObjectStorageClient(authenticationDetailsProvider) {
+  // An explicit Node agent selects the SDK's Node stream transport.
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const client = new ObjectStorageClient(
+    { authenticationDetailsProvider },
+    { httpOptions: { agent } },
+  );
+  return {
+    client,
+    close() {
+      try {
+        client.close();
+      } finally {
+        agent.destroy();
+      }
+    },
+  };
 }
 
 export async function publish(client, bucket, path, retentionDays, budget) {
@@ -40,14 +63,20 @@ export async function publish(client, bucket, path, retentionDays, budget) {
     const total = objects.reduce((n, o) => n + o.size, 0);
     if (!Number.isSafeInteger(total) || total + expected.size > budget)
       throw Error('Remote backup capacity exceeded');
-    await client.putObject({
-      ...bucket,
-      objectName,
-      ifNoneMatch: '*',
-      contentLength: expected.size,
-      putObjectBody: createReadStream(path),
-      opcMeta: { sha256: expected.sha256 },
-    });
+    const body = createReadStream(path);
+    try {
+      await client.putObject({
+        ...bucket,
+        objectName,
+        ifNoneMatch: '*',
+        contentLength: expected.size,
+        putObjectBody: body,
+        opcMeta: { sha256: expected.sha256 },
+        retryConfiguration: NoRetryConfigurationDetails,
+      });
+    } finally {
+      body.destroy();
+    }
   }
   const copy = await client.getObject({ ...bucket, objectName });
   const actual = await digest(copy.value);
@@ -88,9 +117,7 @@ async function main() {
     throw Error('Configure a dedicated backup bucket');
   const provider =
     await new InstancePrincipalsAuthenticationDetailsProviderBuilder().build();
-  const client = new ObjectStorageClient({
-    authenticationDetailsProvider: provider,
-  });
+  const { client, close } = openObjectStorageClient(provider);
   try {
     if (action === 'publish') {
       const result = await publish(
@@ -109,7 +136,7 @@ async function main() {
       await pipeline(response.value, process.stdout);
     } else throw Error('Expected publish or download');
   } finally {
-    client.close();
+    close();
   }
 }
 if (
