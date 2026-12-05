@@ -785,7 +785,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(await indexNext(db, provider), false);
   assert.equal((await request('admin/indexing', member)).status, 403);
   await db.query(
-    'INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr) VALUES ($1,1)',
+    'INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,role_cd FROM user_acnt WHERE acnt_idntfr=$1',
     [activated.id],
   );
   const failedQueue = await (await request('admin/indexing', master)).json();

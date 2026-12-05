@@ -41,8 +41,8 @@ export function tokenRoutes(db: pg.Pool) {
   const r = express.Router();
   r.get('/', async (_req, res) => {
     const result = await db.query(
-      `SELECT ${tokenFields} FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now() ORDER BY reg_dt DESC`,
-      [res.locals.user.id],
+      `SELECT ${tokenFields} FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2 AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now() ORDER BY reg_dt DESC`,
+      [res.locals.user.id, res.locals.user.space_id],
     );
     res.json(result.rows);
   });
@@ -50,15 +50,21 @@ export function tokenRoutes(db: pg.Pool) {
     const user = res.locals.user;
     if (user.status !== 'active' || !user.space_id)
       throw new HttpError(403, '활성 계정과 문서 공간 접근권한이 필요합니다.');
+    if (req.body?.spaceId !== undefined && req.body.spaceId !== user.space_id)
+      throw new HttpError(403, '선택한 팀이 변경되었습니다.');
     const name = req.body?.name;
     if (typeof name !== 'string' || !name.trim() || name.length > 64)
       throw new HttpError(400, '연결 이름을 1~64자로 입력하세요.');
     const token = 'cibo_mcp_' + randomBytes(32).toString('base64url');
     const row = await transaction(db, async (client) => {
-      await client.query(
-        'SELECT acnt_idntfr FROM user_acnt WHERE acnt_idntfr=$1 FOR UPDATE',
-        [user.id],
+      const membership = await client.query(
+        `SELECT 1 FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
+         WHERE a.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND a.acnt_stts_cd='active'
+         FOR UPDATE OF a FOR SHARE OF m`,
+        [user.id, user.space_id],
       );
+      if (!membership.rowCount)
+        throw new HttpError(403, '이 팀에 접근할 수 없습니다.');
       await client.query(
         'DELETE FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND coalesce(rfrsh_expry_dt,expry_dt)<=now()',
         [user.id],
@@ -83,8 +89,8 @@ export function tokenRoutes(db: pg.Pool) {
   });
   r.delete('/:id', async (req, res) => {
     const result = await db.query(
-      'DELETE FROM mcp_acs_tkn WHERE tkn_idntfr=$1 AND acnt_idntfr=$2',
-      [req.params.id, res.locals.user.id],
+      'DELETE FROM mcp_acs_tkn WHERE tkn_idntfr=$1 AND acnt_idntfr=$2 AND doc_space_idntfr=$3',
+      [req.params.id, res.locals.user.id, res.locals.user.space_id],
     );
     if (!result.rowCount) throw new HttpError(404, '연결을 찾을 수 없습니다.');
     res.sendStatus(204);

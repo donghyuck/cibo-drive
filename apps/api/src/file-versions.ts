@@ -1,4 +1,5 @@
 import { HttpError } from './drive-db.js';
+import { storageOwnedBy } from './object-storage.js';
 import type pg from 'pg';
 import { createHash } from 'node:crypto';
 import { GetObjectCommand, type S3Client } from '@aws-sdk/client-s3';
@@ -85,6 +86,7 @@ export async function listFileVersions(
     WITH file AS (
       SELECT * FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2
       AND s3_objt_key IS NOT NULL AND del_grp_idntfr IS NULL
+      AND ${storageOwnedBy('doc_artcl.storage_id', '$2')}
     ), versions AS (
       SELECT cn_ver_no AS revision, file_sz::float8 AS size,file_sha256 AS sha256,
         CASE WHEN cn_ver_no=0 THEN creatr_acnt_idntfr ELSE h.oprtr_acnt_idntfr END AS author,
@@ -97,6 +99,7 @@ export async function listFileVersions(
       UNION ALL
       SELECT v.cn_ver_no,v.file_sz::float8,v.file_sha256,v.creatr_acnt_idntfr,v.reg_dt,false
       FROM doc_artcl_ver v JOIN file USING(artcl_idntfr)
+      WHERE ${storageOwnedBy('v.storage_id', '$2')}
     ) SELECT revision,size,sha256,at,current, a.user_eml_addr AS "authorEmail"
       FROM versions LEFT JOIN user_acnt a ON a.acnt_idntfr=versions.author ORDER BY revision DESC`,
     [fileId, space],

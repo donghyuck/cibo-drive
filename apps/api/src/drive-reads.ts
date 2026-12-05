@@ -2,12 +2,16 @@ import type pg from 'pg';
 import { catalogType, currentCatalog, matchesKeyword } from './document-catalog.js';
 import { browseTopicsSql, relationTopicsSql } from './catalog-topics.js';
 import { HttpError, transaction } from './drive-db.js';
+import { storageOwnedBy } from './object-storage.js';
 export const tree = `WITH RECURSIVE tree AS (
  SELECT a.*, ARRAY[a.artcl_nm] AS path, ARRAY[a.artcl_idntfr] AS ids FROM doc_artcl a
  WHERE a.doc_space_idntfr=$1 AND a.up_artcl_idntfr IS NULL AND a.del_grp_idntfr IS NULL
+   AND ${storageOwnedBy('a.storage_id', '$1')}
  UNION ALL
  SELECT a.*,t.path||a.artcl_nm,t.ids||a.artcl_idntfr FROM tree t
- JOIN doc_artcl a ON a.up_artcl_idntfr=t.artcl_idntfr WHERE a.doc_space_idntfr=$1 AND a.del_grp_idntfr IS NULL
+ JOIN doc_artcl a ON a.up_artcl_idntfr=t.artcl_idntfr
+ WHERE a.doc_space_idntfr=$1 AND a.del_grp_idntfr IS NULL
+   AND ${storageOwnedBy('a.storage_id', '$1')}
 )`;
 const fields =
   'artcl_idntfr AS id, artcl_nm AS name, s3_objt_key IS NULL AS folder,file_sz::float8 AS size,reg_dt AS registered_at';
@@ -37,7 +41,9 @@ export async function fileInfo(db: pg.Pool, space: number, id: string, model?: s
 export async function folder(db: pg.Pool | pg.PoolClient, id: unknown, space: number, includeStorage = false) {
   const { rows } = await db.query(
     `SELECT artcl_idntfr AS id,artcl_nm AS name,up_artcl_idntfr AS parent_id${includeStorage ? ",storage_id" : ""} FROM doc_artcl WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NULL
-      AND (CASE WHEN $2::uuid IS NULL THEN up_artcl_idntfr IS NULL AND storage_id=1 ELSE artcl_idntfr=$2 END)`,
+      AND (CASE WHEN $2::uuid IS NULL THEN up_artcl_idntfr IS NULL ELSE artcl_idntfr=$2 END)
+      AND ${storageOwnedBy('doc_artcl.storage_id', '$1')}
+      ORDER BY storage_id,artcl_idntfr LIMIT 1`,
     [space, id ?? null],
   );
   if (!rows.length) throw new HttpError(404, '폴더를 찾을 수 없습니다.');
@@ -95,8 +101,10 @@ async function addFolderCounts(db: pg.Pool, space: number, entries: {id:string;f
     `WITH RECURSIVE contents(bucket,id,is_file) AS (
     SELECT a.up_artcl_idntfr,a.artcl_idntfr,a.s3_objt_key IS NOT NULL FROM doc_artcl a
     WHERE a.up_artcl_idntfr=ANY($1::uuid[]) AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL
+      AND ${storageOwnedBy('a.storage_id', '$2')}
     UNION ALL SELECT c.bucket,a.artcl_idntfr,a.s3_objt_key IS NOT NULL FROM contents c
-    JOIN doc_artcl a ON a.up_artcl_idntfr=c.id WHERE NOT c.is_file AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL)
+    JOIN doc_artcl a ON a.up_artcl_idntfr=c.id WHERE NOT c.is_file AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL
+      AND ${storageOwnedBy('a.storage_id', '$2')})
     SELECT bucket,count(*)::int AS files FROM contents WHERE is_file GROUP BY bucket`,
     [folders.map((item) => item.id), space],
   );
@@ -117,6 +125,7 @@ export async function listFolder(
   const { rows: entries } = await db.query(
     `SELECT ${fields} ${cards ? cardFields('doc_artcl','$5') : ''} FROM doc_artcl
      WHERE up_artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL
+       AND ${storageOwnedBy('doc_artcl.storage_id', '$2')}
      ORDER BY folder DESC,artcl_nm,artcl_idntfr LIMIT $3 OFFSET $4`,
     cards ? [current.id,space,limit,offset,model??null] : [current.id,space,limit,offset],
   );
@@ -206,7 +215,8 @@ export async function readText(
       ${total} AS total, ${first} AS "firstSegment",
       ARRAY(SELECT t.src_sctn_list->(${first}+i) FROM generate_series($3::int,least($3::int+$4::int-1,${total}-1)) i ORDER BY i) AS segments
       FROM doc_artcl a LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) ${bounds} WHERE a.artcl_idntfr=$1
-      AND a.doc_space_idntfr=$2 AND a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL`,
+      AND a.doc_space_idntfr=$2 AND a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL
+      AND ${storageOwnedBy('a.storage_id', '$2')}`,
     [
       id,
       space,
@@ -234,7 +244,8 @@ export async function bookContents(db: pg.Pool, space: number, id: string) {
         FROM jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY AS sections(s,ord)
         WHERE s->>'unit'='chapter' GROUP BY 1,2,3,4,5) chapters ORDER BY n) AS chapters
     FROM doc_artcl a JOIN doc_artcl_txt t USING(artcl_idntfr)
-    WHERE a.artcl_idntfr=$1 AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL AND lower(a.artcl_nm) LIKE '%.epub'`,
+    WHERE a.artcl_idntfr=$1 AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL AND lower(a.artcl_nm) LIKE '%.epub'
+      AND ${storageOwnedBy('a.storage_id', '$2')}`,
     [id, space],
   );
   if (!book) throw new HttpError(404, '책을 찾을 수 없습니다.');

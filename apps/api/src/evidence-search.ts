@@ -14,15 +14,15 @@ import { questionEmbedding } from './question-embedding.js';
 
 export const tokenAccess = (
   parameter: '$1' | '$4' | '$5',
-) => `SELECT (t.wrt_aprv_yn AND a.role_cd IN ('admin','editor')) AS writable,t.edit_aprv_yn AS editable,t.trash_aprv_yn AS trashable,(t.oauth_clnt_id='cibo-chatgpt' AND t.frst_inq_dt IS NULL) AS first_chat_read,a.acnt_stts_cd AS status,t.doc_space_idntfr AS space,m.acnt_idntfr AS member
+) => `SELECT (t.wrt_aprv_yn AND m.team_role_cd IN ('admin','editor')) AS writable,t.edit_aprv_yn AS editable,t.trash_aprv_yn AS trashable,(t.oauth_clnt_id='cibo-chatgpt' AND t.frst_inq_dt IS NULL) AS first_chat_read,a.acnt_stts_cd AS status,t.doc_space_idntfr AS space,m.acnt_idntfr AS member
       FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr)
-      LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr AND m.default_yn
+      LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr
       WHERE t.tkn_sha256=${parameter} AND t.expry_dt>now() AND t.pkce_challenge IS NULL`;
 
 export const sessionAccess = `SELECT a.acnt_stts_cd AS status,m.doc_space_idntfr AS space,m.acnt_idntfr AS member
   FROM lgn_ssn s JOIN user_acnt a USING(acnt_idntfr)
-  JOIN doc_space_acs_authrt m USING(acnt_idntfr)
-  WHERE s.ssn_tkn_sha256=$5 AND s.expry_dt>now() AND m.default_yn`;
+  JOIN doc_space_acs_authrt m ON m.acnt_idntfr=s.acnt_idntfr AND m.doc_space_idntfr=s.active_space_idntfr
+  WHERE s.ssn_tkn_sha256=$5 AND s.expry_dt>now()`;
 
 export type SourceRange = {
   unit: 'page' | 'chapter';

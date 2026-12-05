@@ -1,5 +1,25 @@
+let expectedTeam: number | null | undefined;
+const sessionRoutes = new Set([
+  'config',
+  'login',
+  'logout',
+  'me',
+  'teams/active',
+]);
+
+export function expectTeam(space: number | null) {
+  expectedTeam = space;
+}
+
 export async function api(path: string, init?: RequestInit) {
-  const res = await fetch('/api/' + path, { cache: 'no-store', ...init });
+  const headers = new Headers(init?.headers);
+  if (expectedTeam !== undefined && !sessionRoutes.has(path))
+    headers.set('X-Cibo-Team', String(expectedTeam ?? 0));
+  const res = await fetch('/api/' + path, {
+    cache: 'no-store',
+    ...init,
+    headers,
+  });
   if (!res.ok)
     throw Object.assign(
       new Error(

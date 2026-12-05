@@ -25,7 +25,7 @@ const sha256 = (value: string) =>
   createHash('sha256').update(value).digest('hex');
 
 test(
-  'team ownership preserves the pre-migration OCI root, content, and credentials scope',
+  'team scopes preserve legacy OCI access and recheck membership on existing web and MCP sessions',
   { timeout: 60000 },
   async (t) => {
     for (const address of [process.env.DATABASE_URL!, process.env.S3_ENDPOINT!])
@@ -71,22 +71,26 @@ test(
       id: randomUUID(),
       key: randomUUID(),
       oldKey: randomUUID(),
-      name: '기존 운영 문서.md',
+      name: '기존 운영 자료.md',
       current: '운영 자료의 기존 인용 근거입니다.',
       old: '이전 버전에서 보존한 원문입니다.',
     };
     const bucket = 'legacy-team-' + run;
+    const otherBucket = 'other-team-' + run;
     const storage = objectStorage({ ...process.env, S3_BUCKET: bucket }, db);
-    await storage.s3.send(new CreateBucketCommand({ Bucket: bucket }));
+    for (const Bucket of [bucket, otherBucket])
+      await storage.s3.send(new CreateBucketCommand({ Bucket }));
     t.after(async () => {
-      const { Contents } = await storage.s3.send(
-        new ListObjectsV2Command({ Bucket: bucket }),
-      );
-      for (const item of Contents ?? [])
-        await storage.s3.send(
-          new DeleteObjectCommand({ Bucket: bucket, Key: item.Key }),
+      for (const Bucket of [bucket, otherBucket]) {
+        const { Contents } = await storage.s3.send(
+          new ListObjectsV2Command({ Bucket }),
         );
-      await storage.s3.send(new DeleteBucketCommand({ Bucket: bucket }));
+        for (const item of Contents ?? [])
+          await storage.s3.send(
+            new DeleteObjectCommand({ Bucket, Key: item.Key }),
+          );
+        await storage.s3.send(new DeleteBucketCommand({ Bucket }));
+      }
       storage.closeStorage();
     });
     for (const [Key, Body] of [
@@ -139,6 +143,40 @@ test(
     await db.query(
       "INSERT INTO doc_artcl(artcl_idntfr,doc_space_idntfr,storage_id,artcl_nm) VALUES($1,2,$2,'다른 팀 루트')",
       [otherRoot, otherStore],
+    );
+
+    const other = {
+      id: randomUUID(),
+      key: randomUUID(),
+      name: '다른 팀 자료.md',
+      text: '다른 팀에서만 열 수 있는 인용 근거입니다.',
+    };
+    await storage.s3.send(
+      new PutObjectCommand({
+        Bucket: otherBucket,
+        Key: other.key,
+        Body: other.text,
+      }),
+    );
+    await db.query(
+      `INSERT INTO doc_artcl(artcl_idntfr,doc_space_idntfr,up_artcl_idntfr,storage_id,artcl_nm,s3_objt_key,file_sz,file_sha256)
+       VALUES($1,2,$2,$3,$4,$5,$6,$7)`,
+      [
+        other.id,
+        otherRoot,
+        otherStore,
+        other.name,
+        other.key,
+        Buffer.byteLength(other.text),
+        sha256(other.text),
+      ],
+    );
+    await db.query(
+      "INSERT INTO doc_artcl_txt(artcl_idntfr,prcs_stts_cd,src_sctn_list) VALUES($1,'ready',$2)",
+      [
+        other.id,
+        JSON.stringify([{ unit: 'line', start: 1, end: 1, text: other.text }]),
+      ],
     );
 
     async function account(
@@ -222,7 +260,7 @@ test(
     assert.equal(memberships.length, 3);
 
     await db.query(
-      "INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd,default_yn) VALUES($1,2,'editor',false),($2,2,'viewer',false),($3,2,'viewer',false)",
+      "INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd,default_yn) VALUES($1,2,'editor',false),($2,2,'admin',false),($3,2,'viewer',false)",
       [owner.id, viewer.id, outsider.id],
     );
     await assert.rejects(
@@ -247,6 +285,10 @@ test(
       '/api',
       driveRouter({
         ...storage,
+        resolveStorage: (id) =>
+          id === otherStore
+            ? { s3: storage.s3, bucket: otherBucket }
+            : storage.resolveStorage(id),
         db,
         origin,
         clientId: 'fixture',
@@ -433,8 +475,181 @@ test(
       ).rows,
       [
         { doc_space_idntfr: 1, team_role_cd: 'editor', default_yn: true },
-        { doc_space_idntfr: 2, team_role_cd: 'viewer', default_yn: false },
+        { doc_space_idntfr: 2, team_role_cd: 'admin', default_yn: false },
       ],
+    );
+    assert.equal(
+      (await web(viewer, 'teams/active', { spaceId: 999 })).status,
+      403,
+    );
+    assert.equal((await web(viewer, 'files/' + other.id)).status, 404);
+    assert.equal((await web(viewer, 'folder?id=' + otherRoot)).status, 404);
+
+    const staleTab = await context.newPage();
+    await staleTab.goto(origin);
+    await staleTab
+      .locator('#desktop-sidebar')
+      .getByRole('combobox', { name: '팀 선택' })
+      .waitFor();
+    await page.goto(origin);
+    const teamPicker = page
+      .locator('#desktop-sidebar')
+      .getByRole('combobox', { name: '팀 선택' });
+    await teamPicker.selectOption('2');
+    await page
+      .getByRole('heading', { name: '다른 팀 루트', exact: true })
+      .waitFor();
+    const staleResponse = staleTab.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/keywords',
+    );
+    await staleTab
+      .locator('#desktop-sidebar')
+      .getByRole('button', { name: '키워드 검색' })
+      .click();
+    assert.equal((await staleResponse).status(), 403);
+
+    // Rows created under an older schema cannot open another team's bucket.
+    const mismatchedRoot = randomUUID();
+    const mismatchedFile = randomUUID();
+    await db.query(
+      "INSERT INTO doc_artcl(artcl_idntfr,doc_space_idntfr,storage_id,artcl_nm) VALUES($1,2,1,'잘못 연결된 루트')",
+      [mismatchedRoot],
+    );
+    await db.query(
+      "INSERT INTO doc_artcl(artcl_idntfr,doc_space_idntfr,storage_id,up_artcl_idntfr,artcl_nm,s3_objt_key) VALUES($1,2,1,$2,'가려야 할 자료.md',$3)",
+      [mismatchedFile, mismatchedRoot, randomUUID()],
+    );
+    assert.equal(
+      (await web(viewer, 'folder?id=' + mismatchedRoot)).status,
+      404,
+    );
+    assert.equal((await web(viewer, 'files/' + mismatchedFile)).status, 404);
+    assert.equal(
+      (await web(viewer, 'question-status?file=' + mismatchedFile)).status,
+      404,
+    );
+    assert.equal(
+      (await web(viewer, 'files/' + mismatchedFile + '/text')).status,
+      404,
+    );
+    assert.equal(
+      (
+        await web(viewer, 'folders', {
+          name: '허용되지 않는 대상',
+          parent: mismatchedRoot,
+        })
+      ).status,
+      404,
+    );
+    assert.equal(
+      (await (await web(viewer, 'folder')).json()).current.id,
+      otherRoot,
+    );
+
+    const me = await (await web(viewer, 'me')).json();
+    assert.equal(me.space_id, 2);
+    assert.equal(me.role, 'admin');
+    assert.equal(me.service_role, 'editor');
+    assert.equal((await web(viewer, 'admin/storage')).status, 403);
+    assert.equal((await web(viewer, 'files/' + legacy.id)).status, 404);
+    assert.equal(
+      (await web(viewer, 'files/' + legacy.id + '/preview')).status,
+      404,
+    );
+    assert.equal((await web(viewer, versionPath)).status, 404);
+    assert.equal((await web(viewer, 'folder?id=' + root)).status, 404);
+    assert.equal(
+      await (await web(viewer, 'files/' + other.id)).text(),
+      other.text,
+    );
+    const results = await (
+      await web(viewer, 'search?q=' + encodeURIComponent('자료'))
+    ).json();
+    assert.deepEqual(
+      results.map((item: { id: string }) => item.id),
+      [other.id],
+    );
+
+    const issued = await web(viewer, 'mcp-tokens', {
+      name: '다른 팀 연결',
+      spaceId: 2,
+    });
+    assert.equal(issued.status, 201);
+    const { token: otherToken } = await issued.json();
+    const otherMcp = new Client({
+      name: 'other-team-token-fixture',
+      version: '1',
+    });
+    closeMcp = async () => {
+      await otherMcp.close();
+      await client.close();
+    };
+    await otherMcp.connect(
+      new StreamableHTTPClientTransport(new URL(origin + '/api/mcp'), {
+        requestInit: { headers: { Authorization: 'Bearer ' + otherToken } },
+      }),
+    );
+    const otherText = await otherMcp.callTool({
+      name: 'read_file_text',
+      arguments: { fileId: other.id },
+    });
+    assert.equal(
+      (otherText.structuredContent?.segments as { text: string }[])[0].text,
+      other.text,
+    );
+    const denied = await otherMcp.callTool({
+      name: 'get_file_metadata',
+      arguments: { fileId: legacy.id },
+    });
+    assert.equal(denied.isError, true);
+    assert.equal(JSON.stringify(denied).includes(legacy.name), false);
+    const legacyMeta = await client.callTool({
+      name: 'get_file_metadata',
+      arguments: { fileId: legacy.id },
+    });
+    assert.equal(legacyMeta.isError ?? false, false);
+    const legacyDenied = await client.callTool({
+      name: 'read_file_text',
+      arguments: { fileId: other.id },
+    });
+    assert.equal(legacyDenied.isError, true);
+    assert.equal(JSON.stringify(legacyDenied).includes(other.text), false);
+
+    await db.query(
+      "UPDATE doc_space_acs_authrt SET team_role_cd='viewer' WHERE acnt_idntfr=$1 AND doc_space_idntfr=2",
+      [viewer.id],
+    );
+    assert.equal(
+      (await web(viewer, 'folders', { name: '권한이 없어진 쓰기' })).status,
+      403,
+    );
+
+    await db.query(
+      'DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND doc_space_idntfr=2',
+      [viewer.id],
+    );
+    assert.equal((await web(viewer, 'files/' + other.id)).status, 403);
+    assert.equal((await web(viewer, 'storage-roots')).status, 403);
+    assert.equal((await (await web(viewer, 'me')).json()).space_id, null);
+    await assert.rejects(
+      otherMcp.callTool({
+        name: 'read_file_text',
+        arguments: { fileId: other.id },
+      }),
+      { code: 403 },
+    );
+    const unchanged = await client.callTool({
+      name: 'get_file_metadata',
+      arguments: { fileId: legacy.id },
+    });
+    assert.equal(unchanged.isError ?? false, false);
+    assert.equal(
+      (await web(viewer, 'teams/active', { spaceId: 1 })).status,
+      204,
+    );
+    assert.equal(
+      await (await web(viewer, 'files/' + legacy.id)).text(),
+      legacy.old,
     );
   },
 );
