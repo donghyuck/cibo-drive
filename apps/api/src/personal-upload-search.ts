@@ -24,7 +24,10 @@ export async function rememberPersonalUpload(
 }
 
 export async function rememberVerifiedUploadParents(db: Pool, connectionId: string, accountId: string, parents: UploadParent[]) {
-  await db.query(`UPDATE personal_drive_connection AS p SET recent_uploads = (
+  await db.query(`WITH unlocked AS (
+      SELECT id FROM personal_drive_connection WHERE id=$1 AND account_id=$2 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE personal_drive_connection AS p SET recent_uploads = (
       SELECT COALESCE(jsonb_agg(
         CASE WHEN verified.parent_id IS NULL THEN upload.entry
              ELSE jsonb_set(upload.entry, '{parent_id}', to_jsonb(verified.parent_id)) END
@@ -32,7 +35,7 @@ export async function rememberVerifiedUploadParents(db: Pool, connectionId: stri
       FROM jsonb_array_elements(p.recent_uploads) WITH ORDINALITY AS upload(entry, position)
       LEFT JOIN jsonb_to_recordset($3::jsonb) AS verified(root_id text, item_id text, parent_id text)
         ON upload.entry->>'root_id'=verified.root_id AND upload.entry->>'item_id'=verified.item_id
-    ) WHERE p.id=$1 AND p.account_id=$2`, [connectionId, accountId, JSON.stringify(parents)]);
+    ) WHERE p.id=(SELECT id FROM unlocked)`, [connectionId, accountId, JSON.stringify(parents)]);
 }
 
 export async function recentPersonalUploadMatches(db: Pool, accountId: string, nameQuery: string) {

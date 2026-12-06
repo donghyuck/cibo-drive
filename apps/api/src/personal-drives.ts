@@ -374,7 +374,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         // An ID only schedules a live read. It never grants access or contributes a search hit.
         if (recordedParents.length || warm) {
           queueMicrotask(() => {
-            const parents = [...new Set([...recordedParents, ...(warm?.parents ?? [])])].slice(0, 2);
+            const parents = [...new Set([...(warm?.parents ?? []), ...recordedParents])].slice(0, 2);
             verify.prefetch(parents, reads.available);
             prefetchCandidates();
           });
