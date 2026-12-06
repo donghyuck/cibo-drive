@@ -78,7 +78,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   }, settings.personalDriveFetch);
   const router = express.Router();
   const callback = express.Router();
-  const recentSearchHints = new Map<string, { ids: string[]; until: number }>();
+  const recentSearchHints = new Map<string, { parents: string[]; candidates: string[]; until: number }>();
   const cookieOptions = {
     path: callbackPath, secure: origin.startsWith('https:'), httpOnly: true, sameSite: 'lax' as const,
   };
@@ -310,6 +310,11 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       const byRoot = await Promise.all(roots.map(async (root) => {
         const key = JSON.stringify([user.id, entry.id, root.id, sha256(nameQuery)]);
         const hints = recentSearchHints.get(key);
+        const warm = hints && hints.until > Date.now() ? hints : undefined;
+        let awaitingIndex = true;
+        const prefetchCandidates = () => {
+          if (warm && awaitingIndex) verify.prefetch(warm.candidates, reads.available);
+        };
         const parentIds = new Set<string>();
         const results = new Map<string, PersonalMatch>();
         const add = (item: OneDriveItem) => {
@@ -332,7 +337,10 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
             const current = await verify(root.id, id);
             if (current.file && (!filenameMatch || foldedName(current.name).includes(nameQuery))) {
               add(current);
-              if (filenameMatch && current.parentId && current.parentId !== root.id) parentIds.add(current.parentId);
+              if (filenameMatch) {
+                if (current.parentId && current.parentId !== root.id) parentIds.add(current.parentId);
+                prefetchCandidates();
+              }
             }
             return false;
           } catch (error) {
@@ -350,21 +358,32 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         }).catch(() => {});
         let providerOrder: string[] = [];
         const indexed = graph.search(token, root.id, question, signal).then(async ({ entries }) => {
+          awaitingIndex = false;
           providerOrder = entries.filter(hit => usable(hit) && hit.file).map(hit => hit.id);
           const checked = await Promise.all(providerOrder.map(id => check(id)));
           return checked.some(Boolean);
-        }).catch(() => true);
-        // These IDs schedule live reads only. A current match and current ancestry are still required.
-        if (hints && hints.until > Date.now())
-          queueMicrotask(() => verify.prefetch(hints.ids, reads.available));
+        }).catch(() => {
+          awaitingIndex = false;
+          return true;
+        });
+        // Warm the ancestry of recent uploads first, then use spare capacity for index candidates.
+        // An ID only schedules a live read. It never grants access or contributes a search hit.
+        if (warm) {
+          queueMicrotask(() => {
+            verify.prefetch(warm.parents, reads.available);
+            prefetchCandidates();
+          });
+          void recentSearch.then(prefetchCandidates);
+        }
         const [, recentChecks, indexFailed] = await Promise.all([direct, recentSearch, indexed]);
         if (!signal.aborted) {
-          const ids = [...new Set([...providerOrder, ...parentIds])].slice(0, 4);
+          const parents = [...parentIds].slice(0, 2);
+          const candidates = [...new Set(providerOrder)].filter(id => !parents.includes(id)).slice(0, 4 - parents.length);
           recentSearchHints.delete(key);
-          if (ids.length) {
+          if (parents.length || candidates.length) {
             if (recentSearchHints.size >= 128)
               recentSearchHints.delete(recentSearchHints.keys().next().value!);
-            recentSearchHints.set(key, { ids, until: Date.now() + 60_000 });
+            recentSearchHints.set(key, { parents, candidates, until: Date.now() + 60_000 });
           }
         }
         if (indexFailed || recentChecks.some(Boolean)) failureFor(root, results.size > 0);

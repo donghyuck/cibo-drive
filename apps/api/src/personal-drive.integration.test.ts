@@ -46,6 +46,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   let uploaded = false, attempts = 0, farFolderReads = 0;
   let holdIndex: Promise<void> | undefined;
   let omitProviderOnly = false;
+  let holdFreshNested: Promise<void> | undefined;
+  const warmReadOrder: string[] = [];
   const prefetched = new EventEmitter();
   const mock: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -117,7 +119,12 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
       return Response.json(added, { status: 201 });
     }
     if (path.endsWith('/items/far-folder')) farFolderReads++;
-    if (path.endsWith('/items/provider-only') && omitProviderOnly) prefetched.emit('read');
+    if (path.endsWith('/items/fresh-nested')) await holdFreshNested;
+    if (omitProviderOnly && path.endsWith('/items/nested')) warmReadOrder.push('parent');
+    if (omitProviderOnly && path.endsWith('/items/provider-only')) {
+      warmReadOrder.push('candidate');
+      prefetched.emit('read');
+    }
     const found = items.get(path.split('/').at(-1)!);
     return found ? Response.json(found) : Response.json({}, { status: 404 });
   };
@@ -265,10 +272,17 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal(farFolderReads,0);
   omitProviderOnly = true;
   holdIndex = new Promise(resolve => { releaseIndex = resolve; });
+  let releaseFreshNested!: () => void;
+  holdFreshNested = new Promise(resolve => { releaseFreshNested = resolve; });
   const earlyRead = once(prefetched, 'read', { signal:AbortSignal.timeout(5000) });
   const warmSearch = owner.request.get(origin + '/api/personal-drives/search?q=budget');
-  try { await earlyRead; }
+  try {
+    await earlyRead;
+    assert.deepEqual(warmReadOrder.slice(0, 2), ['parent', 'candidate']);
+  }
   finally {
+    releaseFreshNested();
+    holdFreshNested = undefined;
     releaseIndex();
     holdIndex = undefined;
   }
