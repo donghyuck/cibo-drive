@@ -362,15 +362,18 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         // Start the newest upload and its ancestry before older receipts can fill the read queue.
         const [latest, ...olderUploads] = recentUploads;
         const latestCheck = latest && check(latest.item_id, latest);
-        verify.prefetch([...new Set([...recordedParents, ...(warm?.parents ?? [])])].slice(0, 2), reads.available);
+        const latestParent = recordedParents.filter(parent => parent === latest?.parent_id);
+        const parents = [...new Set([...latestParent, ...(warm?.parents ?? []), ...recordedParents])];
+        verify.prefetch(parents.slice(0, 2), reads.available);
 
         // One live page can supply metadata for many uploads into the same folder.
         // Missing entries still get an individual read, including files on later pages or moved since upload.
         const parentPages = new Map<string, Promise<void>>();
         for (const parent of recordedParents.filter(parent =>
           olderUploads.filter(upload => upload.parent_id === parent).length >= 3).slice(0, 2)) {
+          if (!reads.available()) break;
+          const listSignal = AbortSignal.any([signal, AbortSignal.timeout(1800)]);
           parentPages.set(parent, reads.run(async () => {
-            const listSignal = AbortSignal.any([signal, AbortSignal.timeout(1800)]);
             const { entries } = await graph.list(token, parent, undefined, listSignal);
             verify.rememberChildren(parent, entries);
           }).catch(() => {}));
