@@ -47,6 +47,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   let holdIndex: Promise<void> | undefined;
   let omitProviderOnly = false;
   let holdFreshNested: Promise<void> | undefined;
+  let watchColdParent = false;
   const warmReadOrder: string[] = [];
   const prefetched = new EventEmitter();
   const mock: typeof fetch = async (input, init) => {
@@ -120,6 +121,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     }
     if (path.endsWith('/items/far-folder')) farFolderReads++;
     if (path.endsWith('/items/fresh-nested')) await holdFreshNested;
+    if (watchColdParent && path.endsWith('/items/nested')) prefetched.emit('cold-parent');
     if (omitProviderOnly && path.endsWith('/items/nested')) warmReadOrder.push('parent');
     if (omitProviderOnly && path.endsWith('/items/provider-only')) {
       warmReadOrder.push('candidate');
@@ -238,6 +240,28 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   }
   await uploadFresh('nested', 'budget-fresh-nested.txt');
   await uploadFresh('chosen', 'budget-fresh-overflow.txt');
+  let releaseColdLeaf!: () => void;
+  watchColdParent = true;
+  holdFreshNested = new Promise(resolve => { releaseColdLeaf = resolve; });
+  const coldParentRead = once(prefetched, 'cold-parent', { signal:AbortSignal.timeout(5000) });
+  const coldSearch = owner.request.get(origin + '/api/personal-drives/search?q=budget-fresh-nested');
+  try { await coldParentRead; }
+  finally {
+    releaseColdLeaf();
+    holdFreshNested = undefined;
+    watchColdParent = false;
+  }
+  assert.ok((await (await coldSearch).json()).results.some((hit: { id:string }) => hit.id === 'fresh-nested'));
+  await db.query(`UPDATE personal_drive_connection SET recent_uploads = (
+    SELECT jsonb_agg(CASE WHEN entry->>'item_id'='fresh-nested' THEN entry-'parent_id' ELSE entry END)
+    FROM jsonb_array_elements(recent_uploads) uploads(entry)
+  ) WHERE id=$1`, [id]);
+  const legacySearch = await owner.request.get(origin + '/api/personal-drives/search?q=budget-fresh-nested.txt');
+  assert.ok((await legacySearch.json()).results.some((hit: { id:string }) => hit.id === 'fresh-nested'));
+  const legacyParent = await db.query(`SELECT entry->>'parent_id' AS parent
+    FROM personal_drive_connection p CROSS JOIN LATERAL jsonb_array_elements(p.recent_uploads) uploads(entry)
+    WHERE p.id=$1 AND entry->>'item_id'='fresh-nested'`, [id]);
+  assert.equal(legacyParent.rows[0]?.parent,'nested');
   const folderUrl = origin + '/api/personal-drives/' + id + '/folder';
   const firstPage = await (await owner.request.get(folderUrl)).json();
   assert.equal(firstPage.entries.length,60);
