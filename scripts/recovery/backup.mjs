@@ -53,6 +53,8 @@ try {
         'mcp_upld_req',
         'mcp_trash_cfm',
         'objt_del_wait',
+        'personal_drive_connection',
+        'personal_drive_oauth',
       ].filter((name) => names.includes(name)),
     ]
       .sort()
@@ -90,6 +92,8 @@ try {
       '--exclude-table-data=public.mcp_upld_req',
       '--exclude-table-data=public.mcp_trash_cfm',
       '--exclude-table-data=public.objt_del_wait',
+      '--exclude-table-data=public.personal_drive_connection',
+      '--exclude-table-data=public.personal_drive_oauth',
       '--snapshot=' + point.snapshot,
       '--file',
       join(dir, 'database.dump'),

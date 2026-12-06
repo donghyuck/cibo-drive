@@ -16,6 +16,7 @@ import { Sidebar, type WorkspaceView } from './sidebar';
 import { WorkspaceSettings, type SettingsPanel } from './workspace-settings';
 import { FileBrowser, type Folder } from './file-browser';
 import { ReadingRoom } from './reading-room';
+import { PersonalDriveWorkspace } from './personal-drives';
 import { api, expectTeam, post } from './drive-api';
 import Script from 'next/script';
 import { useEffect, useRef, useState } from 'react';
@@ -147,6 +148,17 @@ export default function Drive() {
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState('');
   const [workspace, setWorkspace] = useState<WorkspaceView>('files');
+  const [connectionNotice, setConnectionNotice] = useState<'connected' | 'denied' | 'failed' | null>(null);
+  useEffect(() => {
+    const url = new URL(location.href);
+    const outcome = url.searchParams.get('personalDrive');
+    if (outcome === 'connected' || outcome === 'denied' || outcome === 'failed') {
+      setConnectionNotice(outcome);
+      setWorkspace('plugins');
+      url.searchParams.delete('personalDrive');
+      history.replaceState(null, '', url);
+    }
+  }, []);
   const [settings, setSettings] = useState<SettingsPanel | null>(null);
   const canManage = (user?.service_role ?? user?.role) === 'admin' && user?.status === 'active';
   const canViewIndex = canManage && Boolean(user.space_id);
@@ -285,7 +297,7 @@ export default function Drive() {
       </header>}
       {sessionChecked && user && !readingQuery && <Sidebar user={user} view={settingsPanel ? 'settings' : workspace}
         roots={canSearch ? roots : []} currentRoot={browsedRoot} onRoot={id=>void act(()=>selectRoot(id))}
-        canSearch={canSearch} canTrash={canTrash}
+        canSearch={canSearch} canTrash={canTrash} canUsePersonal={user.status === 'active'}
         switchingTeam={switchingTeam} onTeam={id=>void switchTeam(id)}
         onNavigate={next => {
           navigationRequest.current++;
@@ -303,6 +315,7 @@ export default function Drive() {
           setUploadLimit(undefined);
           setWorkspace('files');
           setSettings(null);
+          setConnectionNotice(null);
         })} />}
       <main>
         {sessionChecked && !readingQuery && canManage && <BackupAlert onOpen={() => setSettings('backup')} />}
@@ -413,7 +426,9 @@ export default function Drive() {
           </WorkspaceSettings>}
           {rootLoading && !settingsPanel && <p role="status">{label('저장소를 여는 중…','Opening storage…')}</p>}
           <div className="drive-view" hidden={!!settingsPanel || rootLoading}>
-            {folder && canSearch ? <FileBrowser key={user.id+folder.current.id+rootVisit} initial={folder} accountId={user.id}
+            {user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
+              ? <PersonalDriveWorkspace key={user.id} mode={workspace} onMode={setWorkspace} notice={connectionNotice} />
+              : folder && canSearch ? <FileBrowser key={user.id+folder.current.id+rootVisit} initial={folder} accountId={user.id}
               canClassify={user.role === 'admin'} canPurge={user.role === 'admin' || !!user.purge}
               writable={user.role !== 'viewer'} mode={workspace} onMode={setWorkspace} onRootChange={setBrowsedRoot} roots={roots}
               active={!settingsPanel} uploadLimit={uploadLimit} />

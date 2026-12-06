@@ -13,6 +13,8 @@ import {
   Database,
   Files,
   Search,
+  Cloud,
+  Plug,
   Trash2,
   Tags,
   LogOut,
@@ -22,13 +24,16 @@ import {
   X,
 } from 'lucide-react';
 
-export type WorkspaceView = 'files' | 'keywords' | 'evidence' | 'trash';
+import type { PersonalWorkspace } from './personal-drives';
+
+export type WorkspaceView = 'files' | 'keywords' | 'evidence' | 'trash' | PersonalWorkspace;
 type SidebarProps = {
   user: { email: string; picture?: string | null; role: 'admin' | 'editor' | 'viewer'; space_id: number | null; teams?: { id:number; name:string }[] };
   switchingTeam: boolean;
   onTeam: (id: number) => void;
   view: WorkspaceView | 'settings' | null;
   canSearch: boolean;
+  canUsePersonal: boolean;
   canTrash: boolean;
   roots:StorageRoot[]; currentRoot?:string; onRoot:(id:string)=>void;
   onNavigate: (view: WorkspaceView) => void;
@@ -125,7 +130,7 @@ const minWidth = 184;
 const maxWidth = 420;
 const clampWidth = (width: number) => Math.max(minWidth, Math.min(maxWidth, width));
 
-export function Sidebar({ user, view, canSearch, canTrash, roots, currentRoot, onRoot, onNavigate, onSettings, onLogout, switchingTeam, onTeam }: SidebarProps) {
+export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots, currentRoot, onRoot, onNavigate, onSettings, onLogout, switchingTeam, onTeam }: SidebarProps) {
   const [compact, setCompact] = useState(false);
   const [width, setWidth] = useState(initialWidth);
   const [open, setOpen] = useState(false);
@@ -191,11 +196,21 @@ export function Sidebar({ user, view, canSearch, canTrash, roots, currentRoot, o
       <div className="drive-navigation">
         <button aria-label={label('드라이브','Drive')} title={label('드라이브','Drive')} aria-current={view === 'files' ? 'page' : undefined}
           onClick={() => select(() => onNavigate('files'))}><Files aria-hidden="true" /><span>{label('드라이브','Drive')}</span></button>
-        {(canSearch || canTrash) && <div className="drive-nav-children" role="group"
+        {(canSearch || canTrash || canUsePersonal) && <div className="drive-nav-children" role="group"
           aria-label={label('드라이브 하위 메뉴','Drive navigation')}>
           {roots.map(root=><button key={root.id} data-storage-root={root.id} title={root.name} aria-label={root.name}
             aria-current={view==='files' && currentRoot===root.id?'page':undefined} onClick={()=>select(()=>onRoot(root.id))}>
             <Database aria-hidden="true"/><span>{root.name}</span></button>)}
+          {canUsePersonal && <>
+            <button aria-label={label('내 드라이브','My drives')} title={label('내 드라이브','My drives')}
+              aria-current={view === 'personal' ? 'page' : undefined} onClick={() => select(() => onNavigate('personal'))}>
+              <Cloud aria-hidden="true"/><span>{label('내 드라이브','My drives')}</span>
+            </button>
+            <button aria-label={label('통합 검색','Search across storage')} title={label('통합 검색','Search across storage')}
+              aria-current={view === 'storage-search' ? 'page' : undefined} onClick={() => select(() => onNavigate('storage-search'))}>
+              <Search aria-hidden="true"/><span>{label('통합 검색','Search across storage')}</span>
+            </button>
+          </>}
           {canSearch && <button aria-label={label('키워드 검색','Keyword search')} title={label('키워드 검색','Keyword search')}
             aria-current={view === 'keywords' ? 'page' : undefined} onClick={() => select(() => onNavigate('keywords'))}>
             <Tags aria-hidden="true" /><span>{label('키워드 검색','Keyword search')}</span>
@@ -204,6 +219,10 @@ export function Sidebar({ user, view, canSearch, canTrash, roots, currentRoot, o
             onClick={() => select(() => onNavigate('trash'))}><Trash2 aria-hidden="true" /><span>{label('휴지통','Trash')}</span></button>}
         </div>}
       </div>
+      {canUsePersonal && <button aria-label={label('플러그인','Plugins')} title={label('플러그인','Plugins')}
+        aria-current={view === 'plugins' ? 'page' : undefined} onClick={() => select(() => onNavigate('plugins'))}>
+        <Plug aria-hidden="true"/><span>{label('플러그인','Plugins')}</span>
+      </button>}
       {canSearch && <button aria-label={label('지식 검색','Knowledge Search')} title={label('지식 검색','Knowledge Search')} aria-current={view === 'evidence' ? 'page' : undefined}
         onClick={() => select(() => onNavigate('evidence'))}><Search aria-hidden="true" /><span>{label('지식 검색','Knowledge Search')}</span></button>}
     </nav>

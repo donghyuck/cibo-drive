@@ -11,6 +11,7 @@ import {restoreFileVersion} from './drive-create.js';
 import {createEntry,fileName} from './drive-create.js';
 import {uploadEndpoint} from './mcp-write.js';
 import { indexOperations } from './index-operations.js';
+import { personalDriveRoutes } from './personal-drives.js';
 import { oauthProtocolRoutes, oauthConsentRoutes } from './mcp-oauth.js';
 import { HttpError, nameOf, transaction } from './drive-db.js';
 import { catalogRefreshStatus, requestCatalogRefresh, fileInfo, listFolder, folder, readText, bookContents, tree } from './drive-reads.js';
@@ -54,6 +55,7 @@ export interface Settings extends StorageSettings {
   backupDirectory?: string;
   serverEnv?: NodeJS.ProcessEnv;
   makeStorageTarget?: typeof storageTarget;
+  personalDriveFetch?: typeof fetch;
   verify: (credential: string) => Promise<Identity>;
 }
 export function googleVerifier(clientId: string) {
@@ -94,6 +96,7 @@ function hash(token: string) {
 export function driveRouter(settings: Settings) {
   const { db, origin, masterSubject, clientId } = settings;
   const router = express.Router();
+  const personal = personalDriveRoutes(settings, digest);
   router.use('/oauth', oauthProtocolRoutes(settings));
   router.use('/mcp-uploads',uploadEndpoint(settings));
   router.use('/mcp', mcpEndpoint(settings));
@@ -152,6 +155,7 @@ export function driveRouter(settings: Settings) {
     ]);
     res.clearCookie(cookieName, cookie).sendStatus(204);
   });
+  router.use('/personal-drives/callback', personal.callback);
   router.use(async (req, res, next) => {
     const { rows } = await db.query(
       `WITH pinned AS (
@@ -178,6 +182,7 @@ export function driveRouter(settings: Settings) {
     next();
   });
   router.use('/oauth', oauthConsentRoutes(settings));
+  router.use('/personal-drives', personal.router);
   router.use('/mcp-tokens', tokenRoutes(db));
   router.get('/me', async (_req, res) => {
     const user = res.locals.user;
