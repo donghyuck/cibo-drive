@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -144,24 +144,64 @@ export async function storageRoots(db: pg.Pool, space: number) {
       `SELECT a.artcl_idntfr AS id,a.storage_id AS "storageId",s.display_name AS name,a.artcl_nm AS "folderName",
       coalesce(s.provider,CASE WHEN s.storage_id=1 THEN 'oci' END) AS provider
     FROM doc_artcl a JOIN object_storage s USING(storage_id)
-    WHERE a.doc_space_idntfr=$1 AND a.up_artcl_idntfr IS NULL AND a.del_grp_idntfr IS NULL
+    WHERE a.doc_space_idntfr=$1 AND s.owner_space_idntfr=$1
+      AND a.up_artcl_idntfr IS NULL AND a.del_grp_idntfr IS NULL
     ORDER BY a.storage_id`,
       [space],
     )
   ).rows;
 }
 
-export function storageAdmin(settings: Settings) {
+type TeamStorageAccess = {
+  spaceId: number;
+  lockMembership(tx: pg.PoolClient): Promise<void>;
+};
+
+export function storageAdmin(
+  settings: Settings,
+  authorizeTeam?: (req: Request, res: Response) => TeamStorageAccess,
+) {
   const router = Router(),
     db = settings.db,
     env = settings.serverEnv ?? process.env;
   const makeTarget = settings.makeStorageTarget ?? storageTarget;
   const recovery = env.CIBO_STORAGE_BINDING_MODE === 'recovery';
+  const team = (res: Response) =>
+    res.locals.storageTeam as TeamStorageAccess | undefined;
+  if (authorizeTeam)
+    router.use((req, res, next) => {
+      res.locals.storageTeam = authorizeTeam(req, res);
+      next();
+    });
+  function write<T>(
+    res: Response,
+    operation: (tx: pg.PoolClient) => Promise<T>,
+  ) {
+    return transaction(db, async (tx) => {
+      await team(res)?.lockMembership(tx);
+      return operation(tx);
+    });
+  }
+  async function lockStore(tx: pg.PoolClient, res: Response, id: number) {
+    const {
+      rows: [row],
+    } = await tx.query(
+      `SELECT * FROM object_storage
+       WHERE storage_id=$1 AND ($2::integer IS NULL OR (owner_space_idntfr=$2 AND team_managed)) FOR UPDATE`,
+      [id, team(res)?.spaceId ?? null],
+    );
+    if (!row) throw new HttpError(404, '저장소를 찾을 수 없습니다.');
+    return row;
+  }
+
   router.get('/', async (_req, res) => {
-    const { rows } =
-      await db.query(`SELECT storage_id AS id, display_name AS name,provider,region,bucket,
+    const { rows } = await db.query(
+      `SELECT storage_id AS id, display_name AS name,provider,region,bucket,owner_space_idntfr AS "ownerSpaceId",
       connection_state AS state,tested_at AS "testedAt",writes_paused AS "writesPaused",
-      sealed_credentials IS NOT NULL AS managed FROM object_storage ORDER BY storage_id`);
+      sealed_credentials IS NOT NULL AS managed FROM object_storage
+      WHERE ($1::integer IS NULL OR (owner_space_idntfr=$1 AND team_managed)) ORDER BY storage_id`,
+      [team(res)?.spaceId ?? null],
+    );
     res.json(
       rows.map(({ managed, ...row }) => {
         const coord = environmentCoordinates(env, row.id);
@@ -176,6 +216,7 @@ export function storageAdmin(settings: Settings) {
               ? 'database'
               : 'environment',
           canImportEnvironment:
+            !team(res) &&
             row.id === legacyStorageId &&
             !recovery &&
             !managed &&
@@ -237,41 +278,65 @@ export function storageAdmin(settings: Settings) {
     const coord = { ...connectionCoordinates(input), bucket: input.bucket },
       displayName = nameOf(input.displayName);
     const physical = physicalAddress(coord.endpoint, coord.bucket);
-    const id = await transaction(db, async (tx) => {
-      await tx.query('SELECT pg_advisory_xact_lock(73041, 30)');
-      const { rows } = await tx.query(
-        'SELECT storage_id,endpoint,bucket,display_name FROM object_storage',
+    const access = team(res);
+    const ownerSpaceId = access?.spaceId ?? 1;
+    const credentials = keys.parse(input);
+    async function assertAvailable(connection: pg.Pool | pg.PoolClient) {
+      const { rows } = await connection.query(
+        'SELECT storage_id,endpoint,bucket,display_name,owner_space_idntfr,team_managed FROM object_storage',
       );
-      if (
-        rows.some((row) => {
-          const target = row.endpoint
-            ? row
-            : environmentCoordinates(env, row.storage_id);
-          return (
-            target &&
-            physicalAddress(target.endpoint, target.bucket) === physical
-          );
-        })
-      )
-        throw new HttpError(409, '이미 등록한 버킷입니다.');
-      assertAvailableName(rows, displayName);
+      const duplicate = rows.find((row) => {
+        const target = row.endpoint
+          ? row
+          : environmentCoordinates(env, row.storage_id);
+        return (
+          target && physicalAddress(target.endpoint, target.bucket) === physical
+        );
+      });
+      if (duplicate)
+        throw new HttpError(
+          409,
+          access && (duplicate.owner_space_idntfr !== ownerSpaceId || !duplicate.team_managed)
+            ? '이 버킷을 연결할 수 없습니다.'
+            : '이미 등록한 버킷입니다.',
+        );
+      assertAvailableName(
+        rows.filter((row) => row.owner_space_idntfr === ownerSpaceId),
+        displayName,
+      );
+    }
+    if (access) {
+      // Check the requested bucket before reserving an address shared across teams.
+      await assertAvailable(db);
+      const target = makeTarget(coord, credentials);
+      try {
+        await testBucket(target);
+      } finally {
+        target.s3.destroy();
+      }
+    }
+    const id = await write(res, async (tx) => {
+      await tx.query('SELECT pg_advisory_xact_lock(73041, 30)');
+      await assertAvailable(tx);
       const {
         rows: [row],
       } = await tx.query(
-        `INSERT INTO object_storage(display_name,provider,region,endpoint,bucket,connection_state)
-        VALUES($1,$2,$3,$4,$5,'registered') RETURNING storage_id`,
+        `INSERT INTO object_storage(display_name,provider,region,endpoint,bucket,connection_state,owner_space_idntfr,team_managed)
+        VALUES($1,$2,$3,$4,$5,'registered',$6,$7) RETURNING storage_id`,
         [
           displayName,
           input.provider,
           coord.region,
           coord.endpoint,
           coord.bucket,
+          ownerSpaceId,
+          Boolean(access),
         ],
       );
       const sealed = sealSecret(
         env,
         credentialContext({ ...coord, ...row }),
-        keys.parse(input),
+        credentials,
       );
       await tx.query(
         'UPDATE object_storage SET sealed_credentials=$2 WHERE storage_id=$1',
@@ -291,22 +356,22 @@ export function storageAdmin(settings: Settings) {
     if (!parsed.success) throw new HttpError(400, '저장소 이름을 확인하세요.');
     const name = nameOf(parsed.data);
     const id = Number(req.params.id);
-    await transaction(db, async (tx) => {
+    await write(res, async (tx) => {
       // Coordinate name uniqueness with concurrent registrations and other renames.
       await tx.query('SELECT pg_advisory_xact_lock(73041, 30)');
+      const store = await lockStore(tx, res, id);
       const { rows } = await tx.query(
-        'SELECT storage_id,display_name FROM object_storage',
+        'SELECT storage_id,display_name FROM object_storage WHERE owner_space_idntfr=$1',
+        [store.owner_space_idntfr],
       );
-      if (!rows.some((row) => row.storage_id === id))
-        throw new HttpError(404, '저장소를 찾을 수 없습니다.');
       assertAvailableName(rows, name, id);
       await tx.query(
         'UPDATE object_storage SET display_name=$2 WHERE storage_id=$1',
         [id, name],
       );
       await tx.query(
-        'UPDATE doc_artcl SET artcl_nm=$2 WHERE storage_id=$1 AND up_artcl_idntfr IS NULL',
-        [id, name],
+        'UPDATE doc_artcl SET artcl_nm=$2 WHERE storage_id=$1 AND up_artcl_idntfr IS NULL AND doc_space_idntfr=$3',
+        [id, name, store.owner_space_idntfr],
       );
     });
     res.json({ id, name });
@@ -315,11 +380,14 @@ export function storageAdmin(settings: Settings) {
     const paused = req.body?.paused;
     if (typeof paused !== 'boolean')
       throw new HttpError(400, '저장소 쓰기 상태를 확인하세요.');
-    const { rowCount } = await db.query(
-      `UPDATE object_storage SET writes_paused=$2,
+    const { rowCount } = await write(res, (tx) =>
+      tx.query(
+        `UPDATE object_storage SET writes_paused=$2,
         write_generation=write_generation+CASE WHEN writes_paused<>$2 THEN 1 ELSE 0 END
-        WHERE storage_id=$1 AND (storage_id=1 OR connection_state='active')`,
-      [Number(req.params.id), paused],
+        WHERE storage_id=$1 AND (storage_id=1 OR connection_state='active')
+          AND ($3::integer IS NULL OR (owner_space_idntfr=$3 AND team_managed))`,
+        [Number(req.params.id), paused, team(res)?.spaceId ?? null],
+      ),
     );
     if (!rowCount) throw new HttpError(404, '활성 저장소를 찾을 수 없습니다.');
     res.sendStatus(204);
@@ -332,22 +400,21 @@ export function storageAdmin(settings: Settings) {
   ] as const) {
     router.post('/:id/' + action, async (req, res) => {
       const id = Number(req.params.id);
-      const ok = await transaction(db, async (tx) => {
-        const {
-          rows: [row],
-        } = await tx.query(
-          'SELECT * FROM object_storage WHERE storage_id=$1 FOR UPDATE',
-          [id],
+      if (team(res) && action === 'import-environment')
+        throw new HttpError(
+          403,
+          '서버의 기존 연결 설정은 서비스 운영자가 전환할 수 있습니다.',
         );
-        if (!row) throw new HttpError(404, '저장소를 찾을 수 없습니다.');
+      const ok = await write(res, async (tx) => {
+        const row = await lockStore(tx, res, id);
         if (action === 'activate') {
           if (id === 1 || row.connection_state === 'active') return true;
           if (row.connection_state !== 'verified')
             throw new HttpError(409, '연결 시험을 먼저 통과해야 합니다.');
           await tx.query(
             `INSERT INTO doc_artcl(doc_space_idntfr,storage_id,artcl_nm)
-            VALUES(1,$1,$2)`,
-            [id, row.display_name],
+            VALUES($1,$2,$3)`,
+            [row.owner_space_idntfr, id, row.display_name],
           );
           await tx.query(
             "UPDATE object_storage SET connection_state='active' WHERE storage_id=$1",

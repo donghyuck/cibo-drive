@@ -1,4 +1,4 @@
-import { objectIdentity } from './object-storage.js';
+import { objectIdentity, storageOwnedBy } from './object-storage.js';
 import { Router } from 'express';
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -82,7 +82,7 @@ export function purgeRoutes(
         const grant = await client.query(
           `SELECT 1 FROM doc_space_acs_authrt m JOIN user_acnt a USING(acnt_idntfr)
           WHERE m.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND a.acnt_stts_cd='active'
-          AND (a.role_cd='admin' OR m.trash_purge_yn) FOR SHARE OF m,a`,
+          AND (m.team_role_cd='admin' OR m.trash_purge_yn) FOR SHARE OF m,a`,
           [user.id, user.space_id],
         );
         if (!grant.rowCount)
@@ -94,6 +94,7 @@ export function purgeRoutes(
           `SELECT artcl_idntfr id,del_grp_idntfr batch,
           artcl_nm name,del_dt::text trashed,storage_id,s3_objt_key key,file_sz size FROM doc_artcl
           WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NOT NULL AND up_artcl_idntfr IS NOT NULL
+          AND ${storageOwnedBy('doc_artcl.storage_id', '$1')}
           AND ($2::uuid IS NULL OR del_grp_idntfr=$2) ORDER BY artcl_idntfr FOR UPDATE`,
           [user.space_id, id ?? null],
         );
@@ -109,10 +110,13 @@ export function purgeRoutes(
             409,
             '따로 휴지통에 넣은 하위 항목이 있습니다. 해당 항목을 먼저 처리하세요.',
           );
-        const { rows: versions } = await client.query<ObjectRow>(
-          'SELECT storage_id,s3_objt_key key,file_sz size FROM doc_artcl_ver WHERE artcl_idntfr=ANY($1::uuid[]) ORDER BY storage_id,s3_objt_key FOR UPDATE',
-          [ids],
+        const { rows: versions } = await client.query<ObjectRow & { owned: boolean }>(
+          `SELECT storage_id,s3_objt_key key,file_sz size,${storageOwnedBy('doc_artcl_ver.storage_id', '$2')} AS owned
+           FROM doc_artcl_ver WHERE artcl_idntfr=ANY($1::uuid[]) ORDER BY storage_id,s3_objt_key FOR UPDATE`,
+          [ids, user.space_id],
         );
+        if (versions.some(version => !version.owned))
+          throw new HttpError(404, '보관 중인 버전을 찾을 수 없습니다.');
         const files = entries.filter(
           (e): e is Entry & { key: string } => e.key !== null,
         );

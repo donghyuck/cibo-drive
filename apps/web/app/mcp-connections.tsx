@@ -9,7 +9,7 @@ type Connection = {
   expires_at: string;
   oauth?: boolean;
 };
-export function McpConnections({ canIssue }: { canIssue: boolean }) {
+export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; spaceId: number | null }) {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [name, setName] = useState(''),
     [secret, setSecret] = useState(''),
@@ -145,6 +145,7 @@ export function McpConnections({ canIssue }: { canIssue: boolean }) {
                   e.preventDefault();
                   void action(async () => {
                     const result = await post('mcp-tokens', {
+                      spaceId,
                       name: name.trim(),
                     });
                     setSecret(result.token);

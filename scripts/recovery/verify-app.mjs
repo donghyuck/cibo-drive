@@ -40,7 +40,7 @@ export async function verifyApp(db, s3, bucket, manifest, resolveStorage) {
     const {
       rows: [user],
     } = await db.query(
-      "SELECT a.acnt_idntfr,m.doc_space_idntfr,m.trash_purge_yn FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr) WHERE acnt_stts_cd='active' ORDER BY a.acnt_idntfr LIMIT 1",
+      "SELECT a.acnt_idntfr,m.doc_space_idntfr,m.trash_purge_yn,m.team_role_cd FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr) WHERE acnt_stts_cd='active' AND m.default_yn ORDER BY a.acnt_idntfr LIMIT 1",
     );
     assert.ok(
       user,
@@ -185,8 +185,8 @@ export async function verifyApp(db, s3, bucket, manifest, resolveStorage) {
       );
     } finally {
       await db.query(
-        'INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,trash_purge_yn) VALUES($1,$2,$3)',
-        [user.acnt_idntfr, user.doc_space_idntfr,user.trash_purge_yn],
+        'INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,trash_purge_yn,team_role_cd) VALUES($1,$2,$3,$4)',
+        [user.acnt_idntfr, user.doc_space_idntfr, user.trash_purge_yn, user.team_role_cd],
       );
     }
     assert.equal(

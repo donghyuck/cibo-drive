@@ -237,7 +237,7 @@ test('existing file links and retained versions survive storage migration and al
     1,
   );
   await src.db.query(
-    "INSERT INTO object_storage(display_name) VALUES ('Second test bucket')",
+    "INSERT INTO object_storage(display_name, team_managed) VALUES ('Second test bucket', true)",
   );
   for (const [storageId, bucket] of [[1, bucketA], [2, bucketB]]) {
     const binding = {
@@ -286,6 +286,14 @@ test('existing file links and retained versions survive storage migration and al
     };
     await restoreSnapshot(dir, m, restored.db, restored.url, resolveStorage);
     await migrate(restored.db);
+    assert.deepEqual(
+      (await restored.db.query(
+        'SELECT storage_id, team_managed FROM object_storage WHERE storage_id IN (1,2) ORDER BY storage_id',
+      )).rows,
+      m.version === 3
+        ? [{ storage_id: 1, team_managed: false }, { storage_id: 2, team_managed: true }]
+        : [{ storage_id: 1, team_managed: false }],
+    );
     if (m.version === 2) {
       const tokenId = (await restored.db.query(
         "INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256) VALUES($1,1,'legacy OCI upload',$2) RETURNING tkn_idntfr",

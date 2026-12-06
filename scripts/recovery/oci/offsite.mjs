@@ -1,10 +1,12 @@
 import { createReadStream } from 'node:fs';
 import { mkdir, rmdir } from 'node:fs/promises';
+import { Agent } from 'node:https';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
+  CircuitBreaker,
   InstancePrincipalsAuthenticationDetailsProviderBuilder,
   NoRetryConfigurationDetails,
 } from 'oci-common';
@@ -26,6 +28,29 @@ const archivePattern = /^cibo-\d{8}T\d{6}Z\.tar\.gz\.age$/;
 function key(name) {
   if (!archivePattern.test(name)) throw Error('Invalid backup archive name');
   return prefix + name;
+}
+
+export function openObjectStorageClient(authenticationDetailsProvider) {
+  // An explicit Node agent selects the SDK's Node stream transport.
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const client = new ObjectStorageClient(
+    { authenticationDetailsProvider },
+    {
+      // Read each error body once and retain the SDK's one-hour request limit.
+      circuitBreaker: new CircuitBreaker({ disableClientCircuitBreaker: true }),
+      httpOptions: { agent, timeout: 60 * 60 * 1000 },
+    },
+  );
+  return {
+    client,
+    close() {
+      try {
+        client.close();
+      } finally {
+        agent.destroy();
+      }
+    },
+  };
 }
 
 function isTransient(error) {
@@ -60,30 +85,49 @@ async function uploadPart(client, upload, path, start, contentLength, partNum) {
   }
 }
 
-async function uploadArchive(client, bucket, path, objectName, expected) {
-  const opcMeta = { sha256: expected.sha256 };
-  if (expected.size <= multipartThreshold) {
+async function uploadSingle(client, bucket, path, objectName, expected) {
+  const body = createReadStream(path);
+  try {
     await client.putObject({
       ...bucket,
       objectName,
       ifNoneMatch: '*',
       contentLength: expected.size,
-      putObjectBody: createReadStream(path),
-      opcMeta,
+      putObjectBody: body,
+      opcMeta: { sha256: expected.sha256 },
+      retryConfiguration: NoRetryConfigurationDetails,
     });
-    return;
+  } finally {
+    body.destroy();
   }
+}
 
-  // Limit in-flight data per operation so a large archive cannot exhaust the worker.
-  const { multipartUpload } = await client.createMultipartUpload({
-    ...bucket,
-    ifNoneMatch: '*',
-    createMultipartUploadDetails: {
-      object: objectName,
-      metadata: { 'opc-meta-sha256': expected.sha256 },
-    },
-    retryConfiguration: NoRetryConfigurationDetails,
-  });
+async function uploadArchive(client, bucket, path, objectName, expected) {
+  if (expected.size <= multipartThreshold)
+    return uploadSingle(client, bucket, path, objectName, expected);
+
+  // Send fixed-size ranges sequentially to limit bytes in flight.
+  let multipartUpload;
+  try {
+    ({ multipartUpload } = await client.createMultipartUpload({
+      ...bucket,
+      ifNoneMatch: '*',
+      createMultipartUploadDetails: {
+        object: objectName,
+        metadata: { 'opc-meta-sha256': expected.sha256 },
+      },
+      retryConfiguration: NoRetryConfigurationDetails,
+    }));
+  } catch (error) {
+    // Some backup principals may create new objects but cannot start multipart uploads.
+    if (
+      error.statusCode !== 403 &&
+      !(error.statusCode === 404 && error.serviceCode === 'NotAuthorizedOrNotFound')
+    )
+      throw error;
+    console.warn('OCI multipart access denied; using conditional streaming PUT');
+    return uploadSingle(client, bucket, path, objectName, expected);
+  }
   const upload = { ...bucket, objectName, uploadId: multipartUpload.uploadId };
   const partsToCommit = [];
   try {
@@ -210,9 +254,7 @@ async function main() {
     throw Error('Configure a dedicated backup bucket');
   const provider =
     await new InstancePrincipalsAuthenticationDetailsProviderBuilder().build();
-  const client = new ObjectStorageClient({
-    authenticationDetailsProvider: provider,
-  });
+  const { client, close } = openObjectStorageClient(provider);
   try {
     if (action === 'publish') {
       const result = await publish(
@@ -240,7 +282,7 @@ async function main() {
       await pipeline(response.value, process.stdout);
     } else throw Error('Expected publish, replay-existing, or download');
   } finally {
-    client.close();
+    close();
   }
 }
 if (

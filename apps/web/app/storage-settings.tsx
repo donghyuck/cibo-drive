@@ -33,10 +33,13 @@ export type StorageRoot = {
 
 export function StorageSettings({
   onRootsChanged,
+  team = false,
 }: {
+  team?: boolean;
   onRootsChanged: () => Promise<void>;
 }) {
   const { label, language } = useDriveLocale();
+  const path = team ? 'team/storage' : 'admin/storage';
   const [stores, setStores] = useState<Store[]>([]);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
@@ -52,17 +55,17 @@ export function StorageSettings({
     dateStyle: 'medium',
     timeStyle: 'short',
   });
-  const load = async () => setStores(await api('admin/storage'));
+  const load = async () => setStores(await api(path));
   const test = (id: number) =>
     action(
       async () => {
-        await post('admin/storage/' + id + '/test', {});
+        await post(path + '/' + id + '/test', {});
       },
       label('연결 시험을 통과했습니다.', 'Connection test passed.'),
     );
   useEffect(() => {
     const controller = new AbortController();
-    api('admin/storage', { signal: controller.signal })
+    api(path, { signal: controller.signal })
       .then(setStores)
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
@@ -71,7 +74,7 @@ export function StorageSettings({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, []);
+  }, [path]);
 
   async function action(work: () => Promise<void>, success: string) {
     setBusy(true);
@@ -94,7 +97,7 @@ export function StorageSettings({
     const values = Object.fromEntries(new FormData(event.currentTarget));
     void action(
       async () => {
-        await post('admin/storage', values);
+        await post(path, values);
         setAdding(false);
       },
       label(
@@ -113,7 +116,7 @@ export function StorageSettings({
     const values = Object.fromEntries(new FormData(event.currentTarget));
     void action(
       async () => {
-        await post('admin/storage/' + id + '/' + field, values);
+        await post(path + '/' + id + '/' + field, values);
         setEditing(null);
         if (field === 'name') await onRootsChanged();
       },
@@ -133,7 +136,9 @@ export function StorageSettings({
       aria-busy={loading}
     >
       <h2 id="storage-settings-title">
-        {label('저장소 연결', 'Storage connections')}
+        {team
+          ? label('팀 저장소 연결', 'Team storage connections')
+          : label('저장소 연결', 'Storage connections')}
       </h2>
       <header className="storage-panel-header">
         <h3>{label('등록된 저장소', 'Registered storage')}</h3>
@@ -176,6 +181,7 @@ export function StorageSettings({
       <div id="storage-add" hidden={!adding}>
         {adding && (
           <StorageRegistration
+            storagePath={path}
             busy={busy}
             onRegister={register}
             onCancel={() => setAdding(false)}
@@ -251,10 +257,7 @@ export function StorageSettings({
                       onClick={() =>
                         void action(
                           async () => {
-                            await post(
-                              'admin/storage/' + row.id + '/activate',
-                              {},
-                            );
+                            await post(path + '/' + row.id + '/activate', {});
                             await onRootsChanged();
                           },
                           label('루트를 활성화했습니다.', 'Root activated.'),
@@ -404,10 +407,9 @@ export function StorageSettings({
                       onClick={() =>
                         void action(
                           async () => {
-                            await post(
-                              'admin/storage/' + row.id + '/write-state',
-                              { paused: !row.writesPaused },
-                            );
+                            await post(path + '/' + row.id + '/write-state', {
+                              paused: !row.writesPaused,
+                            });
                           },
                           row.writesPaused
                             ? label(
@@ -454,7 +456,7 @@ export function StorageSettings({
                         void action(
                           async () => {
                             await post(
-                              'admin/storage/' + row.id + '/import-environment',
+                              path + '/' + row.id + '/import-environment',
                               {},
                             );
                             setEditing(null);

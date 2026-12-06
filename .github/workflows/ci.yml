@@ -44,5 +44,11 @@ jobs:
       - run: npm run test:acceptance
       - name: Verify storage registration and root activation
         run: node --env-file=.env --import tsx --test apps/api/src/storage-admin.integration.test.ts
+      - name: Verify team membership and legacy OCI access
+        run: node --env-file=.env --import tsx --test apps/api/src/team-membership.integration.test.ts
+      - name: Verify team storage administrator permissions
+        run: node --env-file=.env --import tsx --test apps/api/src/team-storage.integration.test.ts
       - name: Verify cross-storage evidence and citations
         run: node --env-file=.env --import tsx --test apps/api/src/cross-storage-search.integration.test.ts
+      - name: Verify team search scope, cache, and indexing status
+        run: node --env-file=.env --import tsx --test apps/api/src/team-search-scope.integration.test.ts

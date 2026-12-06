@@ -2,7 +2,7 @@ import { compareDocuments } from './compare-documents.js';
 import { embeddingKeyAdmin } from './embedding-key.js';
 import { storageAdmin, storageRoots } from './storage-admin.js';
 import type { storageTarget } from '../../../scripts/recovery/storage.mjs';
-import { storageFor, objectIdentity, type StorageSettings } from './object-storage.js';
+import { storageFor, storageOwnedBy, objectIdentity, type StorageSettings } from './object-storage.js';
 import {maxUploadMiB,uploadBody,uploadLimit} from './upload-policy.js';
 import { purgeRoutes } from './trash-purge.js';
 import { backupAdmin } from './backup-admin.js';
@@ -136,7 +136,9 @@ export function driveRouter(settings: Settings) {
         ],
       );
       await client.query(
-        "INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,prfl_img_url) VALUES ($1,$2,now()+interval '8 hours',$3)",
+        `INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,prfl_img_url,active_space_idntfr)
+         VALUES ($1,$2,now()+interval '8 hours',$3,
+           (SELECT doc_space_idntfr FROM doc_space_acs_authrt WHERE acnt_idntfr=$2 AND default_yn))`,
         [hash(token), account.rows[0].id, profilePicture(identity.picture)],
       );
     });
@@ -152,28 +154,68 @@ export function driveRouter(settings: Settings) {
   });
   router.use(async (req, res, next) => {
     const { rows } = await db.query(
-      `SELECT a.acnt_idntfr AS id,a.user_eml_addr AS email,a.acnt_stts_cd AS status,a.role_cd AS role,a.oidc_subject AS subject,s.prfl_img_url AS picture,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge FROM user_acnt a
-      JOIN lgn_ssn s ON s.acnt_idntfr=a.acnt_idntfr LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr
+      `WITH pinned AS (
+        UPDATE lgn_ssn s SET active_space_idntfr=m.doc_space_idntfr
+        FROM doc_space_acs_authrt m
+        WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND s.active_space_idntfr IS NULL
+          AND s.acnt_idntfr=m.acnt_idntfr AND m.default_yn
+        RETURNING s.active_space_idntfr
+      )
+      SELECT a.acnt_idntfr AS id,a.user_eml_addr AS email,a.acnt_stts_cd AS status,
+        coalesce(m.team_role_cd,a.role_cd) AS role,a.role_cd AS service_role,a.oidc_subject AS subject,
+        s.prfl_img_url AS picture,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge
+      FROM user_acnt a JOIN lgn_ssn s ON s.acnt_idntfr=a.acnt_idntfr
+      LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr
+        AND m.doc_space_idntfr=coalesce((SELECT active_space_idntfr FROM pinned),s.active_space_idntfr)
       WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now()`,
       [digest(req)],
     );
     if (!rows.length) throw new HttpError(401, '로그인이 필요합니다.');
+    const expectedTeam = req.get('X-Cibo-Team');
+    if (expectedTeam !== undefined && expectedTeam !== String(rows[0].space_id ?? 0))
+      throw new HttpError(403, '현재 팀이 변경됐거나 접근 권한이 없습니다. 화면을 새로고침하세요.');
     res.locals.user = rows[0];
     next();
   });
   router.use('/oauth', oauthConsentRoutes(settings));
   router.use('/mcp-tokens', tokenRoutes(db));
-  router.get('/me', (_req, res) => res.json(res.locals.user));
+  router.get('/me', async (_req, res) => {
+    const user = res.locals.user;
+    const teams = user.status === 'active'
+      ? (await db.query(
+        `SELECT sp.doc_space_idntfr AS id,sp.doc_space_nm AS name
+         FROM doc_space_acs_authrt m JOIN doc_space sp USING(doc_space_idntfr)
+         WHERE m.acnt_idntfr=$1 ORDER BY m.default_yn DESC,sp.doc_space_idntfr`,
+        [user.id],
+      )).rows
+      : [];
+    res.set('Cache-Control', 'private, no-store').json({ ...user, teams });
+  });
+  router.post('/teams/active', async (req, res) => {
+    const space = req.body?.spaceId;
+    if (!Number.isInteger(space) || space < 1 || space > 2147483647)
+      throw new HttpError(400, '팀을 선택하세요.');
+    const selected = await db.query(
+      `UPDATE lgn_ssn s SET active_space_idntfr=m.doc_space_idntfr
+       FROM doc_space_acs_authrt m JOIN user_acnt a USING(acnt_idntfr)
+       WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND m.acnt_idntfr=s.acnt_idntfr
+         AND m.doc_space_idntfr=$2 AND a.acnt_stts_cd='active'`,
+      [digest(req), space],
+    );
+    if (!selected.rowCount)
+      throw new HttpError(403, '이 팀에 접근할 수 없습니다.');
+    res.sendStatus(204);
+  });
   router.use('/admin', (req, res, next) => {
     const u = res.locals.user;
-    if (u.role !== 'admin' || u.status !== 'active')
+    if (u.service_role !== 'admin' || u.status !== 'active')
       throw new HttpError(403, '관리 권한이 필요합니다.');
     next();
   });
   router.get('/document-types',async (_req,res) => {
-    if (res.locals.user.status !== 'active' || (!res.locals.user.space_id && res.locals.user.role!=='admin')) throw new HttpError(403,'문서 공간 권한이 필요합니다.');
+    if (res.locals.user.status !== 'active' || (!res.locals.user.space_id && res.locals.user.service_role!=='admin')) throw new HttpError(403,'문서 공간 권한이 필요합니다.');
     const definitions = await listCatalogTypes(db);
-    res.set('Cache-Control','private, no-store').json(res.locals.user.role==='admin'
+    res.set('Cache-Control','private, no-store').json(res.locals.user.service_role==='admin'
       ? definitions : definitions.map(({terms:_terms,...type})=>type));
   });
   router.post('/admin/document-types',async (req,res) => {
@@ -214,11 +256,34 @@ export function driveRouter(settings: Settings) {
   });
   router.use('/admin/embedding-key', embeddingKeyAdmin(db,settings.serverEnv ?? process.env));
   router.use('/admin/storage', storageAdmin(settings));
+  router.use('/team/storage', storageAdmin(settings, (req, res) => {
+    const user = res.locals.user;
+    if (user.status !== 'active' || !user.space_id || user.role !== 'admin')
+      throw new HttpError(403, '현재 팀의 저장소 관리 권한이 필요합니다.');
+    const spaceId: number = user.space_id;
+    return {
+      spaceId,
+      async lockMembership(tx) {
+        const grant = await tx.query(
+          `SELECT 1 FROM lgn_ssn s JOIN user_acnt a USING(acnt_idntfr)
+           JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr
+             AND m.doc_space_idntfr=s.active_space_idntfr
+           WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND m.doc_space_idntfr=$2
+             AND a.acnt_stts_cd='active' AND m.team_role_cd='admin'
+           FOR SHARE OF s,a,m`,
+          [digest(req), spaceId],
+        );
+        if (!grant.rowCount)
+          throw new HttpError(403, '현재 팀의 저장소 관리 권한이 필요합니다.');
+      },
+    };
+  }));
   router.use('/admin/backup', backupAdmin(settings.backupDirectory));
   router.use('/admin/indexing', indexOperations(settings));
+  router.use('/team/indexing', indexOperations(settings, digest));
   router.get('/admin/accounts', async (_req, res) => {
     const { rows } = await db.query(
-      'SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,oidc_subject=$1 AS master FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr ORDER BY user_eml_addr',
+      'SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,oidc_subject=$1 AS master FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.default_yn ORDER BY user_eml_addr',
       [masterSubject],
     );
     res.json(rows);
@@ -250,19 +315,29 @@ export function driveRouter(settings: Settings) {
         'UPDATE user_acnt SET acnt_stts_cd=$1,role_cd=$2 WHERE acnt_idntfr=$3',
         [status, role, req.params.id],
       );
-      if (access)
-        await client.query(
-          `INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,trash_purge_yn)
-           VALUES ($1,1,coalesce($2,false)) ON CONFLICT (acnt_idntfr) DO UPDATE
-           SET trash_purge_yn=coalesce($2,doc_space_acs_authrt.trash_purge_yn)
-           WHERE doc_space_acs_authrt.doc_space_idntfr=1`,
-          [req.params.id, purge ?? null],
+      if (access) {
+        const previous = await client.query(
+          `UPDATE doc_space_acs_authrt SET team_role_cd=$3,
+             trash_purge_yn=CASE WHEN doc_space_idntfr=1
+               THEN coalesce($2,trash_purge_yn) ELSE trash_purge_yn END
+           WHERE acnt_idntfr=$1 AND default_yn`,
+          [req.params.id, purge ?? null, role],
         );
-      else
+        if (!previous.rowCount)
+          await client.query(
+            `INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,trash_purge_yn,team_role_cd)
+             VALUES ($1,1,coalesce($2,false),$3)
+             ON CONFLICT (acnt_idntfr,doc_space_idntfr) DO UPDATE
+             SET default_yn=true,team_role_cd=excluded.team_role_cd,
+                 trash_purge_yn=coalesce($2,doc_space_acs_authrt.trash_purge_yn)`,
+            [req.params.id, purge ?? null, role],
+          );
+      } else {
         await client.query(
-          'DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1',
+          'DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND default_yn',
           [req.params.id],
         );
+      }
       await client.query(
         "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES ($1,'account.update',$2)",
         [res.locals.user.id, req.params.id],
@@ -289,7 +364,8 @@ export function driveRouter(settings: Settings) {
     if (file) {
       const row = (await db.query(`SELECT a.artcl_nm AS name,t.prcs_stts_cd AS extraction,t.idx_stts_cd AS indexing,t.idx_mdl_nm AS model
         FROM doc_artcl a LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE a.artcl_idntfr=$1 AND a.doc_space_idntfr=$2
-        AND a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL`,[file,space])).rows[0];
+        AND a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL
+        AND ${storageOwnedBy('a.storage_id', '$2')}`,[file,space])).rows[0];
       if (!row) throw new HttpError(404,'파일을 찾을 수 없습니다.');
       const state = !settings.embeddings ? 'disabled' : row.extraction==='failed' || row.indexing==='failed' ? 'failed'
         : row.extraction==='empty' ? 'empty' : row.extraction==='ready' && row.indexing==='ready' && row.model===settings.embeddings.model ? 'ready' : 'pending';
@@ -370,7 +446,8 @@ export function driveRouter(settings: Settings) {
     const { rows } = await db.query(
       `SELECT storage_id,s3_objt_key AS object_key,artcl_nm AS name,display_name AS storage_name
        FROM doc_artcl JOIN object_storage USING(storage_id)
-       WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL`,
+       WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND owner_space_idntfr=$2
+         AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL`,
       [id, space],
     );
     if (!rows.length) throw new HttpError(404, '파일을 찾을 수 없습니다.');
@@ -447,8 +524,8 @@ export function driveRouter(settings: Settings) {
     res.json(await restoreFileVersion(settings,user,req.params.id,req.body?.sourceRevision,req.body?.expectedRevision,async c=>{
       const access=await c.query(`SELECT 1 FROM lgn_ssn s JOIN user_acnt a USING(acnt_idntfr)
         JOIN doc_space_acs_authrt m USING(acnt_idntfr)
-        WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND a.acnt_idntfr=$2 AND m.doc_space_idntfr=$3
-        AND a.acnt_stts_cd='active' AND a.role_cd IN ('admin','editor') FOR SHARE OF a,s,m`,[digest(req),user.id,user.space_id]);
+        WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND a.acnt_idntfr=$2 AND m.doc_space_idntfr=$3 AND s.active_space_idntfr=$3
+        AND a.acnt_stts_cd='active' AND m.team_role_cd IN ('admin','editor') FOR SHARE OF a,s,m`,[digest(req),user.id,user.space_id]);
       if(!access.rowCount) throw new HttpError(403,'문서 편집 권한이 필요합니다.');
     }));
   });
@@ -470,7 +547,8 @@ export function driveRouter(settings: Settings) {
       rows: [thumb],
     } = await db.query(
       `SELECT t.thmb_img FROM doc_artcl a JOIN doc_artcl_txt t USING(artcl_idntfr)
-      WHERE a.artcl_idntfr=$1 AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL AND ($3::integer IS NULL OR a.cn_ver_no=$3) AND t.thmb_img IS NOT NULL`,
+      WHERE a.artcl_idntfr=$1 AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL AND ($3::integer IS NULL OR a.cn_ver_no=$3) AND t.thmb_img IS NOT NULL
+        AND ${storageOwnedBy('a.storage_id', '$2')}`,
       [req.params.id, res.locals.user.space_id, revision],
     );
     if (!thumb) throw new HttpError(404, '썸네일이 없습니다.');

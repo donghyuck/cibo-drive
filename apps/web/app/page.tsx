@@ -16,7 +16,7 @@ import { Sidebar, type WorkspaceView } from './sidebar';
 import { WorkspaceSettings, type SettingsPanel } from './workspace-settings';
 import { FileBrowser, type Folder } from './file-browser';
 import { ReadingRoom } from './reading-room';
-import { api, post } from './drive-api';
+import { api, expectTeam, post } from './drive-api';
 import Script from 'next/script';
 import { useEffect, useRef, useState } from 'react';
 
@@ -27,6 +27,8 @@ type Account = {
   email: string;
   picture?: string | null;
   role: Role;
+  service_role?: Role;
+  teams?: { id: number; name: string }[];
   status: Status;
   space_id: number | null;
   master?: boolean;
@@ -113,6 +115,8 @@ export default function Drive() {
   const [browsedRoot, setBrowsedRoot] = useState<string>();
   const navigationRequest = useRef(0);
   const [rootLoading, setRootLoading] = useState(false);
+  const [switchingTeam, setSwitchingTeam] = useState(false);
+  const loadedTeam = useRef<number | null>(null);
   async function refreshRoots() {
     if (canSearch) setRoots(await api('storage-roots'));
   }
@@ -144,8 +148,9 @@ export default function Drive() {
   const [message, setMessage] = useState('');
   const [workspace, setWorkspace] = useState<WorkspaceView>('files');
   const [settings, setSettings] = useState<SettingsPanel | null>(null);
-  const canManage = user?.role === 'admin' && user.status === 'active';
+  const canManage = (user?.service_role ?? user?.role) === 'admin' && user?.status === 'active';
   const canViewIndex = canManage && Boolean(user.space_id);
+  const canManageTeam = user?.status === 'active' && user.role === 'admin' && Boolean(user.space_id);
   const canSearch = user?.status === 'active' && Boolean(user.space_id);
   const canTrash = Boolean(canSearch && (user.role !== 'viewer' || user.purge));
   const [catalogTypes,setCatalogTypes] = useState<CatalogTypeDefinition[]>([]);
@@ -158,7 +163,8 @@ export default function Drive() {
     }).catch(()=>{});
     return ()=>controller.abort();
   },[canSearch,canManage,accountId]);
-  const canOpenSetting = (key:SettingsPanel) => key === 'indexing' ? canViewIndex
+  const canOpenSetting = (key:SettingsPanel) => key === 'team-storage' || key === 'team-indexing' ? canManageTeam
+    : key === 'indexing' ? canViewIndex
     : key === 'accounts' || key === 'backup' || key === 'storage' || key === 'document-types' ? canManage : Boolean(user);
   const settingsPanel = settings && canOpenSetting(settings) ? settings : settings ? 'profile' : null;
   const [oauthRequest, setOAuthRequest] = useState<Record<
@@ -185,15 +191,29 @@ export default function Drive() {
     const request = ++navigationRequest.current;
     const me: Account = await api('me');
     if (request !== navigationRequest.current) return;
+    const teamChanged = loadedTeam.current !== me.space_id;
+    loadedTeam.current = me.space_id;
+    expectTeam(me.space_id);
     setUser(me);
+    if (teamChanged) {
+      setRoots([]);
+      setFolder(null);
+      setBrowsedRoot(undefined);
+      setUploadLimit(undefined);
+    }
     if (new URLSearchParams(location.search).get('read') === '1') return;
-    const current = me.status === 'active' && me.space_id ? await api('folder') : null;
+    const current = me.status === 'active' && me.space_id
+      ? await api('folder').catch(error => {
+          if (error.status === 404) return null;
+          throw error;
+        })
+      : null;
     if (request !== navigationRequest.current) return;
     setRoots(current?.roots ?? []);
     setFolder(previous => current ? (previous ?? current) : null);
     setBrowsedRoot(previous => current ? (previous ?? current.current.id) : undefined);
     setAccounts(
-      me.status === 'active' && me.role === 'admin'
+      me.status === 'active' && (me.service_role ?? me.role) === 'admin'
         ? await api('admin/accounts')
         : [],
     );
@@ -205,6 +225,19 @@ export default function Drive() {
     } catch (e) {
       setMessage((e as Error).message);
     }
+  }
+  async function switchTeam(id: number) {
+    if (switchingTeam) return;
+    setSwitchingTeam(true);
+    await act(async () => {
+      try {
+        await post('teams/active', { spaceId: id });
+        location.replace(location.pathname + location.hash);
+      } catch (error) {
+        setSwitchingTeam(false);
+        throw error;
+      }
+    });
   }
   useEffect(() => {
     const search = window.location.search;
@@ -253,6 +286,7 @@ export default function Drive() {
       {sessionChecked && user && !readingQuery && <Sidebar user={user} view={settingsPanel ? 'settings' : workspace}
         roots={canSearch ? roots : []} currentRoot={browsedRoot} onRoot={id=>void act(()=>selectRoot(id))}
         canSearch={canSearch} canTrash={canTrash}
+        switchingTeam={switchingTeam} onTeam={id=>void switchTeam(id)}
         onNavigate={next => {
           navigationRequest.current++;
           setRootLoading(false);
@@ -271,7 +305,7 @@ export default function Drive() {
           setSettings(null);
         })} />}
       <main>
-        {sessionChecked && !readingQuery && user?.role === 'admin' && user.status === 'active' && <BackupAlert onOpen={() => setSettings('backup')} />}
+        {sessionChecked && !readingQuery && canManage && <BackupAlert onOpen={() => setSettings('backup')} />}
         {message && <p role="alert">{message}</p>}
         {!sessionChecked && <section className="session-landing" aria-label="Cibo Drive 시작">
           <ContentSkeleton layout="session" label={readingQuery ? label('전용 뷰어를 여는 중…','Opening document reader…') : label('세션을 확인하는 중…','Checking session…')} />
@@ -304,7 +338,7 @@ export default function Drive() {
           <section className="welcome">
             <h1>{({'cibo-chatgpt':'ChatGPT','cibo-claude':'Claude','cibo-gemini':'Gemini CLI','cibo-codex':'Codex'} as Record<string,string>)[oauthRequest.client_id] || 'MCP 앱'} {wantsWrite ? '읽기 및 쓰기' : '읽기'} 권한 승인</h1>
             <p>
-              {user.email} 계정이 접근할 수 있는 문서 공간의 검색과 본문 읽기를
+              {user.email} 계정의 {user.teams?.find(team=>team.id===user.space_id)?.name ?? '팀 문서 공간'} 검색과 본문 읽기를
               허용합니다.
             </p>
             <p>
@@ -329,7 +363,7 @@ export default function Drive() {
                       try {
                         const { redirect } = await post('oauth/approve', {
                           ...oauthRequest,
-                          approve, approveWrite, approveEdit, approveTrash,
+                          approve, approveWrite, approveEdit, approveTrash, spaceId:user.space_id,
                         });
                         location.replace(redirect);
                       } finally {
@@ -360,10 +394,12 @@ export default function Drive() {
             </section>}
             {settingsPanel === 'theme' && <ThemeSettings />}
             {settingsPanel === 'language' && <LanguageSettings />}
-            {settingsPanel === 'mcp' && <McpConnections canIssue={canSearch} />}
+            {settingsPanel === 'mcp' && <McpConnections canIssue={canSearch} spaceId={user.space_id} />}
             {settingsPanel === 'storage' && <StorageSettings onRootsChanged={refreshRoots} />}
+            {settingsPanel === 'team-storage' && <StorageSettings team onRootsChanged={refreshRoots} />}
             {settingsPanel === 'backup' && <BackupSettings />}
             {settingsPanel === 'indexing' && <><IndexOperations /><EmbeddingKeySettings /></>}
+            {settingsPanel === 'team-indexing' && <IndexOperations key={user.space_id} team />}
             {settingsPanel === 'document-types' && <DocumentTypeSettings onSaved={setCatalogTypes} />}
             {settingsPanel === 'accounts' && <section className="admin account-settings">
               <h2>계정과 접근</h2>
@@ -384,7 +420,9 @@ export default function Drive() {
             : <section className="welcome">
                 <h1>팀 문서 공간</h1>
                 <p>{user.status === 'pending' ? '관리자 승인을 기다리고 있습니다.' :
-                  user.status === 'suspended' ? '정지된 계정입니다.' : '문서 공간 접근 권한이 필요합니다.'}</p>
+                  user.status === 'suspended' ? '정지된 계정입니다.' : user.space_id
+                    ? label('이 팀에 활성 저장소가 없습니다.','This team has no active storage.')
+                    : '문서 공간 접근 권한이 필요합니다.'}</p>
                 <button onClick={() => void act(refresh)}>새로고침</button>
               </section>}
           </div>

@@ -2,7 +2,7 @@ import { ArrowLeft, Database, Languages, Tags, DatabaseBackup, ListChecks, Plug,
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useDriveLocale } from './drive-language';
 
-export type SettingsPanel = 'profile' | 'theme' | 'language' | 'mcp' | 'accounts' | 'document-types' | 'indexing' | 'storage' | 'backup';
+export type SettingsPanel = 'profile' | 'theme' | 'language' | 'mcp' | 'accounts' | 'document-types' | 'indexing' | 'storage' | 'team-storage' | 'team-indexing' | 'backup';
 const groups = [
   {label:['개인','Personal'], items:[
     ['profile','계정','Account',UserRound],
@@ -10,6 +10,10 @@ const groups = [
     ['language','언어','Language',Languages],
   ]},
   {label:['통합','Integrations'], items:[['mcp','AI 연결','AI connections',Plug]]},
+  {label:['팀 관리','Team administration'], items:[
+    ['team-storage','팀 저장소 연결','Team storage connections',Database],
+    ['team-indexing','팀 색인 현황','Team indexing status',ListChecks],
+  ]},
   {label:['운영관리','Administration'], items:[
     ['accounts','계정과 접근','Accounts and access',UsersRound],
     ['document-types','자료 유형','Document types',Tags],

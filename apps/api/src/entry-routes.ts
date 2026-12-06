@@ -7,6 +7,7 @@ import { HttpError, lockSpace, nameOf, transaction } from './drive-db.js';
 import { tree, searchFiles, keywordCounts } from './drive-reads.js';
 import { parseDocumentFilters } from './document-catalog.js';
 import { topicRelations } from './topic-relations.js';
+import { storageOwnedBy } from './object-storage.js';
 const fields =
   'artcl_idntfr AS id, artcl_nm AS name, s3_objt_key IS NULL AS folder';
 function checkedName(input: unknown, existing: string, isFile: boolean) {
@@ -68,7 +69,8 @@ export function entryRoutes(db: pg.Pool, model?:string) {
       throw new HttpError(403, '휴지통 관리 권한이 필요합니다.');
     const { rows } = await db.query(
       `SELECT ${fields}, del_dt AS trashed_at FROM doc_artcl
-      WHERE doc_space_idntfr=$1 AND del_grp_idntfr=artcl_idntfr ORDER BY del_dt DESC,artcl_idntfr`,
+      WHERE doc_space_idntfr=$1 AND del_grp_idntfr=artcl_idntfr
+        AND ${storageOwnedBy('doc_artcl.storage_id', '$1')} ORDER BY del_dt DESC,artcl_idntfr`,
       [res.locals.user.space_id],
     );
     res.json(rows);
@@ -103,7 +105,8 @@ export async function changeEntry(
     rows: [item],
   } = await client.query(
     `SELECT artcl_nm AS name,up_artcl_idntfr AS parent,s3_objt_key IS NOT NULL AS file,
-        storage_id,del_grp_idntfr AS batch FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2`,
+        storage_id,del_grp_idntfr AS batch FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2
+          AND ${storageOwnedBy('doc_artcl.storage_id', '$2')}`,
     [id, u.space_id],
   );
   if (!item || (action === 'restore' ? item.batch !== id : item.batch !== null))
@@ -148,21 +151,24 @@ export async function changeEntry(
     await client.query(
       `WITH RECURSIVE subtree(id) AS (
           SELECT $1::uuid UNION ALL SELECT a.artcl_idntfr FROM doc_artcl a JOIN subtree t ON a.up_artcl_idntfr=t.id
-          WHERE a.del_grp_idntfr IS NULL AND a.doc_space_idntfr=$2)
+          WHERE a.del_grp_idntfr IS NULL AND a.doc_space_idntfr=$2
+            AND ${storageOwnedBy('a.storage_id', '$2')})
           UPDATE doc_artcl SET del_grp_idntfr=$1,del_dt=now() WHERE artcl_idntfr IN (SELECT id FROM subtree)`,
       [id, u.space_id],
     );
   } else {
     const parent = await client.query(
-      'SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1 AND del_grp_idntfr IS NULL',
-      [item.parent],
+      `SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2
+       AND del_grp_idntfr IS NULL AND ${storageOwnedBy('doc_artcl.storage_id', '$2')}`,
+      [item.parent, u.space_id],
     );
     if (!parent.rowCount)
       throw new HttpError(409, '상위 폴더를 먼저 복원하세요.');
     const name = checkedName(input.name ?? item.name, item.name, item.file);
     await client.query(
       `UPDATE doc_artcl SET artcl_nm=CASE WHEN artcl_idntfr=$1 THEN $2 ELSE artcl_nm END,
-          del_grp_idntfr=NULL,del_dt=NULL WHERE del_grp_idntfr=$1 AND doc_space_idntfr=$3`,
+          del_grp_idntfr=NULL,del_dt=NULL WHERE del_grp_idntfr=$1 AND doc_space_idntfr=$3
+          AND ${storageOwnedBy('doc_artcl.storage_id', '$3')}`,
       [id, name, u.space_id],
     );
   }

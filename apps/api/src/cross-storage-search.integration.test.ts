@@ -161,7 +161,7 @@ test(
       "SELECT acnt_idntfr id FROM user_acnt WHERE oidc_subject='owner'",
     );
     await db.query(
-      'INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr) VALUES($1,1)',
+      'INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,role_cd FROM user_acnt WHERE acnt_idntfr=$1',
       [owner],
     );
     const a = '검수 기한은 납품 후 10일입니다.';

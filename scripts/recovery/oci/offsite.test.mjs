@@ -58,6 +58,70 @@ test('verify remote bytes before expiring only owned archives', async (t) => {
   assert.deepEqual(deleted, [[old.name, 'first']]);
 });
 
+test('an interrupted streaming upload closes its body and preserves existing backups', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cibo-offsite-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'cibo-20261205T005511Z.tar.gz.age');
+  await writeFile(path, 'fixture');
+  let body;
+  const client = {
+    listObjects: async () => ({ listObjects: { objects: [] } }),
+    async putObject(request) {
+      body = request.putObjectBody;
+      assert.equal(request.retryConfiguration.backupBinaryBody, false);
+      throw new Error('Connection interrupted');
+    },
+    getObject: async () => assert.fail('A failed upload cannot be verified'),
+    deleteObject: async () => assert.fail('A failed upload cannot expire backups'),
+  };
+  await assert.rejects(publish(client, {}, path, 14, 1000), /Connection interrupted/);
+  assert.equal(body.destroyed, true);
+});
+
+test('only multipart creation permission errors fall back to a conditional single PUT', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cibo-multipart-denied-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'cibo-20261205T005511Z.tar.gz.age');
+  const size = 64 * 1024 ** 2 + 1;
+  await writeFile(path, 'fixture');
+  await truncate(path, size);
+  const expected = await digestFile(path);
+  let writes = 0;
+  let reads = 0;
+  let error;
+  const client = {
+    listObjects: async () => ({ listObjects: { objects: [] } }),
+    createMultipartUpload: async () => { throw error; },
+    abortMultipartUpload: async () => assert.fail('No multipart upload was created'),
+    async putObject(request) {
+      writes++;
+      assert.equal(request.ifNoneMatch, '*');
+      assert.equal(request.contentLength, size);
+      assert.equal(request.opcMeta.sha256, expected.sha256);
+      assert.equal(request.retryConfiguration.backupBinaryBody, false);
+      let bytes = 0;
+      for await (const chunk of request.putObjectBody) bytes += chunk.length;
+      assert.equal(bytes, size);
+    },
+    async getObject() {
+      reads++;
+      return { value: createReadStream(path) };
+    },
+  };
+  for (const statusCode of [403, 404]) {
+    error = Object.assign(Error('Multipart permission denied'), {
+      statusCode, serviceCode: 'NotAuthorizedOrNotFound',
+    });
+    assert.deepEqual(await publish(client, {}, path, 14, size), expected);
+  }
+  for (const statusCode of [404, 412, 503]) {
+    error = Object.assign(Error('Multipart creation failed'), { statusCode });
+    await assert.rejects(publish(client, {}, path, 14, size), error);
+  }
+  assert.equal(writes, 2);
+  assert.equal(reads, 2);
+});
+
 test('large archive uploads bounded parts and aborts an incomplete multipart upload', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'cibo-multipart-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
