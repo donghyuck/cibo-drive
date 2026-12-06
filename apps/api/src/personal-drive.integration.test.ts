@@ -23,22 +23,26 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await db.query("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key) VALUES(1,$1,'budget-team.md',$2)",
     [root.id, randomUUID()]);
 
-  const folder = (id: string, name: string, parent?: string) => ({
-    id, name, folder: {}, parentReference: parent ? { id: parent } : undefined,
+  const parentReference = (id: string, path?: string) => ({ id, driveId: 'fixture-drive', path });
+  const folder = (id: string, name: string, parent?: string, path?: string) => ({
+    id, name, folder: {}, parentReference: parent ? parentReference(parent, path) : undefined,
   });
-  const file = (id: string, name: string, parent: string) => ({
+  const file = (id: string, name: string, parent: string, path?: string) => ({
     id, name, file: { mimeType: name.endsWith('.png') ? 'image/png' : 'text/plain' }, size: 7,
     createdDateTime: '2026-12-05T08:00:00Z', lastModifiedDateTime: '2026-12-06T09:00:00Z',
-    parentReference: { id: parent }, webUrl: 'https://onedrive.live.com/?id=' + id,
+    parentReference: parentReference(parent, path), webUrl: 'https://onedrive.live.com/?id=' + id,
   });
   const items = new Map<string, ReturnType<typeof folder> | ReturnType<typeof file>>([
-    ['root', folder('root', 'OneDrive')], ['chosen', folder('chosen', '문서', 'root')],
+    ['root', folder('root', 'OneDrive')], ['chosen', folder('chosen', '문서', 'root', '/drive/root:')],
     ['other', folder('other', '범위 밖', 'root')], ['inside', file('inside', 'budget-personal.txt', 'chosen')],
     ['nested', folder('nested', '하위 폴더', 'chosen')],
     ['second', folder('second', '보관', 'root')], ['second-file', file('second-file', 'budget-photo.png', 'second')],
     ['excluded', file('excluded', 'budget-outside.txt', 'other')],
+    ['far-folder', folder('far-folder', '문서 Archive', 'root', '/drive/root:')],
+    ['far-file', file('far-file', 'budget-far.txt', 'far-folder', '/drive/root:/'+encodeURIComponent('문서 Archive'))],
+    ['wrong-ancestor', file('wrong-ancestor', 'budget-wrong-ancestor.txt', 'other', '/drive/root:/'+encodeURIComponent('문서'))],
   ]);
-  let uploaded = false, attempts = 0;
+  let uploaded = false, attempts = 0, farFolderReads = 0;
   let holdIndex: Promise<void> | undefined;
   const mock: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -76,7 +80,10 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     if (path.includes('/chosen/search(')) {
       await holdIndex;
       // The server must discard results outside the selected subtree even if a provider returns them.
-      return Response.json({ value: [items.get('inside'), items.get('excluded'), file('throttled', 'budget-unverified.txt', 'chosen')] });
+      return Response.json({ value: [
+        items.get('inside'), items.get('excluded'), items.get('far-file'), items.get('wrong-ancestor'),
+        file('throttled', 'budget-unverified.txt', 'chosen'),
+      ] });
     }
     if (path.includes('/second/search(')) return Response.json({ value: [items.get('second-file')] });
     if (path === '/v1.0/me/drive/items/second-file/content')
@@ -99,11 +106,13 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
         path === '/v1.0/me/drive/items/chosen:/budget-fresh-overflow.txt:/content') {
       assert.equal(init?.method, 'PUT');
       const nested = path.includes('nested:/');
-      const added = nested ? file('fresh-nested', 'budget-fresh-nested.txt', 'nested')
+      const added = nested ? file('fresh-nested', 'budget-fresh-nested.txt', 'nested',
+        '/drive/root:/'+encodeURIComponent('문서'.normalize('NFD'))+'/'+encodeURIComponent('하위 폴더'))
         : file('fresh-overflow', 'budget-fresh-overflow.txt', 'chosen');
       items.set(added.id, added);
       return Response.json(added, { status: 201 });
     }
+    if (path.endsWith('/items/far-folder')) farFolderReads++;
     const found = items.get(path.split('/').at(-1)!);
     return found ? Response.json(found) : Response.json({}, { status: 404 });
   };
@@ -245,6 +254,9 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal(await page.getByRole('link', { name:'budget-outside.txt' }).count(), 0);
   assert.equal(await page.getByRole('link', { name:'budget-unverified.txt' }).count(), 0);
   await page.getByText('일부 OneDrive 검색 결과만 확인했습니다.', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('link', { name:'budget-far.txt', exact:true }).count(),0);
+  assert.equal(await page.getByRole('link', { name:'budget-wrong-ancestor.txt', exact:true }).count(),0);
+  assert.equal(farFolderReads,0);
   items.set('inside', file('inside', 'budget-personal.txt', 'other'));
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=inside', {maxRedirects:0})).status(), 404);
   const otherSearch = await (await other.request.get(origin + '/api/personal-drives/search?q=budget-fresh')).json();

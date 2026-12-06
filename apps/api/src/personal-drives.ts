@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { Settings } from './drive.js';
 import { HttpError, nameOf, transaction } from './drive-db.js';
 import { searchFiles } from './drive-reads.js';
-import { oneDrive, oneDrivePreviewLimit, oneDrivePreviewType, oneDriveToken, providerId, safeOneDriveUrl, type OneDriveItem } from './onedrive.js';
+import { oneDrive, oneDrivePreviewLimit, oneDrivePreviewType, oneDriveToken, outsideOneDriveFolder, providerId, safeOneDriveUrl, type OneDriveItem } from './onedrive.js';
 import { foldedName, recentPersonalUploadMatches, rememberPersonalUpload } from './personal-upload-search.js';
 import { openSecret, sealSecret } from '../../../scripts/recovery/storage.mjs';
 
@@ -140,7 +140,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   }
 
   // Validate the live ancestry, including when a file was moved after search.
-  function scope(token: string, signal: AbortSignal, read = (id: string) => graph.get(token, id, signal)) {
+  function scope(token: string, signal: AbortSignal, read = (id: string) => graph.get(token, id, signal), usePathExclusion = false) {
     const reads = new Map<string, Promise<OneDriveItem>>();
     const get = (id: string) => {
       const previous = reads.get(id);
@@ -150,7 +150,13 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       return pending;
     };
     return async (root: string, id: string) => {
-      const item = await get(id);
+      const [item, folder] = await Promise.all([
+        get(id),
+        usePathExclusion ? get(root).catch(() => null) : null,
+      ]);
+      // Live paths can rule a candidate out. Only matching ancestor IDs grant access.
+      if (folder && outsideOneDriveFolder(item, folder))
+        throw new HttpError(404, '선택한 OneDrive 폴더의 항목을 찾을 수 없습니다.');
       let cursor = item;
       for (let depth = 0; depth < 64; depth++) {
         if (!usable(cursor)) break;
@@ -281,7 +287,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         return [];
       }
       const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(12000)]);
-      const verify = scope(token, signal, id => read(() => graph.get(token, id, signal)));
+      const verify = scope(token, signal, id => read(() => graph.get(token, id, signal)), true);
       const byRoot = await Promise.all(roots.map(async (root) => {
         const results = new Map<string, PersonalMatch>();
         const add = (item: OneDriveItem) => {

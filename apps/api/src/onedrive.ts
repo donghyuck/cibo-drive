@@ -23,7 +23,9 @@ const itemShape = z.object({
   size: z.number().optional(),
   createdDateTime: z.iso.datetime({ offset: true }).optional(),
   lastModifiedDateTime: z.iso.datetime({ offset: true }).optional(),
-  parentReference: z.object({ id: providerId.optional() }).optional(),
+  parentReference: z.object({
+    id: providerId.optional(), driveId: z.string().nullish(), path: z.string().nullish(),
+  }).optional(),
 });
 const tokenResponse = z.object({
   access_token: z.string().min(1),
@@ -61,10 +63,35 @@ function item(row: z.infer<typeof itemShape>) {
     createdAt: row.createdDateTime ?? null,
     modifiedAt: row.lastModifiedDateTime ?? null,
     parentId: row.parentReference?.id ?? null,
+    parentDriveId: row.parentReference?.driveId ?? null,
+    parentPath: row.parentReference?.path ?? null,
     webUrl: row.webUrl ?? null,
   };
 }
 export type OneDriveItem = ReturnType<typeof item>;
+
+function drivePathParts(path: string | null) {
+  const match = path?.match(/^\/drive\/root:(\/.*)?$/);
+  if (!match) return null;
+  try {
+    const parts = (match[1] ?? '').replace(/\/$/, '').split('/').slice(1).map(part => decodeURIComponent(part));
+    if (parts.some(part => !part || part === '.' || part === '..' || /[\/\\]/.test(part))) return null;
+    return parts.map(part => part.normalize('NFC').toLowerCase());
+  } catch {
+    return null;
+  }
+}
+
+export function outsideOneDriveFolder(item: OneDriveItem, folder: OneDriveItem) {
+  if (!folder.folder || folder.remote || !item.parentDriveId || item.parentDriveId !== folder.parentDriveId ||
+      item.id === folder.id || item.parentId === folder.id) return false;
+  const parentParts = drivePathParts(item.parentPath);
+  const folderParts = drivePathParts(folder.parentPath);
+  if (!parentParts || !folderParts) return false;
+  folderParts.push(folder.name.normalize('NFC').toLowerCase());
+  return folderParts.some((part, index) => part !== parentParts[index]);
+}
+
 export function safeOneDriveUrl(link: string | null) {
   if (!link || !URL.canParse(link)) return null;
   const url = new URL(link);
