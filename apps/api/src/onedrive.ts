@@ -4,16 +4,25 @@ import { HttpError, nameOf } from './drive-db.js';
 const authority = 'https://login.microsoftonline.com/consumers/oauth2/v2.0';
 const graph = 'https://graph.microsoft.com/v1.0';
 const scopes = 'offline_access https://graph.microsoft.com/Files.ReadWrite';
-const fields = 'id,name,folder,file,remoteItem,webUrl,parentReference,size';
+const fields = 'id,name,folder,file,remoteItem,webUrl,parentReference,size,createdDateTime,lastModifiedDateTime';
+const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+export const oneDrivePreviewLimit = 16 * 1024 ** 2;
+export function oneDrivePreviewType(mimeType: string | null) {
+  if (mimeType === 'application/pdf') return 'pdf';
+  if (mimeType && imageTypes.has(mimeType)) return 'image';
+  return null;
+}
 export const providerId = z.string().regex(/^[A-Za-z0-9_!][A-Za-z0-9_!.:=-]{0,254}$/);
 const itemShape = z.object({
   id: providerId,
   name: z.string(),
   folder: z.object({}).nullish(),
-  file: z.object({}).nullish(),
+  file: z.object({ mimeType: z.string().optional() }).nullish(),
   remoteItem: z.unknown().optional(),
   webUrl: z.string().optional(),
   size: z.number().optional(),
+  createdDateTime: z.iso.datetime({ offset: true }).optional(),
+  lastModifiedDateTime: z.iso.datetime({ offset: true }).optional(),
   parentReference: z.object({ id: providerId.optional() }).optional(),
 });
 const tokenResponse = z.object({
@@ -48,6 +57,9 @@ function item(row: z.infer<typeof itemShape>) {
     file: Boolean(row.file),
     remote: row.remoteItem != null,
     size: row.size ?? null,
+    mimeType: row.file?.mimeType ?? null,
+    createdAt: row.createdDateTime ?? null,
+    modifiedAt: row.lastModifiedDateTime ?? null,
     parentId: row.parentReference?.id ?? null,
     webUrl: row.webUrl ?? null,
   };
@@ -58,6 +70,12 @@ export function safeOneDriveUrl(link: string | null) {
   const url = new URL(link);
   return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
     /^(?:onedrive\.live\.com|1drv\.ms)$/i.test(url.hostname) ? url.href : null;
+}
+
+function isOneDriveMediaHost(hostname: string) {
+  return hostname === 'my.microsoftpersonalcontent.com' ||
+    /^[a-z0-9-]+-mediap\.svc\.ms$/i.test(hostname) ||
+    /\.(?:files\.1drv\.com|storage\.live\.com)$/i.test(hostname);
 }
 
 export function oneDrive(
@@ -101,6 +119,28 @@ export function oneDrive(
     id ? '/me/drive/items/' + encodeURIComponent(id) : '/me/drive/root';
   const request = (path: string, token: string, signal: AbortSignal, init: RequestInit = {}) =>
     call(graph + path, { ...init, headers: { ...init.headers, Authorization: 'Bearer ' + token } }, signal);
+  async function fetchContent(path: string, token: string, signal: AbortSignal) {
+    try {
+      let response = await http(graph + path, {
+        headers: { Authorization: 'Bearer ' + token }, redirect: 'manual', signal,
+      });
+      if (response.status === 302) {
+        await response.body?.cancel().catch(() => {});
+        const location = response.headers.get('location');
+        const url = location && URL.canParse(location) ? new URL(location) : null;
+        if (!url || url.protocol !== 'https:' || url.port || url.username || url.password ||
+            !isOneDriveMediaHost(url.hostname))
+          throw new HttpError(502, 'OneDrive 미리보기를 열 수 없습니다.');
+        response = await http(url, { redirect: 'error', signal });
+      }
+      if (response.ok && response.body) return response;
+      await response.body?.cancel().catch(() => {});
+      fail(response.status);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw new HttpError(502, 'OneDrive 미리보기를 열 수 없습니다.');
+    }
+  }
   async function items(path: string, token: string, signal: AbortSignal) {
     const result = z.object({ value: z.array(itemShape), '@odata.nextLink': z.string().optional() })
       .safeParse(await request(path, token, signal));
@@ -139,6 +179,16 @@ export function oneDrive(
       // Escape the OData string literal, then encode the query as one argument.
       const escaped = encodeURIComponent(question.replaceAll("'", "''")).replaceAll("'", '%27');
       return items(nodePath(root) + "/search(q='" + escaped + "')?$top=20&$select=" + fields, token, signal);
+    },
+    async thumbnail(token: string, id: string, medium: boolean, signal: AbortSignal) {
+      const response = await fetchContent(nodePath(id) + '/thumbnails/0/' + (medium ? 'medium' : 'small') + '/content', token, signal);
+      const type = response.headers.get('content-type')?.split(';')[0] ?? '';
+      if (imageTypes.has(type)) return response;
+      await response.body?.cancel().catch(() => {});
+      throw new HttpError(404, '표시할 OneDrive 썸네일이 없습니다.');
+    },
+    content(token: string, id: string, signal: AbortSignal) {
+      return fetchContent(nodePath(id) + '/content', token, signal);
     },
     async upload(token: string, parent: string, filename: unknown, bytes: Buffer, signal: AbortSignal) {
       const name = nameOf(filename);

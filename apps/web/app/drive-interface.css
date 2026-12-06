@@ -1230,6 +1230,57 @@ dialog.preview::backdrop {
 .personal-heading h1 { font-size: clamp(24px, 4vw, 34px); }
 .personal-folder-bar { margin-bottom: 14px; }
 .personal-folder-bar h2 { flex: 1 1 160px; overflow-wrap: anywhere; }
+.personal-root-controls { margin-bottom: 14px; }
+.personal-root-controls label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.personal-root-controls select {
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.personal-file-layout.with-details {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(240px, 2fr);
+  align-items: start;
+  gap: 18px;
+}
+.personal-file-layout li { min-width: 0; }
+.personal-file-layout .personal-item-link { overflow-wrap: anywhere; }
+.personal-file-selected { background: var(--active); }
+.personal-thumb { overflow: hidden; }
+.personal-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.personal-file-details {
+  min-width: 0;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.personal-file-details header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.personal-file-details h2 { margin: 0; font-size: 16px; }
+.personal-file-details h3 { margin: 12px 0; font-size: 15px; }
+.personal-file-details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; }
+.personal-file-details dd { margin: 0; }
+.personal-file-preview {
+  display: grid;
+  place-items: center;
+  min-height: 128px;
+  margin-top: 12px;
+  background: var(--bar);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.personal-file-preview > img { display: block; width: 100%; max-height: 340px; object-fit: contain; }
+.personal-file-preview iframe { display: block; width: 100%; height: 340px; border: 0; }
+.personal-file-preview .personal-thumb { width: 100%; height: 176px; border: 0; }
+@media (max-width: 850px) {
+  .personal-file-layout.with-details { grid-template-columns: minmax(0, 1fr); }
+  .personal-file-details { grid-row: 1; }
+}
 .personal-section + .personal-section { margin-top: 30px; }
 .personal-section h2 { font-size: 16px; }
 .personal-list {

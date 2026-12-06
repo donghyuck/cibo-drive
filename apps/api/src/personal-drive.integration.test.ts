@@ -27,16 +27,25 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     id, name, folder: {}, parentReference: parent ? { id: parent } : undefined,
   });
   const file = (id: string, name: string, parent: string) => ({
-    id, name, file: {}, size: 7, parentReference: { id: parent }, webUrl: 'https://onedrive.live.com/?id=' + id,
+    id, name, file: { mimeType: name.endsWith('.png') ? 'image/png' : 'text/plain' }, size: 7,
+    createdDateTime: '2026-12-05T08:00:00Z', lastModifiedDateTime: '2026-12-06T09:00:00Z',
+    parentReference: { id: parent }, webUrl: 'https://onedrive.live.com/?id=' + id,
   });
   const items = new Map<string, ReturnType<typeof folder> | ReturnType<typeof file>>([
     ['root', folder('root', 'OneDrive')], ['chosen', folder('chosen', '문서', 'root')],
     ['other', folder('other', '범위 밖', 'root')], ['inside', file('inside', 'budget-personal.txt', 'chosen')],
+    ['second', folder('second', '보관', 'root')], ['second-file', file('second-file', 'budget-photo.png', 'second')],
     ['excluded', file('excluded', 'budget-outside.txt', 'other')],
   ]);
   let uploaded = false, attempts = 0;
   const mock: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
+    if (url.hostname === 'westus21-mediap.svc.ms' || url.hostname === 'my.microsoftpersonalcontent.com') {
+      assert.equal(new Headers(init?.headers).has('Authorization'), false);
+      assert.equal(init?.redirect, 'error');
+      return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHV8AAAAASUVORK5CYII=', 'base64'),
+        { headers: { 'Content-Type': 'image/png' } });
+    }
     if (url.origin === 'https://login.microsoftonline.com') {
       attempts++;
       const body = init?.body as URLSearchParams;
@@ -56,6 +65,13 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
       // The server must discard results outside the selected subtree even if a provider returns them.
       return Response.json({ value: [items.get('inside'), items.get('excluded'), file('throttled', 'budget-unverified.txt', 'chosen')] });
     }
+    if (path.includes('/second/search(')) return Response.json({ value: [items.get('second-file')] });
+    if (path === '/v1.0/me/drive/items/second-file/content')
+      return new Response(null, { status: 302, headers: { Location: 'https://my.microsoftpersonalcontent.com/preview' } });
+    if (path.startsWith('/v1.0/me/drive/items/second-file/thumbnails/'))
+      return new Response(null, { status: 302, headers: { Location: 'https://westus21-mediap.svc.ms/thumbnail' } });
+    if (path.startsWith('/v1.0/me/drive/items/inside/thumbnails/'))
+      return new Response(null, { status: 302, headers: { Location: 'http://127.0.0.1/invalid-thumbnail' } });
     if (path.endsWith('/items/throttled')) return Response.json({}, { status: 429 });
     if (path === '/v1.0/me/drive/items/chosen:/uploaded.txt:/content') {
       assert.equal(init?.method,'PUT');
@@ -126,7 +142,9 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button', { name:'폴더 선택', exact:true }).click();
   await page.getByRole('button', { name:'문서', exact:true }).click();
   await page.getByRole('button', { name:'이 폴더 연결', exact:true }).click();
-  await page.getByRole('link', { name:'budget-personal.txt' }).waitFor();
+  await page.getByRole('button', { name:'budget-personal.txt' }).waitFor();
+  await db.query('ALTER TABLE personal_drive_connection DROP COLUMN additional_roots');
+  await migrate(db);
   const opened = await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=inside', { maxRedirects:0 });
   assert.equal(opened.status(), 303);
   assert.equal(opened.headers().location,'https://onedrive.live.com/?id=inside');
@@ -134,23 +152,53 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal(outside.status(), 404);
 
   await page.getByLabel('파일 업로드').setInputFiles({ name:'uploaded.txt', mimeType:'text/plain', buffer:Buffer.from('fixture upload') });
-  await page.getByRole('link', { name:'uploaded.txt' }).waitFor();
+  await page.getByRole('button', { name:'uploaded.txt' }).waitFor();
   assert.equal(uploaded, true);
   const deniedUpload = await owner.request.post(origin + '/api/personal-drives/' + id + '/upload?folder=other&name=test.txt', {
     headers: { Origin: origin, 'Content-Type':'application/octet-stream' }, data:Buffer.from('illegal'),
   });
   assert.equal(deniedUpload.status(),404);
+  const recentSearch = await owner.request.get(origin + '/api/personal-drives/search?q=uploaded.txt');
+  assert.equal(recentSearch.status(),200);
+  assert.ok((await recentSearch.json()).results.some((hit: { name: string }) => hit.name === 'uploaded.txt'));
+
+  await page.getByRole('button', { name:'폴더 추가', exact:true }).click();
+  await page.getByRole('button', { name:'보관', exact:true }).click();
+  await page.getByRole('button', { name:'이 폴더 연결', exact:true }).click();
+  await page.getByRole('button', { name:'budget-photo.png', exact:true }).click();
+  const details = page.getByRole('complementary', { name:'파일 정보' });
+  await details.getByRole('link', { name:'OneDrive에서 원문 열기' }).waitFor();
+  await details.getByText('수정일', { exact:true }).waitFor();
+  await details.locator('img').evaluate(image => image.decode());
+  const rowBounds = await page.getByRole('button', { name:'budget-photo.png', exact:true }).boundingBox();
+  const detailsBounds = await details.boundingBox();
+  assert.ok(rowBounds && detailsBounds && detailsBounds.x >= rowBounds.x + rowBounds.width);
+  const ownThumbnail = await owner.request.get(origin + '/api/personal-drives/' + id + '/thumbnail?root=second&item=second-file');
+  assert.equal(ownThumbnail.status(),200);
+  assert.equal(ownThumbnail.headers()['content-type'],'image/png');
+  assert.equal(ownThumbnail.headers()['cache-control'],'private, no-store');
+  for (const route of ['thumbnail','preview']) {
+    assert.equal((await other.request.get(origin + '/api/personal-drives/' + id + '/' + route + '?root=second&item=second-file')).status(),404);
+    assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/' + route + '?root=chosen&item=second-file')).status(),404);
+  }
+  assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/thumbnail?root=chosen&item=inside')).status(),502);
+  await page.getByLabel('연결된 폴더').selectOption('chosen');
+  await page.getByRole('button', { name:'uploaded.txt', exact:true }).waitFor();
 
   await nav.getByRole('button', { name:'통합 검색', exact:true }).click();
   await page.getByRole('textbox', { name:'통합 검색어' }).fill('budget');
   await page.getByRole('button', { name:'검색', exact:true }).click();
   await page.getByRole('link', { name:'budget-team.md' }).waitFor();
   await page.getByRole('link', { name:'budget-personal.txt' }).waitFor();
+  await page.getByRole('link', { name:'budget-photo.png' }).waitFor();
   assert.equal(await page.getByRole('link', { name:'budget-outside.txt' }).count(), 0);
   assert.equal(await page.getByRole('link', { name:'budget-unverified.txt' }).count(), 0);
   await page.getByText('일부 OneDrive 검색 결과만 확인했습니다.', { exact: false }).waitFor();
   items.set('inside', file('inside', 'budget-personal.txt', 'other'));
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=inside', {maxRedirects:0})).status(), 404);
+  assert.equal((await owner.request.delete(origin + '/api/personal-drives/' + id + '/root?root=second', { headers:{ Origin:origin } })).status(),200);
+  assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/preview?root=second&item=second-file')).status(),404);
+  assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/folder')).status(),200);
   await nav.getByRole('button', {name:'플러그인', exact:true}).click();
   await page.getByRole('button', { name:'연결 해제', exact:true }).click();
   await page.getByText('연결된 개인 드라이브가 없습니다.').waitFor();

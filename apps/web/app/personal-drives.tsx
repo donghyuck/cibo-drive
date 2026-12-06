@@ -1,12 +1,17 @@
-import { ArrowLeft, ArrowUpRight, Cloud, File, Folder, Plus, Search, Upload } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Cloud, File, Folder, Plus, Search, Upload, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, post } from './drive-api';
 import { useDriveLocale } from './drive-language';
+import { fileSize } from './file-table';
 
 export type PersonalWorkspace = 'plugins' | 'personal' | 'storage-search';
-type Connection = { id: string; provider: 'onedrive'; configured: boolean; rootName: string | null };
+type DriveRoot = { id: string; name: string };
+type Connection = { id: string; provider: 'onedrive'; configured: boolean; rootName: string | null; roots: DriveRoot[] };
 type Catalog = { providers: { id: string; configured: boolean }[]; connections: Connection[] };
-type Entry = { id: string; name: string; folder: boolean; size: number | null };
+type Entry = {
+  id: string; name: string; folder: boolean; size: number | null;
+  mimeType: string | null; createdAt: string | null; modifiedAt: string | null; preview: 'image' | 'pdf' | null;
+};
 type FolderPage = { current: Entry; parentId: string | null; entries: Entry[]; cursor: string | null };
 type SearchResult = {
   results: { id: string; name: string; location: string[]; href: string; source: string }[];
@@ -126,33 +131,44 @@ export function PersonalDriveWorkspace({ mode, onMode, notice }: {
         </ul> : <p>{label('플러그인에서 연결한 저장소가 여기에 표시됩니다.', 'Storage connected in Plugins appears here.')}</p>
       )}
       {mode === 'personal' && active && (
-        <PersonalFolder key={active.id + active.configured} connection={active} onBack={() => setSelected(undefined)}
-          onConfigured={() => setRevision(n => n + 1)} />
+        <PersonalFolder key={active.id} connection={active} onBack={() => setSelected(undefined)}
+          onChange={(updated) => setCatalog(current => current && ({
+            ...current, connections: current.connections.map(item => item.id === updated.id ? updated : item),
+          }))} />
       )}
       {mode === 'storage-search' && <StorageSearch />}
     </section>
   );
 }
 
-function PersonalFolder({ connection, onBack, onConfigured }: {
-  connection: Connection; onBack: () => void; onConfigured: () => void;
+function PersonalFolder({ connection, onBack, onChange }: {
+  connection: Connection; onBack: () => void; onChange: (connection: Connection) => void;
 }) {
   const { label } = useDriveLocale();
   const [folder, setFolder] = useState<string>();
+  const [rootId, setRootId] = useState<string>();
+  const [adding, setAdding] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<string>();
   const [result, setResult] = useState<FolderPage>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const path = base + '/' + connection.id;
-  const selecting = !connection.configured;
+  const roots = connection.roots;
+  const root = roots.find(item => item.id === rootId) ?? roots[0];
+  const selectedId = root?.id;
+  const selecting = adding || !selectedId;
+  const inspected = result?.entries.find(item => item.id === selectedFile && !item.folder);
   useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams();
     if (folder) query.set('folder', folder);
     if (selecting) query.set('select', '1');
+    else if (selectedId) query.set('root', selectedId);
     setLoading(true);
     setResult(undefined);
+    setSelectedFile(undefined);
     setError('');
     api(path + '/folder?' + query, { signal: controller.signal }).then(setResult).catch((failure) => {
       if (!controller.signal.aborted) setError(failure.message);
@@ -160,7 +176,7 @@ function PersonalFolder({ connection, onBack, onConfigured }: {
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [folder, path, revision, selecting]);
+  }, [folder, path, revision, selecting, selectedId]);
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -181,9 +197,17 @@ function PersonalFolder({ connection, onBack, onConfigured }: {
           </button>}
           {selecting && result && (
             <button type="button" className="primary" disabled={busy || loading} onClick={() => void run(async () => {
-              await post(path + '/root', { folder: result.current.id });
-              onConfigured();
+              const updated = await post(path + '/root', { folder: result.current.id });
+              onChange(updated);
+              setRootId(result.current.id);
+              setFolder(undefined);
+              setAdding(false);
             })}>{label('이 폴더 연결', 'Connect this folder')}</button>
+          )}
+          {selecting && root && (
+            <button type="button" disabled={busy} onClick={() => { setFolder(undefined); setAdding(false); }}>
+              {label('취소', 'Cancel')}
+            </button>
           )}
           {!selecting && result && (
             <label className="personal-upload">
@@ -196,7 +220,7 @@ function PersonalFolder({ connection, onBack, onConfigured }: {
                 void run(async () => {
                   if (file.size > 16 * 1024 ** 2)
                     throw new Error(label('파일당 최대 16 MiB까지 올릴 수 있습니다.', 'Files can be up to 16 MiB.'));
-                  const query = new URLSearchParams({ name: file.name, folder: result.current.id });
+                  const query = new URLSearchParams({ name: file.name, folder: result.current.id, root: selectedId! });
                   await api(path + '/upload?' + query, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
                   setRevision(n => n + 1);
                 });
@@ -205,32 +229,113 @@ function PersonalFolder({ connection, onBack, onConfigured }: {
           )}
         </div>
       </div>
+      {!selecting && root && (
+        <div className="personal-root-controls personal-actions">
+          {roots.length > 1 && (
+            <label>
+              {label('연결된 폴더', 'Connected folder')}
+              <select value={root.id} disabled={busy} onChange={event => { setRootId(event.target.value); setFolder(undefined); }}>
+                {roots.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+          )}
+          <button type="button" disabled={busy} onClick={() => { setFolder(undefined); setAdding(true); }}>
+            <Plus size={16} aria-hidden />{label('폴더 추가', 'Add folder')}
+          </button>
+          <button type="button" disabled={busy} onClick={() => void run(async () => {
+            onChange(await api(path + '/root?' + new URLSearchParams({ root: root.id }), { method: 'DELETE' }));
+            setRootId(undefined);
+            setFolder(undefined);
+          })}>{label('이 폴더 연결 해제', 'Disconnect this folder')}</button>
+        </div>
+      )}
       {selecting && <p className="personal-muted">{label('이 폴더와 하위 항목을 Cibo Drive에서 사용할 수 있습니다.', 'Cibo Drive can access this folder and its descendants.')}</p>}
       {error && <p role="alert">{error}</p>}
       {loading && <p role="status">{label('폴더를 불러오는 중…', 'Loading folder…')}</p>}
       {busy && <p role="status">{label('OneDrive 요청을 처리하는 중…', 'Working with OneDrive…')}</p>}
       {result && !result.entries.length && <p>{label('표시할 항목이 없습니다.', 'No items to display.')}</p>}
       {result && (
-        <ul className="personal-list">
-          {result.entries.map((entry) => (
-            <li key={entry.id}>
-              <span className="personal-provider-icon">{entry.folder ? <Folder size={19} aria-hidden /> : <File size={19} aria-hidden />}</span>
-              {entry.folder ? <button className="personal-item-link" type="button" disabled={busy || loading} onClick={() => setFolder(entry.id)}>{entry.name}</button>
-                : <a className="personal-item-link" href={'/api/' + path + '/open?item=' + encodeURIComponent(entry.id)} target="_blank" rel="noreferrer">{entry.name}<ArrowUpRight size={14} aria-hidden /></a>}
-              {entry.size != null && !entry.folder && <small className="personal-muted">{entry.size.toLocaleString()} B</small>}
-            </li>
-          ))}
-        </ul>
+        <div className={inspected ? 'personal-file-layout with-details' : 'personal-file-layout'}>
+          <ul className="personal-list">
+            {result.entries.map((entry) => (
+              <li key={entry.id} className={inspected?.id === entry.id ? 'personal-file-selected' : undefined}>
+                {entry.folder ? <span className="personal-provider-icon"><Folder size={19} aria-hidden /></span>
+                  : <PersonalThumbnail key={selectedId + entry.id}
+                      url={fileUrl(path, selectedId!, entry.id, 'thumbnail')} />}
+                <button className="personal-item-link" type="button" disabled={busy || loading}
+                  aria-pressed={entry.folder ? undefined : inspected?.id === entry.id}
+                  onClick={() => entry.folder ? setFolder(entry.id) : setSelectedFile(entry.id)}>{entry.name}</button>
+                {entry.size != null && !entry.folder && <small className="personal-muted">{fileSize(entry.size)}</small>}
+              </li>
+            ))}
+          </ul>
+          {inspected && selectedId && <PersonalFileDetails key={selectedId + inspected.id} entry={inspected}
+            path={path} root={selectedId} onClose={() => setSelectedFile(undefined)} />}
+        </div>
       )}
       {result?.cursor && (
         <button type="button" disabled={busy || loading} onClick={() => void run(async () => {
           const query = new URLSearchParams({ folder: result.current.id, cursor: result.cursor! });
           if (selecting) query.set('select', '1');
+          else if (selectedId) query.set('root', selectedId);
           const next: FolderPage = await api(path + '/folder?' + query);
           setResult({ ...next, entries: [...new Map([...result.entries, ...next.entries].map((entry) => [entry.id, entry])).values()] });
         })}>{label('더 불러오기', 'Load more')}</button>
       )}
     </div>
+  );
+}
+
+function fileUrl(path: string, root: string, item: string, operation: 'open' | 'thumbnail' | 'preview', medium = false) {
+  const query = new URLSearchParams({ root, item });
+  if (medium) query.set('size', 'medium');
+  return '/api/' + path + '/' + operation + '?' + query;
+}
+
+function PersonalThumbnail({ url }: { url: string }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="personal-provider-icon personal-thumb">
+      {failed ? <File size={21} aria-hidden />
+        : <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />}
+    </span>
+  );
+}
+
+function PersonalFileDetails({ entry, path, root, onClose }: {
+  entry: Entry; path: string; root: string; onClose: () => void;
+}) {
+  const { label } = useDriveLocale();
+  const [failed, setFailed] = useState(false);
+  const preview = fileUrl(path, root, entry.id, 'preview');
+  const thumbnail = fileUrl(path, root, entry.id, 'thumbnail', true);
+  const date = (value: string) => new Date(value).toLocaleString(label('ko-KR', 'en-US'));
+  const fileType = entry.name.match(/\.([^.]+)$/)?.[1].toUpperCase() ?? entry.mimeType;
+  return (
+    <aside className="personal-file-details" aria-labelledby="personal-file-details-title">
+      <header>
+        <h2 id="personal-file-details-title">{label('파일 정보', 'File details')}</h2>
+        <button type="button" onClick={onClose} aria-label={label('파일 정보 닫기', 'Close file details')}>
+          <X size={18} aria-hidden />
+        </button>
+      </header>
+      <div className="personal-file-preview">
+        {entry.preview === 'pdf' ? <iframe title={label('PDF 미리보기', 'PDF preview')} src={preview} loading="lazy" />
+          : entry.preview === 'image' && !failed
+            ? <img src={preview} alt={entry.name} decoding="async" onError={() => setFailed(true)} />
+            : <PersonalThumbnail url={thumbnail} />}
+      </div>
+      <h3>{entry.name}</h3>
+      <dl>
+        {fileType && <><dt>{label('형식', 'Type')}</dt><dd>{fileType}</dd></>}
+        {entry.size !== null && <><dt>{label('크기', 'Size')}</dt><dd>{fileSize(entry.size)}</dd></>}
+        {entry.createdAt && <><dt>{label('생성일', 'Created')}</dt><dd>{date(entry.createdAt)}</dd></>}
+        {entry.modifiedAt && <><dt>{label('수정일', 'Modified')}</dt><dd>{date(entry.modifiedAt)}</dd></>}
+      </dl>
+      <a className="personal-item-link" href={fileUrl(path, root, entry.id, 'open')} target="_blank" rel="noreferrer">
+        {label('OneDrive에서 원문 열기', 'Open original in OneDrive')}<ArrowUpRight size={14} aria-hidden />
+      </a>
+    </aside>
   );
 }
 
