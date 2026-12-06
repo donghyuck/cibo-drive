@@ -48,6 +48,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   let omitProviderOnly = false;
   let holdFreshNested: Promise<void> | undefined;
   let watchColdParent = false;
+  let holdTailPage: Promise<void> | undefined;
+  const tailItemReads: string[] = [];
   const warmReadOrder: string[] = [];
   const prefetched = new EventEmitter();
   const mock: typeof fetch = async (input, init) => {
@@ -72,6 +74,10 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     if (path.endsWith('/children')) {
       const id = path.split('/').at(-2);
       const value = [...items.values()].filter((item) => item.parentReference?.id === id);
+      if (id === 'nested' && holdTailPage) {
+        await holdTailPage;
+        return Response.json({ value: value.filter(item => item.id !== 'tail-old-17') });
+      }
       if (id === 'chosen' && items.has('fresh-overflow')) {
         if (url.searchParams.get('$skiptoken') === 'second-page')
           return Response.json({ value: [items.get('fresh-overflow')] });
@@ -110,10 +116,12 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
       return Response.json(added, { status: 201 });
     }
     if (path === '/v1.0/me/drive/items/nested:/budget-fresh-nested.txt:/content' ||
-        path === '/v1.0/me/drive/items/chosen:/budget-fresh-overflow.txt:/content') {
+        path === '/v1.0/me/drive/items/chosen:/budget-fresh-overflow.txt:/content' ||
+        path === '/v1.0/me/drive/items/nested:/budget-tail-new.txt:/content') {
       assert.equal(init?.method, 'PUT');
       const nested = path.includes('nested:/');
-      const added = nested ? file('fresh-nested', 'budget-fresh-nested.txt', 'nested',
+      const added = path.includes('budget-tail-new') ? file('tail-new', 'budget-tail-new.txt', 'nested')
+        : nested ? file('fresh-nested', 'budget-fresh-nested.txt', 'nested',
         '/drive/root:/'+encodeURIComponent('문서'.normalize('NFD'))+'/'+encodeURIComponent('하위 폴더'))
         : file('fresh-overflow', 'budget-fresh-overflow.txt', 'chosen');
       items.set(added.id, added);
@@ -127,7 +135,9 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
       warmReadOrder.push('candidate');
       prefetched.emit('read');
     }
-    const found = items.get(path.split('/').at(-1)!);
+    const itemId = path.split('/').at(-1)!;
+    if (itemId.startsWith('tail-old-')) tailItemReads.push(itemId);
+    const found = items.get(itemId);
     return found ? Response.json(found) : Response.json({}, { status: 404 });
   };
 
@@ -321,6 +331,41 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   const movedSearch = await (await owner.request.get(origin + '/api/personal-drives/search?q=budget-fresh')).json();
   assert.ok(!movedSearch.results.some((entry: { id:string }) => entry.id === 'fresh-nested'));
   assert.ok(movedSearch.results.some((entry: { id:string }) => entry.id === 'fresh-overflow'));
+
+
+  await db.query("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key) VALUES(1,$1,'budget-tail-team.md',$2)",
+    [root.id, randomUUID()]);
+  const older = Array.from({ length: 19 }, (_, i) => {
+    const itemId = 'tail-old-' + i;
+    const name = 'budget-tail-old-' + i + '.txt';
+    items.set(itemId, file(itemId, name, i === 18 ? 'other' : 'nested'));
+    return { root_id: 'chosen', parent_id: 'nested', item_id: itemId, folded_name: name, uploaded_at: new Date().toISOString() };
+  });
+  await db.query('UPDATE personal_drive_connection SET recent_uploads=recent_uploads || $2::jsonb WHERE id=$1',
+    [id, JSON.stringify(older)]);
+
+  let releaseTailPage!: () => void;
+  holdTailPage = new Promise(resolve => { releaseTailPage = resolve; });
+  holdIndex = new Promise(resolve => { releaseIndex = resolve; });
+  try {
+    await uploadFresh('nested', 'budget-tail-new.txt');
+    await page.getByRole('textbox', { name:'통합 검색어' }).fill('budget-tail');
+    await page.getByRole('button', { name:'검색', exact:true }).click();
+    await page.getByRole('link', { name:'budget-tail-team.md' }).waitFor({ timeout:5000 });
+    await page.getByRole('link', { name:'budget-tail-new.txt', exact:true }).waitFor({ timeout:5000 });
+    await page.getByText('저장소를 검색하는 중…', { exact:true }).waitFor({ timeout:5000 });
+    assert.deepEqual(tailItemReads, []);
+  } finally {
+    releaseTailPage();
+    holdTailPage = undefined;
+    releaseIndex();
+    holdIndex = undefined;
+  }
+  await page.getByText('저장소를 검색하는 중…', { exact:true }).waitFor({ state:'hidden', timeout:5000 });
+  for (const i of [0, 16, 17])
+    assert.equal(await page.getByRole('link', { name:'budget-tail-old-' + i + '.txt', exact:true }).count(), 1);
+  assert.equal(await page.getByRole('link', { name:'budget-tail-old-18.txt', exact:true }).count(), 0);
+  assert.deepEqual(tailItemReads.sort(), ['tail-old-17', 'tail-old-18']);
   assert.equal((await owner.request.delete(origin + '/api/personal-drives/' + id + '/root?root=second', { headers:{ Origin:origin } })).status(),200);
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/preview?root=second&item=second-file')).status(),404);
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/folder')).status(),200);
