@@ -8,7 +8,7 @@ import type { Settings } from './drive.js';
 import { HttpError, nameOf, transaction } from './drive-db.js';
 import { searchFiles } from './drive-reads.js';
 import { oneDrive, oneDrivePreviewLimit, oneDrivePreviewType, oneDriveToken, outsideOneDriveFolder, providerId, safeOneDriveUrl, type OneDriveItem } from './onedrive.js';
-import { foldedName, recentPersonalUploadMatches, rememberPersonalUpload } from './personal-upload-search.js';
+import { foldedName, recentPersonalUploadMatches, rememberPersonalUpload, rememberVerifiedUploadParents } from './personal-upload-search.js';
 import { openSecret, sealSecret } from '../../../scripts/recovery/storage.mjs';
 
 const callbackPath = '/api/personal-drives/callback';
@@ -307,6 +307,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       }
       const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(12000)]);
       const verify = scope(token, signal, id => reads.run(() => graph.get(token, id, signal)), true);
+      const updatedParents: { root_id: string; item_id: string; parent_id: string }[] = [];
       const byRoot = await Promise.all(roots.map(async (root) => {
         const key = JSON.stringify([user.id, entry.id, root.id, sha256(nameQuery)]);
         const hints = recentSearchHints.get(key);
@@ -316,6 +317,9 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
           if (warm && awaitingIndex) verify.prefetch(warm.candidates, reads.available);
         };
         const parentIds = new Set<string>();
+        const recentUploads = uploads.filter(upload => upload.connection_id === entry.id && upload.root_id === root.id);
+        const recordedParents = [...new Set(recentUploads.map(upload => upload.parent_id)
+          .filter((id): id is string => id !== null && id !== root.id && providerId.safeParse(id).success))];
         const results = new Map<string, PersonalMatch>();
         const add = (item: OneDriveItem) => {
           const query = new URLSearchParams({ root: root.id, item: item.id });
@@ -332,13 +336,15 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
             }
           }
         };
-        const check = async (id: string, filenameMatch = false) => {
+        const check = async (id: string, upload?: (typeof recentUploads)[number]) => {
           try {
             const current = await verify(root.id, id);
-            if (current.file && (!filenameMatch || foldedName(current.name).includes(nameQuery))) {
+            if (current.file && (!upload || foldedName(current.name).includes(nameQuery))) {
               add(current);
-              if (filenameMatch) {
+              if (upload) {
                 if (current.parentId && current.parentId !== root.id) parentIds.add(current.parentId);
+                if (current.parentId && current.parentId !== upload.parent_id)
+                  updatedParents.push({ root_id: root.id, item_id: id, parent_id: current.parentId });
                 prefetchCandidates();
               }
             }
@@ -347,9 +353,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
             return !(error instanceof HttpError) || error.status !== 404;
           }
         };
-        const recentSearch = Promise.all(uploads
-          .filter(upload => upload.connection_id === entry.id && upload.root_id === root.id)
-          .map(upload => check(upload.item_id, true)));
+        const recentSearch = Promise.all(recentUploads.map(upload => check(upload.item_id, upload)));
         const listSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
         const direct = graph.list(token, root.id, undefined, listSignal).then(({ entries }) => {
           for (const item of entries) {
@@ -366,13 +370,16 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
           awaitingIndex = false;
           return true;
         });
-        // Warm the ancestry of recent uploads first, then use spare capacity for index candidates.
+        // Uploaded-file parents are available even when the temporary search hints have expired.
         // An ID only schedules a live read. It never grants access or contributes a search hit.
-        if (warm) {
+        if (recordedParents.length || warm) {
           queueMicrotask(() => {
-            verify.prefetch(warm.parents, reads.available);
+            const parents = [...new Set([...recordedParents, ...(warm?.parents ?? [])])].slice(0, 2);
+            verify.prefetch(parents, reads.available);
             prefetchCandidates();
           });
+        }
+        if (warm) {
           void recentSearch.then(prefetchCandidates);
         }
         const [, recentChecks, indexFailed] = await Promise.all([direct, recentSearch, indexed]);
@@ -396,6 +403,11 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
           }),
         ];
       }));
+      if (updatedParents.length && !signal.aborted) {
+        await rememberVerifiedUploadParents(db, entry.id, user.id, updatedParents).catch(() => {
+          console.warn('OneDrive upload parent lookup metadata could not be updated');
+        });
+      }
       const unique = new Map<string, PersonalMatch>();
       for (const hit of byRoot.flat()) {
         if (!unique.has(hit.id)) unique.set(hit.id, hit);
@@ -513,7 +525,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const target = await scope(token, AbortSignal.timeout(12000))(root.id, folder);
     if (!target.folder) throw new HttpError(404, '업로드할 OneDrive 폴더를 찾을 수 없습니다.');
     const saved = await graph.upload(token, target.id, nameOf(req.query.name), req.body, AbortSignal.timeout(60000));
-    const immediatelySearchable = await rememberPersonalUpload(db, entry.id, entry.account_id, root.id, saved)
+    const immediatelySearchable = await rememberPersonalUpload(db, entry.id, entry.account_id, root.id, target.id, saved)
       .catch(() => {
         console.warn('OneDrive upload succeeded but immediate search metadata could not be saved');
         return false;
