@@ -8,6 +8,7 @@ import type { Settings } from './drive.js';
 import { HttpError, nameOf, transaction } from './drive-db.js';
 import { searchFiles } from './drive-reads.js';
 import { oneDrive, oneDrivePreviewLimit, oneDrivePreviewType, oneDriveToken, providerId, safeOneDriveUrl, type OneDriveItem } from './onedrive.js';
+import { foldedName, recentPersonalUploadMatches, rememberPersonalUpload } from './personal-upload-search.js';
 import { openSecret, sealSecret } from '../../../scripts/recovery/storage.mjs';
 
 const callbackPath = '/api/personal-drives/callback';
@@ -27,6 +28,7 @@ type Connection = {
   id: string; account_id: string; provider: 'onedrive'; sealed_token: string;
   root_id: string | null; root_name: string | null; additional_roots: DriveRoot[];
 };
+const connectionFields = 'p.id,p.account_id,p.provider,p.sealed_token,p.root_id,p.root_name,p.additional_roots';
 const selectedFolders = (entry: Connection): DriveRoot[] => entry.root_id === null
   ? [] : [{ id: entry.root_id, name: entry.root_name! }, ...entry.additional_roots];
 const publicConnection = (entry: Connection) => ({
@@ -40,7 +42,6 @@ const publicItem = ({ id, name, folder, size, mimeType, createdAt, modifiedAt }:
   preview: size !== null && size <= oneDrivePreviewLimit ? oneDrivePreviewType(mimeType) : null,
 });
 const usable = (entry: OneDriveItem) => !entry.remote && (entry.folder || entry.file);
-const foldedName = (value: string) => value.normalize('NFC').toLowerCase();
 
 function parse<T>(schema: z.ZodType<T>, value: unknown, message: string): T {
   const result = schema.safeParse(value);
@@ -72,7 +73,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   const itemId = (value: unknown) => parse(providerId, value, 'OneDrive 항목을 확인하세요.');
   async function connection(account: Actor, id: string, tx?: PoolClient) {
     const { rows: [entry] } = await (tx ?? db).query<Connection>(
-      'SELECT p.* FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.id=$1 AND p.account_id=$2 AND a.acnt_stts_cd=$3' +
+      `SELECT ${connectionFields} FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.id=$1 AND p.account_id=$2 AND a.acnt_stts_cd=$3` +
         (tx ? ' FOR UPDATE OF p' : ''),
       [id, account.id, 'active'],
     );
@@ -93,7 +94,8 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       const entry = await connection(user, id, tx);
       const [first, ...rest] = update(selectedFolders(entry));
       const { rows: [updated] } = await tx.query<Connection>(
-        'UPDATE personal_drive_connection SET root_id=$2,root_name=$3,additional_roots=$4 WHERE id=$1 RETURNING *',
+        `UPDATE personal_drive_connection p SET root_id=$2,root_name=$3,additional_roots=$4
+          WHERE p.id=$1 RETURNING ${connectionFields}`,
         [entry.id, first?.id ?? null, first?.name ?? null, JSON.stringify(rest)],
       );
       return publicConnection(updated);
@@ -108,7 +110,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     if (!expiresSoon(token.expiresAt)) return token.access;
     return transaction(db, async (tx) => {
       const { rows: [locked] } = await tx.query<Connection>(
-        'SELECT p.* FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.id=$1 AND p.account_id=$2 AND a.acnt_stts_cd=$3 FOR UPDATE OF p',
+        `SELECT ${connectionFields} FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.id=$1 AND p.account_id=$2 AND a.acnt_stts_cd=$3 FOR UPDATE OF p`,
         [entry.id, entry.account_id, 'active'],
       );
       if (!locked) throw new HttpError(404, '개인 드라이브 연결을 찾을 수 없습니다.');
@@ -198,7 +200,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   });
 
   const connections = async (user: Actor) => (await db.query<Connection>(
-    'SELECT p.* FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.account_id=$1 AND a.acnt_stts_cd=$2 ORDER BY p.created_at,p.id',
+    `SELECT ${connectionFields} FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.account_id=$1 AND a.acnt_stts_cd=$2 ORDER BY p.created_at,p.id`,
     [user.id, 'active'],
   )).rows;
   router.get('/', async (_req, res) => {
@@ -227,7 +229,8 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const question = parse(z.string().trim().min(1).max(200), req.query.q, '검색어를 확인하세요.');
     const nameQuery = foldedName(question);
     const user = actor(res);
-    const personal = (await connections(user)).filter(entry => entry.root_id !== null);
+    const [registered, uploads] = await Promise.all([connections(user), recentPersonalUploadMatches(db, user.id, nameQuery)]);
+    const personal = registered.filter(entry => entry.root_id !== null);
     const failures: { source: string; reason: string }[] = [];
     const team = user.space_id
       ? searchFiles(db, user.space_id, question, 20).then((hits) => hits.map((hit) => ({
@@ -259,6 +262,20 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
             href: '/api/personal-drives/' + entry.id + '/open?' + query,
           });
         };
+        const recent = async () => {
+          let failed = false;
+          for (const upload of uploads) {
+            if (upload.connection_id !== entry.id || upload.root_id !== root.id) continue;
+            try {
+              const current = await verify(root.id, upload.item_id);
+              if (current.file && foldedName(current.name).includes(nameQuery)) add(current);
+            } catch (error) {
+              if (!(error instanceof HttpError) || error.status !== 404) failed = true;
+            }
+          }
+          return failed;
+        };
+        const recentSearch = recent();
         // A newly uploaded file can be listed before Microsoft adds it to the search index.
         const direct = graph.list(token, root.id, undefined, AbortSignal.timeout(5000)).then(({ entries }) => {
           for (const item of entries) {
@@ -278,8 +295,8 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
             }
           }
         } catch { indexFailed = true; }
-        await direct;
-        if (indexFailed) failureFor(root, results.size > 0);
+        const [, recentFailed] = await Promise.all([direct, recentSearch]);
+        if (indexFailed || recentFailed) failureFor(root, results.size > 0);
         return [...results.values()];
       }));
       const unique = new Map<string, PersonalMatch>();
@@ -395,7 +412,12 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const target = await scope(token, AbortSignal.timeout(12000))(root.id, folder);
     if (!target.folder) throw new HttpError(404, '업로드할 OneDrive 폴더를 찾을 수 없습니다.');
     const saved = await graph.upload(token, target.id, nameOf(req.query.name), req.body, AbortSignal.timeout(60000));
-    res.status(201).json(publicItem(saved));
+    const immediatelySearchable = await rememberPersonalUpload(db, entry.id, entry.account_id, root.id, saved)
+      .catch(() => {
+        console.warn('OneDrive upload succeeded but immediate search metadata could not be saved');
+        return false;
+      });
+    res.status(201).json({ ...publicItem(saved), immediatelySearchable });
   });
 
   router.delete('/:id', async (req, res) => {

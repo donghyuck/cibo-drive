@@ -153,6 +153,7 @@ function PersonalFolder({ connection, onBack, onChange }: {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [uploadWarning, setUploadWarning] = useState('');
   const [revision, setRevision] = useState(0);
   const path = base + '/' + connection.id;
   const roots = connection.roots;
@@ -221,7 +222,12 @@ function PersonalFolder({ connection, onBack, onChange }: {
                   if (file.size > 16 * 1024 ** 2)
                     throw new Error(label('파일당 최대 16 MiB까지 올릴 수 있습니다.', 'Files can be up to 16 MiB.'));
                   const query = new URLSearchParams({ name: file.name, folder: result.current.id, root: selectedId! });
-                  await api(path + '/upload?' + query, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+                  setUploadWarning('');
+                  const uploaded = await api(path + '/upload?' + query, {
+                    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+                  });
+                  if (uploaded.immediatelySearchable === false)
+                    setUploadWarning(label('파일은 업로드됐지만 검색 반영이 지연될 수 있습니다.', 'The file was uploaded. It may take time to appear in search.'));
                   setRevision(n => n + 1);
                 });
               }} />
@@ -251,6 +257,7 @@ function PersonalFolder({ connection, onBack, onChange }: {
       )}
       {selecting && <p className="personal-muted">{label('이 폴더와 하위 항목을 Cibo Drive에서 사용할 수 있습니다.', 'Cibo Drive can access this folder and its descendants.')}</p>}
       {error && <p role="alert">{error}</p>}
+      {uploadWarning && <p role="status">{uploadWarning}</p>}
       {loading && <p role="status">{label('폴더를 불러오는 중…', 'Loading folder…')}</p>}
       {busy && <p role="status">{label('OneDrive 요청을 처리하는 중…', 'Working with OneDrive…')}</p>}
       {result && !result.entries.length && <p>{label('표시할 항목이 없습니다.', 'No items to display.')}</p>}

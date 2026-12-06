@@ -271,8 +271,11 @@ test('existing file links and retained versions survive storage migration and al
     fileB,
   ]);
   await src.db.query(
-    "INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token) VALUES($1,$2,'onedrive','fixture-only')",
-    [randomUUID(), user],
+    `INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,root_id,root_name,recent_uploads)
+     VALUES($1,$2,'onedrive','fixture-only','private-root','Private folder',$3)`,
+    [randomUUID(), user, JSON.stringify([{
+      root_id:'private-root', item_id:'fixture-private-file', folded_name:'private file name', uploaded_at:new Date().toISOString(),
+    }])],
   );
   await src.db.query(
     "INSERT INTO personal_drive_oauth VALUES($1,$2,'fixture-session','fixture-verifier',now()+interval '10 minutes')",
