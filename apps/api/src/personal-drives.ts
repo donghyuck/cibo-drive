@@ -52,7 +52,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown, message: string): T {
 function limitSearchReads(max: number) {
   let active = 0;
   const waiting: (() => void)[] = [];
-  return async <T>(read: () => Promise<T>) => {
+  const run = async <T>(read: () => Promise<T>) => {
     if (active >= max) await new Promise<void>(resolve => waiting.push(resolve));
     else active++;
     try { return await read(); }
@@ -62,6 +62,7 @@ function limitSearchReads(max: number) {
       else active--;
     }
   };
+  return { run, available: () => active < max };
 }
 
 export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Request) => string) {
@@ -77,6 +78,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   }, settings.personalDriveFetch);
   const router = express.Router();
   const callback = express.Router();
+  const recentSearchHints = new Map<string, { ids: string[]; until: number }>();
   const cookieOptions = {
     path: callbackPath, secure: origin.startsWith('https:'), httpOnly: true, sameSite: 'lax' as const,
   };
@@ -142,14 +144,20 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   // Validate the live ancestry, including when a file was moved after search.
   function scope(token: string, signal: AbortSignal, read = (id: string) => graph.get(token, id, signal), usePathExclusion = false) {
     const reads = new Map<string, Promise<OneDriveItem>>();
+    const speculative = new Map<string, Promise<OneDriveItem>>();
     const get = (id: string) => {
       const previous = reads.get(id);
       if (previous) return previous;
-      const pending = read(id);
+      const early = speculative.get(id);
+      speculative.delete(id);
+      const pending = early ? early.catch(error => {
+        if (signal.aborted || (error instanceof HttpError && error.status !== 502)) throw error;
+        return read(id);
+      }) : read(id);
       reads.set(id, pending);
       return pending;
     };
-    return async (root: string, id: string) => {
+    const verify = async (root: string, id: string) => {
       const [item, folder] = await Promise.all([
         get(id),
         usePathExclusion ? get(root).catch(() => null) : null,
@@ -166,6 +174,19 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       }
       throw new HttpError(404, '선택한 OneDrive 폴더의 항목을 찾을 수 없습니다.');
     };
+    return Object.assign(verify, {
+      prefetch(ids: string[], available: () => boolean) {
+        for (const id of ids) {
+          if (signal.aborted || !available()) break;
+          if (reads.has(id) || speculative.has(id)) continue;
+          const pending = read(id);
+          speculative.set(id, pending);
+          void pending.catch(() => {
+            if (speculative.get(id) === pending) speculative.delete(id);
+          });
+        }
+      },
+    });
   }
 
   callback.get('/', async (req, res) => {
@@ -265,7 +286,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       res.write('data: ' + JSON.stringify({ results, failures: done ? failures : [], done }) + '\n\n');
     };
     const streamedPersonal = new Set<string>();
-    const read = limitSearchReads(6);
+    const reads = limitSearchReads(6);
     const team = user.space_id
       ? searchFiles(db, user.space_id, question, 20).then((hits) => hits.map((hit) => ({
           id: hit.id as string, name: hit.name as string, location: (hit.location as string[]) ?? [],
@@ -287,8 +308,11 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         return [];
       }
       const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(12000)]);
-      const verify = scope(token, signal, id => read(() => graph.get(token, id, signal)), true);
+      const verify = scope(token, signal, id => reads.run(() => graph.get(token, id, signal)), true);
       const byRoot = await Promise.all(roots.map(async (root) => {
+        const key = JSON.stringify([user.id, entry.id, root.id, sha256(nameQuery)]);
+        const hints = recentSearchHints.get(key);
+        const parentIds = new Set<string>();
         const results = new Map<string, PersonalMatch>();
         const add = (item: OneDriveItem) => {
           const query = new URLSearchParams({ root: root.id, item: item.id });
@@ -308,7 +332,10 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         const check = async (id: string, filenameMatch = false) => {
           try {
             const current = await verify(root.id, id);
-            if (current.file && (!filenameMatch || foldedName(current.name).includes(nameQuery))) add(current);
+            if (current.file && (!filenameMatch || foldedName(current.name).includes(nameQuery))) {
+              add(current);
+              if (filenameMatch && current.parentId && current.parentId !== root.id) parentIds.add(current.parentId);
+            }
             return false;
           } catch (error) {
             return !(error instanceof HttpError) || error.status !== 404;
@@ -329,7 +356,19 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
           const checked = await Promise.all(providerOrder.map(id => check(id)));
           return checked.some(Boolean);
         }).catch(() => true);
+        // These IDs schedule live reads only. A current match and current ancestry are still required.
+        if (hints && hints.until > Date.now())
+          queueMicrotask(() => verify.prefetch(hints.ids, reads.available));
         const [, recentChecks, indexFailed] = await Promise.all([direct, recentSearch, indexed]);
+        if (!signal.aborted) {
+          const ids = [...new Set([...parentIds, ...providerOrder])].slice(0, 4);
+          recentSearchHints.delete(key);
+          if (ids.length) {
+            if (recentSearchHints.size >= 128)
+              recentSearchHints.delete(recentSearchHints.keys().next().value!);
+            recentSearchHints.set(key, { ids, until: Date.now() + 60_000 });
+          }
+        }
         if (indexFailed || recentChecks.some(Boolean)) failureFor(root, results.size > 0);
         const ranked = new Set(providerOrder);
         return [
