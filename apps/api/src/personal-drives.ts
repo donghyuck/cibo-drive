@@ -202,13 +202,13 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       : Promise.resolve([]);
     const matches = await Promise.all(personal.map(async (entry) => {
       const source = 'OneDrive · ' + entry.root_name;
+      const results: { id: string; name: string; location: string[]; source: string; href: string }[] = [];
       try {
         const token = await validToken(entry);
         const signal = AbortSignal.timeout(12000);
         const root = entry.root_id!;
         const found = await graph.search(token, root, question, signal);
         const verify = scope(token, signal);
-        const results = [];
         for (const entryFound of found.entries) {
           if (!usable(entryFound) || !entryFound.file) continue;
           try {
@@ -222,11 +222,13 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
             if (!(error instanceof HttpError) || error.status !== 404) throw error;
           }
         }
-        return results;
       } catch {
-        failures.push({ source, reason: 'OneDrive를 검색하지 못했습니다. 연결 상태를 확인하세요.' });
-        return [];
+        failures.push({
+          source,
+          reason: results.length ? '일부 OneDrive 검색 결과만 확인했습니다.' : 'OneDrive를 검색하지 못했습니다. 연결 상태를 확인하세요.',
+        });
       }
+      return results;
     }));
     res.json({ results: [...await team, ...matches.flat()], failures });
   });

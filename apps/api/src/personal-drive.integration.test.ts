@@ -54,8 +54,9 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     }
     if (path.includes('/chosen/search(')) {
       // The server must discard results outside the selected subtree even if a provider returns them.
-      return Response.json({ value: [items.get('inside'), items.get('excluded')] });
+      return Response.json({ value: [items.get('inside'), items.get('excluded'), file('throttled', 'budget-unverified.txt', 'chosen')] });
     }
+    if (path.endsWith('/items/throttled')) return Response.json({}, { status: 429 });
     if (path === '/v1.0/me/drive/items/chosen:/uploaded.txt:/content') {
       assert.equal(init?.method,'PUT');
       assert.equal(url.searchParams.get('@microsoft.graph.conflictBehavior'),'fail');
@@ -146,6 +147,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('link', { name:'budget-team.md' }).waitFor();
   await page.getByRole('link', { name:'budget-personal.txt' }).waitFor();
   assert.equal(await page.getByRole('link', { name:'budget-outside.txt' }).count(), 0);
+  assert.equal(await page.getByRole('link', { name:'budget-unverified.txt' }).count(), 0);
+  await page.getByText('일부 OneDrive 검색 결과만 확인했습니다.', { exact: false }).waitFor();
   items.set('inside', file('inside', 'budget-personal.txt', 'other'));
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=inside', {maxRedirects:0})).status(), 404);
   await nav.getByRole('button', {name:'플러그인', exact:true}).click();
