@@ -34,6 +34,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   const items = new Map<string, ReturnType<typeof folder> | ReturnType<typeof file>>([
     ['root', folder('root', 'OneDrive')], ['chosen', folder('chosen', '문서', 'root')],
     ['other', folder('other', '범위 밖', 'root')], ['inside', file('inside', 'budget-personal.txt', 'chosen')],
+    ['nested', folder('nested', '하위 폴더', 'chosen')],
     ['second', folder('second', '보관', 'root')], ['second-file', file('second-file', 'budget-photo.png', 'second')],
     ['excluded', file('excluded', 'budget-outside.txt', 'other')],
   ]);
@@ -59,7 +60,17 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     if (path === '/v1.0/me/drive/root') return Response.json(items.get('root'));
     if (path.endsWith('/children')) {
       const id = path.split('/').at(-2);
-      return Response.json({ value: [...items.values()].filter((item) => item.parentReference?.id === id) });
+      const value = [...items.values()].filter((item) => item.parentReference?.id === id);
+      if (id === 'chosen' && items.has('fresh-overflow')) {
+        if (url.searchParams.get('$skiptoken') === 'second-page')
+          return Response.json({ value: [items.get('fresh-overflow')] });
+        const filler = Array.from({ length: 60 }, (_, index) => file('filler-' + index, 'filler-' + index + '.txt', 'chosen'));
+        return Response.json({
+          value: [...value.filter(item => item.id !== 'fresh-overflow'), ...filler].slice(0, 60),
+          '@odata.nextLink': 'https://graph.microsoft.com/v1.0/me/drive/items/chosen/children?$skiptoken=second-page',
+        });
+      }
+      return Response.json({ value });
     }
     if (path.includes('/chosen/search(')) {
       // The server must discard results outside the selected subtree even if a provider returns them.
@@ -80,6 +91,15 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
       const added = file('uploaded', 'uploaded.txt', 'chosen');
       items.set(added.id, added);
       uploaded = true;
+      return Response.json(added, { status: 201 });
+    }
+    if (path === '/v1.0/me/drive/items/nested:/budget-fresh-nested.txt:/content' ||
+        path === '/v1.0/me/drive/items/chosen:/budget-fresh-overflow.txt:/content') {
+      assert.equal(init?.method, 'PUT');
+      const nested = path.includes('nested:/');
+      const added = nested ? file('fresh-nested', 'budget-fresh-nested.txt', 'nested')
+        : file('fresh-overflow', 'budget-fresh-overflow.txt', 'chosen');
+      items.set(added.id, added);
       return Response.json(added, { status: 201 });
     }
     const found = items.get(path.split('/').at(-1)!);
@@ -143,7 +163,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button', { name:'문서', exact:true }).click();
   await page.getByRole('button', { name:'이 폴더 연결', exact:true }).click();
   await page.getByRole('button', { name:'budget-personal.txt' }).waitFor();
-  await db.query('ALTER TABLE personal_drive_connection DROP COLUMN additional_roots');
+  await db.query('ALTER TABLE personal_drive_connection DROP COLUMN additional_roots, DROP COLUMN recent_uploads');
   await migrate(db);
   const opened = await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=inside', { maxRedirects:0 });
   assert.equal(opened.status(), 303);
@@ -185,17 +205,42 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByLabel('연결된 폴더').selectOption('chosen');
   await page.getByRole('button', { name:'uploaded.txt', exact:true }).waitFor();
 
+  async function uploadFresh(folderId: string, name: string) {
+    const query = new URLSearchParams({ root:'chosen', folder:folderId, name });
+    const response = await owner.request.post(origin + '/api/personal-drives/' + id + '/upload?' + query, {
+      headers: { Origin:origin, 'Content-Type':'application/octet-stream' }, data:Buffer.from('new content'),
+    });
+    assert.equal(response.status(),201);
+    assert.equal((await response.json()).immediatelySearchable,true);
+  }
+  await uploadFresh('nested', 'budget-fresh-nested.txt');
+  await uploadFresh('chosen', 'budget-fresh-overflow.txt');
+  const folderUrl = origin + '/api/personal-drives/' + id + '/folder';
+  const firstPage = await (await owner.request.get(folderUrl)).json();
+  assert.equal(firstPage.entries.length,60);
+  assert.ok(!firstPage.entries.some((entry: { id:string }) => entry.id === 'fresh-overflow' || entry.id === 'fresh-nested'));
+  const nextPage = await (await owner.request.get(folderUrl + '?cursor=' + firstPage.cursor)).json();
+  assert.equal(nextPage.entries[0].id,'fresh-overflow');
+
   await nav.getByRole('button', { name:'통합 검색', exact:true }).click();
   await page.getByRole('textbox', { name:'통합 검색어' }).fill('budget');
   await page.getByRole('button', { name:'검색', exact:true }).click();
   await page.getByRole('link', { name:'budget-team.md' }).waitFor();
   await page.getByRole('link', { name:'budget-personal.txt' }).waitFor();
   await page.getByRole('link', { name:'budget-photo.png' }).waitFor();
+  await page.getByRole('link', { name:'budget-fresh-nested.txt', exact:true }).waitFor();
+  await page.getByRole('link', { name:'budget-fresh-overflow.txt', exact:true }).waitFor();
   assert.equal(await page.getByRole('link', { name:'budget-outside.txt' }).count(), 0);
   assert.equal(await page.getByRole('link', { name:'budget-unverified.txt' }).count(), 0);
   await page.getByText('일부 OneDrive 검색 결과만 확인했습니다.', { exact: false }).waitFor();
   items.set('inside', file('inside', 'budget-personal.txt', 'other'));
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=inside', {maxRedirects:0})).status(), 404);
+  const otherSearch = await (await other.request.get(origin + '/api/personal-drives/search?q=budget-fresh')).json();
+  assert.ok(!otherSearch.results.some((entry: { id:string }) => entry.id.startsWith('fresh-')));
+  items.set('fresh-nested', file('fresh-nested','budget-fresh-nested.txt','other'));
+  const movedSearch = await (await owner.request.get(origin + '/api/personal-drives/search?q=budget-fresh')).json();
+  assert.ok(!movedSearch.results.some((entry: { id:string }) => entry.id === 'fresh-nested'));
+  assert.ok(movedSearch.results.some((entry: { id:string }) => entry.id === 'fresh-overflow'));
   assert.equal((await owner.request.delete(origin + '/api/personal-drives/' + id + '/root?root=second', { headers:{ Origin:origin } })).status(),200);
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/preview?root=second&item=second-file')).status(),404);
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/folder')).status(),200);
