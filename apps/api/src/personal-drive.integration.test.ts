@@ -39,6 +39,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     ['excluded', file('excluded', 'budget-outside.txt', 'other')],
   ]);
   let uploaded = false, attempts = 0;
+  let holdIndex: Promise<void> | undefined;
   const mock: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     if (url.hostname === 'westus21-mediap.svc.ms' || url.hostname === 'my.microsoftpersonalcontent.com') {
@@ -73,6 +74,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
       return Response.json({ value });
     }
     if (path.includes('/chosen/search(')) {
+      await holdIndex;
       // The server must discard results outside the selected subtree even if a provider returns them.
       return Response.json({ value: [items.get('inside'), items.get('excluded'), file('throttled', 'budget-unverified.txt', 'chosen')] });
     }
@@ -222,10 +224,20 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   const nextPage = await (await owner.request.get(folderUrl + '?cursor=' + firstPage.cursor)).json();
   assert.equal(nextPage.entries[0].id,'fresh-overflow');
 
-  await nav.getByRole('button', { name:'통합 검색', exact:true }).click();
-  await page.getByRole('textbox', { name:'통합 검색어' }).fill('budget');
-  await page.getByRole('button', { name:'검색', exact:true }).click();
-  await page.getByRole('link', { name:'budget-team.md' }).waitFor();
+  let releaseIndex!: () => void;
+  holdIndex = new Promise(resolve => { releaseIndex = resolve; });
+  try {
+    await nav.getByRole('button', { name:'통합 검색', exact:true }).click();
+    await page.getByRole('textbox', { name:'통합 검색어' }).fill('budget');
+    await page.getByRole('button', { name:'검색', exact:true }).click();
+    await page.getByRole('link', { name:'budget-team.md' }).waitFor({ timeout:5000 });
+    await page.getByRole('link', { name:'budget-fresh-nested.txt', exact:true }).waitFor({ timeout:5000 });
+    await page.getByRole('link', { name:'budget-fresh-overflow.txt', exact:true }).waitFor({ timeout:5000 });
+    assert.ok(await page.getByText('저장소를 검색하는 중…', { exact:true }).isVisible());
+  } finally {
+    releaseIndex();
+    holdIndex = undefined;
+  }
   await page.getByRole('link', { name:'budget-personal.txt' }).waitFor();
   await page.getByRole('link', { name:'budget-photo.png' }).waitFor();
   await page.getByRole('link', { name:'budget-fresh-nested.txt', exact:true }).waitFor();

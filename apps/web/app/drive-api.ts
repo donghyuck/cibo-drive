@@ -11,7 +11,7 @@ export function expectTeam(space: number | null) {
   expectedTeam = space;
 }
 
-export async function api(path: string, init?: RequestInit) {
+export async function apiResponse(path: string, init?: RequestInit) {
   const headers = new Headers(init?.headers);
   if (expectedTeam !== undefined && !sessionRoutes.has(path))
     headers.set('X-Cibo-Team', String(expectedTeam ?? 0));
@@ -27,6 +27,10 @@ export async function api(path: string, init?: RequestInit) {
       ),
       { status: res.status },
     );
+  return res;
+}
+export async function api(path: string, init?: RequestInit) {
+  const res = await apiResponse(path, init);
   return res.status === 204 ? null : res.json();
 }
 export function post(path: string, body: object) {
