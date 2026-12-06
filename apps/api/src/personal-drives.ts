@@ -62,7 +62,7 @@ function limitSearchReads(max: number) {
       else active--;
     }
   };
-  return { run, available: () => active < max };
+  return { run, available: () => active < max - 1 };
 }
 
 export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Request) => string) {
@@ -181,9 +181,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
           if (reads.has(id) || speculative.has(id)) continue;
           const pending = read(id);
           speculative.set(id, pending);
-          void pending.catch(() => {
-            if (speculative.get(id) === pending) speculative.delete(id);
-          });
+          void pending.catch(() => {});
         }
       },
     });
@@ -361,7 +359,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
           queueMicrotask(() => verify.prefetch(hints.ids, reads.available));
         const [, recentChecks, indexFailed] = await Promise.all([direct, recentSearch, indexed]);
         if (!signal.aborted) {
-          const ids = [...new Set([...parentIds, ...providerOrder])].slice(0, 4);
+          const ids = [...new Set([...providerOrder, ...parentIds])].slice(0, 4);
           recentSearchHints.delete(key);
           if (ids.length) {
             if (recentSearchHints.size >= 128)
