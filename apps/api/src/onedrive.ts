@@ -1,0 +1,159 @@
+import { z } from 'zod';
+import { HttpError, nameOf } from './drive-db.js';
+
+const authority = 'https://login.microsoftonline.com/consumers/oauth2/v2.0';
+const graph = 'https://graph.microsoft.com/v1.0';
+const scopes = 'offline_access https://graph.microsoft.com/Files.ReadWrite';
+const fields = 'id,name,folder,file,remoteItem,webUrl,parentReference,size';
+export const providerId = z.string().regex(/^[A-Za-z0-9_!][A-Za-z0-9_!.:=-]{0,254}$/);
+const itemShape = z.object({
+  id: providerId,
+  name: z.string(),
+  folder: z.object({}).nullish(),
+  file: z.object({}).nullish(),
+  remoteItem: z.unknown().optional(),
+  webUrl: z.string().optional(),
+  size: z.number().optional(),
+  parentReference: z.object({ id: providerId.optional() }).optional(),
+});
+const tokenResponse = z.object({
+  access_token: z.string().min(1),
+  refresh_token: z.string().min(1).optional(),
+  expires_in: z.number().int().positive(),
+});
+export const oneDriveToken = z.object({
+  access: z.string().min(1),
+  refresh: z.string().min(1),
+  expiresAt: z.number(),
+});
+export type OneDriveToken = z.infer<typeof oneDriveToken>;
+
+function fail(status: number): never {
+  if (status === 401 || status === 403)
+    throw new HttpError(403, 'OneDrive 권한을 확인하거나 다시 연결하세요.');
+  if (status === 404)
+    throw new HttpError(404, 'OneDrive 항목을 찾을 수 없습니다.');
+  if (status === 409 || status === 412)
+    throw new HttpError(409, '같은 이름의 파일이 이미 있습니다.');
+  if (status === 429)
+    throw new HttpError(429, 'OneDrive 요청이 많습니다. 잠시 후 다시 시도하세요.');
+  throw new HttpError(502, 'OneDrive에서 응답을 가져오지 못했습니다.');
+}
+
+function item(row: z.infer<typeof itemShape>) {
+  return {
+    id: row.id,
+    name: row.name,
+    folder: Boolean(row.folder),
+    file: Boolean(row.file),
+    remote: row.remoteItem != null,
+    size: row.size ?? null,
+    parentId: row.parentReference?.id ?? null,
+    webUrl: row.webUrl ?? null,
+  };
+}
+export type OneDriveItem = ReturnType<typeof item>;
+export function safeOneDriveUrl(link: string | null) {
+  if (!link || !URL.canParse(link)) return null;
+  const url = new URL(link);
+  return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+    /^(?:onedrive\.live\.com|1drv\.ms)$/i.test(url.hostname) ? url.href : null;
+}
+
+export function oneDrive(
+  config: { clientId: string; clientSecret: string; redirectUri: string },
+  http: typeof fetch = fetch,
+) {
+  async function call(url: string, init: RequestInit, signal?: AbortSignal) {
+    let response: Response;
+    try {
+      response = await http(url, { ...init, redirect: 'error', signal: signal ?? AbortSignal.timeout(15000) });
+    } catch {
+      throw new HttpError(502, 'OneDrive 연결을 확인하세요.');
+    }
+    if (!response.ok) {
+      // Never forward a provider's error payload or credentials to the browser.
+      await response.body?.cancel().catch(() => {});
+      if (url === authority + '/token' && response.status === 400)
+        throw new HttpError(403, 'OneDrive를 다시 연결하세요.');
+      fail(response.status);
+    }
+    try { return await response.json(); }
+    catch { throw new HttpError(502, 'OneDrive 응답 형식이 올바르지 않습니다.'); }
+  }
+  async function exchange(fields: Record<string, string>, previous?: string): Promise<OneDriveToken> {
+    const response = await call(authority + '/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: config.clientId, client_secret: config.clientSecret,
+        scope: scopes, redirect_uri: config.redirectUri, ...fields,
+      }),
+    });
+    const parsed = tokenResponse.safeParse(response);
+    if (!parsed.success) throw new HttpError(502, 'OneDrive 인증 응답을 확인하세요.');
+    const token = parsed.data;
+    const refresh = token.refresh_token ?? previous;
+    if (!refresh) throw new HttpError(502, 'OneDrive 인증 응답을 확인하세요.');
+    return { access: token.access_token, refresh, expiresAt: Date.now() + token.expires_in * 1000 };
+  }
+  const nodePath = (id: string | null) =>
+    id ? '/me/drive/items/' + encodeURIComponent(id) : '/me/drive/root';
+  const request = (path: string, token: string, signal: AbortSignal, init: RequestInit = {}) =>
+    call(graph + path, { ...init, headers: { ...init.headers, Authorization: 'Bearer ' + token } }, signal);
+  async function items(path: string, token: string, signal: AbortSignal) {
+    const result = z.object({ value: z.array(itemShape), '@odata.nextLink': z.string().optional() })
+      .safeParse(await request(path, token, signal));
+    if (!result.success) throw new HttpError(502, 'OneDrive 목록을 읽을 수 없습니다.');
+    const next = result.data['@odata.nextLink'];
+    const url = next && URL.canParse(next) ? new URL(next) : null;
+    const cursor = url?.origin === 'https://graph.microsoft.com'
+      ? (url.searchParams.get('$skiptoken') ?? url.searchParams.get('$skipToken')) : null;
+    return { entries: result.data.value.map(item), cursor };
+  }
+  return {
+    authorize(state: string, challenge: string) {
+      return authority + '/authorize?' + new URLSearchParams({
+        client_id: config.clientId, redirect_uri: config.redirectUri, response_type: 'code',
+        response_mode: 'query', scope: scopes, state,
+        code_challenge: challenge, code_challenge_method: 'S256', prompt: 'select_account',
+      });
+    },
+    exchange(code: string, verifier: string) {
+      return exchange({ grant_type: 'authorization_code', code, code_verifier: verifier });
+    },
+    refresh(token: string) {
+      return exchange({ grant_type: 'refresh_token', refresh_token: token }, token);
+    },
+    async get(token: string, id: string | null, signal: AbortSignal) {
+      const result = itemShape.safeParse(await request(nodePath(id) + '?$select=' + fields, token, signal));
+      if (!result.success) throw new HttpError(502, 'OneDrive 항목을 읽을 수 없습니다.');
+      return item(result.data);
+    },
+    list(token: string, id: string, cursor: string | undefined, signal: AbortSignal) {
+      const query = new URLSearchParams({ '$select': fields, '$top': '60' });
+      if (cursor) query.set('$skiptoken', cursor);
+      return items(nodePath(id) + '/children?' + query, token, signal);
+    },
+    search(token: string, root: string, question: string, signal: AbortSignal) {
+      // Escape the OData string literal, then encode the query as one argument.
+      const escaped = encodeURIComponent(question.replaceAll("'", "''")).replaceAll("'", '%27');
+      return items(nodePath(root) + "/search(q='" + escaped + "')?$top=20&$select=" + fields, token, signal);
+    },
+    async upload(token: string, parent: string, filename: unknown, bytes: Buffer, signal: AbortSignal) {
+      const name = nameOf(filename);
+      if (/["*:<>?|]/.test(name) || name.endsWith('.'))
+        throw new HttpError(400, 'OneDrive에 사용할 수 있는 파일 이름을 입력하세요.');
+      const result = itemShape.safeParse(await request(
+        nodePath(parent) + ':/' + encodeURIComponent(name) + ':/content?@microsoft.graph.conflictBehavior=fail',
+        token, signal, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: new Uint8Array(bytes),
+        },
+      ));
+      if (!result.success) throw new HttpError(502, 'OneDrive 업로드 결과를 확인할 수 없습니다.');
+      return item(result.data);
+    },
+  };
+}

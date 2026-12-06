@@ -1210,3 +1210,89 @@ dialog.preview::backdrop {
   gap: .5rem;
 }
 .drive-shell input.catalog-select-file { width: 1rem; height: 1rem; margin: .25rem; }
+.personal-workspace {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: clamp(18px, 4vw, 44px);
+  color: var(--ink);
+}
+.personal-heading, .personal-folder-bar, .personal-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.personal-heading {
+  justify-content: space-between;
+  margin-bottom: 22px;
+}
+.personal-heading h1, .personal-folder-bar h2 { margin: 0; }
+.personal-heading h1 { font-size: clamp(24px, 4vw, 34px); }
+.personal-folder-bar { margin-bottom: 14px; }
+.personal-folder-bar h2 { flex: 1 1 160px; overflow-wrap: anywhere; }
+.personal-section + .personal-section { margin-top: 30px; }
+.personal-section h2 { font-size: 16px; }
+.personal-list {
+  display: grid;
+  padding: 0;
+  margin: 0 0 14px;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.personal-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+}
+.personal-provider-icon {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+}
+.personal-item-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.personal-item-copy small { display: block; margin-top: 4px; }
+.personal-muted, .personal-item-copy small { color: var(--muted); }
+.personal-item-link {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  justify-content: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  padding: 6px 0;
+}
+.personal-upload, .personal-search label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.personal-upload:focus-within, .personal-search label:focus-within { outline: 2px solid var(--accent); }
+.personal-upload { cursor: pointer; }
+.personal-upload input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.personal-search { display: flex; gap: 8px; }
+.personal-search label { flex: 1; min-width: 0; }
+.personal-search input { min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); }
+
+@media (max-width: 640px) {
+  .personal-list li { flex-wrap: wrap; }
+  .personal-list .personal-actions { margin-left: 50px; }
+  .personal-folder-bar .personal-actions { flex-basis: 100%; }
+}

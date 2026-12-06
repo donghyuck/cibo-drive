@@ -270,6 +270,14 @@ test('existing file links and retained versions survive storage migration and al
   await src.db.query('UPDATE doc_artcl SET cn_ver_no=1 WHERE artcl_idntfr=$1', [
     fileB,
   ]);
+  await src.db.query(
+    "INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token) VALUES($1,$2,'onedrive','fixture-only')",
+    [randomUUID(), user],
+  );
+  await src.db.query(
+    "INSERT INTO personal_drive_oauth VALUES($1,$2,'fixture-session','fixture-verifier',now()+interval '10 minutes')",
+    [hash('fixture state'), user],
+  );
   await backup(3);
 
   for (const { dir, m } of snapshots) {
@@ -286,6 +294,10 @@ test('existing file links and retained versions survive storage migration and al
     };
     await restoreSnapshot(dir, m, restored.db, restored.url, resolveStorage);
     await migrate(restored.db);
+    assert.deepEqual(
+      (await restored.db.query('SELECT (SELECT count(*)::int FROM personal_drive_connection) AS connections, (SELECT count(*)::int FROM personal_drive_oauth) AS pending')).rows,
+      [{ connections: 0, pending: 0 }],
+    );
     assert.deepEqual(
       (await restored.db.query(
         'SELECT storage_id, team_managed FROM object_storage WHERE storage_id IN (1,2) ORDER BY storage_id',

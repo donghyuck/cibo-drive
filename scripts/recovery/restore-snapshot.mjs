@@ -82,6 +82,10 @@ export async function restoreSnapshot(dir, m, db, url, resolveStorage) {
     ).rows[0].n,
     '0',
   );
+  for (const table of ['personal_drive_connection', 'personal_drive_oauth']) {
+    if ((await db.query('SELECT to_regclass($1) AS id', ['public.' + table])).rows[0].id)
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM public.' + table)).rows[0].n, 0);
+  }
   const refs = await db.query(`
     SELECT artcl_idntfr AS id,s3_objt_key AS key${scoped ? ',storage_id AS "storageId"' : ''}
     FROM doc_artcl WHERE s3_objt_key IS NOT NULL ORDER BY artcl_idntfr`);
