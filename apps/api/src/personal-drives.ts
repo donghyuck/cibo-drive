@@ -175,6 +175,12 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       throw new HttpError(404, '선택한 OneDrive 폴더의 항목을 찾을 수 없습니다.');
     };
     return Object.assign(verify, {
+      rememberChildren(parentId: string, children: OneDriveItem[]) {
+        for (const child of children) {
+          if (child.parentId === parentId && usable(child) && !reads.has(child.id))
+            reads.set(child.id, Promise.resolve(child));
+        }
+      },
       prefetch(ids: string[], available: () => boolean) {
         for (const id of ids) {
           if (signal.aborted || !available()) break;
@@ -353,7 +359,29 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
             return !(error instanceof HttpError) || error.status !== 404;
           }
         };
-        const recentSearch = Promise.all(recentUploads.map(upload => check(upload.item_id, upload)));
+        // Start the newest upload and its ancestry before older receipts can fill the read queue.
+        const [latest, ...olderUploads] = recentUploads;
+        const latestCheck = latest && check(latest.item_id, latest);
+        verify.prefetch([...new Set([...recordedParents, ...(warm?.parents ?? [])])].slice(0, 2), reads.available);
+
+        // One live page can supply metadata for many uploads into the same folder.
+        // Missing entries still get an individual read, including files on later pages or moved since upload.
+        const parentPages = new Map<string, Promise<void>>();
+        for (const parent of recordedParents.filter(parent =>
+          olderUploads.filter(upload => upload.parent_id === parent).length >= 3).slice(0, 2)) {
+          parentPages.set(parent, reads.run(async () => {
+            const listSignal = AbortSignal.any([signal, AbortSignal.timeout(1800)]);
+            const { entries } = await graph.list(token, parent, undefined, listSignal);
+            verify.rememberChildren(parent, entries);
+          }).catch(() => {}));
+        }
+        const olderById = new Map(olderUploads.map(upload => [upload.item_id, upload]));
+        const verifyAfterPage = (id: string, upload?: (typeof recentUploads)[number]) => {
+          const parent = olderById.get(id)?.parent_id;
+          const page = parent && parentPages.get(parent);
+          return page ? page.then(() => check(id, upload)) : check(id, upload);
+        };
+        const recentSearch = Promise.all([latestCheck, ...olderUploads.map(upload => verifyAfterPage(upload.item_id, upload))]);
         const listSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
         const direct = graph.list(token, root.id, undefined, listSignal).then(({ entries }) => {
           for (const item of entries) {
@@ -364,22 +392,14 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         const indexed = graph.search(token, root.id, question, signal).then(async ({ entries }) => {
           awaitingIndex = false;
           providerOrder = entries.filter(hit => usable(hit) && hit.file).map(hit => hit.id);
-          const checked = await Promise.all(providerOrder.map(id => check(id)));
+          const checked = await Promise.all(providerOrder.map(id => verifyAfterPage(id)));
           return checked.some(Boolean);
         }).catch(() => {
           awaitingIndex = false;
           return true;
         });
-        // Uploaded-file parents are available even when the temporary search hints have expired.
-        // An ID only schedules a live read. It never grants access or contributes a search hit.
-        if (recordedParents.length || warm) {
-          queueMicrotask(() => {
-            const parents = [...new Set([...(warm?.parents ?? []), ...recordedParents])].slice(0, 2);
-            verify.prefetch(parents, reads.available);
-            prefetchCandidates();
-          });
-        }
         if (warm) {
+          queueMicrotask(prefetchCandidates);
           void recentSearch.then(prefetchCandidates);
         }
         const [, recentChecks, indexFailed] = await Promise.all([direct, recentSearch, indexed]);
