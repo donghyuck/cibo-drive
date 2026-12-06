@@ -49,6 +49,21 @@ function parse<T>(schema: z.ZodType<T>, value: unknown, message: string): T {
   return result.data;
 }
 
+function limitSearchReads(max: number) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(read: () => Promise<T>) => {
+    if (active >= max) await new Promise<void>(resolve => waiting.push(resolve));
+    else active++;
+    try { return await read(); }
+    finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}
+
 export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Request) => string) {
   const { db, origin } = settings;
   const env = settings.serverEnv ?? process.env;
@@ -125,12 +140,12 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   }
 
   // Validate the live ancestry, including when a file was moved after search.
-  function scope(token: string, signal: AbortSignal) {
+  function scope(token: string, signal: AbortSignal, read = (id: string) => graph.get(token, id, signal)) {
     const reads = new Map<string, Promise<OneDriveItem>>();
     const get = (id: string) => {
       const previous = reads.get(id);
       if (previous) return previous;
-      const pending = graph.get(token, id, signal);
+      const pending = read(id);
       reads.set(id, pending);
       return pending;
     };
@@ -232,12 +247,26 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const [registered, uploads] = await Promise.all([connections(user), recentPersonalUploadMatches(db, user.id, nameQuery)]);
     const personal = registered.filter(entry => entry.root_id !== null);
     const failures: { source: string; reason: string }[] = [];
+    const streaming = req.query.stream === '1';
+    const disconnected = new AbortController();
+    res.once('close', () => disconnected.abort());
+    if (streaming) {
+      res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store, no-transform' });
+      res.flushHeaders();
+    }
+    const emit = (results: PersonalMatch[], done = false) => {
+      if (!streaming || res.destroyed || res.writableEnded || (!done && !results.length)) return;
+      res.write('data: ' + JSON.stringify({ results, failures: done ? failures : [], done }) + '\n\n');
+    };
+    const streamedPersonal = new Set<string>();
+    const read = limitSearchReads(6);
     const team = user.space_id
       ? searchFiles(db, user.space_id, question, 20).then((hits) => hits.map((hit) => ({
           id: hit.id as string, name: hit.name as string, location: (hit.location as string[]) ?? [],
           href: '/api/files/' + hit.id, source: (hit.location as string[] | undefined)?.[0] ?? 'Cibo Drive',
         }))).catch(() => { failures.push({ source: 'Cibo Drive', reason: '팀 저장소를 검색하지 못했습니다.' }); return []; })
       : Promise.resolve([]);
+    const teamResults = team.then(results => { emit(results); return results; });
     const matches = await Promise.all(personal.map(async (entry) => {
       const roots = selectedFolders(entry);
       const failureFor = (root: DriveRoot, partial: boolean) => failures.push({
@@ -251,53 +280,59 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         roots.forEach(root => failureFor(root, false));
         return [];
       }
-      const signal = AbortSignal.timeout(12000);
-      const verify = scope(token, signal);
+      const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(12000)]);
+      const verify = scope(token, signal, id => read(() => graph.get(token, id, signal)));
       const byRoot = await Promise.all(roots.map(async (root) => {
         const results = new Map<string, PersonalMatch>();
         const add = (item: OneDriveItem) => {
           const query = new URLSearchParams({ root: root.id, item: item.id });
-          results.set(item.id, {
+          const hit = {
             id: item.id, name: item.name, location: [root.name], source: 'OneDrive · ' + root.name,
             href: '/api/personal-drives/' + entry.id + '/open?' + query,
-          });
-        };
-        const recent = async () => {
-          let failed = false;
-          for (const upload of uploads) {
-            if (upload.connection_id !== entry.id || upload.root_id !== root.id) continue;
-            try {
-              const current = await verify(root.id, upload.item_id);
-              if (current.file && foldedName(current.name).includes(nameQuery)) add(current);
-            } catch (error) {
-              if (!(error instanceof HttpError) || error.status !== 404) failed = true;
+          };
+          results.set(item.id, hit);
+          if (streaming) {
+            const key = entry.id + '/' + item.id;
+            if (!streamedPersonal.has(key)) {
+              streamedPersonal.add(key);
+              emit([hit]);
             }
           }
-          return failed;
         };
-        const recentSearch = recent();
-        // A newly uploaded file can be listed before Microsoft adds it to the search index.
-        const direct = graph.list(token, root.id, undefined, AbortSignal.timeout(5000)).then(({ entries }) => {
+        const check = async (id: string, filenameMatch = false) => {
+          try {
+            const current = await verify(root.id, id);
+            if (current.file && (!filenameMatch || foldedName(current.name).includes(nameQuery))) add(current);
+            return false;
+          } catch (error) {
+            return !(error instanceof HttpError) || error.status !== 404;
+          }
+        };
+        const recentSearch = Promise.all(uploads
+          .filter(upload => upload.connection_id === entry.id && upload.root_id === root.id)
+          .map(upload => check(upload.item_id, true)));
+        const listSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+        const direct = graph.list(token, root.id, undefined, listSignal).then(({ entries }) => {
           for (const item of entries) {
             if (usable(item) && item.file && item.parentId === root.id && foldedName(item.name).includes(nameQuery)) add(item);
           }
         }).catch(() => {});
-        let indexFailed = false;
-        try {
-          const found = await graph.search(token, root.id, question, signal);
-          for (const hit of found.entries) {
-            if (!usable(hit) || !hit.file) continue;
-            try {
-              const current = await verify(root.id, hit.id);
-              if (current.file) add(current);
-            } catch (error) {
-              if (!(error instanceof HttpError) || error.status !== 404) throw error;
-            }
-          }
-        } catch { indexFailed = true; }
-        const [, recentFailed] = await Promise.all([direct, recentSearch]);
-        if (indexFailed || recentFailed) failureFor(root, results.size > 0);
-        return [...results.values()];
+        let providerOrder: string[] = [];
+        const indexed = graph.search(token, root.id, question, signal).then(async ({ entries }) => {
+          providerOrder = entries.filter(hit => usable(hit) && hit.file).map(hit => hit.id);
+          const checked = await Promise.all(providerOrder.map(id => check(id)));
+          return checked.some(Boolean);
+        }).catch(() => true);
+        const [, recentChecks, indexFailed] = await Promise.all([direct, recentSearch, indexed]);
+        if (indexFailed || recentChecks.some(Boolean)) failureFor(root, results.size > 0);
+        const ranked = new Set(providerOrder);
+        return [
+          ...[...results.values()].filter(hit => !ranked.has(hit.id)),
+          ...[...ranked].flatMap(id => {
+            const hit = results.get(id);
+            return hit ? [hit] : [];
+          }),
+        ];
       }));
       const unique = new Map<string, PersonalMatch>();
       for (const hit of byRoot.flat()) {
@@ -305,7 +340,11 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       }
       return [...unique.values()];
     }));
-    res.json({ results: [...await team, ...matches.flat()], failures });
+    const results = [...await teamResults, ...matches.flat()];
+    if (streaming) {
+      emit(results, true);
+      res.end();
+    } else res.json({ results, failures });
   });
 
   router.get('/:id/folder', async (req, res) => {

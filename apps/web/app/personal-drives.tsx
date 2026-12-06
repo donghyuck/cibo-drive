@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowUpRight, Cloud, File, Folder, Plus, Search, Upload, X } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
-import { api, post } from './drive-api';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, apiResponse, post } from './drive-api';
 import { useDriveLocale } from './drive-language';
 import { fileSize } from './file-table';
 
@@ -346,21 +346,69 @@ function PersonalFileDetails({ entry, path, root, onClose }: {
   );
 }
 
+async function* storageSearchProgress(response: Response) {
+  if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+    yield { ...await response.json() as SearchResult, done: true };
+    return;
+  }
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      pending += value;
+      let end: number;
+      while ((end = pending.indexOf('\n\n')) !== -1) {
+        const message = pending.slice(0, end);
+        pending = pending.slice(end + 2);
+        if (message.startsWith('data: '))
+          yield JSON.parse(message.slice(6)) as SearchResult & { done: boolean };
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 function StorageSearch() {
   const { label } = useDriveLocale();
   const [question, setQuestion] = useState('');
   const [result, setResult] = useState<SearchResult>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const searching = useRef<AbortController | null>(null);
+  useEffect(() => () => searching.current?.abort(), []);
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!question.trim() || busy) return;
+    if (!question.trim() || searching.current) return;
+    const controller = new AbortController();
+    searching.current = controller;
     setBusy(true);
     setError('');
     setResult(undefined);
-    try { setResult(await api(base + '/search?' + new URLSearchParams({ q: question.trim() }))); }
-    catch (failure) { setError((failure as Error).message); }
-    finally { setBusy(false); }
+    try {
+      const query = new URLSearchParams({ q: question.trim(), stream: '1' });
+      const response = await apiResponse(base + '/search?' + query, { signal: controller.signal });
+      for await (const update of storageSearchProgress(response)) {
+        if (controller.signal.aborted) return;
+        if (update.done) {
+          setResult(update);
+          return;
+        }
+        setResult(previous => ({
+          results: [...previous?.results ?? [], ...update.results],
+          failures: update.failures,
+        }));
+      }
+      if (!controller.signal.aborted) setError(label('검색 응답이 중단됐습니다.', 'The search response was interrupted.'));
+    } catch (failure) {
+      if (!controller.signal.aborted) setError((failure as Error).message);
+    } finally {
+      searching.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
   }
   return (
     <>
@@ -375,7 +423,7 @@ function StorageSearch() {
       {busy && <p role="status">{label('저장소를 검색하는 중…', 'Searching storage…')}</p>}
       {error && <p role="alert">{error}</p>}
       {result?.failures.map(({ source, reason }, index) => <p key={source + index} role="status">{source} · {reason}</p>)}
-      {result && !result.results.length && <p>{label('검색 결과가 없습니다.', 'No results.')}</p>}
+      {result && !busy && !result.results.length && <p>{label('검색 결과가 없습니다.', 'No results.')}</p>}
       {result && (
         <ul className="personal-list">
           {result.results.map(({ id, name, href, source, location }) => (
