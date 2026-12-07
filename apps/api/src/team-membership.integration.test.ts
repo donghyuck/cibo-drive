@@ -497,7 +497,7 @@ test(
       .getByRole('combobox', { name: '팀 선택' });
     await teamPicker.selectOption('2');
     await page.locator('#desktop-sidebar')
-      .getByRole('button', { name: '다른 팀 루트', exact: true })
+      .getByRole('button', { name: '다른 팀 OCI', exact: true })
       .click();
     await page
       .getByRole('heading', { name: '다른 팀 루트', exact: true })
