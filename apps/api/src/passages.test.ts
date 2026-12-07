@@ -310,3 +310,27 @@ test('literary citations retain the actual occurrence and both ends of its suppo
   assert.doesNotMatch(hit.text,/혼자 일어나 식사했다/);
   assert.equal(Array.from(parts[1].text).slice(hit.offset,hit.offset+Array.from(hit.text).length).join(''),hit.text);
 });
+test('chapter concepts link a teaching heading to its body, preserving the original citation', async () => {
+  const {chapterConcepts} = await import('./chapter-concepts.js');
+  const source = (segment:number,chapterTitle:string,text:string) => ({segment,part:{
+    unit:'chapter' as const, start:segment+1,end:segment+1,chapterTitle,text,
+  }});
+  const heading = source(0,'밀가루로 알아보는 암흑 물질','암흑 물질');
+  const body = source(1,'책 제목','😀 관측에서는 암흑 물질dark matter의 존재를 추론한다.');
+  const [concept] = chapterConcepts([heading,body],'책 제목');
+  assert.equal(concept.label,'암흑 물질');
+  assert.deepEqual(concept.aliases,['암흑물질','dark matter']);
+  assert.equal(concept.evidence[0].segment,1);
+  assert.deepEqual(chapterConcepts([heading,source(1,'다른 장',body.part.text)],'책 제목'),[]);
+});
+
+test('normalizes imprint display fields and keeps an ebook date distinct from an ISBN candidate', () => {
+  const text = '판권\n지은이 제프  엥겔스타인\n옮긴이 항성\n전자책 펴낸날 2025년 5월 16일\nISBN 978-89-6262-659-9 05400'.normalize('NFD');
+  const parts = [{segment:1,part:{unit:'chapter' as const,start:2,end:2,chapterTitle:'판권',text}}];
+  const result = catalogAttribution([],parts);
+  assert.equal(result.author,'제프 엥겔스타인');
+  assert.equal(result.translator,'항성');
+  assert.equal(result.ebookPublishedOn,'2025-05-16');
+  assert.equal(editionIsbn(parts,'epub').isbn,null);
+  assert.deepEqual(editionIsbn(parts,'epub').candidates,['9788962626599']);
+});

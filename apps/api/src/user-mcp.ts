@@ -569,7 +569,8 @@ function userServer(
           file.revision,true) : undefined;
         return {
           ...(bibliography ? {bibliography:{
-            title:bibliography.title,author:bibliography.author,publisher:bibliography.publisher,isbn:bibliography.isbn,
+            title:bibliography.title,titleCandidate:bibliography.titleCandidate,translator:bibliography.translator,
+            ebookPublishedOn:bibliography.ebookPublishedOn,author:bibliography.author,publisher:bibliography.publisher,isbn:bibliography.isbn,
             isbnSource:bibliography.isbnSource,isbnCandidates:bibliography.candidates,previewUrl:sourceUrl,
           }} : {}),
           ...(extname(file.name).toLowerCase() === '.epub'

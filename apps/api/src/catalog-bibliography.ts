@@ -119,23 +119,34 @@ export function bookKeywordEvidence(parts: CatalogPart[]) {
 }
 
 
-export function catalogAttribution(opening: CatalogPart[], isbnParts: CatalogPart[]) {
+function displayValue(value?: string | null) {
+  return value?.normalize('NFC').replace(/\s+/gu,' ').trim() || null;
+}
+
+export function catalogAttribution(opening: CatalogPart[], isbnParts: CatalogPart[], embeddedPublisher?: string) {
   const embedded = opening.find(({part})=>part.documentTitle || part.author)?.part;
-  const title = embedded?.documentTitle?.trim();
+  const title = displayValue(embedded?.documentTitle);
   const imprintField = (pattern: RegExp) => {
     for (const source of isbnParts) {
       const {part} = source;
       if (!hasImprint(source) || !/\bISBN\b/i.test(part.text)) continue;
-      const value = part.text.match(pattern)?.[1].trim();
+      const value = displayValue(part.text.normalize('NFC').match(pattern)?.[1]);
       if (value) return value;
     }
     return null;
   };
-  const author = imprintField(/^\s*(?:지은이|저자)[ \t│:：]+([^\r\n]{1,120})/mu) ?? embedded?.author?.trim();
+  const author = imprintField(/^\s*(?:지은이|저자)[ \t│:：]+([^\r\n]{1,120})/mu) ?? displayValue(embedded?.author);
   const publisher = imprintField(/^\s*(?:펴낸곳|펴낸\s*곳|출판사)[ \t│:：]+([^\r\n]{1,120})/mu);
+  const translator = imprintField(/^\s*(?:옮긴이|역자)[ \t│:：]+([^\r\n]{1,120})/mu);
+  const date = imprintField(/^\s*전자책[ \t]+(?:펴낸날|발행일)[ \t│:：]+([^\r\n]{1,60})/mu)
+    ?.match(/^(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일$/u);
+  const iso = date && [date[1], date[2].padStart(2,'0'), date[3].padStart(2,'0')].join('-');
+  const instant = iso ? new Date(iso+'T00:00:00Z') : null;
   return {
+    ...(translator ? {translator} : {}),
+    ...(iso && instant && Number.isFinite(instant.getTime()) && instant.toISOString().startsWith(iso+'T') ? {ebookPublishedOn:iso} : {}),
     title: title && !/^(?:untitled\b|#<)/i.test(title) && !/\.pdf$/i.test(title) ? title : null,
     author: author && !/^\d+$/.test(author) && !/^[A-Z0-9]+_[A-Z0-9_]+$/.test(author) ? author : null,
-    publisher: publisher ?? opening[0]?.part.epubMetadata?.publisher ?? null,
+    publisher: publisher ?? displayValue(opening[0]?.part.epubMetadata?.publisher ?? embeddedPublisher),
   };
 }
