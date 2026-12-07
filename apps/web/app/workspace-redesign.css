@@ -1072,7 +1072,7 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
 .personal-file-preview>div {padding:13px;overflow-wrap:anywhere}.personal-file-preview h2 {font-size:1rem;margin:0}.personal-file-preview p {color:var(--muted);font-size:.85rem}
 .personal-preview-document {padding:12px;background:var(--field);border:1px solid var(--line);border-radius:6px;margin-block:12px;line-height:1.7}
 .personal-file-preview a {display:inline-flex;align-items:center;gap:5px;color:var(--accent)}
-@media(max-width:760px){.personal-split[data-preview=true] {display:flex;flex-direction:column;align-items:stretch}.personal-file-preview {position:fixed;inset:auto 10px 10px;max-height:48dvh;overflow:auto;z-index:10;box-shadow:0 8px 28px #0005}.personal-file-tools label {margin-inline-start:0}}
+@media(max-width:760px){.personal-split[data-preview=true] {display:flex;flex-direction:column;align-items:stretch}aside.personal-file-preview {position:fixed;inset:auto 10px 10px;max-height:48dvh;overflow:auto;z-index:10;box-shadow:0 8px 28px #0005}.personal-file-tools label {margin-inline-start:0}}
 
 /* Share the same icon and label columns across the workspace and footer. */
 .drive-shell .rail nav>button,

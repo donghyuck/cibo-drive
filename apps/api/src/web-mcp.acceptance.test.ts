@@ -249,13 +249,16 @@ test(
       }
       await menu.getByRole('button',{name,exact:true}).click();
     }
-    const backupMenu = owner.locator('#desktop-sidebar summary[aria-label="계정 메뉴"]');
-    const warning = button(owner,'백업 확인 필요');
-    const backupToast = owner.locator('.operation-toast').getByRole('status').filter({hasText:'서버 백업에 실패했습니다.'});
-    await backupMenu.click();
-    await warning.waitFor();
+    const backupToast = owner.getByRole('region',{name:'백업 알림',exact:true});
+    await backupToast.getByRole('alert').waitFor();
+    assert.equal(await editor.getByRole('region',{name:'백업 알림',exact:true}).count(),0);
+    await backupToast.getByRole('button',{name:'확인',exact:true}).click();
+    await backupToast.waitFor({state:'hidden'});
+    await Promise.all([
+      owner.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/backup'),
+      owner.reload(),
+    ]);
     assert.equal(await backupToast.count(),0);
-    assert.equal(await editor.locator('#desktop-sidebar .account-backup-marker').count(),0);
     const newRun = new Date(backupBaseline + 60_000).toISOString();
     async function reportBackup(outcome: 'running'|'failed'|'success', startedAt: string) {
       await writeFile(backupStatusFile, JSON.stringify({startedAt,outcome}));
@@ -265,15 +268,15 @@ test(
       ]);
     }
     await reportBackup('running',newRun);
-    await warning.waitFor();
     await reportBackup('failed',newRun);
-    await backupToast.waitFor();
+    await backupToast.getByRole('alert').waitFor();
+    await backupToast.getByRole('button',{name:'확인',exact:true}).click();
     await reportBackup('failed',newRun);
     await backupToast.waitFor({state:'hidden'});
     await reportBackup('success',new Date(backupBaseline + 120_000).toISOString());
-    await warning.waitFor({state:'hidden'});
     await reportBackup('failed',new Date(backupBaseline + 180_000).toISOString());
-    await warning.click();
+    await backupToast.getByRole('button',{name:'백업 및 복구',exact:true}).click();
+    await backupToast.waitFor({state:'hidden'});
     const autoBackup = owner.getByLabel('자동 백업 사용');
     await autoBackup.check();
     await owner.getByLabel('주기', { exact: true }).selectOption('weekly');

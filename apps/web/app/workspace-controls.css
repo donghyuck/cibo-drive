@@ -608,18 +608,28 @@ dialog.appearance-dialog {
 .storage-import { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
 .storage-import p { margin: 0 0 10px; color: var(--muted); }
 
-.account-backup-marker,
-.account-popover .account-backup-warning { color: var(--backup-warning-ink, #9a5a0b); }
-[data-appearance="night"] { --backup-warning-ink: #f3bc70; }
-.account-backup-marker { flex: none; }
-@media (min-width: 761px) {
-  .desktop-rail.compact .account-menu > summary { position: relative; }
-  .desktop-rail.compact .account-backup-marker {
-    position: absolute;
-    inset-block-start: 2px;
-    inset-inline-end: 2px;
-    width: 13px;
-    height: 13px;
-    background: var(--rail);
-  }
+.backup-warning-toast {
+  position: fixed;
+  inset-block-start: 16px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 12px 14px;
+  border: 1px solid #b67b34;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 8px 28px rgb(0 0 0 / .18);
+}
+.backup-warning-toast > svg { color: #a16314; flex: none; }
+[data-appearance="night"] .backup-warning-toast > svg { color: #f3bc70; }
+.backup-warning-toast time { display: block; color: var(--muted); font-size: .8rem; }
+.backup-warning-actions { display: flex; gap: 6px; }
+@media (max-width: 760px) {
+  .backup-warning-toast { inset-block-start: 56px; }
 }
