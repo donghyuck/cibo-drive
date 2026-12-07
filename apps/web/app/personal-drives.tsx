@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowUpRight, ChevronRight, Cloud, File, Folder, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, ChevronRight, Cloud, File, Folder, FolderPlus, Plus, Search, Trash2, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, apiResponse, filePreviewUrl, post, uploadFile } from './drive-api';
 import { useDriveLocale } from './drive-language';
@@ -15,6 +15,7 @@ import { FileLayoutSwitch } from './workspace-buttons';
 import { UploadProgressButton } from './upload-progress-button';
 import { forgetRecentDocument, recentDocuments, recordRecentDocument } from './recent-documents';
 import { DriveConnectionLayout } from '../design-preview/location-browser';
+import { StoragePermissions } from './storage-permissions';
 
 export type PersonalWorkspace = 'plugins' | 'personal' | 'storage-search';
 type DriveRoot = { id: string; name: string };
@@ -22,6 +23,7 @@ export type Connection = { id: string; provider: 'onedrive'; configured: boolean
 type Catalog = { providers: { id: string; configured: boolean }[]; connections: Connection[] };
 type Entry = {
   id: string; name: string; folder: boolean; size: number | null;
+  trashVersion?: string | null;
   mimeType: string | null; createdAt: string | null; modifiedAt: string | null; preview: 'image' | 'pdf' | null;
 };
 type FolderPage = { current: Entry; parentId: string | null; entries: Entry[]; cursor: string | null };
@@ -164,6 +166,19 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   const [query, setQuery] = useState('');
   const [recentRevision, setRecentRevision] = useState(0);
   const picker = useRef<HTMLInputElement>(null);
+  const folderDialog = useRef<HTMLDialogElement>(null);
+  const trashDialog = useRef<HTMLDialogElement>(null);
+  const mounted = useRef(false);
+  const [folderName, setFolderName] = useState('');
+  const [folderError, setFolderError] = useState('');
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
+  const [trashTargets, setTrashTargets] = useState<{id:string;name:string;version:string}[]>([]);
+  const [trashErrors, setTrashErrors] = useState<string[]>([]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
   const lastRow = useRef<HTMLButtonElement>(null);
   const [result, setResult] = useState<FolderPage>();
   const [loading, setLoading] = useState(true);
@@ -181,6 +196,9 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   const root = roots.find(item => item.id === rootId) ?? roots[0];
   const selectedId = root?.id;
   const selecting = adding || !selectedId;
+  const permissions = useOneDrivePermissions(path, selectedId);
+  const canUploadFiles = permissions?.permissions?.canCreateFiles === true;
+  const canChooseFiles = !selecting && tab === 'files' && permissions?.permissions?.canTrashFiles === true;
   const recentScope = 'onedrive:' + accountId + ':' + connection.id + ':' + (selectedId ?? '');
   const [recent, setRecent] = useState<ReturnType<typeof recentDocuments>>([]);
   useEffect(() => { setRecent(recentDocuments(recentScope)); }, [recentScope, recentRevision]);
@@ -189,13 +207,15 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   }, []);
   const entries = result?.entries ?? [];
   const currentPath = root ? [root.name, ...(result && root.id !== result.current.id ? [result.current.name] : [])] : [];
-  const shown = (tab === 'files' || selecting ? entries : recent.map(item => ({
+  const shown = (tab === 'files' || selecting ? entries : recent.map<Entry>(item => ({
     ...item, folder:false, size:null, mimeType:null, createdAt:null, modifiedAt:null, preview:null,
-  } satisfies Entry))).filter(item => item.name.normalize('NFC').toLocaleLowerCase().includes(query.trim().normalize('NFC').toLocaleLowerCase()));
+  }))).filter(item => item.name.normalize('NFC').toLocaleLowerCase().includes(query.trim().normalize('NFC').toLocaleLowerCase()));
   const inspected = shown.find(item => item.id === selectedFile && !item.folder);
   function showFiles(next: 'files'|'recent') {
     setSelectedFile(undefined);
     setQuery('');
+    setChecked(new Set());
+    setTrashErrors([]);
     setTab(next);
   }
   function changeFolder(next?: string) {
@@ -252,35 +272,79 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
     }
   }
   function uploadSelected(files: File[]) {
-    if (!result || !selectedId || !files.length || busy || loading || selecting || tab !== 'files') return;
+    if (!result || !selectedId || !canUploadFiles || !files.length || busy || loading || selecting || tab !== 'files') return;
     if (files.length > 1) {
       setError(label('한 번에 파일 하나를 선택하세요.', 'Choose one file at a time.'));
       return;
     }
     void upload(files[0], {folder:result.current.id, root:selectedId, label:['OneDrive', ...currentPath].join(' / ')});
   }
-  const fileDrop = useFileDrop(Boolean(result && selectedId && !selecting && !busy && !loading && tab === 'files'), uploadSelected);
+  function openTrash() {
+    setTrashTargets(shown.flatMap(entry => !entry.folder && entry.trashVersion && checked.has(entry.id)
+      ? [{id:entry.id,name:entry.name,version:entry.trashVersion}] : []));
+    trashDialog.current?.showModal();
+  }
+  async function moveSelectedToTrash() {
+    if (!selectedId || busy) return;
+    setBusy(true);
+    setTrashErrors([]);
+    const removed = new Set<string>();
+    const failures: string[] = [];
+    try {
+      for (const item of trashTargets) {
+        if (!mounted.current) break;
+        try {
+          await api(permissionUrl(path, selectedId, item.id, 'file'), {method:'DELETE',headers:{'If-Match':item.version}});
+          removed.add(item.id);
+          for (const connected of roots)
+            forgetRecentDocument('onedrive:' + accountId + ':' + connection.id + ':' + connected.id, item.id);
+        } catch (failure) {
+          failures.push(item.name + ' · ' + (failure as Error).message);
+          if ((failure as {status?:number}).status === 429) break;
+        }
+      }
+      if (!mounted.current) return;
+      setResult(previous => previous && {...previous,entries:previous.entries.filter(entry => !removed.has(entry.id))});
+      setChecked(previous => new Set([...previous].filter(id => !removed.has(id))));
+      setSelectedFile(previous => previous && removed.has(previous) ? undefined : previous);
+      setTrashErrors(failures);
+      if (removed.size) {
+        setRecentRevision(n=>n+1);
+        notify({message:label(`${removed.size}개 파일을 OneDrive 휴지통으로 이동했습니다.`,`Moved ${removed.size} file(s) to the OneDrive recycle bin.`)});
+      }
+    } finally {
+      if (mounted.current) {
+        trashDialog.current?.close();
+        setBusy(false);
+      }
+    }
+  }
+  async function createFolder(event:FormEvent) {
+    event.preventDefault();
+    if (!selectedId || !result || !folderName.trim() || busy) return;
+    setBusy(true);
+    setFolderError('');
+    try {
+      await post(path + '/folders?' + new URLSearchParams({root:selectedId}), {parent:result.current.id,name:folderName.trim()});
+      folderDialog.current?.close();
+      setChecked(new Set());
+      setRevision(n=>n+1);
+      notify({message:label('OneDrive에 폴더를 만들었습니다.','Created a folder in OneDrive.')});
+    } catch (failure) {
+      setFolderError((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const fileDrop = useFileDrop(Boolean(result && selectedId && canUploadFiles && !selecting && !busy && !loading && tab === 'files'), uploadSelected);
   const title = root && !selecting ? 'OneDrive · ' + root.name : label('OneDrive 폴더 선택','Select a OneDrive folder');
   return <DriveConnectionLayout
     connection={!selecting && root ? {id:root.id,name:title,provider:'OneDrive',personal:true} : undefined}
-    permissions={root && <OneDriveConnectionPermissions path={path} root={root.id} />}
-    actions={!selecting && root && <>
-        <button type="button" disabled={busy} onClick={onBack}>{label('연결 관리로 돌아가기', 'Back to connections')}</button>
-        {roots.length > 1 && <label>
-          {label('연결된 폴더','Connected folder')}
-          <select value={root.id} disabled={busy} onChange={event => { setRootId(event.target.value); changeFolder(); }}>
-            {roots.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </label>}
-        <button type="button" disabled={busy} onClick={() => { changeFolder(); setAdding(true); }}>
-          <Plus size={16} aria-hidden />{label('폴더 추가','Add folder')}
-        </button>
-        <button type="button" disabled={busy} onClick={() => void run(async () => {
-          onChange(await api(path + '/root?' + new URLSearchParams({root:root.id}), {method:'DELETE'}));
-          setRootId(undefined);
-          changeFolder();
-        })}>{label('이 폴더 연결 해제','Disconnect this folder')}</button>
-      </>}>
+    permissions={root && <StoragePermissions
+      read={permissions ? permissions.permissions?.canRead ?? null : undefined}
+      createFile={permissions ? permissions.permissions?.canCreateFiles ?? null : undefined}
+      createFolder={permissions ? permissions.permissions?.canCreateFolders ?? null : undefined}
+      edit={false} remove={permissions ? permissions.permissions?.canTrashFiles ?? null : undefined} />}>
     {trigger => <WorkspacePage title={title} scene="personal" dragHandlers={fileDrop.handlers}
       breadcrumb={!selecting && root && <nav className="personal-path" aria-label={label('원본 폴더 경로','Original folder path')}>
         {result?.parentId ? <>
@@ -289,7 +353,34 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           <span aria-current="location">{result.current.name}</span>
         </> : <span aria-current="location">{label('내 파일','My files')}</span>}
       </nav>}
-      action={trigger}>
+      action={<div className="drive-heading-actions">
+        {!selecting && tab === 'files' && permissions?.permissions?.canCreateFolders && <button type="button"
+          disabled={busy || loading || !result} onClick={() => {
+            setFolderName(''); setFolderError(''); folderDialog.current?.showModal();
+          }}><FolderPlus size={17} aria-hidden />{label('새 폴더','New folder')}</button>}
+        {trigger}
+      </div>}>
+      {!selecting && root && <details className="personal-connection-management">
+        <summary>{label('폴더 연결 관리','Manage folder connections')}</summary>
+        <div className="personal-actions">
+        <button type="button" disabled={busy} onClick={onBack}>{label('연결 관리로 돌아가기', 'Back to connections')}</button>
+        {roots.length > 1 && <label>
+          {label('연결된 폴더','Connected folder')}
+          <select value={root.id} disabled={busy} onChange={event => { setRootId(event.target.value); changeFolder(); }}>
+            {roots.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>}
+        <button type="button" disabled={busy} onClick={() => { changeFolder(); setAdding(true); }}>
+          <Plus size={16} aria-hidden />{label('연결할 폴더 추가','Add existing folder connection')}
+        </button>
+        <button type="button" disabled={busy} onClick={() => void run(async () => {
+          onChange(await api(path + '/root?' + new URLSearchParams({root:root.id}), {method:'DELETE'}));
+          setRootId(undefined);
+          changeFolder();
+        })}>{label('이 폴더 연결 해제','Disconnect this folder')}</button>
+        </div>
+      </details>}
+
       <div className="personal-file-tools workspace-action-bar">
         {selecting ? <>
           <button type="button" disabled={busy} onClick={onBack}>
@@ -313,12 +404,12 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           onClick={() => changeFolder(result.parentId ?? undefined)}><ArrowLeft size={16} aria-hidden />{label('상위 폴더','Parent folder')}</button>}
         {!selecting && <>
           <label><Search size={16} aria-hidden /><input type="search" aria-label={label('파일 이름 검색','Search filenames')}
-            placeholder={label('파일 이름 검색','Search filenames')} value={query} onChange={event => setQuery(event.target.value)} /></label>
+            placeholder={label('파일 이름 검색','Search filenames')} value={query} onChange={event => { setQuery(event.target.value); setChecked(new Set()); }} /></label>
           <FileLayoutSwitch className="personal-layout-switch" layout={layout} onChange={next => {
             setLayout(next);
             try { localStorage.setItem('cibo.onedrive.layout', next); } catch {}
           }} />
-          {tab === 'files' && result && <>
+          {tab === 'files' && result && canUploadFiles && <>
             <UploadProgressButton state={uploadBusy ? 'pending' : 'idle'} disabled={busy || loading} onClick={() => picker.current?.click()} />
             <input type="file" hidden ref={picker} aria-label={label('파일 업로드','Upload file')} disabled={busy || loading}
               onChange={event => {
@@ -328,6 +419,16 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           </>}
         </>}
       </div>
+      {canChooseFiles && <div className="personal-bulk-actions">
+        <button type="button" disabled={busy || !checked.size} onClick={openTrash}>
+          <Trash2 size={16} aria-hidden />{label(`선택한 ${checked.size}개 삭제`,`Delete ${checked.size} selected`)}
+        </button>
+        {checked.size > 0 && <button type="button" disabled={busy} onClick={() => setChecked(new Set())}>{label('선택 해제','Clear selection')}</button>}
+      </div>}
+      {trashErrors.length > 0 && <div role="alert">
+        <p>{label('일부 파일을 휴지통으로 옮기지 못했습니다.','Some files could not be moved to the recycle bin.')}</p>
+        <ul>{trashErrors.map(message=><li key={message}>{message}</li>)}</ul>
+      </div>}
       {fileDrop.active && <FileDropNotice>{label('이 폴더에 파일 놓기','Drop a file in this folder')}</FileDropNotice>}
       {selecting && <p className="personal-muted">{label('이 폴더와 하위 항목을 Cibo Drive에서 사용할 수 있습니다.', 'Cibo Drive can access this folder and its descendants.')}</p>}
       {error && <p role="alert">{error}</p>}
@@ -342,7 +443,19 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           {(layout === 'list' || selecting) && <div className="personal-list-head">
             <span>{label('이름','Name')}</span><span>{tab === 'recent' ? label('위치','Location') : label('종류','Type')}</span>
           </div>}
-          {shown.map(entry => <button type="button" key={entry.id} className="personal-file-row"
+          {shown.map(entry => <div key={entry.id} className={canChooseFiles ? 'personal-file-select-row with-checkbox' : 'personal-file-select-row'}>
+            {canChooseFiles && <div className="personal-file-checkbox">{!entry.folder && entry.trashVersion &&
+              <input type="checkbox" aria-label={label(entry.name + ' 선택','Select ' + entry.name)}
+                checked={checked.has(entry.id)} disabled={busy || loading} onChange={event => {
+                  const selected = event.currentTarget.checked;
+                  setChecked(previous => {
+                    const next = new Set(previous);
+                    if (selected) next.add(entry.id); else next.delete(entry.id);
+                    return next;
+                  });
+                }} />}
+            </div>}
+            <button type="button" className="personal-file-row"
             data-folder={entry.folder} title={entry.name} disabled={busy || loading}
             aria-pressed={entry.folder ? undefined : inspected?.id === entry.id} onClick={event => {
               if (entry.folder) { changeFolder(entry.id); return; }
@@ -364,24 +477,13 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
             </span>
             <small aria-hidden="true">{tab === 'recent' ? recent.find(item => item.id === entry.id)?.path.join(' / ')
               : entry.folder ? label('폴더','Folder') : entry.name.split('.').at(-1)?.toUpperCase()}</small>
-          </button>)}
+          </button></div>)}
           {!shown.length && !loading && <p>{query ? label('불러온 항목에서 일치하는 파일이 없습니다.','No matches in the loaded items.')
             : tab === 'recent' ? label('최근 열어본 파일이 없습니다.','No recently opened files.')
             : label('이 폴더가 비어 있습니다.','This folder is empty.')}</p>}
         </div>
         {inspected && selectedId && <PersonalFileDetails key={selectedId + inspected.id} entry={inspected} path={path} root={selectedId}
           location={tab === 'recent' ? recent.find(item => item.id === inspected.id)?.path.join(' / ') : currentPath.join(' / ')}
-          onTrash={async version => {
-            setBusy(true);
-            try {
-              await api(permissionUrl(path, selectedId, inspected.id, 'file'), {method:'DELETE',headers:{'If-Match':version}});
-              forgetRecentDocument(recentScope, inspected.id);
-              setRecentRevision(n => n + 1);
-              setResult(previous => previous && {...previous,entries:previous.entries.filter(item => item.id !== inspected.id)});
-              setSelectedFile(undefined);
-              notify({message:label('OneDrive 휴지통으로 이동했습니다.','Moved to the OneDrive recycle bin.')});
-            } finally { setBusy(false); }
-          }}
           onClose={() => { setSelectedFile(undefined); lastRow.current?.focus(); }} />}
       </div>}
       {tab === 'files' && result?.cursor && (
@@ -393,21 +495,44 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           setResult({ ...next, entries: [...new Map([...result.entries, ...next.entries].map((entry) => [entry.id, entry])).values()] });
         })}>{label('더 불러오기', 'Load more')}</button>
       )}
+      <dialog ref={folderDialog} className="ux-dialog" aria-labelledby="onedrive-folder-title"
+        onCancel={event => { if (busy) event.preventDefault(); }}>
+        <form onSubmit={createFolder}>
+          <h2 id="onedrive-folder-title">{label('새 폴더','New folder')}</h2>
+          <label>{label('폴더 이름','Folder name')}<input autoFocus required maxLength={200} disabled={busy}
+            value={folderName} onChange={event => setFolderName(event.target.value)} /></label>
+          {folderError && <p role="alert">{folderError}</p>}
+          <footer>
+            <button type="button" disabled={busy} onClick={() => folderDialog.current?.close()}>{label('취소','Cancel')}</button>
+            <button className="primary" type="submit" disabled={busy || !folderName.trim()}>{label('만들기','Create')}</button>
+          </footer>
+        </form>
+      </dialog>
+      <dialog ref={trashDialog} className="ux-dialog" aria-labelledby="onedrive-bulk-trash-title"
+        onCancel={event => { if (busy) event.preventDefault(); }}>
+        <h2 id="onedrive-bulk-trash-title">{label('선택한 파일을 OneDrive 휴지통으로 이동할까요?','Move the selected files to the OneDrive recycle bin?')}</h2>
+        <ul className="personal-trash-targets">{trashTargets.map(item => <li key={item.id}>{item.name}</li>)}</ul>
+        <footer>
+          <button type="button" autoFocus disabled={busy} onClick={() => trashDialog.current?.close()}>{label('취소','Cancel')}</button>
+          <button type="button" disabled={busy || !trashTargets.length} onClick={()=>void moveSelectedToTrash()}>{busy
+            ? label('이동 중…','Moving…') : label('휴지통으로 이동','Move to recycle bin')}</button>
+        </footer>
+      </dialog>
     </WorkspacePage>}
   </DriveConnectionLayout>;
 }
 
-type OneDrivePermissions = {canTrashFiles:boolean; trash:{name:string;version:string}|null};
+type OneDrivePermissions = {canRead:boolean;canCreateFiles:boolean;canCreateFolders:boolean;canTrashFiles:boolean};
 
 function permissionUrl(path: string, root: string, item?: string, operation = 'permissions') {
   return path + '/' + operation + '?' + new URLSearchParams({root,...(item ? {item} : {})});
 }
 
-function useOneDrivePermissions(path: string, root: string, item?: string, enabled = true) {
-  const url = permissionUrl(path,root,item);
+function useOneDrivePermissions(path: string, root?: string) {
+  const url = root ? permissionUrl(path,root) : undefined;
   const [status, setStatus] = useState<{url:string; permissions?:OneDrivePermissions}>();
   useEffect(() => {
-    if (!enabled) return;
+    if (!url) return;
     const controller = new AbortController();
     void api(url, {signal:controller.signal}).then((permissions:OneDrivePermissions) => {
       if (!controller.signal.aborted) setStatus({url,permissions});
@@ -415,55 +540,8 @@ function useOneDrivePermissions(path: string, root: string, item?: string, enabl
       if (!controller.signal.aborted) setStatus({url});
     });
     return () => controller.abort();
-  }, [url,enabled]);
-  return enabled && status?.url === url ? status : undefined;
-}
-
-function OneDriveConnectionPermissions({path,root}: {path:string;root:string}) {
-  const {label} = useDriveLocale();
-  const status = useOneDrivePermissions(path,root);
-  return <dl>
-    <dt>{label('접근 범위','Access scope')}</dt><dd>{label('연결한 폴더와 하위 항목','Connected folder and its descendants')}</dd>
-    <dt>{label('파일 조회','Read files')}</dt><dd>{label('OneDrive 권한 적용','Uses OneDrive permissions')}</dd>
-    <dt>{label('파일 업로드','Upload files')}</dt><dd>{label('OneDrive 권한 적용','Uses OneDrive permissions')}</dd>
-    <dt>{label('파일 휴지통 이동','Move files to recycle bin')}</dt><dd>{
-      !status ? label('확인 중…','Checking…') : status.permissions?.canTrashFiles
-        ? label('내 OneDrive 파일에서 사용 가능','Available for files in your OneDrive')
-        : label('권한을 확인할 수 없음','Permission could not be confirmed')
-    }</dd>
-  </dl>;
-}
-
-function OneDriveTrashAction({file,onTrash}: {
-  file:{name:string;version:string}; onTrash:(version:string)=>Promise<void>;
-}) {
-  const {label} = useDriveLocale();
-  const confirm = useRef<HTMLDialogElement>(null);
-  const [busy,setBusy] = useState(false);
-  const [error,setError] = useState('');
-  return <>
-    <button type="button" className="onedrive-trash" onClick={() => { setError(''); confirm.current?.showModal(); }}>
-      <Trash2 size={16} aria-hidden />{label('OneDrive 휴지통으로 이동','Move to OneDrive recycle bin')}
-    </button>
-    <dialog className="ux-dialog onedrive-trash-confirm" ref={confirm}
-      aria-label={label('OneDrive 파일 삭제 확인','Confirm OneDrive file deletion')}
-      onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}
-      onCancel={event => { if (busy) event.preventDefault(); }}>
-      <h2>{label('OneDrive 휴지통으로 이동할까요?','Move to the OneDrive recycle bin?')}</h2>
-      <p>{file.name}</p>
-      {error && <p role="alert">{error}</p>}
-      <footer>
-        <button type="button" autoFocus disabled={busy} onClick={() => confirm.current?.close()}>{label('취소','Cancel')}</button>
-        <button type="button" disabled={busy} onClick={async () => {
-          setBusy(true);
-          setError('');
-          try { await onTrash(file.version); confirm.current?.close(); }
-          catch (failure) { setError((failure as Error).message); }
-          finally { setBusy(false); }
-        }}>{label('휴지통으로 이동','Move to recycle bin')}</button>
-      </footer>
-    </dialog>
-  </>;
+  }, [url]);
+  return status?.url === url ? status : undefined;
 }
 
 function fileUrl(path: string, root: string, item: string, operation: 'open' | 'thumbnail' | 'preview', medium = false) {
@@ -526,15 +604,14 @@ function PreviewMedia({src, alt, pdf = false, fallback}: {src:string;alt:string;
   </div>;
 }
 
-function PersonalFileDetails({ entry, path, root, onClose, location, onTrash }: {
+function PersonalFileDetails({ entry, path, root, onClose, location }: {
   entry: Pick<Entry, 'id'|'name'|'preview'> & Partial<Pick<Entry, 'size'|'mimeType'|'createdAt'|'modifiedAt'>>;
-  path: string; root: string; onClose: () => void; location?: string; onTrash?: (version:string) => Promise<void>;
+  path: string; root: string; onClose: () => void; location?: string;
 }) {
   const { label } = useDriveLocale();
   const preview = fileUrl(path, root, entry.id, 'preview');
   const thumbnail = fileUrl(path, root, entry.id, 'thumbnail', true);
   const date = (value: string) => new Date(value).toLocaleString(label('ko-KR', 'en-US'));
-  const trash = useOneDrivePermissions(path,root,entry.id,Boolean(onTrash))?.permissions?.trash;
   const fileType = entry.name.match(/\.([^.]+)$/)?.[1].toUpperCase() ?? entry.mimeType;
   return (
     <PreviewDetailsPanel onClose={onClose}>
@@ -551,7 +628,6 @@ function PersonalFileDetails({ entry, path, root, onClose, location, onTrash }: 
       <a className="personal-item-link" href={fileUrl(path, root, entry.id, 'open')} target="_blank" rel="noreferrer">
         {label('OneDrive에서 원문 열기', 'Open original in OneDrive')}<ArrowUpRight size={14} aria-hidden />
       </a>
-      {onTrash && trash && <OneDriveTrashAction file={trash} onTrash={onTrash} />}
     </PreviewDetailsPanel>
   );
 }

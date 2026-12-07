@@ -26,6 +26,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {DriveHome,LocationSettings,AgentScopePreview,type PersonalHomeRoot} from '../design-preview/drive-workspace';
 import {StoragePlugins} from '../design-preview/storage-plugins';
 import {PersonalFiles} from '../design-preview/personal-files';
+import {StoragePermissions} from './storage-permissions';
 import {DriveConnectionLayout} from '../design-preview/location-browser';
 import {designPreview,folders,locations,saved} from '../design-preview/locations';
 
@@ -556,15 +557,8 @@ export default function Drive() {
               ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} onConnections={updatePersonalRoots} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
               : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout
               connection={workspace==='files' ? driveConnection : undefined}
-              permissions={!personalConnection && <dl>
-                <dt>{label('팀 역할','Team role')}</dt>
-                <dd>{user.role==='admin' ? label('관리자','Administrator') : user.role==='editor' ? label('편집자','Editor') : label('조회자','Viewer')}</dd>
-                <dt>{label('파일 조회','Read files')}</dt><dd>{label('허용','Allowed')}</dd>
-                <dt>{label('업로드·편집','Upload and edit')}</dt><dd>{user.role!=='viewer' ? label('허용','Allowed') : label('권한 없음','Not allowed')}</dd>
-                <dt>{label('휴지통 이동·복원','Move to trash and restore')}</dt><dd>{user.role!=='viewer' ? label('허용','Allowed') : label('권한 없음','Not allowed')}</dd>
-                <dt>{label('휴지통 비우기','Empty trash')}</dt><dd>{user.role==='admin'||user.purge ? label('허용','Allowed') : label('권한 없음','Not allowed')}</dd>
-              </dl>}
-              onSettings={personalConnection ? ()=>setSettings('plugins') : canManageTeam ? ()=>setSettings('team-storage') : undefined}>{trigger => personalConnection && workspace==='files' && !driveHome
+              permissions={!personalConnection && <StoragePermissions read createFile={user.role !== 'viewer' && !driveConnection?.writesPaused}
+                createFolder={user.role !== 'viewer'} edit={user.role !== 'viewer'} remove={user.role !== 'viewer'}/>}>{trigger => personalConnection && workspace==='files' && !driveHome
               ? <PersonalFiles key={folder.current.id+rootVisit} initial={folder} rootId={personalConnection.id} rootName={personalConnection.name}
                   onFolder={id=>void act(()=>selectRoot(id))} writable={user.role!=='viewer'} connectionTrigger={trigger}/>
               : <FileBrowser connectionTrigger={trigger} personalPreview={Boolean(personalConnection)} previewScope={scope} searchFolder={id=>{setScope(id);setWorkspace('evidence');}} key={user.id+folder.current.id+rootVisit} initial={folder} accountId={user.id} recentScope={user.id+':'+user.space_id}

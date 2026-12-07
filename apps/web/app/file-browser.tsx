@@ -701,10 +701,8 @@ export function FileBrowser({
                 </p>
               </div>
             </div>
-            {connectionTrigger}
-            {writable && !keywordView && (
-              <div>
-                <div className="actions">
+            <div className="actions drive-heading-actions">
+              {writable && !keywordView && <>
                   {designPreview && <button onClick={()=>searchFolder?.(current.id)}>이 폴더에서 검색</button>}
                   <button
                     disabled={busy}
@@ -729,9 +727,9 @@ export function FileBrowser({
                       e.target.value = '';
                     }}
                   />
-                </div>
-              </div>
-            )}
+              </>}
+              {connectionTrigger}
+            </div>
           </div>
         </div>}
         </WorkspaceHero>}

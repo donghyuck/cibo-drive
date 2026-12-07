@@ -241,6 +241,18 @@ export function oneDrive(
     content(token: string, id: string, signal: AbortSignal) {
       return fetchContent(nodePath(id) + '/content', token, signal);
     },
+    async createFolder(token: string, parent: string, filename: unknown, signal: AbortSignal) {
+      const name = nameOf(filename);
+      if (/["*:<>?|]/.test(name) || name.endsWith('.'))
+        throw new HttpError(400, 'OneDrive에 사용할 수 있는 폴더 이름을 입력하세요.');
+      const result = itemShape.safeParse(await request(nodePath(parent) + '/children', token, signal, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({name, folder:{}, '@microsoft.graph.conflictBehavior':'fail'}),
+      }));
+      if (!result.success || !result.data.folder) throw new HttpError(502, 'OneDrive 폴더 생성 결과를 확인할 수 없습니다.');
+      return item(result.data);
+    },
     async upload(token: string, parent: string, filename: unknown, bytes: Buffer, signal: AbortSignal) {
       const name = nameOf(filename);
       if (/["*:<>?|]/.test(name) || name.endsWith('.'))
