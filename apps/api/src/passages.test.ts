@@ -1,3 +1,4 @@
+import { bookKeywordEvidence, catalogAttribution, editionIsbn } from './catalog-bibliography.js';
 import { catalogTopicModel } from './catalog-topic-model.js';
 import { deriveCatalog } from './document-catalog.js';
 import assert from 'node:assert/strict';
@@ -216,4 +217,44 @@ test('topic model abstains on absent source coverage and reports unavailable req
   assert.equal(failed.outcome,'unavailable');
   assert.equal(failed.topics.length,0);
   assert.equal(failed.usage[0].tokens,null);
+});
+
+
+test('bibliography selects an explicitly labeled format and omits ambiguous editions', () => {
+  const part = (text: string) => [{segment:4,part:{unit:'chapter' as const,start:5,end:5,text}}];
+  const editions = part('ISBN 978-89-522-2807-9\nISBN 978-89-522-2808-6 (e-pub)\nISBN 978-89-522-2809-3 (PDF)');
+  assert.equal(editionIsbn(editions, 'epub').isbn,'9788952228086');
+  assert.equal(editionIsbn(editions, 'pdf').isbn,'9788952228093');
+  assert.equal(editionIsbn(part('ISBN 978-89-522-2808-6'), 'epub').isbn,null);
+  assert.equal(editionIsbn(part('ISBN 978-89-522-2807-9 (epub)\nISBN 978-89-522-2808-6 (epub)'), 'epub').isbn,null);
+  assert.equal(editionIsbn(part('ISBN 978-89-522-2808-0 (epub)'), 'epub').candidates.length,0);
+  assert.equal(editionIsbn(part('ISBN 978-89-522-2807-9 ISBN 978-89-522-2808-6 (epub)'), 'epub').isbn,'9788952228086');
+  assert.deepEqual(editionIsbn([], 'epub',['urn:isbn:9781633436114','urn:uuid:abc']),{
+    isbn:'9781633436114',evidence:null,isbnSource:'epubMetadata',candidates:['9781633436114'],
+  });
+  assert.equal(editionIsbn(editions,'epub',['urn:isbn:9781633436114']).isbn,null);
+  assert.equal(editionIsbn(part('ISBN 0-201-61622-X (PDF)'), 'pdf').isbn,'9780201616224');
+});
+
+test('book keyword evidence requires distinct body sections and valid source offsets', () => {
+  const text = '😀 ' + '설명 '.repeat(30) + '수학 원리에 관한 문장';
+  const part = (segment:number, start:number, chapterTitle:string) => ({
+    segment,part:{unit:'chapter' as const,start,end:start,text,chapterTitle},
+  });
+  const first = part(1,2,'수학');
+  assert.deepEqual(bookKeywordEvidence([first,part(2,2,'수학'),part(3,3,'참고문헌')]),[]);
+  const [concept] = bookKeywordEvidence([first,part(2,3,'철학')]);
+  assert.equal(concept.label,'수학 원리');
+  const [hit] = concept.evidence;
+  assert.equal(Array.from(text).slice(hit.offset,hit.offset+Array.from(hit.text).length).join(''),hit.text);
+});
+
+
+test('catalog prefers the author and publisher from the imprint over PDF production metadata', () => {
+  const attributes = catalogAttribution([
+    {segment:0,part:{unit:'page',start:1,end:1,text:'표제지',documentTitle:'Untitled',author:'KPC_MJ'}},
+  ],[
+    {segment:3,part:{unit:'page',start:4,end:4,text:'지은이 │ 켄 크림슈타인\n펴낸곳 │ 도서출판 더숲\nISBN 979-11-86900-88-8'}},
+  ]);
+  assert.deepEqual(attributes,{title:null,author:'켄 크림슈타인',publisher:'도서출판 더숲'});
 });

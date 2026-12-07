@@ -1,0 +1,112 @@
+import type { Segment } from './passages.js';
+
+export type CatalogPart = { segment: number; part: Segment };
+export type CatalogEvidence = {
+  segment: number; offset: number; text: string; unit: Segment['unit']; start: number;
+};
+
+const isbnPattern = /\bISBN(?:[- ](?:10|13))?\s*[:：│]?\s*((?:\d[ \t-]*){12}\d|(?:\d[ \t-]*){9}[\dXx])(?![\dXx-])/giu;
+const editionMarker = /\b(?:e[ -]?pub|pdf|hardcover|paperback|print)\b|전자책|전자출판|종이책|인쇄본/i;
+
+function validIsbn(digits: string) {
+  if (digits.length === 13) {
+    return /^97[89]/.test(digits) &&
+      [...digits].reduce((sum,n,i)=>sum + Number(n) * (i % 2 ? 3 : 1),0) % 10 === 0;
+  }
+  return [...digits].reduce((sum,n,i)=>sum + (n === 'X' ? 10 : Number(n)) * (10 - i),0) % 11 === 0;
+}
+
+function normalizedIsbn(raw: string) {
+  const digits = raw.replace(/^urn:isbn:/i,'').replace(/[ \t-]/g,'').toUpperCase();
+  if (!/^(?:\d{9}[\dX]|\d{13})$/.test(digits) || !validIsbn(digits)) return null;
+  if (digits.length === 13) return digits;
+  const prefix = '978' + digits.slice(0,-1);
+  const sum = [...prefix].reduce((total,n,i)=>total + Number(n) * (i % 2 ? 3 : 1),0);
+  return prefix + (10 - sum % 10) % 10;
+}
+
+function excerpt({segment,part}: CatalogPart, position: number, length: number, padding = 60): CatalogEvidence {
+  const start = Math.max(0, position - padding);
+  const end = Math.min(part.text.length, position + length + padding);
+  return {segment,offset:Array.from(part.text.slice(0,start)).length,text:part.text.slice(start,end),unit:part.unit,start:part.start};
+}
+
+export function editionIsbn(parts: CatalogPart[], format: 'epub'|'pdf', embeddedIsbns: string[] = []) {
+  const candidates = new Map<string,CatalogEvidence>();
+  const values = new Set<string>();
+  for (const source of parts) {
+    const text = source.part.text;
+    for (const match of text.matchAll(isbnPattern)) {
+      const isbn = normalizedIsbn(match[1]);
+      if (!isbn) continue;
+      values.add(isbn);
+      const end = text.indexOf('\n',match.index);
+      const after = text.slice(match.index + match[0].length,end < 0 ? undefined : end).split(/\bISBN\b/i,1)[0];
+      const marker = after.match(editionMarker)?.[0].toLowerCase();
+      if (marker && marker.replace(/[ -]/g,'') === format) {
+        candidates.set(isbn,excerpt(source,match.index,match[0].length,35));
+      }
+    }
+  }
+  const embedded = new Set<string>();
+  for (const raw of embeddedIsbns) {
+    const isbn = normalizedIsbn(raw);
+    if (isbn) embedded.add(isbn);
+  }
+  for (const isbn of embedded) values.add(isbn);
+  const supported = new Set([...(format === 'epub' ? embedded : []),...candidates.keys()]);
+  const isbn = supported.size === 1 ? supported.keys().next().value : undefined;
+  const evidence = isbn ? candidates.get(isbn) ?? null : null;
+  return {isbn:isbn ?? null,evidence,
+    isbnSource:isbn ? evidence ? 'imprint' as const : 'epubMetadata' as const : null,
+    candidates:[...values]};
+
+}
+
+const bookConcepts = [
+  ['수학 원리', /수학\s*원리|Principia Mathematica/i],
+  ['논리적 원자론', /논리적\s*원자론|logical atomism/i],
+  ['논리주의', /논리주의|logicism/i],
+  ['검색 증강 생성', /검색\s*증강\s*생성|retrieval[- ]augmented generation/i],
+  ['전체주의', /전체주의|totalitarianism/i],
+  ['악의 평범성', /악의\s*평범성|banality of evil/i],
+  ['코드 품질', /코드의?\s*품질|code quality/i],
+  ['코드 가독성', /코드의?\s*가독성|읽기\s*쉬운\s*코드|code readability/i],
+] as const;
+
+export const bibliographyConceptPattern = bookConcepts.map(([,pattern])=>pattern.source).join('|');
+
+export function bookKeywordEvidence(parts: CatalogPart[]) {
+  return bookConcepts.flatMap(([label,pattern])=>{
+    const evidence = new Map<number,CatalogEvidence>();
+    for (const source of parts) {
+      if (/^(?:주|각주|참고문헌|색인|차례|목차|판권|index|contents|references|bibliography)$/iu.test(source.part.chapterTitle?.trim() ?? '')) continue;
+      const match = source.part.text.match(pattern);
+      if (match?.index !== undefined && !evidence.has(source.part.start))
+        evidence.set(source.part.start,excerpt(source,match.index,match[0].length));
+      if (evidence.size === 2) break;
+    }
+    return evidence.size === 2 ? [{label,evidence:[...evidence.values()]}] : [];
+  });
+}
+
+
+export function catalogAttribution(opening: CatalogPart[], isbnParts: CatalogPart[]) {
+  const embedded = opening.find(({part})=>part.documentTitle || part.author)?.part;
+  const title = embedded?.documentTitle?.trim();
+  const imprintField = (pattern: RegExp) => {
+    for (const {part} of isbnParts) {
+      if (!/\bISBN\b/i.test(part.text)) continue;
+      const value = part.text.match(pattern)?.[1].trim();
+      if (value) return value;
+    }
+    return null;
+  };
+  const author = imprintField(/^\s*(?:지은이|저자)[ \t│:：]+([^\r\n]{1,120})/mu) ?? embedded?.author?.trim();
+  const publisher = imprintField(/^\s*(?:펴낸곳|펴낸\s*곳|출판사)[ \t│:：]+([^\r\n]{1,120})/mu);
+  return {
+    title: title && !/^(?:untitled\b|#<)/i.test(title) && !/\.pdf$/i.test(title) ? title : null,
+    author: author && !/^\d+$/.test(author) && !/^[A-Z0-9]+_[A-Z0-9_]+$/.test(author) ? author : null,
+    publisher: publisher ?? opening[0]?.part.epubMetadata?.publisher ?? null,
+  };
+}

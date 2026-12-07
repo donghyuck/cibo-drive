@@ -16,7 +16,7 @@ import { catalogNext } from './document-catalog.js';
 import { transaction } from './drive-db.js';
 import { disposeReplacedObject } from './drive-create.js';
 
-import { rebuildPassages, splitPassages, type Segment } from './passages.js';
+import { rebuildPassages, splitPassages, type EmbeddedBibliography, type Segment } from './passages.js';
 
 type Result =
   | { status: 'ready' | 'empty'; segments: Segment[] }
@@ -201,7 +201,12 @@ export async function runExtraction(
   const jobs = [
     () => extractNext(db, read),
     () => rebuildPassages(db),
-    () => catalogNext(db,topicModel,signal),
+    () => catalogNext(db,topicModel,signal, async (key,storageId,format,tx) => {
+      const stream = await read(key,storageId,tx);
+      const result = await parse<{bibliography?: EmbeddedBibliography}>(stream,'.'+format,'--bibliography');
+      if (!result.bibliography) throw new Error('Bibliography extraction failed');
+      return result.bibliography;
+    }),
     () => thumbnailNext(db, read),
     () =>
       disposeReplacedObject(db, async (key, storageId, tx) => {

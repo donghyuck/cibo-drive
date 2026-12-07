@@ -1916,6 +1916,81 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.deepEqual((await (await request(legacyPair,member)).json()).map((file:{id:string})=>file.id),[legacyRelation]);
   assert.equal((await change(legacyRelation,'trash')).status,204);
 
+  const catalogueFixture = async (name: string, text: string, automatic = false) => {
+    const id = await workFile(name,text);
+    const part = {unit:'page',start:1,end:1,text};
+    await db.query(`UPDATE doc_artcl_txt SET prcs_stts_cd='ready', src_sctn_list=$2, catalog_auto_yn=$3
+      WHERE artcl_idntfr=$1`,[id, JSON.stringify([part]),automatic]);
+    return id;
+  };
+  const epubBatch = await catalogueFixture('서지 배치 시험.epub','ISBN 978-89-522-2808-6 (e-pub)');
+  const pdfBatch = await catalogueFixture('서지 배치 시험.pdf','ISBN 978-89-522-2809-3 (PDF)');
+  const evidenceParts = [
+    {unit:'chapter',start:1,end:1,text:'ISBN 978-89-522-2808-6 (e-pub)'},
+    {unit:'chapter',start:2,end:2,text:'러셀과 화이트헤드는 수학 원리를 함께 썼다.'},
+    {unit:'chapter',start:3,end:3,text:'수학 원리의 저술은 논리학의 발전에 영향을 주었다.'},
+  ];
+  await db.query('UPDATE doc_artcl_txt SET src_sctn_list=$2 WHERE artcl_idntfr=$1',[epubBatch,JSON.stringify(evidenceParts)]);
+  const candidatePath = 'admin/catalog/bibliography-candidates';
+  const candidates = async (format: string) => {
+    const response = await request(candidatePath + '?format=' + format + '&limit=30', master);
+    assert.equal(response.status,200);
+    return (await response.json()).candidates.map((candidate:{id:string})=>candidate.id);
+  };
+  assert.equal((await request(candidatePath + '?format=epub', member)).status,403);
+  assert.equal((await request(candidatePath + '?format=epub&limit=31', master)).status,400);
+  assert.equal((await request(candidatePath + '?format=docx', master)).status,400);
+  assert.ok((await candidates('epub')).includes(epubBatch));
+  assert.ok(!(await candidates('epub')).includes(pdfBatch));
+  assert.ok((await candidates('pdf')).includes(pdfBatch));
+  const one = await request(candidatePath + '?format=epub&limit=1', master);
+  assert.equal((await one.json()).candidates.length,1);
+  const batch = await post(refreshCatalog,master,{fileIds:[epubBatch,pdfBatch]});
+  assert.equal(batch.status,202);
+  assert.deepEqual(new Set((await batch.json()).queued),new Set([epubBatch,pdfBatch]));
+  assert.ok(!(await candidates('epub')).includes(epubBatch));
+  const newlyUploaded = await catalogueFixture('신규 문서 우선 처리.md','이 문서는 신규 자료입니다.',true);
+  assert.equal(await catalogNext(db),true);
+  const catalogFor = async (id:string) => (await (await request('files/'+id+'/catalog',master)).json());
+  assert.equal((await catalogFor(newlyUploaded)).ready,true);
+  assert.equal((await catalogFor(epubBatch)).queued,true);
+  assert.equal((await catalogFor(pdfBatch)).queued,true);
+  while (await catalogNext(db)) {}
+  const epubCatalog = await catalogFor(epubBatch);
+  assert.equal(epubCatalog.bibliography.isbn,'9788952228086');
+  const mcpBook = await readTool('get_file_metadata',{fileId:epubBatch});
+  assert.equal(mcpBook.bibliography.isbn,'9788952228086');
+  assert.equal(mcpBook.bibliography.isbnSource,'imprint');
+  assert.equal(new URL(mcpBook.bibliography.previewUrl).searchParams.get('file'),epubBatch);
+
+  assert.equal(epubCatalog.topicEvidence.find((entry:{label:string})=>entry.label==='수학 원리').evidence.length,2);
+  const conceptQuery = 'search?' + new URLSearchParams({folderId:catalogFolder,cards:'1',topics:'1',keyword:'수학 원리'});
+  const conceptFiles = await (await request(conceptQuery,member)).json();
+  assert.deepEqual(conceptFiles.map((file:{id:string})=>file.id),[epubBatch]);
+  assert.equal((await catalogFor(pdfBatch)).bibliography.isbn,'9788952228093');
+  assert.ok(!(await candidates('epub')).includes(epubBatch));
+  assert.ok(!(await candidates('pdf')).includes(pdfBatch));
+  const cachedEpub = await catalogueFixture('패키지 정보 시험.epub','판권 번호가 없는 전자책 본문');
+  const cachedPdf = await catalogueFixture('XMP 정보 시험.pdf','컨테이너 형식을 알 수 없는 판권 없는 본문');
+  const bibliographyReads:string[]=[];
+  const readBibliography = async (_key:string,_storageId:number,format:'epub'|'pdf') => {
+    bibliographyReads.push(format);
+    return {publisher:'판본 검증 출판사',isbns:['urn:isbn:9781633436114']};
+  };
+  for (let i=0;i<2;i++) {
+    assert.equal((await post(refreshCatalog,master,{fileIds:[epubBatch,cachedEpub,cachedPdf]})).status,202);
+    while (await catalogNext(db,undefined,undefined,readBibliography)) {}
+    const epub = (await catalogFor(cachedEpub)).bibliography;
+    assert.equal(epub.isbn,'9781633436114');
+    assert.equal(epub.isbnSource,'epubMetadata');
+    const pdf = (await catalogFor(cachedPdf)).bibliography;
+    assert.equal(pdf.isbn,null);
+    assert.deepEqual(pdf.candidates,['9781633436114']);
+    assert.deepEqual(bibliographyReads.slice().sort(),['epub','pdf']);
+  }
+  for(const id of [epubBatch,pdfBatch,newlyUploaded,cachedEpub,cachedPdf]) assert.equal((await change(id,'trash')).status,204);
+
+
 
   const {rows:modelUsage}=await db.query(`SELECT usage_type_cd AS purpose, token_cnt::int AS tokens
     FROM embed_use_stats WHERE mdl_nm=$1 ORDER BY usage_type_cd`,['fixture-topic']);

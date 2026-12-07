@@ -62,6 +62,21 @@ function cardFields(row: 'doc_artcl'|'tree',model: '$5'|'$7') {
     (SELECT coalesce((${currentCatalog(row)})->'keywords','[]'::jsonb) FROM doc_artcl_txt t WHERE t.artcl_idntfr=${row}.artcl_idntfr) AS keywords`;
 }
 
+export async function bibliographyCandidates(db: pg.Pool, space: number, format: 'epub' | 'pdf', limit: number) {
+  const {rows} = await db.query<{id:string;name:string;revision:number;location:string[]}>(tree + `
+    SELECT f.artcl_idntfr AS id, f.artcl_nm AS name, f.cn_ver_no AS revision,
+      f.path[1:cardinality(f.path)-1] AS location
+    FROM tree f
+    JOIN doc_artcl_txt t USING(artcl_idntfr)
+    WHERE f.s3_objt_key IS NOT NULL AND lower(right(f.artcl_nm, length($2) + 1)) = '.' || $2
+      AND t.prcs_stts_cd='ready' AND jsonb_array_length(t.src_sctn_list)>0
+      AND NOT t.catalog_req_yn AND t.catalog_fail_rsn IS NULL
+      AND (t.catalog_rev_no IS DISTINCT FROM f.cn_ver_no
+        OR NOT coalesce(t.catalog_json ? 'bibliography',false))
+    ORDER BY f.reg_dt,f.artcl_idntfr LIMIT $3`,[space,format,limit]);
+  return rows;
+}
+
 export async function requestCatalogRefresh(db: pg.Pool, space: number, ids: string[]) {
   return transaction(db,async client=>{
     const {rows} = await client.query<{id:string;ready:boolean}>(tree+`, selected AS MATERIALIZED (

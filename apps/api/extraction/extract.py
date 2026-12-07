@@ -190,8 +190,43 @@ def extract(data, extension, use_pypdf=False):
             else:
                 if len(segments) >= 8192:
                     raise DocumentError("추출 가능한 출처 구간 수를 초과했습니다.")
-                segments.append(dict(unit=unit, start=number, end=number, text=piece, **(source[0] if source else {})))
+                details = dict(source[0]) if source else {}
+                if offset > 0:
+                    details.pop("epubMetadata", None)
+                segments.append(dict(unit=unit, start=number, end=number, text=piece, **details))
     return {"status": "ready" if segments else "empty", "segments": segments}
+
+
+def bibliography(data, extension):
+    if extension == ".epub":
+        from ebook import epub_bibliography
+        return epub_bibliography(data)
+    if extension != ".pdf":
+        return {}
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(data))
+    if reader.is_encrypted:
+        return {}
+    pointer = reader.root_object.get("/Metadata")
+    if pointer is None:
+        return {}
+    packet = pointer.get_object().get_data()
+    if len(packet) > 1 << 20:
+        return {}
+    root = ET.fromstring(packet, forbid_entities=True, forbid_external=True)
+    result = {}
+    identifiers = []
+    for element in root.iter():
+        key = element.tag.rsplit("}", 1)[-1].casefold()
+        value = " ".join(value.strip() for value in element.itertext() if value.strip())
+        if key in ("identifier", "isbn") and len(value) <= 50 and len(identifiers) < 8:
+            if key == "isbn" or value.casefold().startswith(("urn:isbn:", "isbn ")):
+                identifiers.append(re.sub(r"^isbn\s+", "urn:isbn:", value, flags=re.I))
+        if key == "publisher" and value and "publisher" not in result:
+            result["publisher"] = value[:160]
+    if identifiers:
+        result["isbns"] = identifiers
+    return result
 
 
 if __name__ == "__main__":
@@ -205,6 +240,8 @@ if __name__ == "__main__":
         if "--thumbnail" in sys.argv:
             from thumbnail import thumbnail
             result = {"image": thumbnail(data, sys.argv[1])}
+        elif "--bibliography" in sys.argv:
+            result = {"bibliography": bibliography(data, sys.argv[1])}
         else:
             result = extract(data, sys.argv[1], "--pypdf" in sys.argv)
     except DocumentError as error:

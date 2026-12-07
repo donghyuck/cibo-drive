@@ -77,6 +77,7 @@ type Catalog = {
   canReprocess: boolean;
   catalogError?: string;
   extracts: EvidenceExcerpt[];
+  bibliography?: {title:string|null;author:string|null;isbn:string|null;publisher?:string|null;candidates?:string[];isbnSource?:'imprint'|'epubMetadata'|null;evidence:EvidenceExcerpt|null};
   topicEvidence?: {label: string; evidence: EvidenceExcerpt[]}[];
   topicModelOutcome?: 'verified' | 'no_evidence' | 'unavailable' | null;
 };
@@ -159,6 +160,18 @@ export function DocumentCatalog({
           </> : <p><strong>{label(data.type)}</strong>{data.project && ' · ' + data.project}</p>}
           {data.queued && <LoadingStatus>자료 분류와 키워드를 다시 처리하는 중…</LoadingStatus>}
           {data.catalogError && <p role="alert">{data.catalogError}</p>}
+          {data.bibliography && (data.bibliography.title || data.bibliography.author || data.bibliography.publisher || data.bibliography.isbn || data.bibliography.candidates?.length) &&
+            <dl className="file-information-fields">
+              {data.bibliography.title && <><dt>{localeLabel('서명','Title')}</dt><dd>{data.bibliography.title}</dd></>}
+              {data.bibliography.author && <><dt>{localeLabel('저자','Author')}</dt><dd>{data.bibliography.author}</dd></>}
+              {data.bibliography.publisher && <><dt>{localeLabel('출판사','Publisher')}</dt><dd>{data.bibliography.publisher}</dd></>}
+              {!data.bibliography.isbn && !!data.bibliography.candidates?.length &&
+                <><dt>{localeLabel('ISBN 확인 필요','ISBN needs confirmation')}</dt><dd>{data.bibliography.candidates.join(' · ')}</dd></>}
+              {data.bibliography.isbn && <><dt>ISBN</dt><dd>{data.bibliography.isbn}{' '}
+                {data.bibliography.isbnSource==='epubMetadata' && <small>{localeLabel('EPUB 파일 정보','EPUB file metadata')}</small>}
+                {data.bibliography.evidence && <a href={data.bibliography.evidence.previewUrl} target="_blank" rel="noreferrer">{localeLabel('원문 근거','Source passage')}</a>}
+              </dd></>}
+            </dl>}
           <div className="catalog-keywords">
             <strong>{localeLabel('핵심 키워드','Keywords')}</strong>
             {data.keywords?.length

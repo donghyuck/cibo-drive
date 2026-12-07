@@ -3,7 +3,7 @@ import unittest
 import zipfile
 from pypdf import PdfWriter
 from pypdf.generic import ArrayObject, NumberObject, TextStringObject, NameObject, DecodedStreamObject, DictionaryObject
-from extract import DocumentError, extract
+from extract import DocumentError, bibliography, extract
 
 
 def pdf(operations):
@@ -103,6 +103,34 @@ class SourceTests(unittest.TestCase):
         parts = extract(book.getvalue(), ".epub")["segments"]
         self.assertEqual([(s["start"],s["chapterTitle"],s["href"]) for s in parts], [(1,"첫 장","OPS/b.xhtml#one"),(2,"다음","OPS/a.xhtml")])
         self.assertEqual(parts[0]["text"], "첫\xa0본문")
+
+    def test_epub_embedded_isbn_preserved_on_first_body_segment(self):
+        book = io.BytesIO()
+        with zipfile.ZipFile(book, "w") as archive:
+            archive.writestr("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+            archive.writestr("book.opf", '<package xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                '<metadata><dc:identifier>urn:isbn:9781633436114</dc:identifier>'
+                '<dc:identifier>urn:uuid:1234</dc:identifier><dc:publisher>출판사</dc:publisher></metadata>'
+                '<manifest><item id="body" href="body.xhtml" media-type="application/xhtml+xml"/></manifest>'
+                '<spine><itemref idref="body"/></spine></package>')
+            archive.writestr("body.xhtml", '<html><body><p>' + "본문" * 1700 + '</p></body></html>')
+        segments = extract(book.getvalue(), ".epub")["segments"]
+        self.assertEqual(segments[0]["epubMetadata"], {"publisher": "출판사", "isbns": ["urn:isbn:9781633436114"]})
+        self.assertNotIn("epubMetadata", segments[1])
+        self.assertEqual(bibliography(book.getvalue(), ".epub"), segments[0]["epubMetadata"])
+
+    def test_pdf_xmp_bibliography_does_not_require_page_extraction(self):
+        writer = PdfWriter()
+        writer.add_blank_page(width=320, height=320)
+        packet = DecodedStreamObject()
+        packet.set_data(b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            b'<rdf:Description><dc:identifier>ISBN 9781098176501</dc:identifier>'
+            b'<dc:publisher><rdf:Bag><rdf:li>Publisher</rdf:li></rdf:Bag></dc:publisher></rdf:Description></rdf:RDF>')
+        writer.root_object[NameObject("/Metadata")] = writer._add_object(packet)
+        output = io.BytesIO()
+        writer.write(output)
+        self.assertEqual(bibliography(output.getvalue(), ".pdf"), {"publisher": "Publisher", "isbns": ["urn:isbn:9781098176501"]})
+
 
     def test_epub_inline_whitespace_does_not_create_visible_lines(self):
         book = io.BytesIO()
