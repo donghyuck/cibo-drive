@@ -276,7 +276,9 @@ test('web and MCP keep cached question vectors, evidence, and indexing in the cu
   await page.goto(origin);
   await page.locator('#desktop-sidebar summary[aria-label="계정 메뉴"]').click();
   await page.getByRole('button', { name: '설정', exact: true }).click();
-  await page.getByRole('button', { name: '팀 색인 현황', exact: true }).click();
+  await page.getByRole('navigation', { name: '설정 메뉴' })
+    .getByRole('button', { name: '색인 및 사용량', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: '시스템 색인 및 사용량', exact: true }).count(), 0);
   const panel = page.locator('.index-operations');
   await panel.getByRole('region', { name: '전체 문서 색인 상태' }).waitFor();
   const roots = panel.getByRole('combobox', { name: '저장소 루트' });

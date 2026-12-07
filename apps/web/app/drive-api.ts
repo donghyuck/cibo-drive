@@ -64,3 +64,7 @@ export async function uploadFile(path: string, file: File, progress: (percentage
     request.send(file);
   });
 }
+
+export function filePreviewUrl(id: string) {
+  return '/?' + new URLSearchParams({file:id});
+}

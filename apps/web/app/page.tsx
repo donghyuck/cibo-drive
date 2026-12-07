@@ -16,7 +16,7 @@ import { IndexOperations } from './index-operations';
 import { McpConnections } from './mcp-connections';
 import { Sidebar, type WorkspaceView } from './sidebar';
 import { WorkspaceSettings, type SettingsPanel } from './workspace-settings';
-import { FileBrowser, type Folder } from './file-browser';
+import { FileBrowser, type Folder, type FolderPath } from './file-browser';
 import { ReadingRoom } from './reading-room';
 import { PersonalDriveWorkspace } from './personal-drives';
 import { api, expectTeam, post } from './drive-api';
@@ -155,7 +155,8 @@ function AccountForm({
 }
 export default function Drive() {
   const [user, setUser] = useState<Account | null>(null);
-  const [personalHomeRoots,setPersonalHomeRoots]=useState<PersonalHomeRoot[]>([]);
+  const [personalHome,setPersonalHome]=useState<{ownerId:string; roots:PersonalHomeRoot[]}>();
+  const personalHomeRoots = personalHome?.ownerId === user?.id ? personalHome?.roots ?? [] : [];
   const [openPersonalRoot,setOpenPersonalRoot]=useState<PersonalHomeRoot>();
   const [previewNotice,setPreviewNotice]=useState<OperationNotice|null>(null);
   const dismissPreviewNotice=useCallback(()=>setPreviewNotice(null),[]);
@@ -177,7 +178,7 @@ export default function Drive() {
   async function refreshRoots() {
     if (canSearch) setRoots(await api('storage-roots'));
   }
-  async function selectRoot(id: string) {
+  async function selectRoot(id: string, path?: FolderPath) {
     const request = ++navigationRequest.current;
     setDriveHome(false);
     setRootLoading(true);
@@ -198,8 +199,8 @@ export default function Drive() {
       if (request !== navigationRequest.current) return;
       const url = new URL(location.href);
       if (url.searchParams.has('file')) history.replaceState(null, '', url.pathname);
-      setFolder(next);
-      setBrowsedRoot(folders.find(f=>f.id===next.current.id)?.parent_id ?? next.current.id);
+      setFolder({...next,...path && {location:path.location, ancestor_ids:path.ancestor_ids}});
+      setBrowsedRoot(path?.ancestor_ids?.[0] ?? folders.find(f=>f.id===next.current.id)?.parent_id ?? next.current.id);
       setRootVisit(n => n + 1);
     } finally {
       if (request === navigationRequest.current) setRootLoading(false);
@@ -233,18 +234,19 @@ export default function Drive() {
   const canSearch = user?.status === 'active' && Boolean(user.space_id);
   useEffect(()=>{
     if (designPreview || !user?.id || user.status !== 'active' || workspace !== 'files') return;
+    const ownerId = user.id;
     const controller = new AbortController();
     const signal = controller.signal;
     void api('personal-drives',{signal}).then((catalog:{connections:{id:string;roots:{id:string;name:string}[]}[]})=>{
-      if (!signal.aborted) setPersonalHomeRoots(catalog.connections.flatMap(connection=>connection.roots.map(root=>({
+      if (!signal.aborted) setPersonalHome({ownerId,roots:catalog.connections.flatMap(connection=>connection.roots.map(root=>({
         id:connection.id + ':' + root.id, connectionId:connection.id, folderId:root.id, name:'OneDrive · ' + root.name,
-      }))));
-    }).catch(()=>{if(!signal.aborted) setPersonalHomeRoots([]);});
+      })))});
+    }).catch(()=>{if(!signal.aborted) setPersonalHome({ownerId,roots:[]});});
     return ()=>controller.abort();
   },[user?.id,user?.status,workspace]);
-  function openHomeLocation(id:string) {
+  function openHomeLocation(id:string, path?:FolderPath) {
     const personal = personalHomeRoots.find(root=>root.id===id);
-    if (!personal) {void act(()=>selectRoot(id));return;}
+    if (!personal) {void act(()=>selectRoot(id,path));return;}
     setOpenPersonalRoot(personal);
     setWorkspace('personal');
     setSettings(null);
@@ -407,6 +409,9 @@ export default function Drive() {
           setWorkspace('evidence');
           setSettings(null);
           setConnectionNotice(null);
+          setPersonalHome(undefined);
+          setOpenPersonalRoot(undefined);
+          setPreviewNotice(null);
         })} />}
       <main className="design-preview-main">
         {process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
@@ -544,7 +549,7 @@ export default function Drive() {
             {showDriveHome && <DriveHome writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else setWorkspace('plugins');}} roots={roots} personalRoots={personalHomeRoots} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}/>}
             {!designPreview && user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
               ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} onMode={setWorkspace} notice={connectionNotice} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
-              : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout key={browsedRoot}
+              : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout
               connection={workspace==='files' ? driveConnection : undefined}
               onSettings={personalConnection ? ()=>setSettings('plugins') : canManageTeam ? ()=>setSettings('team-storage') : undefined}>{trigger => personalConnection && workspace==='files' && !driveHome
               ? <PersonalFiles key={folder.current.id+rootVisit} initial={folder} rootId={personalConnection.id} rootName={personalConnection.name}

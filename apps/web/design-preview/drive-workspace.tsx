@@ -2,7 +2,7 @@ import {OperationNoticeContext} from '../app/operation-toast';
 import {runUploadDemo,waitForPreview} from './upload-demo';
 import {UploadProgressButton} from '../app/upload-progress-button';
 import {useContext,useEffect,useRef,useState} from 'react';
-import {api,uploadFile} from '../app/drive-api';
+import {api,filePreviewUrl,uploadFile} from '../app/drive-api';
 import {UploadFeedback} from '../app/upload-feedback';
 import {recentDocuments} from '../app/recent-documents';
 import {Database,Cloud,FileText,Pin,ChevronRight,Check,Copy,Search} from 'lucide-react';
@@ -11,16 +11,17 @@ import {WorkspacePage} from './workspace-page';
 import {StorageProviderIcon,storageProvider} from '../app/storage-provider';
 import {StorageUsage} from '../app/storage-usage';
 import {sampleStorageCapacity} from './storage-capacity';
+import type {FolderPath} from '../app/file-browser';
 import type {StorageRoot} from '../app/storage-settings';
 import docs from './documents.json';
 import {designPreview,locations,makeLocation,markRecent,originFor,pathFor,recentIds,save,saved,sourceUrl} from './locations';
 
 export type PersonalHomeRoot = {id:string; connectionId:string; folderId:string; name:string};
-type HomeHit = {id:string; name:string; location?:string[]; folder?:boolean; href?:string};
+type HomeHit = FolderPath & {id:string; name:string; folder?:boolean; href?:string};
 
 export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,personalRoots=[],recentScope}:{
   writable:boolean;manageTeam?:()=>void;connectPersonal:()=>void;roots:StorageRoot[];
-  onRoot:(id:string)=>void;personalRoots?:PersonalHomeRoot[];recentScope?:string;
+  onRoot:(id:string, path?:FolderPath)=>void;personalRoots?:PersonalHomeRoot[];recentScope?:string;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [destination,setDestination]=useState('');
@@ -53,11 +54,24 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
     const timer = setTimeout(async ()=>{
       try {
         const q = new URLSearchParams({q:term.slice(0,200),cards:'1',folders:'1'});
-        const [team, personal] = await Promise.all([
-          roots.length ? api('search?' + q,{signal}) as Promise<HomeHit[]> : Promise.resolve([]),
-          personalRoots.length ? api('personal-drives/search?' + new URLSearchParams({q:term.slice(0,200)}),{signal}) as Promise<{results:HomeHit[]}> : Promise.resolve({results:[]}),
+        async function collect(source: string, search: Promise<HomeHit[]>) {
+          try {
+            const hits = await search;
+            if (!signal.aborted) setLiveHits(previous => [...previous, ...hits]);
+          } catch (error) {
+            if (!signal.aborted) setSearchError(previous =>
+              [previous, source + ' · ' + (error as Error).message].filter(Boolean).join(' / '));
+          }
+        }
+        await Promise.all([
+          roots.length ? collect('팀 드라이브', api('search?' + q,{signal})) : undefined,
+          personalRoots.length ? collect('OneDrive', api('personal-drives/search?' + new URLSearchParams({q:term.slice(0,200)}),{signal})
+            .then((response:{results:HomeHit[]; failures:{source:string;reason:string}[]}) => {
+              if (!signal.aborted && response.failures.length)
+                setSearchError(previous => [previous,...response.failures.map(failure=>failure.source + ' · ' + failure.reason)].filter(Boolean).join(' / '));
+              return response.results.filter(hit=>hit.href?.startsWith('/api/personal-drives/'));
+            })) : undefined,
         ]);
-        if (!signal.aborted) setLiveHits([...team,...personal.results.filter(hit=>hit.href?.startsWith('/api/personal-drives/'))]);
       } catch (error) {
         if(!signal.aborted) setSearchError((error as Error).message);
       } finally {
@@ -154,9 +168,9 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
         {searchError && term && <p role="alert">{searchError}</p>}
         {searching && term && <p role="status">저장소를 검색하는 중…</p>}
         <div className="ux-recents">{term ? liveHits.map(hit=>hit.folder
-          ? <button type="button" key={hit.id} onClick={()=>onRoot(hit.id)}><Database size={19}/><strong>{hit.name}</strong><small>{hit.location?.join(' / ')}</small></button>
-          : <a key={hit.id} href={hit.href ?? sourceUrl(hit.id)} target="_blank" rel="noopener"><FileText size={19}/><strong>{hit.name}</strong><small>{hit.location?.join(' / ')}</small></a>)
-          : liveRecent.map(item=><a key={item.id} href={sourceUrl(item.id)} target="_blank" rel="noopener"><FileText size={19}/><strong>{item.name}</strong><small>{item.path.join(' / ')}</small></a>)}</div>
+          ? <button type="button" key={hit.id} onClick={()=>onRoot(hit.id,hit)}><Database size={19}/><strong>{hit.name}</strong><small>{hit.location?.join(' / ')}</small></button>
+          : <a key={hit.id} href={hit.href ?? filePreviewUrl(hit.id)} target="_blank" rel="noopener"><FileText size={19}/><strong>{hit.name}</strong><small>{hit.location?.join(' / ')}</small></a>)
+          : liveRecent.map(item=><a key={item.id} href={filePreviewUrl(item.id)} target="_blank" rel="noopener"><FileText size={19}/><strong>{item.name}</strong><small>{item.path.join(' / ')}</small></a>)}</div>
         {!term && !liveRecent.length && <p>최근에 연 문서가 없습니다.</p>}
         {term && !searching && !searchError && !liveHits.length && <p>일치하는 파일이나 폴더가 없습니다.</p>}
       </>}

@@ -255,8 +255,10 @@ test(
       .locator('#desktop-sidebar summary[aria-label="계정 메뉴"]')
       .click();
     await button('설정').click();
-    assert.equal(await button('저장소 연결').count(), 0);
-    await button('팀 저장소 연결').click();
+    await page.getByRole('navigation', { name: '설정 메뉴' })
+      .getByRole('button', { name: '저장소', exact: true }).click();
+    await page.getByRole('heading', { name: '팀 저장소 연결', exact: true }).waitFor();
+    assert.equal(await button('시스템 저장소').count(), 0);
     await button('저장소 추가').click();
     await page.getByLabel('표시 이름').fill('팀 원본');
     await page.getByLabel('OCI 리전').fill(coordinates.region);

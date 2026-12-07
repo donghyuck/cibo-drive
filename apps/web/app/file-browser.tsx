@@ -42,7 +42,16 @@ import { WorkspaceHero } from './workspace-hero';
 import { FileTable, fileSize, fileType, type FileSortKey } from './file-table';
 
 
-export type Folder = {
+export type FolderPath = {location?: string[]; ancestor_ids?: string[]};
+
+function folderAncestors(path?: FolderPath): Folder['current'][] | undefined {
+  const names = path?.location;
+  const ids = path?.ancestor_ids;
+  if (!ids?.length || !names || ids.length !== names.length) return;
+  return ids.map((id, index) => ({id, name:names[index], parent_id:ids[index-1] ?? null}));
+}
+
+export type Folder = FolderPath & {
   uploadLimitMiB: number;
   current: { id: string; name: string; parent_id: string | null };
   entries: {
@@ -117,7 +126,7 @@ export function FileBrowser({
     try {if(id) sessionStorage.setItem(guideKey,id); else sessionStorage.removeItem(guideKey);} catch {}
   }
   const uploadHint = `파일당 최대 ${folder.uploadLimitMiB} MiB · PDF, DOCX, TXT, MD, EPUB`;
-  const [savedTrail, setTrail] = useState([initial.current]);
+  const [savedTrail, setTrail] = useState(() => [...(folderAncestors(initial) ?? []), initial.current]);
   function withRootName(part: Folder['current']) {
     const name = roots.find(root => root.id === part.id)?.folderName;
     return name && name !== part.name ? { ...part, name } : part;
@@ -226,6 +235,14 @@ export function FileBrowser({
     }
     const [segment, offset, length] = values;
     const c = new AbortController();
+    if (!['segment', 'offset', 'length', 'revision'].some(key => query.has(key))) {
+      void api('files/' + id + '/info', {signal:c.signal}).then(data => {
+        if (!c.signal.aborted) setPreview({id, name:data.name});
+      }).catch(error => {
+        if (!c.signal.aborted) setError(error.message);
+      });
+      return () => c.abort();
+    }
     void api('files/' + id + '/text?offset=' + segment, { signal: c.signal })
       .then((data) => {
         if (c.signal.aborted) return;
@@ -372,11 +389,7 @@ export function FileBrowser({
       try {
         const next = await read(id);
         const index = trail.findIndex(item=>item.id===id);
-        const names = result?.location;
-        const ids = result?.ancestor_ids;
-        const ancestors = ids && names && ids.length===names.length
-          ? ids.map((ancestor,position)=>({id:ancestor,name:names[position],parent_id:ids[position-1]??null}))
-          : trail;
+        const ancestors = folderAncestors(result) ?? trail;
         setFolder(next);
         const nextTrail = index < 0 ? [...ancestors, next.current] : trail.slice(0, index + 1);
         setTrail(nextTrail);
@@ -817,8 +830,8 @@ export function FileBrowser({
             </div>
             <FileLayoutSwitch className="switch" layout={grid ? 'grid' : 'list'} onChange={layout => chooseView(layout === 'grid')} />
             {!keywordView && writable &&
-              <UploadProgressButton state={uploadState} disabled={busy} title={uploadHint}
-                onClick={()=>failedUpload ? upload(failedUpload.pending, failedUpload.parent, failedUpload.target) : picker.current?.click()}/>}
+              <UploadProgressButton state={uploadState === 'failed' ? 'idle' : uploadState} disabled={busy} title={uploadHint}
+                onClick={()=>picker.current?.click()}/>}
           </div>
           {designPreview && !keywordView && <div className="sticky-drive-path" title={trail.map(part=>part.name).join(' / ')}>
             {trail.map(part=>part.name).join(' / ')}

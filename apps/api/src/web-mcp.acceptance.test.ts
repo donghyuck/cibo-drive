@@ -418,6 +418,15 @@ test(
     });
     assert.deepEqual(emptyToast,{width:0,height:0,background:'rgba(0, 0, 0, 0)'});
     await button(editor, existing + ' 미리보기').waitFor();
+    const homeSearch = await editor.context().newPage();
+    await homeSearch.goto(origin);
+    const homeQuery = homeSearch.getByRole('searchbox',{name:'파일 이름 또는 폴더 검색'});
+    await homeQuery.fill('기존 파일');
+    const homeLink = homeSearch.getByRole('link',{name:new RegExp(existing)});
+    const [fileWindow] = await Promise.all([homeSearch.waitForEvent('popup'), homeLink.click()]);
+    await fileWindow.getByText(bytes.toString(),{exact:true}).waitFor();
+    await fileWindow.close();
+    await homeSearch.close();
     await editor.setViewportSize({width:390,height:844});
     await editor.evaluate(()=>localStorage.removeItem('cibo-view'));
     await editor.reload();
@@ -622,6 +631,14 @@ test(
     await button(editor, '새 폴더').click();
     await editor.getByLabel('폴더 이름').fill(destination);
     await button(editor, '만들기').click();
+    const folderSearch = await editor.context().newPage();
+    await folderSearch.goto(origin);
+    await folderSearch.getByRole('searchbox',{name:'파일 이름 또는 폴더 검색'}).fill(destination);
+    await folderSearch.getByRole('button',{name:new RegExp(destination)}).click();
+    await folderSearch.getByRole('heading',{name:destination,level:1,exact:true}).waitFor();
+    await button(folderSearch,'최상위로').click();
+    await folderSearch.getByRole('heading',{name:'팀 문서 공간',level:1,exact:true}).waitFor();
+    await folderSearch.close();
     for (const width of [390,1400]) {
       await editor.setViewportSize({width,height:900});
       const folderCard = editor.locator('.workspace .grid li').filter({hasText:destination});
