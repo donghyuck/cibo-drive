@@ -556,6 +556,14 @@ export default function Drive() {
               ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} onConnections={updatePersonalRoots} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
               : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout
               connection={workspace==='files' ? driveConnection : undefined}
+              permissions={!personalConnection && <dl>
+                <dt>{label('팀 역할','Team role')}</dt>
+                <dd>{user.role==='admin' ? label('관리자','Administrator') : user.role==='editor' ? label('편집자','Editor') : label('조회자','Viewer')}</dd>
+                <dt>{label('파일 조회','Read files')}</dt><dd>{label('허용','Allowed')}</dd>
+                <dt>{label('업로드·편집','Upload and edit')}</dt><dd>{user.role!=='viewer' ? label('허용','Allowed') : label('권한 없음','Not allowed')}</dd>
+                <dt>{label('휴지통 이동·복원','Move to trash and restore')}</dt><dd>{user.role!=='viewer' ? label('허용','Allowed') : label('권한 없음','Not allowed')}</dd>
+                <dt>{label('휴지통 비우기','Empty trash')}</dt><dd>{user.role==='admin'||user.purge ? label('허용','Allowed') : label('권한 없음','Not allowed')}</dd>
+              </dl>}
               onSettings={personalConnection ? ()=>setSettings('plugins') : canManageTeam ? ()=>setSettings('team-storage') : undefined}>{trigger => personalConnection && workspace==='files' && !driveHome
               ? <PersonalFiles key={folder.current.id+rootVisit} initial={folder} rootId={personalConnection.id} rootName={personalConnection.name}
                   onFolder={id=>void act(()=>selectRoot(id))} writable={user.role!=='viewer'} connectionTrigger={trigger}/>

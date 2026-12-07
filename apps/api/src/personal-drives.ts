@@ -91,7 +91,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   async function connection(account: Actor, id: string, tx?: PoolClient) {
     const { rows: [entry] } = await (tx ?? db).query<Connection>(
       `SELECT ${connectionFields} FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.id=$1 AND p.account_id=$2 AND a.acnt_stts_cd=$3` +
-        (tx ? ' FOR UPDATE OF p' : ''),
+        (tx ? ' FOR UPDATE OF p FOR SHARE OF a' : ''),
       [id, account.id, 'active'],
     );
     if (!entry) throw new HttpError(404, '개인 드라이브 연결을 찾을 수 없습니다.');
@@ -121,24 +121,32 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   const accessToken = (entry: Connection) =>
     oneDriveToken.parse(JSON.parse(z.string().parse(openSecret(env, tokenContext(entry), entry.sealed_token))));
   const expiresSoon = (expiresAt: number) => Date.now() + 60000 >= expiresAt;
-  async function validToken(entry: Connection) {
+  async function validToken(entry: Connection, requireWrite = false) {
     requireProvider();
+    function permittedAccess(token: ReturnType<typeof accessToken>) {
+      // Older tokens were issued by the same Files.ReadWrite request without retaining the granted scope.
+      if (requireWrite && token.scope !== undefined && !token.scope.split(/\s+/).some(value =>
+        /^(?:https:\/\/graph\.microsoft\.com\/)?Files\.ReadWrite(?:\.All)?$/i.test(value)))
+        throw new HttpError(403, 'OneDrive 쓰기 권한을 확인할 수 없습니다.');
+      return token.access;
+    }
     const token = accessToken(entry);
-    if (!expiresSoon(token.expiresAt)) return token.access;
-    return transaction(db, async (tx) => {
+    if (!expiresSoon(token.expiresAt)) return permittedAccess(token);
+    const refreshed = await transaction(db, async (tx) => {
       const { rows: [locked] } = await tx.query<Connection>(
         `SELECT ${connectionFields} FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.id=$1 AND p.account_id=$2 AND a.acnt_stts_cd=$3 FOR UPDATE OF p`,
         [entry.id, entry.account_id, 'active'],
       );
       if (!locked) throw new HttpError(404, '개인 드라이브 연결을 찾을 수 없습니다.');
       const current = accessToken(locked);
-      if (!expiresSoon(current.expiresAt)) return current.access;
+      if (!expiresSoon(current.expiresAt)) return current;
       const fresh = await graph.refresh(current.refresh);
       await tx.query('UPDATE personal_drive_connection SET sealed_token=$2 WHERE id=$1', [
         locked.id, sealSecret(env, tokenContext(locked), JSON.stringify(fresh)),
       ]);
-      return fresh.access;
+      return fresh;
     });
+    return permittedAccess(refreshed);
   }
 
   // Validate the live ancestry, including when a file was moved after search.
@@ -482,15 +490,46 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     res.json(await changeFolders(actor(res), findId(req), roots => roots.filter(root => root.id !== id)));
   });
 
-  async function openedFile(req: Request, res: Response) {
+  async function openedFile(req: Request, res: Response, requireWrite = false) {
     const entry = await connection(actor(res), findId(req));
     const root = selectedRoot(entry, req.query.root);
-    const token = await validToken(entry);
+    const token = await validToken(entry, requireWrite);
     const signal = AbortSignal.timeout(12000);
     const item = await scope(token, signal)(root.id, itemId(req.query.item));
     if (!item.file) throw new HttpError(404, 'OneDrive 파일을 찾을 수 없습니다.');
-    return { item, token, signal };
+    return { item, token, signal, rootId:root.id };
   }
+
+  async function canTrashInDrive(token: string, item: OneDriveItem, signal: AbortSignal) {
+    if (!item.parentDriveId) return false;
+    return item.parentDriveId === await graph.personalDriveId(token, signal);
+  }
+
+  router.get('/:id/permissions', async (req, res) => {
+    const entry = await connection(actor(res), findId(req));
+    const root = selectedRoot(entry, req.query.root);
+    const token = await validToken(entry, true);
+    const signal = AbortSignal.timeout(12000);
+    const item = await scope(token, signal)(root.id, req.query.item === undefined ? root.id : itemId(req.query.item));
+    const ownDrive = await canTrashInDrive(token, item, signal);
+    const trash = ownDrive && item.file && !item.folder && item.version ? {name:item.name, version:item.version} : null;
+    res.set('Cache-Control', 'private, no-store').json({canTrashFiles:ownDrive, trash});
+  });
+
+  router.delete('/:id/file', async (req, res) => {
+    const {item, token, signal, rootId} = await openedFile(req, res, true);
+    if (item.folder || !item.version || !await canTrashInDrive(token, item, signal))
+      throw new HttpError(403, '이 OneDrive 파일의 휴지통 이동 권한을 확인할 수 없습니다.');
+    if (req.get('If-Match') !== item.version)
+      throw new HttpError(409, 'OneDrive 파일이 변경됐습니다. 다시 선택하세요.');
+    const version = item.version;
+    await transaction(db, async tx => {
+      const current = await connection(actor(res), findId(req), tx);
+      selectedRoot(current, rootId);
+      await graph.trashFile(token, item.id, version, signal);
+    });
+    res.sendStatus(204);
+  });
 
   router.get('/:id/open', async (req, res) => {
     const { item } = await openedFile(req, res);

@@ -28,7 +28,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     id, name, folder: {}, parentReference: parent ? parentReference(parent, path) : undefined,
   });
   const file = (id: string, name: string, parent: string, path?: string) => ({
-    id, name, file: { mimeType: name.endsWith('.png') ? 'image/png' : 'text/plain' }, size: 7,
+    id, name, eTag:'"' + id + '-revision"', file: { mimeType: name.endsWith('.png') ? 'image/png' : 'text/plain' }, size: 7,
     createdDateTime: '2026-12-05T08:00:00Z', lastModifiedDateTime: '2026-12-06T09:00:00Z',
     parentReference: parentReference(parent, path), webUrl: 'https://onedrive.live.com/?id=' + id,
   });
@@ -43,6 +43,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     ['far-file', file('far-file', 'budget-far.txt', 'far-folder', '/drive/root:/'+encodeURIComponent('문서 Archive'))],
     ['wrong-ancestor', file('wrong-ancestor', 'budget-wrong-ancestor.txt', 'other', '/drive/root:/'+encodeURIComponent('문서'))],
   ]);
+  const trashed: string[] = [];
   let uploaded = false, attempts = 0, farFolderReads = 0, uploadAttempts = 0;
   let holdIndex: Promise<void> | undefined;
   let omitProviderOnly = false;
@@ -65,11 +66,19 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
       const body = init?.body as URLSearchParams;
       assert.equal(body.get('code'), 'fixture-code');
       assert.ok(body.get('code_verifier'));
-      return Response.json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', expires_in: 3600 });
+      return Response.json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', expires_in: 3600, scope:'Files.ReadWrite' });
     }
     assert.equal(url.origin, 'https://graph.microsoft.com');
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer fixture-access');
     const path = decodeURIComponent(url.pathname);
+    if (path === '/v1.0/me/drive') return Response.json({id:'fixture-drive',driveType:'personal'});
+    if (init?.method === 'DELETE') {
+      assert.equal(path, '/v1.0/me/drive/items/uploaded');
+      assert.equal(new Headers(init.headers).get('If-Match'), '"uploaded-revision"');
+      trashed.push('uploaded');
+      items.delete('uploaded');
+      return new Response(null,{status:204});
+    }
     if (path === '/v1.0/me/drive/root') return Response.json(items.get('root'));
     if (path.endsWith('/children')) {
       const id = path.split('/').at(-2);
@@ -265,6 +274,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button',{name:'내 파일',exact:true}).click();
 
   await page.getByRole('button',{name:'연결 정보',exact:true}).click();
+  const connectionDetails = page.getByRole('complementary',{name:'연결 정보',exact:true});
+  await connectionDetails.getByText('내 OneDrive 파일에서 사용 가능',{exact:true}).waitFor();
   await page.getByRole('button', { name:'폴더 추가', exact:true }).click();
   await page.getByRole('button', { name:'보관', exact:true }).click();
   await page.getByRole('button', { name:'이 폴더 연결', exact:true }).click();
@@ -299,6 +310,27 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/thumbnail?root=chosen&item=inside')).status(),502);
   await page.getByLabel('연결된 폴더').selectOption('chosen');
   await page.getByRole('button', { name:'uploaded.txt', exact:true }).waitFor();
+  const deleteUrl = (root:string,item:string) => origin + '/api/personal-drives/' + id + '/file?' + new URLSearchParams({root,item});
+  const deletionHeaders = {Origin:origin,'If-Match':'"uploaded-revision"'};
+  assert.equal((await other.request.delete(deleteUrl('chosen','uploaded'),{headers:deletionHeaders})).status(),404);
+  assert.equal((await owner.request.delete(deleteUrl('chosen','excluded'),{headers:deletionHeaders})).status(),404);
+  assert.equal((await owner.request.delete(deleteUrl('chosen','chosen'),{headers:deletionHeaders})).status(),404);
+  items.set('foreign-local', {...file('foreign-local','foreign.txt','chosen'),
+    parentReference:{id:'chosen',driveId:'different-drive'}});
+  assert.equal((await owner.request.delete(deleteUrl('chosen','foreign-local'),{headers:deletionHeaders})).status(),403);
+  assert.equal((await owner.request.delete(deleteUrl('chosen','uploaded'),{
+    headers:{...deletionHeaders,'If-Match':'"stale"'},
+  })).status(),409);
+  assert.deepEqual(trashed,[]);
+  await page.getByRole('button',{name:'uploaded.txt',exact:true}).click();
+  await page.getByRole('button',{name:'OneDrive 휴지통으로 이동',exact:true}).click();
+  const trashDialog = page.getByRole('dialog',{name:'OneDrive 파일 삭제 확인'});
+  await trashDialog.getByText('uploaded.txt',{exact:true}).waitFor();
+  await trashDialog.getByRole('button',{name:'휴지통으로 이동',exact:true}).click();
+  await page.getByRole('status').filter({hasText:'OneDrive 휴지통으로 이동했습니다.'}).waitFor();
+  await page.getByRole('button',{name:'uploaded.txt',exact:true}).waitFor({state:'hidden'});
+  assert.deepEqual(trashed,['uploaded']);
+
 
   async function uploadFresh(folderId: string, name: string) {
     const query = new URLSearchParams({ root:'chosen', folder:folderId, name });
