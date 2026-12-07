@@ -285,6 +285,9 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   const rowBounds = await page.getByRole('button', { name:'budget-photo.png', exact:true }).boundingBox();
   const detailsBounds = await details.boundingBox();
   assert.ok(rowBounds && detailsBounds && detailsBounds.x >= rowBounds.x + rowBounds.width);
+  await page.setViewportSize({width:560,height:850});
+  assert.notEqual(await details.locator('.personal-file-preview').evaluate(element => getComputedStyle(element).position),'fixed');
+  await page.setViewportSize({width:1280,height:720});
   const ownThumbnail = await owner.request.get(origin + '/api/personal-drives/' + id + '/thumbnail?root=second&item=second-file');
   assert.equal(ownThumbnail.status(),200);
   assert.equal(ownThumbnail.headers()['content-type'],'image/png');
