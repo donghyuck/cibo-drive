@@ -47,8 +47,9 @@ type Metric = { label: string; value: number | null; tone?: 'failed' | 'pending'
 function MetricBars({
   title,
   unit,
-  values, format,
+  values, format, summary=false,
 }: {
+  summary?: boolean;
   title: string;
   unit?: string;
   format?: (value:number) => string;
@@ -56,24 +57,24 @@ function MetricBars({
 }) {
   const maximum = Math.max(...values.map((item) => item.value ?? 0), Number.EPSILON);
   return (
-    <section className="metric-panel" aria-label={title}>
+    <section className="metric-panel" data-summary={summary} aria-label={title}>
       <h3>{title}</h3>
       <dl>
         {values.map((item) => (
-          <div key={item.label}>
+          <div key={item.label} data-tone={item.tone}>
             <dt>
               <span>{item.label}</span>
               <strong>
                 {item.value === null ? '미산정' : format ? format(item.value) : item.value.toLocaleString()+(unit??'')}
               </strong>
             </dt>
-            <dd
+            {!summary && <dd
               className="metric-track"
               data-tone={item.tone}
               aria-hidden="true"
             >
               <span style={{ width: (100 * (item.value??0)) / maximum + '%' }} />
-            </dd>
+            </dd>}
           </div>
         ))}
       </dl>
@@ -263,7 +264,7 @@ export function IndexOperations({ team = false }: { team?: boolean }) {
       {result && !result.enabled && (
         <p>서버에 임베딩 모델을 설정하면 임베딩 대기열을 처리합니다.</p>
       )}
-      {result && <MetricBars title={root ? '선택한 루트의 색인 상태' : '전체 문서 색인 상태'} unit="개" values={[
+      {result && <MetricBars summary title={root ? '선택한 루트의 색인 상태' : '전체 문서 색인 상태'} unit="개" values={[
         {label:'완료',value:result.totals.ready??0},
         {label:'처리 중·대기',value:(result.totals.pending??0)+(result.totals.extracting??0)+(result.totals.splitting??0)+(result.totals.model_changed??0),tone:'pending'},
         {label:'실패',value:(result.totals.failed??0)+(result.totals.extraction_failed??0),tone:'failed'},
@@ -274,7 +275,10 @@ export function IndexOperations({ team = false }: { team?: boolean }) {
       )}
       {result && result.entries.length === 0 && <p>표시할 문서가 없습니다.</p>}
       {result && result.entries.length > 0 && (
-        <ul className="index-list index-grid">
+        <section className="operation-block">
+          <header><h3>문서별 색인 상태</h3></header>
+          <div className="operation-column-head" aria-hidden="true"><span>문서</span><span>색인 상태</span><span>작업</span></div>
+          <ul className="index-list index-grid operation-index-rows" aria-label="문서별 색인 상태">
           {result.entries.map((item) => (
             <li key={item.id}>
               <div>
@@ -284,13 +288,16 @@ export function IndexOperations({ team = false }: { team?: boolean }) {
                     {item.location.join(' / ')}
                   </small>
                 )}
-                <p>
+                {item.reason && <small>{item.reason}</small>}
+              </div>
+              <div className="operation-row-status">
+                <span className="operation-state">
                   {indexLabels[item.status]}
                   {item.passages !== null &&
                     ` · ${item.indexed}/${item.passages} 문단`}
-                </p>
-                {item.reason && <small>{item.reason}</small>}
+                </span>
               </div>
+              <div className="operation-row-action">
               {!team && (item.status === 'extraction_failed' ||
                 (result.enabled && item.status === 'failed')) && (
                 <button
@@ -310,9 +317,10 @@ export function IndexOperations({ team = false }: { team?: boolean }) {
                   재시도
                 </button>
               )}
+              </div>
             </li>
           ))}
-        </ul>
+        </ul></section>
       )}
       {result && (offset > 0 || result.nextOffset !== null) && (
         <footer className="actions">

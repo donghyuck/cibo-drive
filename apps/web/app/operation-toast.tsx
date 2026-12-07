@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
 export type OperationNotice = { message: string };
+export const OperationNoticeContext = createContext<(notice: OperationNotice) => void>(()=>{});
 
 export function OperationToast({ notice,onDismiss }: {
   notice: OperationNotice | null;

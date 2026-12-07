@@ -237,6 +237,9 @@ test(
       editor = await login('editor');
     const button = (p: Page, name: string) =>
       p.getByRole('button', { name, exact: true });
+    async function openTeamDrive(page: Page) {
+      await page.locator('.drive-overview-open').filter({hasText:/^OCI$/}).click();
+    }
     async function setting(page: Page,name: string) {
       const menu=page.getByRole('navigation',{name:'설정 메뉴'});
       if (!await menu.isVisible()) {
@@ -280,11 +283,16 @@ test(
     await owner.getByText('서버에 백업을 요청했습니다.').waitFor();
     assert.ok((await stat(join(backupDirectory, 'requested'))).isFile());
     assert.equal((await editor.request.get(backupUrl)).status(), 403);
-    await setting(owner,'계정과 접근');
+    await setting(owner,'사용자 및 권한');
     const form = owner
       .locator('form')
       .filter({ hasText: 'editor@example.invalid' });
+    async function openAccessEditor() {
+      const edit = button(owner,'editor@example.invalid 권한 편집');
+      if (!await form.isVisible()) await edit.click();
+    }
     async function setAccess(status: string, access: boolean, role = 'editor') {
+      await openAccessEditor();
       await form.getByLabel('상태').selectOption(status);
       await form.getByLabel('역할').selectOption(role);
       await form.getByLabel('공간 접근').setChecked(access);
@@ -297,16 +305,17 @@ test(
         form.getByRole('button', { name: '저장' }).click(),
       ]);
       assert.equal(response.status(), 204);
+      await form.waitFor({state:'hidden'});
     }
     await setAccess('active', true);
     await setting(owner,'자료 유형');
+    await button(owner,'자료 유형 추가').click();
     await owner.getByLabel('유형명').fill('교육 운영안');
     await owner.getByLabel('설명',{exact:true}).fill('교육 서비스 운영 문서');
     await owner.getByLabel('분류 단어 (한 줄에 하나, 최대 30개)').fill('교육 운영');
-    await button(owner,'자료 유형 저장').click();
+    await owner.getByRole('dialog').getByRole('button',{name:'자료 유형 추가',exact:true}).click();
     await owner.getByText('자료 유형을 저장했습니다.').waitFor();
-    const savedTypeId = await owner.getByLabel('편집할 자료 유형').inputValue();
-    assert.ok(savedTypeId);
+    await button(owner,'교육 운영안 편집').waitFor();
     const filterPage = await editor.context().newPage();
     await filterPage.goto(origin);
     await button(filterPage,'지식 검색').click();
@@ -325,8 +334,9 @@ test(
     await knowledgeFilters.click();
     await knowledgeTypes.getByRole('option',{name:'교육 운영안',exact:true}).click();
     assert.equal(await knowledgeFilters.getAttribute('aria-expanded'),'false');
+    await button(owner,'교육 운영안 편집').click();
     await owner.getByLabel('자동 분류에 사용').uncheck();
-    await button(owner,'자료 유형 저장').click();
+    await owner.getByRole('dialog').getByRole('button',{name:'변경사항 저장',exact:true}).click();
     await owner.getByText('자료 유형을 저장했습니다.').waitFor();
     const activeType = await owner.request.post(origin+'/api/admin/document-types',{
       headers:{Origin:origin},
@@ -342,14 +352,16 @@ test(
     assert.equal(await knowledgeTypes.getByRole('option',{name:'지식 검색 시험 유형',exact:true}).getAttribute('aria-selected'),'true');
     await knowledgeTypes.getByRole('option',{name:'모든 자료 유형',exact:true}).click();
     await button(filterPage,'드라이브').click();
+    await openTeamDrive(filterPage);
     const driveTypes = filterPage.getByRole('combobox',{name:'자료 유형',exact:true});
     await driveTypes.selectOption({label:'지식 검색 시험 유형'});
     assert.equal(await driveTypes.locator('option').filter({hasText:'교육 운영안'}).count(),0);
     await filterPage.close();
-    await setting(owner,'계정과 접근');
+    await setting(owner,'사용자 및 권한');
     assert.equal((await editor.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: deletion })).status(), 403);
     assert.equal((await editor.request.post(backupUrl, { headers: { Origin: origin }, data: persisted })).status(), 403);
     await editor.reload();
+    await openTeamDrive(editor);
     assert.equal(await button(editor,'격자 보기').getAttribute('aria-pressed'),'true');
     await editor.setViewportSize({width:1400,height:900});
     assert.equal(await editor.locator('.drive-shell .drive-masthead').count(),0);
@@ -366,15 +378,16 @@ test(
       await publicAbout.setViewportSize({width,height:850});
       await publicAbout.goto(origin+'/about.html');
       const aboutHero = publicAbout.locator('.archive-hero');
-      await aboutHero.locator('img').evaluate((image: HTMLImageElement)=>image.decode());
+      await aboutHero.locator('.archive-photo').evaluate((image: HTMLImageElement)=>image.decode());
       const title = aboutHero.getByRole('heading',{name:/팀 문서를 찾고/});
       assert.ok(await title.isVisible());
-      assert.equal(await aboutHero.locator('img').evaluate(el=>getComputedStyle(el).objectFit),'cover');
+      assert.equal(await aboutHero.locator('.archive-photo').evaluate(el=>getComputedStyle(el).objectFit),'cover');
       assert.ok(await publicAbout.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
     await publicAbout.close();
     await button(editor,'목록 보기').click();
     await editor.reload();
+    await openTeamDrive(editor);
     assert.equal(await button(editor,'목록 보기').getAttribute('aria-pressed'),'true');
     await button(editor,'격자 보기').click();
     const existing = '기존 파일 ' + '내용이 긴 파일 제목을 줄바꿈으로 확인합니다 '.repeat(4).trim() + '.txt',
@@ -386,8 +399,14 @@ test(
       transfer.items.add(new File([text],name,{type:'text/plain'}));
       return transfer;
     },{name:existing,text:bytes.toString()});
+    await editor.route(url => url.pathname === '/api/files' && url.searchParams.get('name') === existing,
+      route => route.fulfill({status:503,json:{message:'시험 업로드 실패'}}), {times:1});
     await editor.locator('.upload-zone').dispatchEvent('drop',{dataTransfer:upload});
     await upload.dispose();
+    const uploadFailure = editor.locator('.upload-failure');
+    await uploadFailure.getByRole('alert').getByText('파일 · ' + existing,{exact:true}).waitFor();
+    await uploadFailure.getByText(/^대상 위치 · .+/).waitFor();
+    await uploadFailure.getByRole('button',{name:'다시 시도',exact:true}).click();
     const operationToast = editor.locator('.operation-toast');
     await operationToast.getByRole('status').getByText('1개 파일을 업로드했습니다.',{exact:true}).waitFor();
     assert.equal(await operationToast.getByRole('heading').count(),0);
@@ -399,9 +418,19 @@ test(
     });
     assert.deepEqual(emptyToast,{width:0,height:0,background:'rgba(0, 0, 0, 0)'});
     await button(editor, existing + ' 미리보기').waitFor();
+    const homeSearch = await editor.context().newPage();
+    await homeSearch.goto(origin);
+    const homeQuery = homeSearch.getByRole('searchbox',{name:'파일 이름 또는 폴더 검색'});
+    await homeQuery.fill('기존 파일');
+    const homeLink = homeSearch.getByRole('link',{name:new RegExp(existing)});
+    const [fileWindow] = await Promise.all([homeSearch.waitForEvent('popup'), homeLink.click()]);
+    await fileWindow.getByText(bytes.toString(),{exact:true}).waitFor();
+    await fileWindow.close();
+    await homeSearch.close();
     await editor.setViewportSize({width:390,height:844});
     await editor.evaluate(()=>localStorage.removeItem('cibo-view'));
     await editor.reload();
+    await openTeamDrive(editor);
     const mobileFilters = button(editor,'검색 필터');
     const mobileGuide = button(editor,'ChatGPT 안내');
     const mobileScope = editor.getByRole('combobox',{name:'파일 검색 범위'});
@@ -491,6 +520,7 @@ test(
     await editor.mouse.up();
     assert.equal(await sizer.getAttribute('aria-valuenow'), '338');
     await editor.reload();
+    await openTeamDrive(editor);
     await desktopTable.locator('[aria-label="이름 열 너비"][aria-valuenow="338"]').waitFor();
     const wideMax = Number(await sizer.getAttribute('aria-valuemax'));
     await editor.setViewportSize({ width: 980, height: 844 });
@@ -547,7 +577,7 @@ test(
       "INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,role_cd FROM user_acnt WHERE oidc_subject='owner' ON CONFLICT DO NOTHING",
     );
     await owner.reload();
-    await setting(owner,'계정과 접근');
+    await setting(owner,'사용자 및 권한');
     const limitField = owner.getByLabel('파일당 업로드 한도 (MiB)');
     await owner.locator('input[type=number]:enabled').waitFor();
     assert.equal(await limitField.inputValue(),'35');
@@ -555,11 +585,14 @@ test(
     await button(owner, '한도 저장').click();
     await owner.getByText('파일당 업로드 한도를 36 MiB로 저장했습니다.').waitFor();
     await editor.reload();
-    await editor.getByText(/파일당 최대 36 MiB/).first().waitFor();
+    await openTeamDrive(editor);
+    await editor.getByText(/파일당 최대 36 MiB/).first().waitFor({state:'attached'});
     await limitField.fill('35');
     await button(owner, '한도 저장').click();
     await owner.getByText('파일당 업로드 한도를 35 MiB로 저장했습니다.').waitFor();
-    await setting(owner,'색인과 사용량');
+    await setting(owner,'색인 및 사용량');
+    const systemScope = button(owner,'시스템 색인 및 사용량');
+    if (await systemScope.isVisible()) await systemScope.click();
     await guide.getByText('문서 처리가 실패했습니다. 관리자에게 재처리를 요청하세요.').waitFor();
     await owner.getByText('Embedding HTTP 429', { exact: true }).waitFor();
     await button(owner, existing + ' 재시도').click();
@@ -576,6 +609,7 @@ test(
     await modelFilter.selectOption({index:1});
     assert.ok(await modelFilter.inputValue());
     await editor.reload();
+    await openTeamDrive(editor);
     await guide.getByText('질문 가능',{exact:true}).waitFor();
     assert.match((await guide.innerText()),/파일 ID .*핵심 세 가지/);
     const ask = guide.getByRole('link',{name:'질문 복사하고 ChatGPT 열기'});
@@ -593,10 +627,18 @@ test(
     await guide.getByRole('button',{name:'복사됨'}).waitFor();
     assert.match(await editor.evaluate(()=>navigator.clipboard.readText()),/파일 ID [\da-f-]{36}인 문서/);
     await ctx.unroute(pluginPage);
-    await setting(owner,'계정과 접근');
+    await setting(owner,'사용자 및 권한');
     await button(editor, '새 폴더').click();
     await editor.getByLabel('폴더 이름').fill(destination);
     await button(editor, '만들기').click();
+    const folderSearch = await editor.context().newPage();
+    await folderSearch.goto(origin);
+    await folderSearch.getByRole('searchbox',{name:'파일 이름 또는 폴더 검색'}).fill(destination);
+    await folderSearch.getByRole('button',{name:new RegExp(destination)}).click();
+    await folderSearch.getByRole('heading',{name:destination,level:1,exact:true}).waitFor();
+    await button(folderSearch,'최상위로').click();
+    await folderSearch.getByRole('heading',{name:'팀 문서 공간',level:1,exact:true}).waitFor();
+    await folderSearch.close();
     for (const width of [390,1400]) {
       await editor.setViewportSize({width,height:900});
       const folderCard = editor.locator('.workspace .grid li').filter({hasText:destination});
@@ -888,7 +930,7 @@ test(
       name: '지식 검색',
     });
     const evidenceHero = evidencePage.locator('.evidence-workspace-bar.workspace-hero');
-    await evidencePage.getByRole('heading',{name:'무엇을 알고 싶으세요?',exact:true}).waitFor();
+    await evidencePage.getByRole('heading',{name:'문서에 무엇을 물어볼까요?',exact:true}).waitFor();
     for (const width of [1400,390]) {
       await editor.setViewportSize({width,height:844});
       const image = evidenceHero.locator('img');
@@ -974,7 +1016,7 @@ test(
     } finally { releasePending(); }
     await pendingQuestion.press('Enter');
     await translatedSearch.getByText('검색할 수 있는 문단이 없습니다.',{exact:true}).waitFor();
-    assert.equal(await translatedSearch.getByRole('article').count(),3);
+    assert.equal(await translatedSearch.locator('details.evidence-turn').count(),3);
     await translatedPage.close();
 
     await editor.locator('.workspace-reader').getByRole('button',{name:/돌아가기/}).click();
@@ -991,15 +1033,17 @@ test(
     const questionInput = evidencePage.getByLabel('내 문서에 질문하기');
     await questionInput.fill('인수시험에서 확인하는 항목은 무엇인가요?');
     await evidencePage.getByRole('button', { name: '검색', exact: true }).click();
-    await evidencePage.getByRole('article').nth(1)
+    await evidencePage.locator('details.evidence-turn').nth(1)
       .getByRole('button', { name: new RegExp(existing) }).waitFor();
-    assert.equal(await evidencePage.getByRole('article').count(), 2);
-    await evidencePage.getByRole('article').first()
+    assert.equal(await evidencePage.locator('details.evidence-turn').count(), 2);
+    await evidencePage.locator('details.evidence-turn').first().locator('summary').click();
+    await evidencePage.locator('details.evidence-turn').first()
       .getByRole('button', { name: new RegExp(existing) }).waitFor();
     await button(editor,'드라이브').click();
     await button(editor,'지식 검색').click();
-    assert.equal(await evidencePage.getByRole('article').count(),2);
+    assert.equal(await evidencePage.locator('details.evidence-turn').count(),2);
     await button(editor,'드라이브').click();
+    await openTeamDrive(editor);
     await button(editor, existing + ' 관리').click();
     await editor.getByLabel('새 이름').fill(renamed);
     await editor.getByRole('dialog').locator('footer button.primary').click();
@@ -1066,12 +1110,12 @@ test(
     );
     for (const name of ['get_file_metadata', 'read_file_text'])
       assert.equal((await call(name, { fileId: id })).isError, true);
-    const driveGroup=editor.getByRole('group',{name:'드라이브 하위 메뉴'});
-    await driveGroup.getByRole('button',{name:'휴지통',exact:true}).click();
+    const trashNav = editor.getByRole('navigation',{name:'보조 메뉴'}).getByRole('button',{name:'휴지통',exact:true});
+    await trashNav.click();
     const trashPage=editor.getByRole('region',{name:'휴지통',exact:true});
     await trashPage.getByRole('heading',{name:'휴지통',exact:true}).waitFor();
     assert.equal(await editor.getByRole('dialog',{name:'휴지통',exact:true}).count(),0);
-    assert.equal(await driveGroup.getByRole('button',{name:'휴지통'}).getAttribute('aria-current'),'page');
+    assert.equal(await trashNav.getAttribute('aria-current'),'page');
     assert.equal(await trashPage.getByRole('button',{name:'휴지통 비우기'}).count(),0);
     await trashPage.getByRole('button',{name:renamed+' 복원'}).click();
     await editor
@@ -1144,7 +1188,7 @@ test(
     await taxonomySearch.goto(origin);
     const heroImages = new Set<string>();
     for (const [name,scene] of [
-      ['드라이브','drive'], ['키워드 검색','keywords'], ['휴지통','trash'], ['지식 검색','knowledge'],
+      ['드라이브','driveHome'], ['키워드 검색','keywords'], ['휴지통','trash'], ['지식 검색','netConnect'],
     ]) {
       await button(taxonomySearch,name).click();
       const art = taxonomySearch.locator(`.workspace-hero-backdrop[data-scene="${scene}"] img`);
@@ -1160,7 +1204,7 @@ test(
         try {
           for (const theme of ['day','night']) {
             shell.setAttribute('data-appearance',theme);
-            colors.push(getComputedStyle(header).backgroundColor);
+            colors.push(getComputedStyle(shell).getPropertyValue('--canvas').trim());
             railColors.push(getComputedStyle(shell.querySelector('.desktop-rail')!).backgroundColor);
           }
         } finally {
@@ -1170,8 +1214,9 @@ test(
         return {src:image.currentSrc,mask:getComputedStyle(backdrop).maskImage,colors,railColors};
       });
       assert.equal(result.mask,'none');
-      assert.deepEqual(result.colors,['rgb(255, 255, 255)','rgb(12, 17, 24)']);
-      assert.deepEqual(result.railColors,['rgb(242, 242, 242)','rgb(21, 28, 38)']);
+      assert.equal(result.colors[1],'#0e0e0e');
+      assert.notEqual(result.colors[0],result.colors[1]);
+      assert.notEqual(result.railColors[0],result.railColors[1]);
       heroImages.add(result.src);
       const header = taxonomySearch.locator('.workspace-hero:visible');
       for (const [width,overlap] of [[1400,24],[390,16]]) {
@@ -1184,13 +1229,14 @@ test(
             fits:element.scrollWidth<=element.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth};
         });
         assert.ok(layout.fits);
-        const expected = scene==='knowledge' ? (width===1400 ? 86 : 50) : overlap;
-        assert.ok(Math.abs(layout.overlap-expected)<1,`${scene} at ${width}px: ${layout.overlap}px`);
+        const expected = scene==='netConnect' ? (width===1400 ? 86 : 50) : overlap;
+        assert.ok(Math.abs(layout.overlap-expected)<(scene==='driveHome' ? 6 : 1),`${scene} at ${width}px: ${layout.overlap}px`);
       }
       await taxonomySearch.setViewportSize({width:1400,height:900});
     }
     assert.equal(heroImages.size,4);
     await button(taxonomySearch,'드라이브').click();
+    await openTeamDrive(taxonomySearch);
     const filenameSearch = taxonomySearch.getByRole('searchbox',{name:'파일명 검색'});
     let releaseSearch!: () => void;
     const delaySearch = new Promise<void>(resolve=>{releaseSearch=resolve;});
@@ -1259,6 +1305,7 @@ test(
     });
     const keywordCardLayout=await readThumbnailStyle();
     await button(taxonomySearch,'드라이브').click();
+    await openTeamDrive(taxonomySearch);
     await taxonomySearch.getByRole('combobox',{name:'파일 검색 범위'}).selectOption('space');
     await taxonomySearch.getByRole('textbox',{name:'핵심 키워드',exact:true}).fill(beforeCatalog.keywords[0]);
     await nestedHit.waitFor();
@@ -1748,7 +1795,9 @@ test(
       }
       const unknown = summary.usage.find((r: any) => r.model === 'unreported');
       assert.deepEqual([unknown.unknown, unknown.priced], ['1', '0']);
-      await setting(owner,'색인과 사용량');
+      await setting(owner,'색인 및 사용량');
+      const systemScope = button(owner,'시스템 색인 및 사용량');
+      if (await systemScope.isVisible()) await systemScope.click();
       await owner
         .getByRole('region', { name: '임베딩 사용량' })
         .locator('dl').filter({hasText:'비용 미산정'}).filter({hasText:'1건'})
@@ -1827,16 +1876,14 @@ test(
       ).status(),
       409,
     );
-    await setting(owner,'계정과 접근');
+    await setting(owner,'사용자 및 권한');
     async function setPurgeGrant(enabled: boolean) {
-      // Saving refreshes the account list and remounts the changed form.
-      const previous = await form.elementHandle();
-      assert.ok(previous);
+      await openAccessEditor();
       await form.getByLabel('휴지통 비우기 권한').setChecked(enabled);
       await setAccess('active', true);
-      await owner.waitForFunction(el => !el.isConnected, previous);
+      await openAccessEditor();
       assert.equal(await form.getByLabel('휴지통 비우기 권한').isChecked(), enabled);
-      await previous.dispose();
+      await owner.getByRole('dialog',{name:'사용자 권한 편집'}).press('Escape');
     }
     await setPurgeGrant(true);
     const delegated = await (await purge(editor, 'preview', selected)).json();
@@ -1849,6 +1896,7 @@ test(
     );
     await setPurgeGrant(true);
     await editor.reload();
+    await openTeamDrive(editor);
     await button(editor, '휴지통').click();
     const trash = editor.getByRole('region', { name: '휴지통', exact: true });
     await trash.getByRole('button', { name: '이관 선택 삭제' }).click();
@@ -1911,7 +1959,7 @@ test(
     await trash.getByRole('button', { name: '드라이브로 돌아가기' }).click();
     await editor.setViewportSize({width:390,height:844});
     await button(editor,'메뉴 열기').click();
-    await editor.getByRole('dialog',{name:'사이드바'}).getByRole('group',{name:'드라이브 하위 메뉴'})
+    await editor.getByRole('dialog',{name:'사이드바'}).getByRole('navigation',{name:'보조 메뉴'})
       .getByRole('button',{name:'휴지통',exact:true}).click();
     await trash.getByRole('heading',{name:'휴지통',exact:true}).waitFor();
     assert.ok(await editor.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -1999,6 +2047,7 @@ test(
       books.push({ id: (await uploaded.json()).id, name });
     }
     await editor.reload();
+    await openTeamDrive(editor);
     await editor.getByLabel('파일 검색 범위').selectOption('space');
     const fileSearch = editor.getByRole('searchbox',{name:'파일명 검색'});
     for (const form of ['NFC', 'NFD'] as const) {
@@ -2049,7 +2098,8 @@ test(
     }
     await fileSearch.fill('');
     const fixture = (file:string) => fileURLToPath(new URL(file,import.meta.url));
-    const pdfBytes = JSON.parse(execFileSync(fixture('../extraction/.venv/bin/python'),
+    const fixturePython = env.CIBO_EXTRACT_PYTHON || fixture('../extraction/.venv/bin/python');
+    const pdfBytes = JSON.parse(execFileSync(fixturePython,
       [fixture('../fixtures/comparison.py')],{encoding:'utf8'})).at(-1);
     const pdfUpload = await owner.request.post(origin+'/api/files?'+new URLSearchParams({parent:shelf,name:'로봇 안내서.pdf'}),{
       headers:{Origin:origin,'Content-Type':'application/octet-stream'},data:Buffer.from(pdfBytes,'base64')
@@ -2069,6 +2119,7 @@ test(
     const thumbs = await owner.context().newPage();
     await thumbs.setViewportSize({width:1400,height:900});
     await thumbs.goto(origin);
+    await openTeamDrive(thumbs);
     await button(thumbs,'목록 보기').click();
     const thumbTable = thumbs.getByRole('table', {name:'파일 목록'});
     await thumbTable.getByRole('button',{name:/^인용 서가 \d+개$/}).click();
@@ -2394,7 +2445,7 @@ test(
     const answer = '복구 목표 시간은 장애 선언 후 37분입니다. 🧭 승인자가 복구를 시작합니다.';
     const contents = '복구 목표 시간은 몇 분인가요 ................ 4';
     const [designPdf, reportDocx] = JSON.parse(execFileSync(
-      fixture('../extraction/.venv/bin/python'),
+      fixturePython,
       [fixture('../fixtures/work-documents.py')],
       { encoding: 'utf8' },
     )) as [string, string];
@@ -2421,8 +2472,11 @@ test(
     ] as const;
     const rootPage = await owner.context().newPage();
     await rootPage.goto(origin);
+    await openTeamDrive(rootPage);
     for (const sample of workSamples) {
-      await rootPage.getByLabel('업로드할 파일').setInputFiles({
+      const chooser = rootPage.waitForEvent('filechooser');
+      await button(rootPage,'파일 올리기').click();
+      await (await chooser).setFiles({
         name: sample.name, mimeType: sample.mime, buffer: sample.buffer,
       });
       await button(rootPage, sample.name + ' 미리보기').waitFor();

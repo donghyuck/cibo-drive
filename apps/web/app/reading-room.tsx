@@ -1,5 +1,7 @@
 import { LoadingStatus } from './loading-status';
-import { useEffect, useState } from 'react';
+import { DocumentSources } from './document-sources';
+import type { EvidenceHit } from './evidence-search';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from './drive-api';
 import { MarkdownReader } from './markdown-reader';
 import { EpubReader } from './epub-reader';
@@ -28,6 +30,8 @@ export function ReadingRoom({
   accountId: string;
 }) {
   const [file, setFile] = useState<ReadingFile>();
+  const [originalError,setOriginalError]=useState('');
+  const originalFailed=useCallback((message:string)=>setOriginalError(message),[]);
   const [error, setError] = useState('');
   useEffect(() => {
     const params = new URLSearchParams(query);
@@ -86,6 +90,7 @@ export function ReadingRoom({
   if (error) return <p role="alert">{error}</p>;
   if (!file) return <LoadingStatus>문서를 여는 중…</LoadingStatus>;
   const path = '/api/files/' + file.id;
+  const previewUrl = path + (process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' ? '/preview.md' : '/preview');
   const epub = file.name.toLowerCase().endsWith('.epub');
   return (
     <section className="reading-room" aria-label="독서 뷰어">
@@ -98,7 +103,15 @@ export function ReadingRoom({
       {file.replaced && (
         <p role="status">파일이 교체되었습니다. 최신 원본을 엽니다.</p>
       )}
-      {epub ? (
+      {originalError ? <>
+        <div className="original-load-error" role="alert">
+          <span>{originalError} 본문·출처에서 근거를 확인할 수 있습니다.</span>
+          <button type="button" onClick={()=>setOriginalError('')}>원문 다시 열기</button>
+        </div>
+        <DocumentSources fileId={file.id} writable={false}
+          source={file.source ? {...file.source, name:file.name, fileId:file.id, path:[], end:file.source.start} as EvidenceHit : undefined}
+          openPage={()=>setOriginalError('')}/>
+      </> : epub ? (
         <EpubReader
           fileId={file.id}
           initialSource={file.source}
@@ -108,13 +121,13 @@ export function ReadingRoom({
       ) : file.name.toLowerCase().endsWith('.pdf') ? (
         <PdfReader
           key={file.id}
-          url={path + '/preview'}
+          url={previewUrl} onOpenError={originalFailed}
           source={file.source}
           bookmark={`cibo.pdf.${accountId}.${file.id}.${file.revision}`}
         />
       ) : file.name.toLowerCase().endsWith('.md') ? (
         <MarkdownReader
-          url={path + '/preview'}
+          url={previewUrl} onOpenError={originalFailed}
           source={file.source}
           bookmark={`cibo.md.${accountId}.${file.id}.${file.revision}`}
         />

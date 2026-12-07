@@ -681,7 +681,8 @@ dialog footer {
 }
 @media (min-width: 761px) {
   .shell:has(.desktop-rail.compact) {
-    grid-template-columns: 66px minmax(0, 1fr);
+    --compact-rail-width: 48px;
+    grid-template-columns: var(--compact-rail-width) minmax(0, 1fr);
   }
   .desktop-rail {
     position: sticky;
@@ -689,9 +690,6 @@ dialog footer {
     align-self: start;
     height: 100dvh;
     overflow: auto;
-  }
-  .compact {
-    padding-inline: 10px;
   }
   .compact .rail-head {
     justify-content: center;

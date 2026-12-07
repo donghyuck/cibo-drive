@@ -43,11 +43,13 @@ export function PdfReader({
   source,
   bookmark,
   outlineTarget,
+  onOpenError,
 }: {
   url: string;
   source?: PdfCitation;
   bookmark: string;
   outlineTarget?: HTMLElement | null;
+  onOpenError?: (message: string) => void;
 }) {
   const citation = source?.unit === 'page' ? source : undefined;
   const [document, setDocument] = useState<PDFDocumentProxy>();
@@ -124,15 +126,18 @@ export function PdfReader({
         setInput(String(target));
       })
       .catch(() => {
-        if (alive)
-          setError('PDF를 열 수 없습니다. 원본 다운로드를 사용하세요.');
+        if (alive) {
+          const message = 'PDF를 열 수 없습니다.';
+          setError(message);
+          onOpenError?.(message);
+        }
       });
     return () => {
       alive = false;
       findRun.current++;
       void task.destroy().catch(() => {});
     };
-  }, [url, bookmark, citation]);
+  }, [url, onOpenError, bookmark, citation]);
 
   useEffect(() => {
     const el = viewport.current;

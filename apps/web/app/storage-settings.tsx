@@ -1,7 +1,10 @@
-import { ChevronDown, Database, KeyRound, Pencil, Plus } from 'lucide-react';
+import {ContentSkeleton} from './content-skeleton';
+import { ChevronDown, KeyRound, Pencil, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, post } from './drive-api';
 import { useDriveLocale } from './drive-language';
+import { StorageProviderIcon, storageProvider } from './storage-provider';
+import { StorageUsage } from './storage-usage';
 import { CredentialsFields, StorageRegistration } from './storage-registration';
 
 type Store = {
@@ -13,6 +16,7 @@ type Store = {
   state: string;
   testedAt: string | null;
   writesPaused: boolean;
+  managedBytes?: string | null;
   configurationSource: 'database' | 'environment' | 'recovery';
   canImportEnvironment: boolean;
 };
@@ -42,6 +46,7 @@ export function StorageSettings({
   const path = team ? 'team/storage' : 'admin/storage';
   const [stores, setStores] = useState<Store[]>([]);
   const [loading, setLoading] = useState(true);
+  const [providerChoice, setProviderChoice] = useState('oci');
   const [adding, setAdding] = useState(false);
   const [managedId, setManagedId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -168,20 +173,32 @@ export function StorageSettings({
           {error}
         </p>
       )}
-      {loading && (
-        <p role="status">
-          {label('저장소를 불러오는 중…', 'Loading storage…')}
-        </p>
-      )}
+      {loading && <ContentSkeleton label={label('저장소를 불러오는 중…', 'Loading storage…')}/>}
       {!loading && !stores.length && !error && (
         <p className="storage-empty">
           {label('등록된 저장소가 없습니다.', 'No storage connections yet.')}
         </p>
       )}
+      {!adding && !loading && <div className="storage-catalog">
+        {['oci', 'naver'].map(key => {
+          const provider = storageProvider(key);
+          return <article className="plugin-card" key={key}>
+            <StorageProviderIcon provider={key} />
+            <div><strong>{provider.name}</strong><p>{label(provider.ko, provider.en)}</p></div>
+            <button type="button" disabled={busy} onClick={() => {
+              setProviderChoice(key);
+              setAdding(true);
+              setEditing(null);
+              setManagedId(null);
+            }}>{label('연결', 'Connect')}</button>
+          </article>;
+        })}
+      </div>}
       <div id="storage-add" hidden={!adding}>
         {adding && (
           <StorageRegistration
             storagePath={path}
+            initialProvider={providerChoice}
             busy={busy}
             onRegister={register}
             onCancel={() => setAdding(false)}
@@ -205,12 +222,7 @@ export function StorageSettings({
             editing?.id === row.id && editing.field === 'credentials';
           const importing =
             editing?.id === row.id && editing.field === 'import';
-          const providerName =
-            row.provider === 'naver'
-              ? 'NAVER Cloud'
-              : row.provider === 'oci'
-                ? 'Oracle Cloud Infrastructure'
-                : 'S3';
+          const provider = storageProvider(row.provider);
           return (
             <article
               className="storage-entry"
@@ -219,14 +231,16 @@ export function StorageSettings({
             >
               <div className="storage-row">
                 <div className="storage-row-heading">
-                  <Database
-                    className="storage-row-icon"
-                    size={21}
-                    aria-hidden
-                  />
+                  <StorageProviderIcon provider={row.provider} />
                   <div className="storage-row-identity">
                     <h3 id={'storage-name-' + row.id}>{row.name}</h3>
-                    <small>{providerName}</small>
+                    <small>{provider.name}</small>
+                    <p className="storage-provider-description">{label(provider.ko, provider.en)}</p>
+                    <StorageUsage
+                      capacity={row.managedBytes == null ? undefined : { usedBytes: Number(row.managedBytes) }}
+                      scope={label('Cibo 관리 파일 · 보관 버전 포함', 'Cibo-managed files and retained versions')}
+                      english={language !== 'ko'}
+                    />
                   </div>
                   <span className="storage-badge" data-state={status}>
                     {status === 'paused'

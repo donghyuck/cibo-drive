@@ -103,3 +103,55 @@ a.archive-primary:hover { background: #094f3c; }
   .archive-actions .archive-button { font-size: clamp(17px, 1.55vw, 24px); padding: .85em 1.2em; }
   .archive-index h2 { font-size: clamp(27px, 2.35vw, 39px); }
 }
+
+/* The introduction shares the search workspace's artwork and theme tokens. */
+.archive-about .archive-hero {
+  align-items: center;
+  min-height: clamp(420px, 42vw, 580px);
+  background: #111619;
+  color: #f2f4f4;
+}
+.archive-about .archive-photo { object-position: center 44%; }
+.archive-about .archive-hero::before {
+  background: linear-gradient(90deg, #101619 0%, #101619f5 34%, #10161980 63%, #1016191a);
+}
+.archive-character {
+  position: absolute;
+  inset-inline-end: clamp(12px, 5vw, 84px);
+  inset-block-end: 0;
+  width: min(34%, 360px);
+  height: auto;
+  z-index: -1;
+  mask-image: linear-gradient(#000 84%, transparent);
+}
+.archive-about .archive-intro { width: 62%; max-width: 720px; }
+.archive-about .archive-intro h1 { font-size: clamp(34px, 4.5vw, 70px); font-weight: 680; line-height: 1.16; }
+.archive-about .archive-intro p { color: #d2dddd; font-size: clamp(16px, 1.25vw, 19px); margin-top: 1.25rem; }
+.archive-about .archive-actions { margin-top: 1.7rem; }
+.archive-about .archive-button {
+  border-radius: 10px;
+  border-color: var(--line);
+  font-size: .95rem;
+  padding: .65rem 1rem;
+}
+.archive-about .archive-actions .archive-button { background: #212b30; border-color: #66777e; color: #eef3f3; }
+.archive-about .archive-actions .archive-button:hover { background: #34444b; }
+.archive-about .archive-actions .archive-primary { background: #c6e1df; border-color: #c6e1df; color: #152a2b; }
+.archive-about .archive-actions .archive-primary:hover { background: #e2f4f2; }
+.archive-about .archive-index {
+  max-width: 70rem;
+  margin-inline: auto;
+  padding: 1rem clamp(20px, 4.5vw, 56px) 3rem;
+}
+.archive-about .archive-index section { grid-template-columns: minmax(165px, 25%) minmax(0, 1fr); }
+.archive-about .archive-index section:first-child { border-top: 0; }
+.archive-about .archive-index section > :last-child { border: 0; padding-left: 0; }
+.archive-about .archive-index h2 { font-size: clamp(18px, 1.8vw, 24px); font-weight: 660; }
+.archive-about .archive-index p { font-size: 1rem; }
+@media (max-width: 660px) {
+  .archive-about .archive-hero { display: block; min-height: 0; }
+  .archive-about .archive-hero::before { background: linear-gradient(0deg, #101619 35%, #101619c9 68%, #1016191a); }
+  .archive-character { width: min(47%, 200px); inset-block: 10px auto; }
+  .archive-about .archive-intro { width: 100%; padding-block-start: min(56vw, 220px); }
+  .archive-about .archive-index section { grid-template-columns: 1fr; }
+}

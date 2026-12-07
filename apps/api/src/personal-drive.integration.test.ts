@@ -43,7 +43,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     ['far-file', file('far-file', 'budget-far.txt', 'far-folder', '/drive/root:/'+encodeURIComponent('문서 Archive'))],
     ['wrong-ancestor', file('wrong-ancestor', 'budget-wrong-ancestor.txt', 'other', '/drive/root:/'+encodeURIComponent('문서'))],
   ]);
-  let uploaded = false, attempts = 0, farFolderReads = 0;
+  let uploaded = false, attempts = 0, farFolderReads = 0, uploadAttempts = 0;
   let holdIndex: Promise<void> | undefined;
   let omitProviderOnly = false;
   let holdFreshNested: Promise<void> | undefined;
@@ -110,6 +110,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
       assert.equal(init?.method,'PUT');
       assert.equal(url.searchParams.get('@microsoft.graph.conflictBehavior'),'fail');
       assert.equal(await new Response(init?.body).text(), 'fixture upload');
+      if (++uploadAttempts === 1) return Response.json({}, {status:503});
       const added = file('uploaded', 'uploaded.txt', 'chosen');
       items.set(added.id, added);
       uploaded = true;
@@ -183,6 +184,27 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   });
   await page.goto(origin);
   const nav = page.locator('#desktop-sidebar');
+  const teamUploads: string[] = [];
+  await page.route(url => url.pathname === '/api/files' && url.searchParams.has('name'), async route => {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== 'POST') return route.continue();
+    assert.equal(url.searchParams.get('parent'), root.id);
+    const name = url.searchParams.get('name')!;
+    const fail = name === 'retry-team.txt' && !teamUploads.includes(name);
+    teamUploads.push(name);
+    await route.fulfill(fail ? {status:503,json:{error:'시험 업로드 실패'}} : {status:201,json:{id:randomUUID()}});
+  });
+  await page.getByRole('button',{name:'파일 올리기',exact:true}).click();
+  const uploadDialog = page.getByRole('dialog',{name:'업로드 위치 선택'});
+  await uploadDialog.getByRole('button',{name:'OCI',exact:true}).click();
+  await uploadDialog.locator('input[type=file]').setInputFiles(['sent-team.txt','retry-team.txt'].map(name =>
+    ({name,mimeType:'text/plain',buffer:Buffer.from(name)})));
+  const teamFailure = uploadDialog.getByRole('alert');
+  await teamFailure.getByText('파일 · retry-team.txt',{exact:true}).waitFor();
+  await teamFailure.getByText('대상 위치 · OCI',{exact:true}).waitFor();
+  await uploadDialog.getByRole('button',{name:'다시 시도',exact:true}).click();
+  await uploadDialog.waitFor({state:'hidden'});
+  assert.deepEqual(teamUploads,['sent-team.txt','retry-team.txt','retry-team.txt']);
   await nav.getByRole('button', { name:'플러그인', exact:true }).click();
   await page.getByRole('button', { name:'연결', exact:true }).click();
   await page.getByText('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.').waitFor();
@@ -207,7 +229,15 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal(outside.status(), 404);
 
   await page.getByLabel('파일 업로드').setInputFiles({ name:'uploaded.txt', mimeType:'text/plain', buffer:Buffer.from('fixture upload') });
+  const failedUpload = page.getByRole('alert').filter({hasText:'업로드 실패'});
+  await failedUpload.getByText('파일 · uploaded.txt').waitFor();
+  await failedUpload.getByText('대상 위치 · OneDrive / 문서').waitFor();
+  assert.equal(uploaded, false);
+  await failedUpload.locator('..').getByRole('button', {name:'다시 시도',exact:true}).click();
   await page.getByRole('button', { name:'uploaded.txt' }).waitFor();
+  assert.equal(uploadAttempts, 2);
+  assert.equal(await failedUpload.count(), 0);
+  await page.getByRole('status').filter({hasText:'1개 파일을 업로드했습니다.'}).waitFor();
   assert.equal(uploaded, true);
   const deniedUpload = await owner.request.post(origin + '/api/personal-drives/' + id + '/upload?folder=other&name=test.txt', {
     headers: { Origin: origin, 'Content-Type':'application/octet-stream' }, data:Buffer.from('illegal'),

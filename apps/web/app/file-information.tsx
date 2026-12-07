@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import {CloseButton} from './workspace-buttons';
 import { DocumentCatalog } from './catalog-fields';
 import { ContentSkeleton } from './content-skeleton';
 import { api } from './drive-api';
@@ -96,8 +96,8 @@ export function ListFileInformation({file, anchor, close}: {
         <small>{label('파일 정보','File information')}</small>
         <h2 id={titleId}>{file.name}</h2>
       </div>
-      <button ref={dismiss} type="button" className="icon" onClick={dismissAndRestore}
-        aria-label={label('파일 정보 닫기','Close file information')}><X size={17} aria-hidden="true" /></button>
+      <CloseButton ref={dismiss} className="icon" onClick={dismissAndRestore}
+        label={label('파일 정보 닫기','Close file information')} />
     </header>
     <FileInformation file={file} />
     <DocumentCatalog fileId={file.id} canClassify={false} compact />

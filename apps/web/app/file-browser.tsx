@@ -1,12 +1,14 @@
+import {FileLayoutSwitch, CloseButton} from './workspace-buttons';
+import {UploadProgressButton,type UploadState} from './upload-progress-button';
 import { useDriveLocale } from './drive-language';
 import type { StorageRoot } from './storage-settings';
 import { ListFileInformation, listFileInfoId } from './file-information';
 import { ContentSkeleton } from './content-skeleton';
 import { KeywordExplorer } from './keyword-explorer';
 import { LoadingStatus } from './loading-status';
-import { OperationToast, type OperationNotice } from './operation-toast';
+import { OperationNoticeContext } from './operation-toast';
 import { CatalogOptions, CatalogTypes, FileKeywords, keywordKey, useCatalogLabel, matchesCatalog, type CatalogType } from './catalog-fields';
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
 import {
   Eye,
   Info,
@@ -20,12 +22,9 @@ import {
   FolderPlus,
   Home,
   ArrowUp,
-  LayoutGrid,
-  List,
   Search,
   SlidersHorizontal,
   Upload,
-  X,
 } from 'lucide-react';
 import { FileActions, type FileAction } from './file-actions';
 import { EntryTools, type DriveItem } from './entry-tools';
@@ -33,15 +32,26 @@ import { TrashPage } from './trash-page';
 import { MoveConfirmation, type MoveRequest } from './move-confirmation';
 import { EvidenceSearch, type EvidenceHit } from './evidence-search';
 import { FirstQuestion } from './first-question';
+import {recordRecentDocument} from './recent-documents';
 import { FilePreview } from './file-preview';
-import { api, post } from './drive-api';
+import { api, post, uploadFile } from './drive-api';
+import { UploadFeedback, type UploadFailure } from './upload-feedback';
 import type { WorkspaceView } from './sidebar';
 import { indexLabels } from './index-operations';
 import { WorkspaceHero } from './workspace-hero';
 import { FileTable, fileSize, fileType, type FileSortKey } from './file-table';
 
 
-export type Folder = {
+export type FolderPath = {location?: string[]; ancestor_ids?: string[]};
+
+function folderAncestors(path?: FolderPath): Folder['current'][] | undefined {
+  const names = path?.location;
+  const ids = path?.ancestor_ids;
+  if (!ids?.length || !names || ids.length !== names.length) return;
+  return ids.map((id, index) => ({id, name:names[index], parent_id:ids[index-1] ?? null}));
+}
+
+export type Folder = FolderPath & {
   uploadLimitMiB: number;
   current: { id: string; name: string; parent_id: string | null };
   entries: {
@@ -65,19 +75,26 @@ export type Folder = {
     } | null;
   }[];
 };
+import {designPreview,markRecent,locations} from '../design-preview/locations';
 export function FileBrowser({
-  initial,
+  previewScope,searchFolder,personalPreview,connectionTrigger,
+  initial, recentScope,
   accountId,
   canPurge,
   canClassify,
   writable,
   mode,
   onMode,
+  onSelectRoot,
   onRootChange,
   roots,
   active,
   uploadLimit,
 }: {
+  personalPreview?:boolean;
+  connectionTrigger?:ReactNode;
+  recentScope?:string;
+  previewScope?:string; searchFolder?:(id:string)=>void;
   initial: Folder;
   accountId: string;
   canPurge: boolean;
@@ -85,6 +102,7 @@ export function FileBrowser({
   writable: boolean;
   mode: WorkspaceView;
   onMode: (mode: WorkspaceView) => void;
+  onSelectRoot: (rootId: string) => void;
   onRootChange: (rootId: string) => void;
   roots: StorageRoot[];
   active: boolean;
@@ -108,7 +126,7 @@ export function FileBrowser({
     try {if(id) sessionStorage.setItem(guideKey,id); else sessionStorage.removeItem(guideKey);} catch {}
   }
   const uploadHint = `파일당 최대 ${folder.uploadLimitMiB} MiB · PDF, DOCX, TXT, MD, EPUB`;
-  const [savedTrail, setTrail] = useState([initial.current]);
+  const [savedTrail, setTrail] = useState(() => [...(folderAncestors(initial) ?? []), initial.current]);
   function withRootName(part: Folder['current']) {
     const name = roots.find(root => root.id === part.id)?.folderName;
     return name && name !== part.name ? { ...part, name } : part;
@@ -122,6 +140,8 @@ export function FileBrowser({
   function openPreview(file: NonNullable<typeof preview>) {
     setFileInformation(null);
     previewTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if(designPreview)markRecent(file.id);
+    else if(recentScope) recordRecentDocument(recentScope,{id:file.id,name:file.name,path:trail.map(part=>part.name)});
     setPreview(file);
   }
   const filterPanelId = useId();
@@ -138,6 +158,8 @@ export function FileBrowser({
   const [explorerKeyword,setExplorerKeyword] = useState('');
   const [topicPair,setTopicPair] = useState<{scope:string;label:string}>();
   const [topicScope,setTopicScope] = useState<'folder'|'space'>('folder');
+  const [keywordRoot,setKeywordRoot]=useState('');
+  const previewLocations=designPreview?locations():[];
   const keywordView = mode === 'keywords';
   const keyword = keywordView ? explorerKeyword : driveKeyword;
   const selectTopic = (label:string)=>{setTopicPair(undefined);setExplorerKeyword(label);};
@@ -175,12 +197,19 @@ export function FileBrowser({
       localStorage.setItem('cibo-view', cards ? 'grid' : 'list');
     } catch {}
   }
+  const [uploadState,setUploadState]=useState<UploadState>('idle');
+  const [failedUpload,setFailedUpload]=useState<(UploadFailure & {pending: File[]; parent: string})|null>(null);
+  useEffect(() => {
+    if (uploadState !== 'done') return;
+    const reset = setTimeout(() => setUploadState('idle'), 2000);
+    return () => clearTimeout(reset);
+  }, [uploadState]);
+  const [uploadPercent,setUploadPercent]=useState<number>();
   const [busy, setBusy] = useState(false);
   const [folderLoading,setFolderLoading] = useState(false);
   const [error, setError] = useState('');
   const [progress,setProgress] = useState('');
-  const [toast,setToast] = useState<OperationNotice | null>(null);
-  const dismissToast = useCallback(()=>setToast(null),[]);
+  const notify = useContext(OperationNoticeContext);
   const internalDrag = useRef<DriveItem | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const [move, setMove] = useState<MoveRequest | null>(null);
@@ -206,6 +235,14 @@ export function FileBrowser({
     }
     const [segment, offset, length] = values;
     const c = new AbortController();
+    if (!['segment', 'offset', 'length', 'revision'].some(key => query.has(key))) {
+      void api('files/' + id + '/info', {signal:c.signal}).then(data => {
+        if (!c.signal.aborted) setPreview({id, name:data.name});
+      }).catch(error => {
+        if (!c.signal.aborted) setError(error.message);
+      });
+      return () => c.abort();
+    }
     void api('files/' + id + '/text?offset=' + segment, { signal: c.signal })
       .then((data) => {
         if (c.signal.aborted) return;
@@ -242,7 +279,8 @@ export function FileBrowser({
   }, []);
   const keywordFilter = keywordKey(keyword);
   const filenameQuery = keywordView ? '' : query.trim();
-  const scopedFolder = (keywordView ? topicScope : searchScope) === 'folder' ? folder.current.id : undefined;
+  const scopedFolder = keywordView && designPreview ? keywordRoot || undefined
+    : (keywordView ? topicScope : searchScope) === 'folder' ? folder.current.id : undefined;
   const pairScope=JSON.stringify([scopedFolder,keywordFilter]);
   const relatedTopic=keywordView && topicPair?.scope===pairScope ? topicPair.label : '';
   const relatedKey=keywordKey(relatedTopic);
@@ -335,7 +373,7 @@ export function FileBrowser({
         setFolder(updated);
         setRequested([]);
         setRevision(n=>n+1);
-        setToast({message:`자료 재처리 완료 ${status.completed}개 · 실패 ${status.failed}개 · 자료 없음 ${status.unavailable}개`});
+        notify({message:`자료 재처리 완료 ${status.completed}개 · 실패 ${status.failed}개 · 자료 없음 ${status.unavailable}개`});
       } catch (error) {
         if (controller.signal.aborted) return;
         setRequested([]);
@@ -351,11 +389,7 @@ export function FileBrowser({
       try {
         const next = await read(id);
         const index = trail.findIndex(item=>item.id===id);
-        const names = result?.location;
-        const ids = result?.ancestor_ids;
-        const ancestors = ids && names && ids.length===names.length
-          ? ids.map((ancestor,position)=>({id:ancestor,name:names[position],parent_id:ids[position-1]??null}))
-          : trail;
+        const ancestors = folderAncestors(result) ?? trail;
         setFolder(next);
         const nextTrail = index < 0 ? [...ancestors, next.current] : trail.slice(0, index + 1);
         setTrail(nextTrail);
@@ -425,41 +459,38 @@ export function FileBrowser({
       },
     };
   }
-  function upload(files: File[]) {
-    if (!writable || !files.length) return;
+  function upload(files: File[], parent = current.id, target = trail.map(part => part.name).join(' / ') || current.name) {
+    if (!writable || !files.length || pending.current) return;
+    setFailedUpload(null);
+    setUploadState('pending');
     void perform(async () => {
-      let count = 0;
+      let completed = 0;
       try {
-        const {limitMiB:maxFileMiB} = await api('upload-policy');
-        setFolder(previous => ({...previous, uploadLimitMiB:maxFileMiB}));
+        const {limitMiB} = await api('upload-policy');
+        setFolder(previous => ({...previous, uploadLimitMiB:limitMiB}));
         for (const file of files) {
-          if (file.size > maxFileMiB * 1024 * 1024)
-            throw new Error(
-              `${file.name} · 파일당 최대 ${maxFileMiB} MiB까지 업로드할 수 있습니다.`,
-            );
-          setProgress(file.name + ' 업로드 중…');
-          try {
-            const uploaded = await api(
-              'files?' +
-                new URLSearchParams({ parent: current.id, name: file.name }),
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/octet-stream' },
-                body: file,
-              },
-            );
-            showQuestion(uploaded.id);
-          } catch (e) {
-            throw new Error(file.name + ' · ' + (e as Error).message);
-          }
-          count++;
+          setUploadPercent(undefined);
+          if (file.size > limitMiB * 1024 * 1024)
+            throw new Error(label(`파일당 최대 ${limitMiB} MiB까지 업로드할 수 있습니다.`, `Files can be up to ${limitMiB} MiB.`));
+          const params = new URLSearchParams({parent, name:file.name});
+          const uploaded = await uploadFile('files?' + params, file, setUploadPercent);
+          completed++;
+          if (uploaded?.id) showQuestion(uploaded.id);
         }
+        setUploadState('done');
+      } catch (error) {
+        setUploadState('failed');
+        setFailedUpload({file:files[completed], pending:files.slice(completed), parent, target, message:(error as Error).message});
       } finally {
-        if (count) {
-          setToast({message:count + '개 파일을 업로드했습니다.'});
+        setUploadPercent(undefined);
+        if (completed) {
+          notify({message:label(`${completed}개 파일을 업로드했습니다.`, `Uploaded ${completed} file(s).`)});
           setQuery('');
           setFilter('전체');
-          setFolder(await read(current.id));
+          if (current.id === parent) {
+            const updated = await read(parent);
+            setFolder(previous => previous.current.id === parent ? updated : previous);
+          }
         }
       }
     });
@@ -587,13 +618,20 @@ export function FileBrowser({
     >
       <div className="workspace-flow" inert={!!preview && active}>
       <div hidden={mode !== 'evidence'}>
-        <EvidenceSearch roots={roots} active={active && mode === 'evidence'} initialDocumentType={catalogFilter}
+        <EvidenceSearch key={previewScope} previewScope={previewScope} roots={roots} active={active && mode === 'evidence'} initialDocumentType={catalogFilter}
           initialProject={currentProject} open={hit=>openPreview({id:hit.fileId,name:hit.name,source:hit})}/>
       </div>
       <div hidden={mode !== 'files' && !keywordView}>
       <div className="content">
-        {(!keywordView || current.parent_id) && <WorkspaceHero scene={showWorkspaceImage ? 'drive' : undefined} className="folder-top"
+        {(!keywordView || current.parent_id) && <WorkspaceHero scene={showWorkspaceImage ? (personalPreview ? 'keywords' : 'drive') : undefined} className="folder-top"
           root={current.parent_id===null}>
+        {!designPreview && mode === 'files' && roots.length > 1 && <label className="drive-root-picker">
+          <span>{label('저장소','Storage')}</span>
+          <select className="form-select" value={trail[0].id} disabled={busy}
+            onChange={event => onSelectRoot(event.target.value)}>
+            {roots.map(root => <option key={root.id} value={root.id}>{root.name}</option>)}
+          </select>
+        </label>}
         <nav className="crumbs" aria-label={label('폴더 경로','Folder path')}>
           <button
             className="path-shortcut"
@@ -623,7 +661,7 @@ export function FileBrowser({
             <ArrowUp />{label('한 단계 위로','Go up one level')}
           </button>
           <span className="crumb-divider" aria-hidden="true">
-            /
+            {designPreview ? null : "/"}
           </span>
           {trail.map((part, i) => (
             <span key={part.id}>
@@ -663,9 +701,11 @@ export function FileBrowser({
                 </p>
               </div>
             </div>
+            {connectionTrigger}
             {writable && !keywordView && (
               <div>
                 <div className="actions">
+                  {designPreview && <button onClick={()=>searchFolder?.(current.id)}>이 폴더에서 검색</button>}
                   <button
                     disabled={busy}
                     onClick={() => {
@@ -700,11 +740,14 @@ export function FileBrowser({
           <button className="primary" type="button" aria-describedby="upload-hint" disabled={busy} onClick={()=>picker.current?.click()}>{label('파일 선택','Choose files')}</button>
           <small id="upload-hint">{uploadHint}</small>
         </div>}
-        {keywordView && active && <KeywordExplorer folderId={scopedFolder} revision={revision}
+        {keywordView && active && <KeywordExplorer teamScope={designPreview ? {
+          selected:keywordRoot, roots:previewLocations.filter(root=>!root.personal),
+          onChange:id=>{setKeywordRoot(id);setTopicPair(undefined);setExplorerKeyword('');},
+        } : undefined} folderId={scopedFolder} revision={revision}
           folderName={current.name} scope={topicScope} onScopeChange={scope=>{setTopicPair(undefined);setTopicScope(scope);}}
           selected={keywordFilter} paired={relatedKey} onSelect={selectTopic}
           onPair={label=>setTopicPair(label ? {scope:pairScope,label} : undefined)}/>}
-        {(!keywordView || searchQuery) && <div className={keywordView ? 'tools keyword-results-tools' : 'tools drive-controls'} data-filters-open={filtersOpen}>
+        {(!keywordView || searchQuery) && <div className={keywordView ? 'tools keyword-results-tools' : 'tools drive-controls workspace-action-bar'} data-filters-open={filtersOpen}>
           {keywordView ? <div className="keyword-results-heading">
             <h2 id="keyword-results-title">{label('관련 문서','Related documents')}</h2>
             <p role="status">{remote?.query===searchQuery && !remote.error
@@ -757,7 +800,7 @@ export function FileBrowser({
                 setRequesting(true);
                 try {
                   const result = await post('admin/catalog/reprocess',{fileIds:selected});
-                  setToast({message:`재처리 요청 ${result.queued.length}개 · 처리할 본문 없음 ${result.unavailable.length}개`});
+                  notify({message:`재처리 요청 ${result.queued.length}개 · 처리할 본문 없음 ${result.unavailable.length}개`});
                   setSelected([]);
                   setSelecting(false);
                   setRequested(result.queued);
@@ -785,28 +828,22 @@ export function FileBrowser({
                 {descending ? <ArrowUpZA /> : <ArrowDownAZ />}
               </button>
             </div>
-            <div className="switch">
-              <button
-                aria-label={label('목록 보기','List view')}
-                aria-pressed={!grid}
-                onClick={() => chooseView(false)}
-              >
-                <List />
-              </button>
-              <button
-                aria-label={label('격자 보기','Grid view')}
-                aria-pressed={grid}
-                onClick={() => chooseView(true)}
-              >
-                <LayoutGrid />
-              </button>
-            </div>
+            <FileLayoutSwitch className="switch" layout={grid ? 'grid' : 'list'} onChange={layout => chooseView(layout === 'grid')} />
+            {!keywordView && writable &&
+              <UploadProgressButton state={uploadState === 'failed' ? 'idle' : uploadState} disabled={busy} title={uploadHint}
+                onClick={()=>picker.current?.click()}/>}
           </div>
+          {designPreview && !keywordView && <div className="sticky-drive-path" title={trail.map(part=>part.name).join(' / ')}>
+            {trail.map(part=>part.name).join(' / ')}
+          </div>}
         </div>}
         {error && <p role="alert">{error}</p>}
+        {!keywordView && <UploadFeedback failure={failedUpload} progress={uploadPercent} busy={uploadState==='pending'}
+          retry={()=>{if(failedUpload) upload(failedUpload.pending, failedUpload.parent, failedUpload.target);}}
+          dismiss={()=>{setFailedUpload(null);setUploadState('idle');}}/>}
         {!keywordView && (questionFile || current.id===initial.current.id) &&
           <FirstQuestion key={questionFile} fileId={questionFile} reveal={questionReveal} clear={()=>showQuestion('')}/>}
-        {busy && !folderLoading && <LoadingStatus>{progress || '파일을 처리하는 중…'}</LoadingStatus>}
+        {busy && !folderLoading && uploadState!=='pending' && <LoadingStatus>{progress || '파일을 처리하는 중…'}</LoadingStatus>}
         {folderLoading || (searchQuery && remote?.query !== searchQuery)
           ? <ContentSkeleton layout={grid?'grid':'list'} label={folderLoading
             ? label('폴더를 불러오는 중…','Loading folder…') : label('파일을 찾고 있습니다…','Finding files…')} />
@@ -967,7 +1004,7 @@ export function FileBrowser({
       {mode === 'trash' && active && (
         <TrashPage canPurge={canPurge} writable={writable} refreshKey={revision}
           restore={setManaged}
-          onPurged={()=>setToast({message:'휴지통에서 삭제했습니다. 원본과 버전의 저장소 정리를 요청했습니다.'})}
+          onPurged={()=>notify({message:'휴지통에서 삭제했습니다. 원본과 버전의 저장소 정리를 요청했습니다.'})}
           onBack={()=>{
             onMode('files');
             requestAnimationFrame(()=>folderHeading.current?.focus());
@@ -981,7 +1018,7 @@ export function FileBrowser({
             setMove(null);
             void perform(async () => {
               setFolder(await read(current.id));
-              setToast({message:move.item.name + ' 항목을 이동했습니다.'});
+              notify({message:move.item.name + ' 항목을 이동했습니다.'});
             });
           }}
         />
@@ -1013,7 +1050,7 @@ export function FileBrowser({
           }}
           changed={action => {
             const messages = {rename:'이름을 변경했습니다.',move:'이동했습니다.',trash:'휴지통으로 옮겼습니다.',restore:'복원했습니다.'};
-            setToast({message:messages[action]});
+            notify({message:messages[action]});
             setMoveFrom(null);
             setManaged(null);
             setInitialAction(undefined);
@@ -1048,7 +1085,7 @@ export function FileBrowser({
           onRestored={(version)=>{
             closePreview();
             setRevision(n=>n+1);
-            setToast({message:`v${version}으로 복원했습니다.`});
+            notify({message:`v${version}으로 복원했습니다.`});
             void read(current.id).then(setFolder).catch(e=>setError(e.message));
           }}
           close={closePreview}
@@ -1061,7 +1098,6 @@ export function FileBrowser({
           <small>{uploadHint}</small>
         </div>
       )}
-      <OperationToast notice={toast} onDismiss={dismissToast} />
       {writable && (
         <dialog ref={dialog} aria-labelledby="folder-title">
           <form
@@ -1077,20 +1113,13 @@ export function FileBrowser({
                 setFolder(await read(current.id));
                 setFilter('전체');
                 setQuery('');
-                setToast({message:'폴더를 만들었습니다.'});
+                notify({message:'폴더를 만들었습니다.'});
               });
             }}
           >
             <header>
               <h2 id="folder-title">{label('새 폴더','New folder')}</h2>
-              <button
-                type="button"
-                className="icon"
-                aria-label="닫기"
-                onClick={() => dialog.current?.close()}
-              >
-                <X />
-              </button>
+              <CloseButton className="icon" label={label('닫기','Close')} onClick={() => dialog.current?.close()} />
             </header>
             <label>
               폴더 이름

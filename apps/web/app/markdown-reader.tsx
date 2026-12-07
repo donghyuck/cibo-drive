@@ -38,11 +38,13 @@ export function MarkdownReader({
   bookmark,
   source,
   outlineTarget,
+  onOpenError,
 }: {
   url: string;
   bookmark: string;
   source?: Source;
   outlineTarget?: HTMLElement | null;
+  onOpenError?: (message: string) => void;
 }) {
   const [raw, setRaw] = useState<string>();
   const [error, setError] = useState('');
@@ -56,7 +58,7 @@ export function MarkdownReader({
     const controller = new AbortController();
     void fetch(url, { signal: controller.signal, cache: 'no-store' })
       .then(async (response) => {
-        if (!response.ok) throw new Error('Markdown 원문을 열 수 없습니다.');
+        if (!response.ok || response.headers.get('content-type')?.includes('text/html')) throw new Error('Markdown 원문을 열 수 없습니다.');
         const bytes = new Uint8Array(await response.arrayBuffer());
         const encoding =
           bytes[0] === 0xff && bytes[1] === 0xfe
@@ -68,10 +70,13 @@ export function MarkdownReader({
           setRaw(new TextDecoder(encoding).decode(bytes));
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
+        if (!controller.signal.aborted) {
+          setError(e.message);
+          onOpenError?.(e.message);
+        }
       });
     return () => controller.abort();
-  }, [url]);
+  }, [url, onOpenError]);
 
   useEffect(() => {
     const article = body.current;

@@ -1,6 +1,8 @@
 'use client';
 
 import { DriveLocale, LanguageSettings, useDriveLanguage } from './drive-language';
+import { OperationNoticeContext, OperationToast, type OperationNotice } from './operation-toast';
+import { EditButton } from './workspace-buttons';
 import { ContentSkeleton } from './content-skeleton';
 import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './drive-theme';
 import { ArrowUpRight, X } from 'lucide-react';
@@ -14,12 +16,18 @@ import { IndexOperations } from './index-operations';
 import { McpConnections } from './mcp-connections';
 import { Sidebar, type WorkspaceView } from './sidebar';
 import { WorkspaceSettings, type SettingsPanel } from './workspace-settings';
-import { FileBrowser, type Folder } from './file-browser';
+import { FileBrowser, type Folder, type FolderPath } from './file-browser';
 import { ReadingRoom } from './reading-room';
 import { PersonalDriveWorkspace } from './personal-drives';
 import { api, expectTeam, post } from './drive-api';
 import Script from 'next/script';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+
+import {DriveHome,LocationSettings,AgentScopePreview,type PersonalHomeRoot} from '../design-preview/drive-workspace';
+import {StoragePlugins} from '../design-preview/storage-plugins';
+import {PersonalFiles} from '../design-preview/personal-files';
+import {DriveConnectionLayout} from '../design-preview/location-browser';
+import {designPreview,folders,locations,saved} from '../design-preview/locations';
 
 type Role = 'admin' | 'editor' | 'viewer';
 type Status = 'pending' | 'active' | 'suspended';
@@ -52,6 +60,9 @@ declare global {
   }
 }
 
+const accountRoles = { viewer: '조회', editor: '편집', admin: '관리자' };
+const accountStatuses = { pending: '승인 대기', active: '활성', suspended: '정지' };
+
 function AccountForm({
   account,
   save,
@@ -60,14 +71,42 @@ function AccountForm({
   save: (a: Account) => Promise<void>;
 }) {
   const [a, set] = useState(account);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save(a);
-      }}
-    >
-      <strong>{a.email}</strong>
+    <tr>
+      <th scope="row">{account.email}</th>
+      <td>{accountRoles[account.role]}</td>
+      <td><span className="account-status" data-status={account.status}>{accountStatuses[account.status]}</span></td>
+      <td>{account.space_id ? '허용' : '미허용'}</td>
+      <td>
+        <EditButton label={account.email + ' 권한 편집'} onClick={() => {
+          set(account);
+          setError('');
+          dialog.current?.showModal();
+        }} />
+        <dialog className="ux-dialog operation-editor" ref={dialog} aria-labelledby={titleId}
+          onCancel={event => { if (busy) event.preventDefault(); }}>
+          <form onSubmit={async event => {
+            event.preventDefault();
+            if (busy) return;
+            setBusy(true);
+            setError('');
+            try {
+              await save(a);
+              dialog.current?.close();
+            } catch (error) {
+              setError((error as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}>
+            <h3 id={titleId}>사용자 권한 편집</h3>
+            <p className="account-editor-email">{a.email}</p>
+            {error && <p role="alert">{error}</p>}
+            <fieldset disabled={busy}>
       <label>
         상태{' '}
         <select className="form-select"
@@ -103,27 +142,56 @@ function AccountForm({
       <label><input type="checkbox" disabled={!a.space_id || a.role === 'admin'}
         checked={!!a.space_id && (a.role === 'admin' || !!a.purge)}
         onChange={e=>set({...a,purge:e.target.checked})}/> 휴지통 비우기 권한</label>
-      <button>저장</button>
-    </form>
+            </fieldset>
+            <footer>
+              <button type="button" disabled={busy} onClick={()=>dialog.current?.close()}>취소</button>
+              <button className="primary" disabled={busy}>저장</button>
+            </footer>
+          </form>
+        </dialog>
+      </td>
+    </tr>
   );
 }
 export default function Drive() {
   const [user, setUser] = useState<Account | null>(null);
+  const [personalHome,setPersonalHome]=useState<{ownerId:string; roots:PersonalHomeRoot[]}>();
+  const personalHomeRoots = personalHome?.ownerId === user?.id ? personalHome?.roots ?? [] : [];
+  const [openPersonalRoot,setOpenPersonalRoot]=useState<PersonalHomeRoot>();
+  const [previewNotice,setPreviewNotice]=useState<OperationNotice|null>(null);
+  const dismissPreviewNotice=useCallback(()=>setPreviewNotice(null),[]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [roots, setRoots] = useState<StorageRoot[]>([]);
   const [rootVisit, setRootVisit] = useState(0);
   const [browsedRoot, setBrowsedRoot] = useState<string>();
+  const previewConnection = designPreview ? locations().find(root => root.id === browsedRoot) : undefined;
+  const personalConnection = previewConnection?.personal ? previewConnection : undefined;
+  const driveConnection = previewConnection ?? roots.find(root => root.id === browsedRoot);
+  const [driveHome,setDriveHome]=useState(true);
+  const [scope,setScope]=useState('');
   const navigationRequest = useRef(0);
   const [rootLoading, setRootLoading] = useState(false);
+  const [pendingStorage,setPendingStorage]=useState<{name:string;personal:boolean;layout:'list'|'grid'}>();
   const [switchingTeam, setSwitchingTeam] = useState(false);
   const loadedTeam = useRef<number | null>(null);
   async function refreshRoots() {
     if (canSearch) setRoots(await api('storage-roots'));
   }
-  async function selectRoot(id: string) {
+  async function selectRoot(id: string, path?: FolderPath) {
     const request = ++navigationRequest.current;
+    setDriveHome(false);
     setRootLoading(true);
+    if(designPreview){
+      const folder=folders.find(item=>item.id===id);
+      const root=locations().find(item=>item.id===(folder?.parent_id ?? id));
+      const personal=Boolean(root?.personal);
+      let layout:'list'|'grid'='list';
+      if(personal) layout=saved('personal-file-layout','list');
+      else if(localStorage.getItem('cibo-view')==='grid' ||
+        (!localStorage.getItem('cibo-view') && matchMedia('(min-width:761px)').matches)) layout='grid';
+      setPendingStorage({name:root?.name ?? folder?.name ?? '드라이브',personal,layout});
+    }
     setSettings(null);
     setWorkspace('files');
     try {
@@ -131,8 +199,8 @@ export default function Drive() {
       if (request !== navigationRequest.current) return;
       const url = new URL(location.href);
       if (url.searchParams.has('file')) history.replaceState(null, '', url.pathname);
-      setFolder(next);
-      setBrowsedRoot(next.current.id);
+      setFolder({...next,...path && {location:path.location, ancestor_ids:path.ancestor_ids}});
+      setBrowsedRoot(path?.ancestor_ids?.[0] ?? folders.find(f=>f.id===next.current.id)?.parent_id ?? next.current.id);
       setRootVisit(n => n + 1);
     } finally {
       if (request === navigationRequest.current) setRootLoading(false);
@@ -164,6 +232,25 @@ export default function Drive() {
   const canViewIndex = canManage && Boolean(user.space_id);
   const canManageTeam = user?.status === 'active' && user.role === 'admin' && Boolean(user.space_id);
   const canSearch = user?.status === 'active' && Boolean(user.space_id);
+  useEffect(()=>{
+    if (designPreview || !user?.id || user.status !== 'active' || workspace !== 'files') return;
+    const ownerId = user.id;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    void api('personal-drives',{signal}).then((catalog:{connections:{id:string;roots:{id:string;name:string}[]}[]})=>{
+      if (!signal.aborted) setPersonalHome({ownerId,roots:catalog.connections.flatMap(connection=>connection.roots.map(root=>({
+        id:connection.id + ':' + root.id, connectionId:connection.id, folderId:root.id, name:'OneDrive · ' + root.name,
+      })))});
+    }).catch(()=>{if(!signal.aborted) setPersonalHome({ownerId,roots:[]});});
+    return ()=>controller.abort();
+  },[user?.id,user?.status,workspace]);
+  function openHomeLocation(id:string, path?:FolderPath) {
+    const personal = personalHomeRoots.find(root=>root.id===id);
+    if (!personal) {void act(()=>selectRoot(id,path));return;}
+    setOpenPersonalRoot(personal);
+    setWorkspace('personal');
+    setSettings(null);
+  }
   const canTrash = Boolean(canSearch && (user.role !== 'viewer' || user.purge));
   const [catalogTypes,setCatalogTypes] = useState<CatalogTypeDefinition[]>([]);
   const accountId = user?.id;
@@ -175,10 +262,12 @@ export default function Drive() {
     }).catch(()=>{});
     return ()=>controller.abort();
   },[canSearch,canManage,accountId]);
-  const canOpenSetting = (key:SettingsPanel) => key === 'team-storage' || key === 'team-indexing' ? canManageTeam
+  const canOpenSetting = (key:SettingsPanel) => key==='plugins' ? designPreview : key === 'team-storage' || key === 'team-indexing' ? canManageTeam
     : key === 'indexing' ? canViewIndex
     : key === 'accounts' || key === 'backup' || key === 'storage' || key === 'document-types' ? canManage : Boolean(user);
   const settingsPanel = settings && canOpenSetting(settings) ? settings : settings ? 'profile' : null;
+  const showDriveHome = driveHome && workspace === 'files' && user?.status === 'active' &&
+    (typeof window === 'undefined' || !new URLSearchParams(window.location.search).has('file'));
   const [oauthRequest, setOAuthRequest] = useState<Record<
     string,
     string
@@ -209,8 +298,8 @@ export default function Drive() {
     setUser(me);
     if (teamChanged) {
       setRoots([]);
-      setFolder(null);
       setBrowsedRoot(undefined);
+      setFolder(null);
       setUploadLimit(undefined);
     }
     if (new URLSearchParams(location.search).get('read') === '1') return;
@@ -288,24 +377,28 @@ export default function Drive() {
   }, [signingIn, user]);
   return (
     <DriveLocale.Provider value={locale}>
+    <OperationNoticeContext.Provider value={setPreviewNotice}>
     <DriveTheme.Provider value={theme}>
     <CatalogTypes.Provider value={canSearch || canManage ? catalogTypes : []}>
-    <div data-appearance={theme.appearance} style={theme.style} className={!sessionChecked || (user && readingQuery) ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell'}>
+    <div data-appearance={theme.appearance} style={theme.style} className={(!sessionChecked || (user && readingQuery) ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell') + ' design-preview-shell'}>
       {(!user || readingQuery) && <header className="drive-masthead">
         <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
         {sessionChecked && !user && <ThemeSwitch />}
       </header>}
-      {sessionChecked && user && !readingQuery && <Sidebar user={user} view={settingsPanel ? 'settings' : workspace}
-        roots={canSearch ? roots : []} currentRoot={browsedRoot} onRoot={id=>void act(()=>selectRoot(id))}
-        canSearch={canSearch} canTrash={canTrash} canUsePersonal={user.status === 'active'}
+      {sessionChecked && user && !readingQuery && <Sidebar user={user} view={settingsPanel==='plugins' ? 'plugins' : settingsPanel ? 'settings' : workspace}
+        canUsePersonal={user.status === 'active'} canSearch={canSearch} canTrash={canTrash} roots={canSearch ? roots : []}
+        currentRoot={workspace==='personal' ? openPersonalRoot?.id : driveHome ? undefined : browsedRoot} personalRoots={personalHomeRoots} onRoot={openHomeLocation}
         switchingTeam={switchingTeam} onTeam={id=>void switchTeam(id)}
         onNavigate={next => {
           navigationRequest.current++;
           setRootLoading(false);
-          if (next === 'files') void act(refresh);
+          if (next === 'files') {setDriveHome(true);void act(refresh);}
+          if(next==='evidence')setScope('');
+          if(next==='personal') setOpenPersonalRoot(undefined);
           setWorkspace(next);
           setSettings(null);
         }}
+        onPlugins={() => { if(designPreview) setSettings('plugins'); else {setWorkspace('plugins');setSettings(null);} }}
         onSettings={() => setSettings('profile')}
         onLogout={() => void act(async () => {
           await post('logout', {});
@@ -313,11 +406,16 @@ export default function Drive() {
           setFolder(null);
           setAccounts([]);
           setUploadLimit(undefined);
-          setWorkspace('files');
+          setWorkspace('evidence');
           setSettings(null);
           setConnectionNotice(null);
+          setPersonalHome(undefined);
+          setOpenPersonalRoot(undefined);
+          setPreviewNotice(null);
         })} />}
-      <main>
+      <main className="design-preview-main">
+        {process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
+          <p role="note" style={{margin:'8px 16px'}}>디자인 프리뷰 · 샘플 워크스페이스</p>}
         {sessionChecked && !readingQuery && canManage && <BackupAlert onOpen={() => setSettings('backup')} />}
         {message && <p role="alert">{message}</p>}
         {!sessionChecked && <section className="session-landing" aria-label="Cibo Drive 시작">
@@ -391,7 +489,8 @@ export default function Drive() {
             </div>
           </section>
         ) : user && <>
-          {settingsPanel && <WorkspaceSettings panel={settingsPanel} available={canOpenSetting}
+          {settingsPanel === 'plugins' && <StoragePlugins onOpen={id=>void act(()=>selectRoot(id))} onChange={refreshRoots}/>}
+          {settingsPanel && settingsPanel !== 'plugins' && <WorkspaceSettings panel={settingsPanel} available={canOpenSetting}
             onSelect={panel => {
               setSettings(panel);
               if (panel === 'accounts' && canManage) {
@@ -407,32 +506,60 @@ export default function Drive() {
             </section>}
             {settingsPanel === 'theme' && <ThemeSettings />}
             {settingsPanel === 'language' && <LanguageSettings />}
+            {settingsPanel === 'mcp' && designPreview && <AgentScopePreview/>}
             {settingsPanel === 'mcp' && <McpConnections canIssue={canSearch} spaceId={user.space_id} />}
-            {settingsPanel === 'storage' && <StorageSettings onRootsChanged={refreshRoots} />}
-            {settingsPanel === 'team-storage' && <StorageSettings team onRootsChanged={refreshRoots} />}
+            {settingsPanel === 'storage' && (designPreview ? <LocationSettings personal={false} changed={refreshRoots}/> : <StorageSettings onRootsChanged={refreshRoots} />)}
+            {settingsPanel === 'team-storage' && (designPreview ? <LocationSettings personal={false} changed={refreshRoots}/> : <StorageSettings team onRootsChanged={refreshRoots} />)}
             {settingsPanel === 'backup' && <BackupSettings />}
             {settingsPanel === 'indexing' && <><IndexOperations /><EmbeddingKeySettings /></>}
             {settingsPanel === 'team-indexing' && <IndexOperations key={user.space_id} team />}
             {settingsPanel === 'document-types' && <DocumentTypeSettings onSaved={setCatalogTypes} />}
             {settingsPanel === 'accounts' && <section className="admin account-settings">
-              <h2>계정과 접근</h2>
+              <h2>{label('사용자 및 권한','Users and permissions')}</h2>
+              <section className="operation-block">
+                <header><h3>{label('등록된 사용자','Registered users')}</h3></header>
+                {accounts.length ? <div className="account-list-scroll" tabIndex={0} aria-label={label('등록된 사용자 목록','Registered users list')}>
+                  <table className="account-list">
+                    <thead><tr>
+                      <th scope="col">{label('이메일','Email')}</th>
+                      <th scope="col">{label('역할','Role')}</th>
+                      <th scope="col">{label('상태','Status')}</th>
+                      <th scope="col">{label('공간 접근','Workspace access')}</th>
+                      <th scope="col">{label('관리','Manage')}</th>
+                    </tr></thead>
+                    <tbody>{accounts.map(account => <AccountForm key={account.id} account={account} save={async next => {
+                      await post('admin/accounts/'+next.id,{status:next.status,role:next.role,access:!!next.space_id,
+                        purge:next.role !== 'admin' && !!next.purge});
+                      await refresh();
+                    }} />)}</tbody>
+                  </table>
+                </div> : <p>{label('등록된 사용자가 없습니다.','No registered users.')}</p>}
+              </section>
               {!!user.space_id && <UploadSettings onSaved={setUploadLimit} />}
-              {accounts.map(a => <AccountForm key={JSON.stringify(a)} account={a} save={next => act(async () => {
-                await post('admin/accounts/'+next.id,{status:next.status,role:next.role,access:!!next.space_id,
-                  purge:next.role !== 'admin' && !!next.purge});
-                await refresh();
-              })} />)}
             </section>}
           </WorkspaceSettings>}
-          {rootLoading && !settingsPanel && <p role="status">{label('저장소를 여는 중…','Opening storage…')}</p>}
+          {rootLoading && !settingsPanel && <section className="preview-loading" data-personal={pendingStorage?.personal}>
+            {designPreview && pendingStorage && <>
+              <header><h1>{pendingStorage.name}</h1></header>
+              <div className="preview-loading-toolbar" aria-hidden="true"><span/><span/></div>
+            </>}
+            <ContentSkeleton layout={pendingStorage?.layout} label={label('저장소를 여는 중…','Opening storage…')}/>
+          </section>}
           <div className="drive-view" hidden={!!settingsPanel || rootLoading}>
-            {user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
-              ? <PersonalDriveWorkspace key={user.id} mode={workspace} onMode={setWorkspace} notice={connectionNotice} />
-              : folder && canSearch ? <FileBrowser key={user.id+folder.current.id+rootVisit} initial={folder} accountId={user.id}
-              canClassify={user.role === 'admin'} canPurge={user.role === 'admin' || !!user.purge}
-              writable={user.role !== 'viewer'} mode={workspace} onMode={setWorkspace} onRootChange={setBrowsedRoot} roots={roots}
-              active={!settingsPanel} uploadLimit={uploadLimit} />
-            : <section className="welcome">
+            {showDriveHome && <DriveHome writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else setWorkspace('plugins');}} roots={roots} personalRoots={personalHomeRoots} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}/>}
+            {!designPreview && user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
+              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} onMode={setWorkspace} notice={connectionNotice} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
+              : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout
+              connection={workspace==='files' ? driveConnection : undefined}
+              onSettings={personalConnection ? ()=>setSettings('plugins') : canManageTeam ? ()=>setSettings('team-storage') : undefined}>{trigger => personalConnection && workspace==='files' && !driveHome
+              ? <PersonalFiles key={folder.current.id+rootVisit} initial={folder} rootId={personalConnection.id} rootName={personalConnection.name}
+                  onFolder={id=>void act(()=>selectRoot(id))} writable={user.role!=='viewer'} connectionTrigger={trigger}/>
+              : <FileBrowser connectionTrigger={trigger} personalPreview={Boolean(personalConnection)} previewScope={scope} searchFolder={id=>{setScope(id);setWorkspace('evidence');}} key={user.id+folder.current.id+rootVisit} initial={folder} accountId={user.id} recentScope={user.id+':'+user.space_id}
+              canClassify={user.role === 'admin' && !personalConnection} canPurge={user.role === 'admin' || !!user.purge}
+              writable={user.role !== 'viewer'} mode={workspace as 'files' | 'keywords' | 'evidence' | 'trash'} onMode={setWorkspace} onSelectRoot={id=>void act(()=>selectRoot(id))}
+              onRootChange={setBrowsedRoot} roots={roots}
+              active={!settingsPanel && !showDriveHome} uploadLimit={uploadLimit} />}</DriveConnectionLayout></div>
+            : !showDriveHome && <section className="welcome">
                 <h1>팀 문서 공간</h1>
                 <p>{user.status === 'pending' ? '관리자 승인을 기다리고 있습니다.' :
                   user.status === 'suspended' ? '정지된 계정입니다.' : user.space_id
@@ -446,9 +573,11 @@ export default function Drive() {
           <a href="/about" target="_blank" rel="noopener">서비스 소개</a><a href="/terms" target="_blank" rel="noopener">서비스 이용약관</a><a href="/privacy" target="_blank" rel="noopener">개인정보 처리방침</a>
         </nav>}
       </main>
+      <OperationToast notice={previewNotice} onDismiss={dismissPreviewNotice}/>
     </div>
     </CatalogTypes.Provider>
     </DriveTheme.Provider>
+    </OperationNoticeContext.Provider>
     </DriveLocale.Provider>
   );
 }

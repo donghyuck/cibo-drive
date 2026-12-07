@@ -1,19 +1,21 @@
-import { ArrowRight, Download, ExternalLink } from 'lucide-react';
+import { Download, ExternalLink } from 'lucide-react';
 import plugin from '../../chatgpt-plugin.json';
-import archive from '../archive-hero.webp';
+import setting from '../../workspace-net-connect.webp';
+import cibo from '../../search-cibo.webp';
 
 export const metadata = { title: '서비스 소개 | Cibo Drive' };
 export default function About() {
   return <article className="archive-about">
     <header className="archive-hero">
-      <img className="archive-photo" src={archive.src} width={archive.width} height={archive.height}
+      <img className="archive-photo" src={setting.src} width={setting.width} height={setting.height}
         alt="" fetchPriority="high" />
+      <img className="archive-character" src={cibo.src} width={cibo.width} height={cibo.height} alt="" />
       <div className="archive-intro">
         <h1>팀 문서를 찾고,<br />원문을 읽으세요</h1>
         <p>Cibo Drive는 사람과 AI 도구가 함께 쓰는 팀 문서함입니다.
           파일명이 기억나지 않을 때는 질문으로 근거 문단을 찾고 원문을 열어 확인하세요.</p>
         <div className="archive-actions">
-          <a className="archive-button archive-primary" href="/">드라이브 열기 <ArrowRight /></a>
+          <a className="archive-button archive-primary" href="/">드라이브 열기</a>
           <a className="archive-button" href={`https://chatgpt.com/plugins/plugin_${plugin.appId}`}>ChatGPT에서 연결 <ExternalLink /></a>
         </div>
       </div>

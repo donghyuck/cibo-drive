@@ -1,3 +1,4 @@
+import knowledgeWelcome from './search-cibo.webp';
 import type { StorageRoot } from './storage-settings';
 import { useDriveLocale } from './drive-language';
 import { EvidenceTranslation } from './evidence-translation';
@@ -27,21 +28,33 @@ type ComparisonDocument = {
   meetingDate?: string | null;
   evidence: { text:string; location:string; previewUrl:string }[];
 };
+type SourceBatch = {
+  name: string;
+  state: 'pending' | 'done' | 'failed' | 'cancelled';
+  groups?: EvidenceHit[][];
+  books?: ComparisonDocument[];
+  retry?: () => void;
+};
 type SearchTurn = { question: string } & (
   | { state: 'pending' }
   | { state: 'done'; groups: EvidenceHit[][] }
   | { state: 'compared'; books: ComparisonDocument[] }
   | { state: 'failed'; message: string }
   | { state: 'cancelled' }
+  | { state: 'federated'; batches: SourceBatch[] }
 );
 
+import {designPreview,locations,folders} from '../design-preview/locations';
+import {AgentSelection} from '../design-preview/drive-workspace';
 export function EvidenceSearch({
+  previewScope,
   active,
   roots,
   open,
   initialDocumentType = '',
   initialProject = '',
 }: {
+  previewScope?:string;
   active: boolean;
   roots: StorageRoot[];
   initialDocumentType?:string;
@@ -53,9 +66,19 @@ export function EvidenceSearch({
   useEffect(() => {
     if (active && matchMedia('(pointer: fine)').matches) field.current?.focus({preventScroll:true});
   }, [active]);
-  const newest = useRef<HTMLElement>(null);
+  const newest = useRef<HTMLDetailsElement>(null);
   const request = useRef<AbortController | null>(null);
   const [rootId, setRootId] = useState('');
+  const [scopeIds,setScopeIds]=useState<string[]>(()=>previewScope?[previewScope]:locations().filter(r=>!r.personal).map(r=>r.id));
+  const scopeFolder=folders.find(f=>f.id===previewScope);
+  const activeScope=[...roots,...(scopeFolder?[scopeFolder]:[])].filter(r=>scopeIds.includes(r.id));
+  const selectedLocations=locations().filter(location=>activeScope.some(root=>root.id===location.id));
+  const scopeLabel=[
+    ...(selectedLocations.some(location=>!location.personal) || activeScope.some(root=>root.id===scopeFolder?.id) ? ['팀 저장소'] : []),
+    ...(selectedLocations.some(location=>location.personal) ? ['OneDrive'] : []),
+  ].join(' + ') || '선택 없음';
+  const [demo,setDemo]=useState<'normal'|'slow'|'fail'>('normal');
+  const [advanced,setAdvanced]=useState(false);
   const [compare, setCompare] = useState(false);
   const [question, setQuestion] = useState('');
   const [keyword,setKeyword] = useState("");
@@ -67,32 +90,74 @@ export function EvidenceSearch({
   const filtersId = useId();
   const keywordFilterCount = [keyword.trim(),project.trim()].filter(Boolean).length;
   const [turns, setTurns] = useState<SearchTurn[]>([]);
-  const busy = turns.at(-1)?.state === 'pending';
+  const busy = turns.some(turn=>turn.state==='pending' || (turn.state==='federated' && turn.batches.some(batch=>batch.state==='pending')));
   const started = turns.length>0;
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
-    newest.current?.scrollIntoView({ block: 'start' });
+    if (!turns.length) return;
+    const frame=requestAnimationFrame(()=>newest.current?.scrollIntoView({block:'start'}));
+    return ()=>cancelAnimationFrame(frame);
   }, [turns.length]);
 
-  async function search(event: FormEvent) {
+  async function search(event: FormEvent, example?:string) {
     event.preventDefault();
-    const submitted = question.trim();
-    if (!submitted || request.current) return;
+    const submitted = (example ?? question).trim();
+    if (!submitted || request.current || (designPreview && !activeScope.length)) return;
     const controller = new AbortController();
     request.current = controller;
-    setTurns(previous => [...previous, { question: submitted, state: 'pending' }]);
     setQuestion('');
     setKeywordsOpen(false);
+    const payload = {question:submitted, keyword:keyword.trim() || undefined, documentType:documentType || undefined, project:project.trim() || undefined, folderId:rootId || undefined, compare:compare || (designPreview && /비교|compare/i.test(submitted))};
+    const query=(signal:AbortSignal, previewRoots?:string[])=>api('search/passages',{
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...payload,previewRoots}), signal,
+    });
+    if (designPreview) {
+      const position=turns.length;
+      const personal=activeScope.filter(root=>selectedLocations.some(location=>location.id===root.id && location.personal));
+      const team=activeScope.filter(root=>!personal.some(location=>location.id===root.id));
+      const targets=[{name:'팀 문서',rows:team},{name:'OneDrive',rows:personal}].filter(target=>target.rows.length);
+      setTurns(previous=>[...previous,{question:submitted,state:'federated',batches:targets.map(target=>({name:target.name,state:'pending'}))}]);
+      function update(index:number,batch:SourceBatch) {
+        setTurns(previous=>previous.map((turn,i)=>i===position && turn.state==='federated'
+          ? {...turn,batches:turn.batches.map((item,j)=>j===index ? batch : item)} : turn));
+      }
+      async function run(target:(typeof targets)[number], index:number, controller:AbortController, simulation:typeof demo) {
+        const {signal}=controller;
+        try {
+          if(target.name==='OneDrive' && simulation!=='normal') {
+            await new Promise<void>(resolve=>setTimeout(resolve,simulation==='slow'?3000:1000));
+            signal.throwIfAborted();
+            if(simulation==='fail') throw new Error('OneDrive 데모 응답 실패');
+          }
+          const data=await query(signal,target.rows.map(root=>root.id));
+          if(signal.aborted) return;
+          update(index,{name:target.name,state:'done',books:data.books,groups:data.results?.map((result:EvidenceHit)=>[result])});
+        } catch {
+          if(signal.aborted)return;
+          update(index,{name:target.name,state:'failed',retry:()=>{
+            if(request.current)return;
+            const retryController=new AbortController();
+            request.current=retryController;
+            update(index,{name:target.name,state:'pending'});
+            void run(target,index,retryController,'normal').finally(()=>{
+              if(request.current===retryController)request.current=null;
+            });
+          }});
+        }
+      }
+      try {
+        await Promise.all(targets.map((target,index)=>run(target,index,controller,demo)));
+      } finally {
+        if(request.current===controller)request.current=null;
+      }
+      return;
+    }
+    setTurns(previous => [...previous, { question: submitted, state: 'pending' }]);
     function finish(turn: SearchTurn) {
       setTurns(previous => [...previous.slice(0, -1), turn]);
     }
     try {
-      const data = await api('search/passages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: submitted, keyword: keyword.trim() || undefined, documentType: documentType || undefined, project: project.trim() || undefined, folderId: rootId || undefined, compare }),
-        signal: controller.signal,
-      });
+      const data = await query(controller.signal);
       if (!controller.signal.aborted) {
         if (compare) {
           finish({ question: submitted, state: 'compared', books: data.books });
@@ -118,43 +183,46 @@ export function EvidenceSearch({
 
   function cancel() {
     const controller=request.current;
-    const last=turns.at(-1);
-    if (!controller || last?.state!=='pending') return;
+    if (!controller) return;
     request.current=null;
     controller.abort();
-    setTurns(previous=>[...previous.slice(0,-1),{question:last.question,state:'cancelled'}]);
-    setQuestion(draft=>draft || last.question);
+    setTurns(previous=>previous.map(turn=>turn.state==='pending' ? {...turn,state:'cancelled'} :
+      turn.state==='federated' ? {...turn,batches:turn.batches.map(batch=>batch.state==='pending' ? {...batch,state:'cancelled'} : batch)} : turn));
+    const last=turns.at(-1);
+    if(last?.state==='pending') setQuestion(draft=>draft || last.question);
     field.current?.focus({preventScroll:true});
   }
   return (
     <section className="evidence-workspace" aria-label={label('지식 검색','Knowledge Search')} data-started={started}>
-      <WorkspaceHero scene="knowledge" className="evidence-workspace-bar">
+      <WorkspaceHero scene="netConnect" className="evidence-workspace-bar">
         {started && <>
           <h2>{label('지식 검색','Knowledge Search')}</h2>
-          <small>{label('검색 범위 · 팀 문서 공간','Search scope · Team workspace')}</small>
+          <small>{label('문서 근거 검색','Document evidence search')}</small>
         </>}
       </WorkspaceHero>
       <div className="evidence-history" hidden={!started}>
         {turns.map((turn, index) => (
-          <article key={index} ref={index === turns.length - 1 ? newest : undefined}
-            className="evidence-turn" aria-labelledby={'evidence-question-' + index}>
-            <h3 id={'evidence-question-' + index}>{turn.question}</h3>
+          <details key={index} open={index === turns.length - 1}
+            ref={index === turns.length - 1 ? newest : undefined} className="evidence-turn">
+            <summary><h3>{turn.question}</h3></summary>
             {turn.state === 'pending' && <ContentSkeleton layout="article" label={label('관련 문단을 찾고 있습니다…','Finding relevant passages…')} />}
             {turn.state === 'failed' && <p role="alert">{turn.message}</p>}
             {turn.state === 'cancelled' && <p role="status">{label('검색을 중단했습니다.','Search stopped.')}</p>}
+            {turn.state==='federated' && <FederatedSources question={turn.question} batches={turn.batches} open={open} busy={busy}/>}
             {turn.state === 'compared' && <ComparisonSources books={turn.books} />}
             {turn.state === 'done' && (
               turn.groups.length > 0
                 ? <EvidenceSources groups={turn.groups} open={open} />
                 : <p role="status">{label('검색할 수 있는 문단이 없습니다.','No matching passages.')}</p>
             )}
-          </article>
+            {designPreview && (turn.state==='done'||turn.state==='compared') && <AgentSelection question={turn.question} ids={turn.state==='done'?turn.groups.flat().map(h=>h.fileId):turn.books.map(b=>b.fileId)}/>}
+          </details>
         ))}
       </div>
       <form className="evidence-composer" onSubmit={search}>
         {!started && <div className="evidence-welcome">
-          <img src="/icon.png" width={35} height={35} alt="" />
-          <h2>{label('무엇을 알고 싶으세요?','What would you like to know?')}</h2>
+          <img className="search-character" src={knowledgeWelcome.src} width={knowledgeWelcome.width} height={knowledgeWelcome.height} alt="" />
+          <h2>{label('문서에 무엇을 물어볼까요?','Ask a question about your documents')}</h2>
         </div>}
         <label className="question-label" htmlFor="drive-question">{label('내 문서에 질문하기','Ask about my documents')}</label>
         <div className="evidence-input">
@@ -175,12 +243,19 @@ export function EvidenceSearch({
           />
           <div className="composer-controls">
             <div className="evidence-filter-triggers">
-              {roots.length > 1 && <select aria-label={label('검색 저장소','Search storage')} value={rootId}
+               {designPreview && <details className="ux-scope"><summary>검색 범위 · {scopeLabel} <ChevronDown size={13}/></summary><div>{scopeFolder && <label><input type="checkbox" checked={scopeIds.includes(scopeFolder.id)} onChange={e=>setScopeIds(e.target.checked?[...scopeIds,scopeFolder.id]:scopeIds.filter(id=>id!==scopeFolder.id))}/>{scopeFolder.name} 폴더</label>}{[false,true].map(personal=><section key={String(personal)}><strong>{personal?'개인 저장소':'팀 저장소'}</strong>{locations().filter(r=>r.personal===personal).map(r=><label key={r.id}><input type="checkbox" checked={scopeIds.includes(r.id)} onChange={e=>setScopeIds(e.target.checked?[...scopeIds,r.id]:scopeIds.filter(id=>id!==r.id))}/>{r.name}</label>)}</section>)}<button type="button" onClick={e=>e.currentTarget.closest('details')?.removeAttribute('open')}>완료</button></div></details>}
+              {!designPreview && roots.length > 1 && <select aria-label={label('검색 저장소','Search storage')} value={rootId}
                 onChange={e => setRootId(e.target.value)}>
                 <option value="">{label('모든 저장소','All storage roots')}</option>
                 {roots.map(root => <option key={root.id} value={root.id}>{root.name}</option>)}
               </select>}
-              <button type="button" className="evidence-filter-toggle" aria-pressed={compare}
+              {designPreview && <button type="button" className="evidence-filter-toggle" aria-expanded={advanced} onClick={()=>{setAdvanced(!advanced);setKeywordsOpen(false);}}>검색 옵션</button>}
+              {designPreview && advanced && selectedLocations.some(location=>location.personal) && <label className="evidence-demo-mode">OneDrive 응답 데모
+                <select value={demo} onChange={event=>setDemo(event.target.value as typeof demo)}>
+                  <option value="normal">정상</option><option value="slow">지연</option><option value="fail">실패</option>
+                </select>
+              </label>}
+              {(!designPreview || advanced) && <>              <button type="button" className="evidence-filter-toggle" aria-pressed={compare}
                 onClick={() => setCompare(value => !value)}>{label('문서 비교','Compare documents')}</button>
               <EvidenceTypeMenu definitions={definitions} selected={documentType} onSelect={setDocumentType}
                 onOpen={()=>setKeywordsOpen(false)}/>
@@ -190,6 +265,7 @@ export function EvidenceSearch({
                 {keywordFilterCount>0 && <span className="drive-filter-count">{keywordFilterCount}</span>}
                 <ChevronDown size={13} aria-hidden="true" />
               </button>
+              </>}
             </div>
             <div className="evidence-submit-group">
               {busy ? <>
@@ -202,7 +278,7 @@ export function EvidenceSearch({
                   <Square size={14} fill="currentColor" aria-hidden="true" />
                 </button>
               </> : <button className="primary" type="submit" aria-label={label('검색','Search')}
-                title={label('검색','Search')} disabled={!question.trim()}>
+                title={label('검색','Search')} disabled={!question.trim() || (designPreview && !activeScope.length)}>
                 <ArrowUp size={19} aria-hidden="true" />
               </button>}
             </div>
@@ -212,16 +288,43 @@ export function EvidenceSearch({
             <input aria-label={label('검색 프로젝트','Search project')} placeholder={label('프로젝트 이름','Project name')} value={project} maxLength={80} onChange={e=>setProject(e.target.value)}/>
           </div>
         </div>
+        {designPreview && !started && <button type="button" className="ux-example" onClick={e=>void search(e,'검수 기준을 비교해줘')}>예시 질문 · 검수 기준을 비교해줘</button>}
       </form>
     </section>
   );
 }
 
-function ComparisonSources({books}: {books: ComparisonDocument[]}) {
+function FederatedSources({question,batches,open,busy}: {question:string;batches:SourceBatch[];open:(hit:EvidenceHit)=>void;busy:boolean}) {
+  const oneDrive=batches.find(batch=>batch.name==='OneDrive');
+  const team=batches.find(batch=>batch.name==='팀 문서');
+  const compared=batches.flatMap(batch=>batch.books ?? []);
+  const byRoot=Array.from(new Set(compared.map(book=>book.root))).map(root=>compared.find(book=>book.root===root)!);
+  const firstPerSource=batches.flatMap(batch=>batch.books?.slice(0,1) ?? []);
+  const leaders=firstPerSource.length>1 ? firstPerSource : byRoot.length>1 ? byRoot.slice(0,2) : [];
+  return <>
+    {oneDrive?.state==='pending' && team?.state==='done' && <p role="status" className="evidence-source-progress">팀 문서 결과 표시됨 · OneDrive 확인 중</p>}
+    {leaders.length>0 && <section aria-label="저장소별 주요 근거"><h4>저장소별 주요 근거</h4><ComparisonSources books={leaders} paired /></section>}
+    <div className="evidence-federated" data-multiple={batches.length>1}>
+      {batches.map(batch=><section key={batch.name}>
+        <h4>{batch.name}</h4>
+        {batch.state==='pending' ? <div className="evidence-pending-card"><ContentSkeleton layout="article" count={1} label={batch.name+' 확인 중'}/></div> :
+          batch.state==='failed' ? <div className="evidence-source-error">
+            <span role="status">{batch.name} 응답 실패</span>
+            <button type="button" disabled={busy} onClick={batch.retry}>다시 시도</button>
+          </div> : batch.state==='cancelled' ? <p role="status">검색 중단</p> :
+          batch.books ? <ComparisonSources books={batch.books.filter(book=>!leaders.some(item=>item.fileId===book.fileId))} hideEmpty={leaders.length>0} /> :
+          batch.groups?.length ? <EvidenceSources groups={batch.groups} open={open}/> : <p>일치하는 근거가 없습니다.</p>}
+      </section>)}
+    </div>
+    <AgentSelection question={question} ids={batches.flatMap(batch=>batch.books?.map(book=>book.fileId) ?? batch.groups?.flat().map(hit=>hit.fileId) ?? [])}/>
+  </>;
+}
+
+function ComparisonSources({books,paired=false,hideEmpty=false}: {books: ComparisonDocument[];paired?:boolean;hideEmpty?:boolean}) {
   const {label} = useDriveLocale();
-  if (!books.length) return <p role="status">{label('비교할 문서를 찾지 못했습니다.','No documents found to compare.')}</p>;
-  return <div className="evidence-sources" aria-label={label('문서별 비교 근거','Evidence by document')}>
-    {books.filter(book=>book.evidence.length).length < 2 && <p role="status">
+  if (!books.length) return hideEmpty ? null : <p role="status">{label('비교할 문서를 찾지 못했습니다.','No documents found to compare.')}</p>;
+  return <div className={paired ? "evidence-sources evidence-paired" : "evidence-sources"} aria-label={label('문서별 비교 근거','Evidence by document')}>
+    {!hideEmpty && books.filter(book=>book.evidence.length).length < 2 && <p role="status">
       {label('두 문서를 비교할 근거가 부족합니다.','There is insufficient evidence to compare two documents.')}</p>}
     <ul>{books.map(book => <li key={book.fileId} className="evidence-source-group">
       <strong>{book.title}</strong>

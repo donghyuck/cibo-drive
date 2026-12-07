@@ -15,6 +15,7 @@
     "topics:evaluate": "node --env-file-if-exists=.env --import tsx scripts/evaluate-catalog-topics.mts",
     "test": "npm test -w @cibo/api",
     "build": "npm run build --workspaces",
+    "build:design-preview": "bash apps/web/design-preview/build.sh",
     "infra:check": "node --env-file=.env --import tsx apps/api/src/check-infra.ts",
     "test:drive": "node --env-file-if-exists=.env --import tsx --test apps/api/src/drive.integration.test.ts",
     "test:acceptance": "node --env-file-if-exists=.env --import tsx --test apps/api/src/web-mcp.acceptance.test.ts",
