@@ -57,37 +57,36 @@ function nearby(text: string,cue: RegExp,context: RegExp) {
   for (const hit of text.matchAll(new RegExp(cue.source,cue.flags+'g'))) {
     const start = Math.max(hit.index-130,0);
     const end = hit.index+hit[0].length+130;
-    if (context.test(text.slice(start,end))) return true;
+    if (context.test(text.slice(start,end))) return hit[0];
   }
-  return false;
+  return undefined;
 }
 
+const nonNarrative = /^(?:해설|작품 해설|옮긴이|번역 후기|책 소개|추천사|판권|서문|afterword|foreword|preface|copyright|introduction)(?:[\s_.:·-]|$)/iu;
+
 export function literaryTopics(parts: Segment[], samples: string[]) {
-  const sources = new Map<string,string[]>();
-  samples.forEach((text,index)=>{
-    if (!text) return;
-    const part = parts[index];
-    const key = part.unit+':'+part.start;
-    const texts = sources.get(key) ?? [];
-    texts.push(text);
-    sources.set(key,texts);
+  const narrative = parts.flatMap((part,index)=>{
+    const text = samples[index];
+    if (!text || nonNarrative.test(part.chapterTitle?.trim() ?? '') || !speaker.test(text) || !dialogue.test(text))
+      return [];
+    return [{part,index,text}];
   });
 
-  // Judge repeated narrative evidence in different chapters/pages, not repeated splits of one page.
-  const distinct = [...sources.values()];
-  if (distinct.filter(chunks=>chunks.some(text=>speaker.test(text) && dialogue.test(text))).length<2) return [];
-
-  return rules.map(rule=>{
-    let supported = 0;
-    let direct = 0;
-    const explicit = rule.direct;
-    for (const chunks of distinct) {
-      if (explicit && chunks.some(text=>explicit.test(text))) {
-        direct++;
-        supported++;
-      } else if (chunks.some(text=>nearby(text,rule.cue,rule.context))) supported++;
+  return rules.flatMap(rule=>{
+    const matches = new Map<string,{index:number;offset:number;length:number;direct:boolean}>();
+    for (const {part,index,text} of narrative) {
+      const direct = rule.direct?.exec(text)?.[0];
+      const anchor = direct ?? nearby(text,rule.cue,rule.context);
+      if (!anchor) continue;
+      const offset = part.text.indexOf(anchor);
+      if (offset < 0) continue;
+      const key = part.unit+':'+part.start;
+      if (!matches.has(key) || (direct && !matches.get(key)?.direct))
+        matches.set(key,{index,offset,length:anchor.length,direct:Boolean(direct)});
     }
-    return {label:rule.label,supported,score:2*direct+supported};
-  }).filter(topic=>topic.supported>=2).sort((a,b)=>b.score-a.score)
-    .slice(0,4).map(topic=>topic.label);
+    const entries = [...matches.values()].sort((a,b)=>Number(b.direct)-Number(a.direct));
+    // At least one explicit expression and evidence in a second narrative section.
+    if (entries.length < 2 || !entries[0].direct) return [];
+    return [{label:rule.label,score:entries.length+2*entries.filter(match=>match.direct).length,matches:entries.slice(0,2)}];
+  }).sort((a,b)=>b.score-a.score).slice(0,4);
 }

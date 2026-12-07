@@ -10,6 +10,7 @@ const koreanParticle = /(?:으로부터|에게서|까지는|에서는|으로는|
 const predicateEnding = /(?:합니다|하였다|했다|했다는|하는|한다|있다|있었다|없었다|되었다|되면서|했습니다|이며|이다|입니다)$/u;
 
 const stopWords = new Set((
+  '에서 에서는 었다 이었다 하게 함께 다시 들이 들은 ' +
   '그리고 때문에 있습니다 합니다 있다 있어 있는 대한 위한 통해 모든 사용 경우 해당 이러한 실제 다음 같은 여기 많이 없이 서로 여러 ' +
   '등 무엇 이에 하는 합니다 또는 수가 처럼 때문 이후 전에 만약 것과 것이다 그런 이렇게 된다 입니다 했다 ' +
   '나는 내가 나의 나를 우리 우리가 우리의 우리는 그는 그가 그의 그를 그녀 그녀가 그녀는 그들 그들은 그러나 그런데 그래서 그래도 ' +
@@ -42,6 +43,12 @@ function headingKey(text: string) {
 }
 
 export function keywordText(part: Segment) {
+  if (part.unit === 'page') {
+    const koreanWords = part.text.match(/[가-힣]+/gu) ?? [];
+    // Broken PDF text layers can split Korean words into isolated syllables.
+    if (koreanWords.length >= 100 && koreanWords.filter(word=>word.length===1).length / koreanWords.length > .55)
+      return '';
+  }
   const opening = part.text.slice(0,300).split('\n',1)[0];
   if ((part.chapterTitle && bookMatter.test(headingKey(part.chapterTitle))) || bookMatter.test(headingKey(opening))) return '';
   return part.text.slice(0,6000).normalize('NFC').replace(sourceAddress,' ')

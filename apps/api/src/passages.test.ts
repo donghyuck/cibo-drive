@@ -1,6 +1,7 @@
 import { bookKeywordEvidence, catalogAttribution, editionIsbn } from './catalog-bibliography.js';
 import { catalogTopicModel } from './catalog-topic-model.js';
 import { deriveCatalog } from './document-catalog.js';
+import { keywordText } from './catalog-keywords.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { splitPassages, type Segment } from './passages.js';
@@ -105,13 +106,14 @@ test('literary keywords favor independently supported themes over characters and
   ];
   const representative = [{segment: 0,part: chapters[0]}];
   const ordinary = deriveCatalog('비가 오는 항구.epub',representative,[]);
-  const catalog = deriveCatalog('비가 오는 항구.epub',representative,[],[chapters[0]],chapters);
+  const catalog = deriveCatalog('비가 오는 항구.epub',representative,[],[chapters[0]],chapters,undefined,[0,1,2,3]);
   for (const label of ['소외와 외로움','청소년기의 성장','위선과 진정성']) {
     assert.ok(catalog.topics.includes(label),JSON.stringify(catalog.topics));
     assert.ok(catalog.keywords.includes(label),JSON.stringify(catalog.keywords));
   }
   assert.ok(!catalog.keywords.includes('모라') && !catalog.keywords.includes('항구'));
   assert.deepEqual(catalog.extracts,ordinary.extracts);
+  assert.deepEqual(catalog.topicEvidence?.find(topic=>topic.label==='소외와 외로움')?.evidence.map(hit=>hit.segment),[0,1]);
 });
 
 test('one literary chapter and non-narrative mentions are insufficient thematic evidence', () => {
@@ -129,6 +131,9 @@ test('one literary chapter and non-narrative mentions are insufficient thematic 
   const nonfiction = deriveCatalog('상담 운영 안내.epub',guide.map((part,segment)=>({part,segment})),[]);
   assert.ok(!nonfiction.topics.includes('소외와 외로움'));
   assert.ok(!nonfiction.topics.includes('청소년기의 성장'));
+  const commentary = {...duplicatedChapter,start:3,end:3,chapterTitle:'해설_ 인물 분석'};
+  const withCommentary = deriveCatalog('저녁 버스.epub',[{segment:0,part:first}],[],[first,second,commentary]);
+  assert.ok(!withCommentary.topics.includes('소외와 외로움'));
 });
 
 test('book topics distinguish subject matter from conversation history and incidental examples', () => {
@@ -260,4 +265,32 @@ test('catalog prefers the author and publisher from the imprint over PDF product
     {segment:3,part:{unit:'page',start:4,end:4,text:'지은이 │ 켄 크림슈타인\n펴낸곳 │ 도서출판 더숲\nISBN 979-11-86900-88-8'}},
   ]);
   assert.deepEqual(attributes,{title:null,author:'켄 크림슈타인',publisher:'도서출판 더숲'});
+});
+
+
+test('damaged PDF copyright text retains an unlabeled ISBN as an unconfirmed candidate', () => {
+  const text = '문 학 과 지성 소설 명 작 선 27 여 수 의 사랑\n초판 1 쇄 발 행 _1995 년 7 월 25 일\n' +
+    '15841 978-89-320-2280-2 03810\n이 책 의 판 권 은 지 은 이 와 문 학 과 지 성 사 에 있습니다.';
+  const page = (text: string) => [{segment:7,part:{unit:'page' as const,start:8,end:8,text}}];
+  const result = editionIsbn(page(text),'pdf');
+  assert.deepEqual(result.candidates,['9788932022802']);
+  assert.equal(result.isbn,null);
+  assert.deepEqual(editionIsbn(page('참고 자료 978-89-320-2280-2'),'pdf').candidates,[]);
+  assert.deepEqual(editionIsbn(page(text.replace('2280-2','2280-1')),'pdf').candidates,[]);
+});
+
+test('broken Korean word fragments do not become document keywords', () => {
+  const fragments = '에서 었다 이었다 하게 함께 다시 들이 들은 ';
+  const parts:Segment[] = [8,9].map(start=>({unit:'page',start,end:start,text:fragments.repeat(5)}));
+  const result = deriveCatalog('텍스트 변환 결과.pdf',parts.map((part,segment)=>({part,segment})),[]);
+  assert.deepEqual(result.keywords,[]);
+});
+
+
+test('PDF keyword sampling skips text layers dominated by isolated Korean syllables', () => {
+  const damaged = '문 학 과 지 성 소 설 명 작 선 여 수 의 사 랑 이 책 판 권 기억 추억 '.repeat(15);
+  const clean = '백업은 데이터베이스 복구에 필요합니다. 복구 단계별 백업 보존 기간을 설명합니다.';
+  const samples = (text:string) => [8,9].map((start,segment)=>({segment,part:{unit:'page' as const,start,end:start,text}}));
+  assert.deepEqual(deriveCatalog('스캔본.pdf',samples(damaged),[]).keywords,[]);
+  assert.equal(keywordText(samples(clean)[0].part),clean);
 });

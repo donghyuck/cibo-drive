@@ -334,7 +334,7 @@ export function FileTable({
                     '—'
                   )}
                 </td>
-                <td>{actions(item)}</td>
+                <td className="file-table-actions">{actions(item)}</td>
               </tr>
             );
           })}

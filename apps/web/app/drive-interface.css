@@ -1174,7 +1174,8 @@ dialog.preview::backdrop {
   font-size: .75rem;
 }
 .file-table-name > small { flex-shrink: 0; color: var(--muted); }
-.file-table .item-menu { position: static; opacity: 1; justify-content: flex-end; }
+.file-table .file-table-actions { vertical-align: middle; }
+.file-table .item-menu { position: static; inset: auto; transform: none; opacity: 1; justify-content: flex-end; }
 .file-table .item-menu button { padding: .3rem; }
 .file-table .item-menu .quick-move > span { display: none; }
 
