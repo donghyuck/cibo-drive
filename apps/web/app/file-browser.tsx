@@ -505,7 +505,7 @@ export function FileBrowser({
   const appliedFilterCount = Number(searchScope==='space') + Number(filter!=='전체') +
     Number(!!keywordFilter) + Number(!!catalogFilter) + Number(!!currentProject);
   const effectiveFilter = keywordView ? '전체' : filter;
-  const showWorkspaceImage = !keywordView && !current.parent_id && !searchQuery;
+  const showWorkspaceImage = !keywordView && !searchQuery && (!personalPreview || !current.parent_id);
   const selectionKey = JSON.stringify([current.id,mode,filenameQuery,keywordFilter,relatedKey,searchScope,filter,catalogFilter,currentProject]);
   useEffect(()=>{setFileInformation(null);},[selectionKey,active,grid,desktopList]);
   useEffect(()=>{

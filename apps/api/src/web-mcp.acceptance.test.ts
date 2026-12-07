@@ -677,8 +677,13 @@ test(
     await folderSearch.getByRole('searchbox',{name:'파일 이름 또는 폴더 검색'}).fill(destination);
     await folderSearch.getByRole('button',{name:new RegExp(destination)}).click();
     await folderSearch.getByRole('heading',{name:destination,level:1,exact:true}).waitFor();
+    const folderArt = folderSearch.locator('.folder-top.workspace-hero [data-scene="drive"] img');
+    await folderArt.waitFor({state:'visible'});
+    const artSource = await folderArt.getAttribute('src');
     await button(folderSearch,'최상위로').click();
     await folderSearch.getByRole('heading',{name:'팀 문서 공간',level:1,exact:true}).waitFor();
+    await folderArt.waitFor({state:'visible'});
+    assert.equal(await folderArt.getAttribute('src'),artSource);
     await folderSearch.close();
     for (const width of [390,1400]) {
       await editor.setViewportSize({width,height:900});
