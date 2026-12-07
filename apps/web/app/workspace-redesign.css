@@ -1814,6 +1814,10 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
   padding-block-start: 8px;
 }
 
+/* Clip the artwork without making the header a scroll container on focus. */
+.design-preview-main .drive-connection-layout :is(.folder-top,.workspace-page-banner).workspace-hero {
+  overflow: clip;
+}
 .design-preview-main .drive-connection-layout {
   position: relative;
 }
