@@ -1005,7 +1005,6 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
 .ux-recents>button {width:100%;display:flex;align-items:center;gap:10px;padding:15px 5px;border:0;border-top:1px solid var(--line);background:transparent;color:var(--ink);text-align:start;flex-wrap:wrap}
 .ux-recents>button small {margin-inline-start:auto;color:var(--muted)}.ux-dialog .ux-connect {margin:6px 0;background:transparent;color:var(--accent)}
 .drive-connection-main {min-width:0}
-.drive-connection-layout[data-panel-open=true] {display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,290px);align-items:start;gap:14px}
 .drive-connection-trigger,.drive-connection-panel button {display:inline-flex;align-items:center;gap:6px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:5px 9px}
 .drive-connection-panel {margin:10px 12px 0 0;background:var(--surface);border:1px solid var(--line);border-radius:10px;font-size:.9rem}
 .drive-connection-panel :is(header,details,footer) {padding:11px 13px}
@@ -1015,7 +1014,6 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
 .drive-connection-panel dl {display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:10px 0 0}
 .drive-connection-panel dd {margin:0;overflow-wrap:anywhere}
 .drive-connection-panel dt,.drive-connection-panel p {color:var(--muted)}
-@media(max-width:980px){.drive-connection-layout[data-panel-open=true] {display:flex;flex-direction:column-reverse;align-items:stretch;gap:8px}.drive-connection-panel {margin:8px 12px}}
 
 .workspace .drive-connection-trigger {order:10;flex:none;display:grid;place-items:center;width:32px;height:32px;padding:0;border-radius:50%;margin-inline-start:auto}
 .workspace .drive-connection-trigger:hover,.workspace .drive-connection-trigger[aria-expanded=true] {background:var(--active)}
@@ -1798,15 +1796,35 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
 .upload-failure p { margin: 4px 0; }
 .upload-failure button { margin: 8px 8px 0 0; }
 
-.drive-connection-panel .connection-panel-actions {
-  display: flex;
-  align-items: flex-start;
-  flex-direction: column;
-  gap: 8px;
+.storage-permission-row { display: contents; }
+.drive-heading-actions { display: flex; flex: none; align-items: center; gap: 8px; margin-inline-start: auto; }
+.drive-heading-actions .drive-connection-trigger { margin-inline-start: 0; }
+.workspace-page-banner .drive-heading-actions > button,
+.workspace .cover .drive-heading-actions > button { display: inline-flex; align-items: center; gap: 6px; }
+.workspace-page-banner .drive-heading-actions > button:not(.drive-connection-trigger) {
+  min-height: 34px; padding: 4px 10px; border: 1px solid var(--control-line);
+  border-radius: 8px; background: var(--surface); color: var(--ink);
 }
-.drive-connection-panel .connection-panel-actions label {
-  display: grid;
-  gap: 6px;
-  max-width: 100%;
+.design-preview-main .workspace .folder-top .workspace-hero-backdrop::after {
+  background: linear-gradient(to bottom, transparent 40%, var(--canvas)), var(--hero-shade);
 }
-.drive-connection-panel .connection-panel-actions select { max-width: 100%; }
+.design-preview-main .workspace .folder-top + .upload-zone:not([data-dragging]) + .drive-controls,
+.design-preview-main .workspace .folder-top + .drive-controls {
+  margin-block-start: 0;
+  padding-block-start: 8px;
+}
+
+.design-preview-main .drive-connection-layout {
+  position: relative;
+}
+.design-preview-main .drive-connection-layout > .drive-connection-panel:not([hidden]) {
+  position: absolute;
+  z-index: 8;
+  inset-block-start: clamp(56px, 7vw, 100px);
+  inset-inline-end: var(--preview-gutter);
+  width: min(300px, calc(100% - 2 * var(--preview-gutter)));
+  max-height: min(480px, 65dvh);
+  overflow-y: auto;
+  margin: 0;
+  box-shadow: 0 12px 30px rgb(0 0 0 / .25);
+}

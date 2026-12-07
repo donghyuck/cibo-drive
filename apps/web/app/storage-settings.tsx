@@ -32,6 +32,7 @@ export type StorageRoot = {
   storageId: number;
   name: string;
   folderName: string;
+  writesPaused?: boolean;
   provider: string | null;
 };
 

@@ -142,7 +142,7 @@ export async function storageRoots(db: pg.Pool, space: number) {
   return (
     await db.query(
       `SELECT a.artcl_idntfr AS id,a.storage_id AS "storageId",s.display_name AS name,a.artcl_nm AS "folderName",
-      coalesce(s.provider,CASE WHEN s.storage_id=1 THEN 'oci' END) AS provider
+      coalesce(s.provider,CASE WHEN s.storage_id=1 THEN 'oci' END) AS provider,s.writes_paused AS "writesPaused"
     FROM doc_artcl a JOIN object_storage s USING(storage_id)
     WHERE a.doc_space_idntfr=$1 AND s.owner_space_idntfr=$1
       AND a.up_artcl_idntfr IS NULL AND a.del_grp_idntfr IS NULL
