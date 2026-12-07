@@ -221,7 +221,7 @@ test('topic model abstains on absent source coverage and reports unavailable req
 
 
 test('bibliography selects an explicitly labeled format and omits ambiguous editions', () => {
-  const part = (text: string) => [{segment:4,part:{unit:'chapter' as const,start:5,end:5,text}}];
+  const part = (text: string, chapterTitle = '판권') => [{segment:4,part:{unit:'chapter' as const,start:5,end:5,text,chapterTitle}}];
   const editions = part('ISBN 978-89-522-2807-9\nISBN 978-89-522-2808-6 (e-pub)\nISBN 978-89-522-2809-3 (PDF)');
   assert.equal(editionIsbn(editions, 'epub').isbn,'9788952228086');
   assert.equal(editionIsbn(editions, 'pdf').isbn,'9788952228093');
@@ -234,6 +234,9 @@ test('bibliography selects an explicitly labeled format and omits ambiguous edit
   });
   assert.equal(editionIsbn(editions,'epub',['urn:isbn:9781633436114']).isbn,null);
   assert.equal(editionIsbn(part('ISBN 0-201-61622-X (PDF)'), 'pdf').isbn,'9780201616224');
+  assert.equal(editionIsbn(part('참고 자료: ISBN 978-89-522-2808-6 (e-pub)', '참고문헌'), 'epub').isbn,null);
+  assert.equal(editionIsbn(part('ISBN 978-89-522-2808-6 (e-pub)', '연구 방법'), 'epub').isbn,null);
+
 });
 
 test('book keyword evidence requires distinct body sections and valid source offsets', () => {

@@ -1923,10 +1923,10 @@ test('team approval, space access and original file lifecycle', async (t) => {
       WHERE artcl_idntfr=$1`,[id, JSON.stringify([part]),automatic]);
     return id;
   };
-  const epubBatch = await catalogueFixture('서지 배치 시험.epub','ISBN 978-89-522-2808-6 (e-pub)');
-  const pdfBatch = await catalogueFixture('서지 배치 시험.pdf','ISBN 978-89-522-2809-3 (PDF)');
+  const epubBatch = await catalogueFixture('서지 배치 시험.epub','지은이 박병철\n펴낸곳 살림출판사\nISBN 978-89-522-2808-6 (e-pub)');
+  const pdfBatch = await catalogueFixture('서지 배치 시험.pdf','지은이 박병철\n펴낸곳 살림출판사\nISBN 978-89-522-2809-3 (PDF)');
   const evidenceParts = [
-    {unit:'chapter',start:1,end:1,text:'ISBN 978-89-522-2808-6 (e-pub)'},
+    {unit:'chapter',start:1,end:1,chapterTitle:'판권',text:'ISBN 978-89-522-2808-6 (e-pub)'},
     {unit:'chapter',start:2,end:2,text:'러셀과 화이트헤드는 수학 원리를 함께 썼다.'},
     {unit:'chapter',start:3,end:3,text:'수학 원리의 저술은 논리학의 발전에 영향을 주었다.'},
   ];
@@ -1988,7 +1988,20 @@ test('team approval, space access and original file lifecycle', async (t) => {
     assert.deepEqual(pdf.candidates,['9781633436114']);
     assert.deepEqual(bibliographyReads.slice().sort(),['epub','pdf']);
   }
-  for(const id of [epubBatch,pdfBatch,newlyUploaded,cachedEpub,cachedPdf]) assert.equal((await change(id,'trash')).status,204);
+  const retryEpub = await catalogueFixture('서지 읽기 재시도.epub','기존에 추출된 원문');
+  assert.equal((await post(refreshCatalog,master,{fileIds:[retryEpub]})).status,202);
+  assert.equal(await catalogNext(db,undefined,undefined,async()=>{throw new Error('fixture unavailable');}),true);
+  const failure = await catalogFor(retryEpub);
+  assert.equal(failure.ready,true);
+  assert.ok(failure.catalogError);
+  assert.equal(failure.extracts[0].text,'기존에 추출된 원문');
+  const retryStatus = 'admin/catalog/reprocess?ids='+retryEpub;
+  assert.deepEqual(await (await request(retryStatus,master)).json(),{pending:0,failed:1,completed:0,unavailable:0});
+  assert.equal((await post(refreshCatalog,master,{fileIds:[retryEpub]})).status,202);
+  assert.equal(await catalogNext(db,undefined,undefined,readBibliography),true);
+  assert.equal((await catalogFor(retryEpub)).bibliography.isbn,'9781633436114');
+  assert.deepEqual(await (await request(retryStatus,master)).json(),{pending:0,failed:0,completed:1,unavailable:0});
+  for(const id of [epubBatch,pdfBatch,newlyUploaded,cachedEpub,cachedPdf,retryEpub]) assert.equal((await change(id,'trash')).status,204);
 
 
 

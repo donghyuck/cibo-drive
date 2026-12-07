@@ -216,6 +216,7 @@ export async function catalogNext(
           keywordKeys:labels.map(normalizeKeyword),topicEvidence:analysis.topics};
       }
     }
+    let bibliographyError: string | null = null;
     if (/\.(epub|pdf)$/iu.test(job.name)) {
       const format = /\.epub$/iu.test(job.name) ? 'epub' : 'pdf';
       const {rows: relevant} = await client.query<CatalogPart>(`
@@ -230,7 +231,7 @@ export async function catalogNext(
         try {
           embedded = await readBibliography(job.key,job.storage_id,format,client);
         } catch {
-          // A failed optional original read must not discard the stored body or its catalog.
+          bibliographyError = '원본 서지 정보를 읽지 못했습니다. 다시 시도하세요.';
         }
       }
       const isbn = editionIsbn(relevant,format,embedded?.isbns);
@@ -248,9 +249,10 @@ export async function catalogNext(
         topics:[...new Set([...conceptLabels,...result.topics])],
         browseTopics:[...new Set([...conceptLabels,...result.browseTopics])].slice(0,5)});
     }
+    if (signal?.aborted) return false;
     await client.query(
-      'UPDATE doc_artcl_txt SET catalog_json=$2,catalog_rev_no=$3,catalog_req_yn=false,catalog_fail_rsn=NULL WHERE artcl_idntfr=$1',
-      [job.id, result, job.revision],
+      'UPDATE doc_artcl_txt SET catalog_json=$2,catalog_rev_no=$3,catalog_req_yn=false,catalog_fail_rsn=$4 WHERE artcl_idntfr=$1',
+      [job.id, result, job.revision,bibliographyError],
     );
     return true;
   });

@@ -31,11 +31,25 @@ function excerpt({segment,part}: CatalogPart, position: number, length: number, 
   return {segment,offset:Array.from(part.text.slice(0,start)).length,text:part.text.slice(start,end),unit:part.unit,start:part.start};
 }
 
+function hasImprint({part}: CatalogPart) {
+  const heading = part.chapterTitle?.trim() ?? '';
+  if (/^(?:주|각주|참고문헌|참고 자료|bibliography|references|further reading)/iu.test(heading)) return false;
+  if (/^(?:판권|저작권|copyright|imprint)(?:[\s.:-]|$)/iu.test(heading)) return true;
+  const lines = part.text.split(/\r?\n/u);
+  const markers = [
+    /^(?:지은이|저자|translated by|author)\b|^(?:지은이|저자)(?=[\s│:：])/iu,
+    /^(?:펴낸\s*곳|출판사|발행처)(?=[\s│:：])|^(?:published by|publisher)\b/iu,
+    /^(?:전자책 발행|초판|펴낸날|발행일)(?=[\s│:：])|^copyright\b/iu,
+  ];
+  return markers.filter(marker=>lines.some(line=>marker.test(line.trim()))).length >= 2;
+}
+
 export function editionIsbn(parts: CatalogPart[], format: 'epub'|'pdf', embeddedIsbns: string[] = []) {
   const candidates = new Map<string,CatalogEvidence>();
   const values = new Set<string>();
   for (const source of parts) {
     const text = source.part.text;
+    const imprint = hasImprint(source);
     for (const match of text.matchAll(isbnPattern)) {
       const isbn = normalizedIsbn(match[1]);
       if (!isbn) continue;
@@ -43,7 +57,8 @@ export function editionIsbn(parts: CatalogPart[], format: 'epub'|'pdf', embedded
       const end = text.indexOf('\n',match.index);
       const after = text.slice(match.index + match[0].length,end < 0 ? undefined : end).split(/\bISBN\b/i,1)[0];
       const marker = after.match(editionMarker)?.[0].toLowerCase();
-      if (marker && marker.replace(/[ -]/g,'') === format) {
+      const prefix = text.slice(text.lastIndexOf('\n',match.index - 1) + 1,match.index);
+      if (imprint && !/참고|인용|reference|see also/iu.test(prefix) && marker && marker.replace(/[ -]/g,'') === format) {
         candidates.set(isbn,excerpt(source,match.index,match[0].length,35));
       }
     }
@@ -95,8 +110,9 @@ export function catalogAttribution(opening: CatalogPart[], isbnParts: CatalogPar
   const embedded = opening.find(({part})=>part.documentTitle || part.author)?.part;
   const title = embedded?.documentTitle?.trim();
   const imprintField = (pattern: RegExp) => {
-    for (const {part} of isbnParts) {
-      if (!/\bISBN\b/i.test(part.text)) continue;
+    for (const source of isbnParts) {
+      const {part} = source;
+      if (!hasImprint(source) || !/\bISBN\b/i.test(part.text)) continue;
       const value = part.text.match(pattern)?.[1].trim();
       if (value) return value;
     }
