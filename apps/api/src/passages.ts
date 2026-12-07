@@ -1,6 +1,8 @@
 import type pg from 'pg';
 import { transaction } from './drive-db.js';
 
+export type EmbeddedBibliography = {publisher?: string; isbns?: string[]};
+
 export type Segment = {
   unit: 'page' | 'paragraph' | 'line' | 'chapter';
   start: number;
@@ -9,6 +11,7 @@ export type Segment = {
   chapterTitle?: string;
   author?: string;
   documentTitle?: string;
+  epubMetadata?: EmbeddedBibliography;
   titleSource?: string;
   tocPath?: string[];
   href?: string;
@@ -29,6 +32,7 @@ export function epubSourceLabel(
 export function splitPassages(segments: Segment[]) {
   const passages = [];
   for (const [segment, source] of segments.entries()) {
+    const {epubMetadata: _epubMetadata, ...passageSource} = source;
     const chars = Array.from(source.text);
     let offset = 0;
     let line = source.start;
@@ -59,7 +63,7 @@ export function splitPassages(segments: Segment[]) {
       if (part.trim()) {
         const isLine = source.unit === 'line';
         passages.push({
-          ...source,
+          ...passageSource,
           segment,
           offset,
           text: part,

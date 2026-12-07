@@ -540,7 +540,7 @@ function userServer(
     'get_file_metadata',
     {
       description:
-        'Read file metadata and its permission-checked web download URL. EPUB chapters[].number is a stable extraction section ordinal, not the publisher chapter number. Use tocPath and titleSource for publisher labels.',
+        'Read file metadata, confirmed bibliography and its source when available, and the permission-checked web download URL. EPUB chapters[].number is a stable extraction section ordinal, not the publisher chapter number. Use tocPath and titleSource for publisher labels.',
       inputSchema: { fileId: z.uuid() },
       annotations,
     },
@@ -553,6 +553,7 @@ function userServer(
             ` SELECT artcl_nm AS name,path,cn_ver_no AS revision,up_artcl_idntfr AS parent,storage_id,s3_objt_key AS key,t.prcs_stts_cd AS extraction_status,
       ${catalogType('f')} AS document_type,
       coalesce((${currentCatalog('f')})->'keywords','[]'::jsonb) AS keywords,
+      (${currentCatalog('f')})->'bibliography' AS bibliography,
       (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=f.artcl_idntfr) AS modified_at
       FROM tree f LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE f.artcl_idntfr=$2 AND f.s3_objt_key IS NOT NULL`,
           [space, fileId],
@@ -562,7 +563,15 @@ function userServer(
         const head = await s3.send(
           new HeadObjectCommand({ Bucket: bucket, Key: file.key }),
         );
+        const bibliography = file.bibliography;
+        const evidence = bibliography?.evidence;
+        const sourceUrl = evidence ? previewLink(origin,fileId,evidence.segment,evidence.offset,Array.from(evidence.text).length,
+          file.revision,true) : undefined;
         return {
+          ...(bibliography ? {bibliography:{
+            title:bibliography.title,author:bibliography.author,publisher:bibliography.publisher,isbn:bibliography.isbn,
+            isbnSource:bibliography.isbnSource,isbnCandidates:bibliography.candidates,previewUrl:sourceUrl,
+          }} : {}),
           ...(extname(file.name).toLowerCase() === '.epub'
             ? { chapters: (await bookContents(db, space, fileId)).chapters }
             : {}),

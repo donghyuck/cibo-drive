@@ -1,11 +1,12 @@
 import type pg from 'pg';
 import type { CatalogTopicModel, VerifiedTopic } from './catalog-topic-model.js';
+import { bibliographyConceptPattern, catalogAttribution, bookKeywordEvidence, editionIsbn, type CatalogPart } from './catalog-bibliography.js';
 import { recordUsage } from './embedding-usage.js';
 import { HttpError, transaction } from './drive-db.js';
 import { extractKeywords, keywordSampleIndices, keywordText } from './catalog-keywords.js';
 import { primaryBookTopic, qualifiedTopics } from './catalog-topics.js';
 import { literarySampleLimit, literaryTopics } from './literary-topics.js';
-import type { Segment } from './passages.js';
+import type { EmbeddedBibliography, Segment } from './passages.js';
 import { documentTypeCode, listCatalogTypes, normalizeKeyword, type CatalogTypeDefinition } from './catalog-types.js';
 
 export type DocumentType = string;
@@ -144,17 +145,21 @@ export function deriveCatalog(
 
 // Sample the opening and distinct parts of the document without fetching the
 // entire extraction. The row lock serializes with re-extraction and replacement.
-export async function catalogNext(db: pg.Pool, topicModel?: CatalogTopicModel, signal?: AbortSignal) {
+export async function catalogNext(
+  db: pg.Pool, topicModel?: CatalogTopicModel, signal?: AbortSignal,
+  readBibliography?: (key: string, storageId: number, format: 'epub'|'pdf', tx: pg.PoolClient) => Promise<EmbeddedBibliography>,
+) {
   return transaction(db, async (client) => {
     const {
       rows: [job],
     } =
       await client.query(`SELECT t.artcl_idntfr AS id,a.cn_ver_no AS revision,a.artcl_nm AS name,a.manual_doc_type AS manual_type,a.doc_space_idntfr AS space,t.catalog_req_yn AS requested,
-      jsonb_array_length(t.src_sctn_list) AS segments
+      jsonb_array_length(t.src_sctn_list) AS segments,a.s3_objt_key AS key,a.storage_id,
+      CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN t.catalog_json->'embeddedBibliography' END AS cached_bibliography
       FROM doc_artcl_txt t JOIN doc_artcl a USING(artcl_idntfr)
       WHERE a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL AND t.prcs_stts_cd='ready'
         AND (t.catalog_req_yn OR (t.catalog_auto_yn AND t.catalog_rev_no IS NULL)) AND t.catalog_fail_rsn IS NULL
-      ORDER BY t.catalog_req_yn DESC,a.artcl_idntfr LIMIT 1 FOR UPDATE OF t SKIP LOCKED`);
+      ORDER BY t.catalog_req_yn ASC,a.artcl_idntfr LIMIT 1 FOR UPDATE OF t SKIP LOCKED`);
     if (!job) return false;
     const indices = [
       ...new Set([
@@ -211,9 +216,43 @@ export async function catalogNext(db: pg.Pool, topicModel?: CatalogTopicModel, s
           keywordKeys:labels.map(normalizeKeyword),topicEvidence:analysis.topics};
       }
     }
+    let bibliographyError: string | null = null;
+    if (/\.(epub|pdf)$/iu.test(job.name)) {
+      const format = /\.epub$/iu.test(job.name) ? 'epub' : 'pdf';
+      const {rows: relevant} = await client.query<CatalogPart>(`
+        SELECT (entry.position-1)::int AS segment,entry.part
+        FROM doc_artcl_txt t
+        CROSS JOIN LATERAL jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY AS entry(part,position)
+        WHERE t.artcl_idntfr=$1 AND entry.part->>'text' ~* $2
+        ORDER BY (entry.part->>'text' ~* 'ISBN') DESC,entry.position LIMIT 48`,[job.id, 'ISBN|' + bibliographyConceptPattern]);
+      let embedded = rows[0]?.part.epubMetadata ?? job.cached_bibliography;
+      const initialIsbn = editionIsbn(relevant,format,embedded?.isbns);
+      if (job.requested && !initialIsbn.isbn && embedded == null && readBibliography && !signal?.aborted) {
+        try {
+          embedded = await readBibliography(job.key,job.storage_id,format,client);
+        } catch {
+          bibliographyError = '원본 서지 정보를 읽지 못했습니다. 다시 시도하세요.';
+        }
+      }
+      const isbn = editionIsbn(relevant,format,embedded?.isbns);
+      const concepts = format === 'epub' || (job.manual_type ?? result.type) === 'book'
+        ? bookKeywordEvidence(relevant) : [];
+      const conceptLabels = concepts.map(topic=>topic.label);
+      const keywords = [...new Map([...conceptLabels,...result.keywords]
+        .map(label=>[normalizeKeyword(label),label])).values()].slice(0,8);
+      const topicEvidence = [...concepts,...(result.topicEvidence ?? [])
+        .filter(topic=>!concepts.some(concept=>concept.label===topic.label))];
+      const attribution = catalogAttribution(rows,relevant);
+      Object.assign(result,{bibliography:{...isbn,...attribution,publisher:attribution.publisher ?? embedded?.publisher ?? null},
+        embeddedBibliography:embedded,
+        keywords,keywordKeys:keywords.map(normalizeKeyword),topicEvidence,
+        topics:[...new Set([...conceptLabels,...result.topics])],
+        browseTopics:[...new Set([...conceptLabels,...result.browseTopics])].slice(0,5)});
+    }
+    if (signal?.aborted) return false;
     await client.query(
-      'UPDATE doc_artcl_txt SET catalog_json=$2,catalog_rev_no=$3,catalog_req_yn=false,catalog_fail_rsn=NULL WHERE artcl_idntfr=$1',
-      [job.id, result, job.revision],
+      'UPDATE doc_artcl_txt SET catalog_json=$2,catalog_rev_no=$3,catalog_req_yn=false,catalog_fail_rsn=$4 WHERE artcl_idntfr=$1',
+      [job.id, result, job.revision,bibliographyError],
     );
     return true;
   });

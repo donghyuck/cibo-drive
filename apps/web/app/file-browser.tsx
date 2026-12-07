@@ -6,6 +6,7 @@ import { ListFileInformation, listFileInfoId } from './file-information';
 import { ContentSkeleton } from './content-skeleton';
 import { KeywordExplorer } from './keyword-explorer';
 import { LoadingStatus } from './loading-status';
+import { BibliographyBatch } from './bibliography-batch';
 import { OperationNoticeContext } from './operation-toast';
 import { CatalogOptions, CatalogTypes, FileKeywords, keywordKey, useCatalogLabel, matchesCatalog, type CatalogType } from './catalog-fields';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
@@ -167,7 +168,21 @@ export function FileBrowser({
   const [selecting,setSelecting] = useState(false);
   const [selected,setSelected] = useState<string[]>([]);
   const [requesting,setRequesting] = useState(false);
+  const [showBatch,setShowBatch] = useState(false);
   const [requested,setRequested] = useState<string[]>([]);
+  async function enqueueCatalog(fileIds: string[]) {
+    setRequesting(true);
+    try {
+      const result = await post('admin/catalog/reprocess',{fileIds});
+      notify({message:`재처리 요청 ${result.queued.length}개 · 처리할 본문 없음 ${result.unavailable.length}개`});
+      setSelected([]);
+      setSelecting(false);
+      setRequested(result.queued);
+    } finally {
+      setRequesting(false);
+    }
+  }
+
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('전체');
   const [descending, setDescending] = useState(false);
@@ -794,17 +809,11 @@ export function FileBrowser({
                 setSelected([]);
               }}>{selecting ? '선택 취소' : '자료 재처리 선택'}</button>
               {requested.length>0 && <LoadingStatus>{requested.length}개 문서 재처리 중…</LoadingStatus>}
-              {selecting && <button type="button" disabled={!selected.length || requesting} onClick={async ()=>{
-                setRequesting(true);
-                try {
-                  const result = await post('admin/catalog/reprocess',{fileIds:selected});
-                  notify({message:`재처리 요청 ${result.queued.length}개 · 처리할 본문 없음 ${result.unavailable.length}개`});
-                  setSelected([]);
-                  setSelecting(false);
-                  setRequested(result.queued);
-                } catch (error) { setError((error as Error).message); }
-                finally { setRequesting(false); }
+              {selecting && <button type="button" disabled={!selected.length || requesting} onClick={()=>{
+                void enqueueCatalog(selected).catch(error=>setError(error.message));
               }}>선택한 {selected.length}개 재처리</button>}
+              {!selecting && <button type="button" disabled={requesting || requested.length>0}
+                onClick={()=>setShowBatch(true)}>{label('형식별 서지 재처리','Reprocess bibliography by format')}</button>}
             </div>}
           </div>}
           <div className="display">
@@ -836,6 +845,7 @@ export function FileBrowser({
           </div>}
         </div>}
         {error && <p role="alert">{error}</p>}
+        {canClassify && !keywordView && showBatch && <BibliographyBatch close={()=>setShowBatch(false)} enqueue={enqueueCatalog}/> }
         {!keywordView && <UploadFeedback failure={failedUpload} progress={uploadPercent} busy={uploadState==='pending'}
           retry={()=>{if(failedUpload) upload(failedUpload.pending, failedUpload.parent, failedUpload.target);}}
           dismiss={()=>{setFailedUpload(null);setUploadState('idle');}}/>}

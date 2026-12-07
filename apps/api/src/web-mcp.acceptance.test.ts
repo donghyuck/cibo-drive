@@ -1394,6 +1394,28 @@ test(
     assert.equal((await (await owner.request.get(catalogUrl)).json()).queued,true);
     assert.equal(await catalogNext(db),true);
     await taxonomySearch.getByText('자료 재처리 완료 1개 · 실패 0개 · 자료 없음 0개').waitFor();
+    const bibliographyFormats:string[]=[];
+    const routeBibliography = (url:URL) => url.pathname.endsWith('/admin/catalog/bibliography-candidates');
+    await taxonomySearch.route(routeBibliography,async route=>{
+      const format = new URL(route.request().url()).searchParams.get('format');
+      bibliographyFormats.push(format!);
+      const candidates = format === 'pdf' ? [{id,name:'서지 후보.pdf',location:['팀 문서 공간']}] : [];
+      await route.fulfill({json:{candidates}});
+    });
+    await button(taxonomySearch,'형식별 서지 재처리').click();
+    const batchDialog = taxonomySearch.getByRole('dialog',{name:'형식별 서지 재처리'});
+    await batchDialog.getByText('재처리할 후보가 없습니다.').waitFor();
+    assert.equal((await (await owner.request.get(catalogUrl)).json()).queued,false);
+    await batchDialog.getByLabel('파일 형식').selectOption('pdf');
+    await batchDialog.getByRole('checkbox',{name:/서지 후보.pdf/}).check();
+    await batchDialog.getByRole('button',{name:'선택한 1개 재처리'}).click();
+    await batchDialog.waitFor({state:'hidden'});
+    assert.deepEqual(bibliographyFormats,['epub','pdf']);
+    assert.equal((await (await owner.request.get(catalogUrl)).json()).queued,true);
+    assert.equal(await catalogNext(db),true);
+    await taxonomySearch.getByText('자료 재처리 완료 1개 · 실패 0개 · 자료 없음 0개').waitFor();
+    await taxonomySearch.unroute(routeBibliography);
+
     await button(taxonomySearch,'개정.txt 정보').click();
     const listInformation = taxonomySearch.getByRole('dialog',{name:'개정.txt',exact:true});
     await listInformation.getByText('자료 분류',{exact:true}).waitFor();

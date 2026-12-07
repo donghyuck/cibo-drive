@@ -14,7 +14,7 @@ import { indexOperations } from './index-operations.js';
 import { personalDriveRoutes } from './personal-drives.js';
 import { oauthProtocolRoutes, oauthConsentRoutes } from './mcp-oauth.js';
 import { HttpError, nameOf, transaction } from './drive-db.js';
-import { catalogRefreshStatus, requestCatalogRefresh, fileInfo, listFolder, folder, readText, bookContents, tree } from './drive-reads.js';
+import { bibliographyCandidates, catalogRefreshStatus, requestCatalogRefresh, fileInfo, listFolder, folder, readText, bookContents, tree } from './drive-reads.js';
 import { searchPassages, previewLink } from './evidence-search.js';
 import { mcpEndpoint, tokenRoutes } from './user-mcp.js';
 import { catalogType, currentCatalog, parseDocumentFilters } from './document-catalog.js';
@@ -228,6 +228,18 @@ export function driveRouter(settings: Settings) {
   });
   router.post('/admin/document-types/:id',async (req,res) => {
     res.json(await saveCatalogType(db,req.body??{},req.params.id));
+  });
+  router.get('/admin/catalog/bibliography-candidates',async (req,res) => {
+    const space = res.locals.user.space_id;
+    if (!space) throw new HttpError(403,'문서 공간 권한이 필요합니다.');
+    const parsed = z.object({
+      format:z.enum(['epub','pdf']),
+      limit:z.coerce.number().int().min(1).max(30).default(5),
+    }).safeParse(req.query);
+    if (!parsed.success) throw new HttpError(400,'EPUB 또는 PDF를 선택하고 문서 수를 1~30개로 지정하세요.');
+    const {format,limit} = parsed.data;
+    const candidates = await bibliographyCandidates(db,space,format,limit);
+    res.set('Cache-Control','private, no-store').json({candidates});
   });
   router.post('/admin/catalog/reprocess',async (req,res) => {
     const space = res.locals.user.space_id;
@@ -496,7 +508,8 @@ export function driveRouter(settings: Settings) {
     const topicEvidence = (catalog?.topicEvidence ?? []).map((topic:{label:string;evidence:Parameters<typeof source>[0][]})=>({
       label:topic.label,evidence:topic.evidence.map(source),
     }));
-    res.set('Cache-Control','private, no-store').json({...file,ready:Boolean(catalog),topics:catalog?.topics??[],keywords:catalog?.keywords??[],extracts,topicEvidence,topicModelOutcome:catalog?.topicModelOutcome??null});
+    res.set('Cache-Control','private, no-store').json({...file,ready:Boolean(catalog),topics:catalog?.topics??[],keywords:catalog?.keywords??[],extracts,topicEvidence,
+      bibliography:catalog?.bibliography ? {...catalog.bibliography,evidence:catalog.bibliography.evidence ? source(catalog.bibliography.evidence) : null} : null,topicModelOutcome:catalog?.topicModelOutcome??null});
   });
   router.post('/files/:id/catalog',async(req,res)=>{
     const user=res.locals.user;

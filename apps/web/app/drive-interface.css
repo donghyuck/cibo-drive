@@ -329,6 +329,23 @@ dialog.preview::backdrop {
 .workspace dialog {
   color: var(--ink);
 }
+.workspace .bibliography-dialog fieldset {
+  display: grid;
+  min-inline-size: 0;
+  gap: .65rem;
+}
+.workspace .bibliography-dialog .bibliography-candidate {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: .65rem;
+  overflow-wrap: anywhere;
+}
+.workspace .bibliography-dialog .bibliography-candidate input {
+  width: auto;
+  margin-block-start: .25rem;
+}
+.bibliography-candidate small { display: block; }
 .workspace dialog.preview {
   border: 1px solid #414449;
   border-radius: 15px;

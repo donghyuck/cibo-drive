@@ -180,6 +180,31 @@ class Book:
                 # Carry its label forward without inserting a new text segment.
                 inherited = toc_path
 
+def package_bibliography(meta):
+    metadata = {}
+    if meta is not None:
+        dc = "{http://purl.org/dc/elements/1.1/}"
+        publisher = (meta.findtext(dc + "publisher") or "").strip()[:160]
+        if publisher:
+            metadata["publisher"] = publisher
+        identifiers = []
+        for identifier in meta.iterfind(dc + "identifier"):
+            value = (identifier.text or "").strip()
+            scheme = next((v for k, v in identifier.attrib.items() if k.rsplit("}", 1)[-1] == "scheme"), "")
+            if len(value) <= 50 and (scheme.casefold() == "isbn" or value.casefold().startswith("urn:isbn:")):
+                identifiers.append(value)
+                if len(identifiers) == 8:
+                    break
+        if identifiers:
+            metadata["isbns"] = identifiers
+    return metadata
+
+
+def epub_bibliography(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        return package_bibliography(Book(archive).meta)
+
+
 def chapters(data):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         book = Book(archive)
@@ -187,6 +212,11 @@ def chapters(data):
         authors = ", ".join(" ".join((c.text or "").split()) for c in creators if c.text)[:300]
         book_title = (book.meta.findtext("{http://purl.org/dc/elements/1.1/}title") or "").strip()[:300] if book.meta is not None else ""
         attribution = {key: value for key, value in (("author", authors), ("documentTitle", book_title)) if value}
+        metadata = package_bibliography(book.meta)
         for number,(title,href,content,source,toc_path) in enumerate(book.sections(),1):
             text = "\n".join(line.strip() for line in content.splitlines() if line.strip())
-            yield "chapter",number,text,{**attribution, "chapterTitle":title or f"구간 {number}", "titleSource":source, "tocPath":toc_path, "href":href[:1024]}
+            detail = {**attribution, "chapterTitle":title or f"구간 {number}", "titleSource":source, "tocPath":toc_path, "href":href[:1024]}
+            if text and metadata:
+                detail["epubMetadata"] = metadata
+                metadata = {}
+            yield "chapter",number,text,detail
