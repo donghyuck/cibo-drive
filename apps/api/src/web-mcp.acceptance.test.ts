@@ -417,6 +417,11 @@ test(
     await openTeamDrive(editor);
     assert.equal(await button(editor,'목록 보기').getAttribute('aria-pressed'),'true');
     await button(editor,'격자 보기').click();
+    await button(editor,'연결 정보').click();
+    const teamConnection = editor.getByRole('complementary',{name:'연결 정보',exact:true});
+    await teamConnection.getByText('편집자',{exact:true}).waitFor();
+    await teamConnection.getByText('휴지통 이동·복원',{exact:true}).waitFor();
+    await teamConnection.getByRole('button',{name:'연결 정보 닫기',exact:true}).click();
     const existing = '기존 파일 ' + '내용이 긴 파일 제목을 줄바꿈으로 확인합니다 '.repeat(4).trim() + '.txt',
       renamed = '변경된 파일.txt',
       destination = '보관 폴더',

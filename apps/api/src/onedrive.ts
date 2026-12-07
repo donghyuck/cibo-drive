@@ -4,7 +4,7 @@ import { HttpError, nameOf } from './drive-db.js';
 const authority = 'https://login.microsoftonline.com/consumers/oauth2/v2.0';
 const graph = 'https://graph.microsoft.com/v1.0';
 const scopes = 'offline_access https://graph.microsoft.com/Files.ReadWrite';
-const fields = 'id,name,folder,file,remoteItem,webUrl,parentReference,size,createdDateTime,lastModifiedDateTime';
+const fields = 'id,name,folder,file,remoteItem,eTag,webUrl,parentReference,size,createdDateTime,lastModifiedDateTime';
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 export const oneDrivePreviewLimit = 16 * 1024 ** 2;
 export function oneDrivePreviewType(mimeType: string | null) {
@@ -19,6 +19,7 @@ const itemShape = z.object({
   folder: z.object({}).nullish(),
   file: z.object({ mimeType: z.string().optional() }).nullish(),
   remoteItem: z.unknown().optional(),
+  eTag: z.string().regex(/^(?:W\/)?"[\x21\x23-\x7e]+"$/).nullish().catch(null),
   webUrl: z.string().optional(),
   size: z.number().optional(),
   createdDateTime: z.iso.datetime({ offset: true }).optional(),
@@ -31,11 +32,13 @@ const tokenResponse = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1).optional(),
   expires_in: z.number().int().positive(),
+  scope: z.string().optional(),
 });
 export const oneDriveToken = z.object({
   access: z.string().min(1),
   refresh: z.string().min(1),
   expiresAt: z.number(),
+  scope: z.string().optional(),
 });
 export type OneDriveToken = z.infer<typeof oneDriveToken>;
 
@@ -58,6 +61,7 @@ function item(row: z.infer<typeof itemShape>) {
     folder: Boolean(row.folder),
     file: Boolean(row.file),
     remote: row.remoteItem != null,
+    version: row.eTag ?? null,
     size: row.size ?? null,
     mimeType: row.file?.mimeType ?? null,
     createdAt: row.createdDateTime ?? null,
@@ -140,7 +144,7 @@ export function oneDrive(
     const token = parsed.data;
     const refresh = token.refresh_token ?? previous;
     if (!refresh) throw new HttpError(502, 'OneDrive 인증 응답을 확인하세요.');
-    return { access: token.access_token, refresh, expiresAt: Date.now() + token.expires_in * 1000 };
+    return { access: token.access_token, refresh, expiresAt: Date.now() + token.expires_in * 1000, scope:token.scope };
   }
   const nodePath = (id: string | null) =>
     id ? '/me/drive/items/' + encodeURIComponent(id) : '/me/drive/root';
@@ -191,6 +195,26 @@ export function oneDrive(
     },
     refresh(token: string) {
       return exchange({ grant_type: 'refresh_token', refresh_token: token }, token);
+    },
+    async personalDriveId(token: string, signal: AbortSignal) {
+      const result = z.object({id:z.string(), driveType:z.string()}).safeParse(
+        await request('/me/drive?$select=id,driveType', token, signal),
+      );
+      return result.success && result.data.driveType === 'personal' ? result.data.id : null;
+    },
+    async trashFile(token: string, id: string, version: string, signal: AbortSignal) {
+      let response: Response;
+      try {
+        response = await http(graph + nodePath(id), {
+          method:'DELETE', headers:{Authorization:'Bearer ' + token, 'If-Match':version}, redirect:'error', signal,
+        });
+      } catch {
+        throw new HttpError(502, 'OneDrive 휴지통 이동 결과를 확인할 수 없습니다.');
+      }
+      await response.body?.cancel().catch(() => {});
+      if (response.status === 204) return;
+      if (response.status === 412) throw new HttpError(409, 'OneDrive 파일이 변경됐습니다. 다시 선택하세요.');
+      fail(response.status);
     },
     async get(token: string, id: string | null, signal: AbortSignal) {
       const result = itemShape.safeParse(await request(nodePath(id) + '?$select=' + fields, token, signal));

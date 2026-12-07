@@ -11,3 +11,9 @@ export function recordRecentDocument(scope:string, document:RecentDocument) {
     localStorage.setItem('cibo.recent.' + scope, JSON.stringify([document, ...previous].slice(0,18)));
   } catch {}
 }
+
+export function forgetRecentDocument(scope:string, id:string) {
+  try {
+    localStorage.setItem('cibo.recent.' + scope, JSON.stringify(recentDocuments(scope).filter(item=>item.id!==id)));
+  } catch {}
+}

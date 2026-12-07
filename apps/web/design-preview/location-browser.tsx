@@ -6,23 +6,28 @@ import {sampleStorageCapacity} from './storage-capacity';
 import {useId,useRef,useState,type ReactNode} from 'react';
 import {Settings2} from 'lucide-react';
 import {designPreview} from './locations';
+import {useDriveLocale} from '../app/drive-language';
 
-export function DriveConnectionLayout({connection,onSettings,children}:{
-  connection?:StorageRoot & {personal?:boolean;agent?:boolean};
+export function DriveConnectionLayout({connection,onSettings,permissions,actions,children}:{
+  connection?:Pick<StorageRoot,'id'|'name'|'provider'> & {personal?:boolean;agent?:boolean};
   onSettings?:()=>void;
+  permissions?:ReactNode;
+  actions?:ReactNode;
   children:(trigger?:ReactNode)=>ReactNode;
 }) {
+  const {label}=useDriveLocale();
+  const infoLabel = label('연결 정보','Connection details');
   const [open,setOpen]=useState(false);
   const show=Boolean(connection && open);
   const panelId=useId();
   const triggerRef=useRef<HTMLButtonElement>(null);
   const trigger=connection && <button ref={triggerRef} type="button" className="drive-connection-trigger"
-    title="연결 정보" aria-label="연결 정보" aria-expanded={show} aria-controls={panelId}
+    title={infoLabel} aria-label={infoLabel} aria-expanded={show} aria-controls={panelId}
     onClick={()=>setOpen(!open)}><Settings2 size={16}/></button>;
   return <div className="drive-connection-layout" data-panel-open={show}>
     <div className="drive-connection-main">{children(trigger)}</div>
-    {connection && <aside id={panelId} hidden={!show} className="drive-connection-panel" aria-label="연결 정보">
-      <header><strong>연결 정보</strong><CloseButton label="연결 정보 닫기" onClick={()=>{setOpen(false);triggerRef.current?.focus();}}/></header>
+    {connection && <aside id={panelId} hidden={!show} className="drive-connection-panel" aria-label={infoLabel}>
+      <header><strong>{infoLabel}</strong><CloseButton label={label('연결 정보 닫기','Close connection details')} onClick={()=>{setOpen(false);triggerRef.current?.focus();}}/></header>
       <details open>
         <summary>저장소</summary>
         <dl>
@@ -35,6 +40,8 @@ export function DriveConnectionLayout({connection,onSettings,children}:{
         <StorageUsage capacity={sampleStorageCapacity[connection.id]} scope={connection.personal ? 'Microsoft 계정 통합 저장소 · 샘플' : 'Cibo 관리 파일 · 샘플'}/>
       </details>}
       {!connection.personal && <details open><summary>문서 관리</summary><p>Cibo Drive에서 파일 메타데이터와 검색 색인을 관리합니다.</p></details>}
+      {show && permissions && <details open><summary>{label('권한','Permissions')}</summary>{permissions}</details>}
+      {actions && <footer className="connection-panel-actions">{actions}</footer>}
       {connection.agent !== undefined && <details open><summary>에이전트 접근</summary><p>{connection.agent ? '읽기 허용' : '읽기 미허용'}</p></details>}
       {onSettings && <footer><button type="button" onClick={onSettings}>{connection.personal ? '연결 관리' : '팀 저장소 설정'}</button></footer>}
     </aside>}
