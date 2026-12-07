@@ -91,7 +91,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   async function connection(account: Actor, id: string, tx?: PoolClient) {
     const { rows: [entry] } = await (tx ?? db).query<Connection>(
       `SELECT ${connectionFields} FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.id=$1 AND p.account_id=$2 AND a.acnt_stts_cd=$3` +
-        (tx ? ' FOR UPDATE OF p' : ''),
+        (tx ? ' FOR UPDATE OF p FOR SHARE OF a' : ''),
       [id, account.id, 'active'],
     );
     if (!entry) throw new HttpError(404, '개인 드라이브 연결을 찾을 수 없습니다.');
@@ -497,7 +497,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const signal = AbortSignal.timeout(12000);
     const item = await scope(token, signal)(root.id, itemId(req.query.item));
     if (!item.file) throw new HttpError(404, 'OneDrive 파일을 찾을 수 없습니다.');
-    return { item, token, signal };
+    return { item, token, signal, rootId:root.id };
   }
 
   async function canTrashInDrive(token: string, item: OneDriveItem, signal: AbortSignal) {
@@ -512,19 +512,22 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const signal = AbortSignal.timeout(12000);
     const item = await scope(token, signal)(root.id, req.query.item === undefined ? root.id : itemId(req.query.item));
     const ownDrive = await canTrashInDrive(token, item, signal);
-    res.set('Cache-Control', 'private, no-store').json({
-      canTrashFiles: ownDrive,
-      trashVersion: ownDrive && item.file && !item.folder ? item.version : null,
-    });
+    const trash = ownDrive && item.file && !item.folder && item.version ? {name:item.name, version:item.version} : null;
+    res.set('Cache-Control', 'private, no-store').json({canTrashFiles:ownDrive, trash});
   });
 
   router.delete('/:id/file', async (req, res) => {
-    const {item, token, signal} = await openedFile(req, res, true);
+    const {item, token, signal, rootId} = await openedFile(req, res, true);
     if (item.folder || !item.version || !await canTrashInDrive(token, item, signal))
       throw new HttpError(403, '이 OneDrive 파일의 휴지통 이동 권한을 확인할 수 없습니다.');
     if (req.get('If-Match') !== item.version)
       throw new HttpError(409, 'OneDrive 파일이 변경됐습니다. 다시 선택하세요.');
-    await graph.trashFile(token, item.id, item.version, signal);
+    const version = item.version;
+    await transaction(db, async tx => {
+      const current = await connection(actor(res), findId(req), tx);
+      selectedRoot(current, rootId);
+      await graph.trashFile(token, item.id, version, signal);
+    });
     res.sendStatus(204);
   });
 

@@ -397,7 +397,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   </DriveConnectionLayout>;
 }
 
-type OneDrivePermissions = {canTrashFiles:boolean; trashVersion:string|null};
+type OneDrivePermissions = {canTrashFiles:boolean; trash:{name:string;version:string}|null};
 
 function permissionUrl(path: string, root: string, item?: string, operation = 'permissions') {
   return path + '/' + operation + '?' + new URLSearchParams({root,...(item ? {item} : {})});
@@ -434,8 +434,8 @@ function OneDriveConnectionPermissions({path,root}: {path:string;root:string}) {
   </dl>;
 }
 
-function OneDriveTrashAction({entry,version,onTrash}: {
-  entry:{name:string}; version:string; onTrash:(version:string)=>Promise<void>;
+function OneDriveTrashAction({file,onTrash}: {
+  file:{name:string;version:string}; onTrash:(version:string)=>Promise<void>;
 }) {
   const {label} = useDriveLocale();
   const confirm = useRef<HTMLDialogElement>(null);
@@ -450,14 +450,14 @@ function OneDriveTrashAction({entry,version,onTrash}: {
       onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}
       onCancel={event => { if (busy) event.preventDefault(); }}>
       <h2>{label('OneDrive 휴지통으로 이동할까요?','Move to the OneDrive recycle bin?')}</h2>
-      <p>{entry.name}</p>
+      <p>{file.name}</p>
       {error && <p role="alert">{error}</p>}
       <footer>
         <button type="button" autoFocus disabled={busy} onClick={() => confirm.current?.close()}>{label('취소','Cancel')}</button>
         <button type="button" disabled={busy} onClick={async () => {
           setBusy(true);
           setError('');
-          try { await onTrash(version); confirm.current?.close(); }
+          try { await onTrash(file.version); confirm.current?.close(); }
           catch (failure) { setError((failure as Error).message); }
           finally { setBusy(false); }
         }}>{label('휴지통으로 이동','Move to recycle bin')}</button>
@@ -534,7 +534,7 @@ function PersonalFileDetails({ entry, path, root, onClose, location, onTrash }: 
   const preview = fileUrl(path, root, entry.id, 'preview');
   const thumbnail = fileUrl(path, root, entry.id, 'thumbnail', true);
   const date = (value: string) => new Date(value).toLocaleString(label('ko-KR', 'en-US'));
-  const trashVersion = useOneDrivePermissions(path,root,entry.id,Boolean(onTrash))?.permissions?.trashVersion;
+  const trash = useOneDrivePermissions(path,root,entry.id,Boolean(onTrash))?.permissions?.trash;
   const fileType = entry.name.match(/\.([^.]+)$/)?.[1].toUpperCase() ?? entry.mimeType;
   return (
     <PreviewDetailsPanel onClose={onClose}>
@@ -551,7 +551,7 @@ function PersonalFileDetails({ entry, path, root, onClose, location, onTrash }: 
       <a className="personal-item-link" href={fileUrl(path, root, entry.id, 'open')} target="_blank" rel="noreferrer">
         {label('OneDrive에서 원문 열기', 'Open original in OneDrive')}<ArrowUpRight size={14} aria-hidden />
       </a>
-      {onTrash && trashVersion && <OneDriveTrashAction entry={entry} version={trashVersion} onTrash={onTrash} />}
+      {onTrash && trash && <OneDriveTrashAction file={trash} onTrash={onTrash} />}
     </PreviewDetailsPanel>
   );
 }
