@@ -1,3 +1,6 @@
+import {OneDriveLogo} from '../design-preview/onedrive-logo';
+import {locations,designPreview} from '../design-preview/locations';
+import type {PersonalHomeRoot} from '../design-preview/drive-workspace';
 import type { StorageRoot } from './storage-settings';
 import { useDriveLocale } from './drive-language';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
@@ -5,15 +8,16 @@ import {
   ArrowUpRight,
   BookOpen,
   ChevronRight,
+  Check,
   FileText,
   HelpCircle,
   ShieldCheck,
   ChevronUp,
   Settings2,
+  Cloud,
   Database,
   Files,
   Search,
-  Cloud,
   Plug,
   Trash2,
   Tags,
@@ -31,12 +35,16 @@ type SidebarProps = {
   user: { email: string; picture?: string | null; role: 'admin' | 'editor' | 'viewer'; space_id: number | null; teams?: { id:number; name:string }[] };
   switchingTeam: boolean;
   onTeam: (id: number) => void;
-  view: WorkspaceView | 'settings' | null;
+  view: WorkspaceView | 'plugins' | 'settings' | null;
   canSearch: boolean;
   canUsePersonal: boolean;
   canTrash: boolean;
-  roots:StorageRoot[]; currentRoot?:string; onRoot:(id:string)=>void;
+  roots: StorageRoot[];
+  personalRoots?: PersonalHomeRoot[];
+  currentRoot?: string;
+  onRoot: (id: string) => void;
   onNavigate: (view: WorkspaceView) => void;
+  onPlugins: () => void;
   onSettings: () => void;
   onLogout: () => void;
 };
@@ -130,13 +138,14 @@ const minWidth = 184;
 const maxWidth = 420;
 const clampWidth = (width: number) => Math.max(minWidth, Math.min(maxWidth, width));
 
-export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots, currentRoot, onRoot, onNavigate, onSettings, onLogout, switchingTeam, onTeam }: SidebarProps) {
+export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots, personalRoots=[], currentRoot, onRoot, onNavigate, onPlugins, onSettings, onLogout, switchingTeam, onTeam }: SidebarProps) {
   const [compact, setCompact] = useState(false);
   const [width, setWidth] = useState(initialWidth);
   const [open, setOpen] = useState(false);
   const drawer = useRef<HTMLDialogElement>(null);
   const rail = useRef<HTMLElement>(null);
-  const drag = useRef<{x:number; width:number} | null>(null);
+  const railToggle = useRef<HTMLButtonElement>(null);
+  const drag = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   useEffect(() => {
     try {
       setCompact(localStorage.getItem('cibo-sidebar') === 'compact');
@@ -159,20 +168,36 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
     setWidth(next);
     if (save) { try { localStorage.setItem('cibo-sidebar-width', String(next)); } catch {} }
   }
+  function changeCompact(next: boolean) {
+    setCompact(next);
+    try { localStorage.setItem('cibo-sidebar', next ? 'compact' : 'expanded'); } catch {}
+  }
+  function collapseAfterResize() {
+    changeWidth(minWidth);
+    changeCompact(true);
+    railToggle.current?.focus();
+  }
   function resizeWithKeyboard(event: KeyboardEvent) {
     const next = { ArrowLeft:width-12, ArrowRight:width+12, Home:minWidth, End:maxWidth }[event.key];
     if (next === undefined) return;
     event.preventDefault();
-    changeWidth(next);
+    if (event.key === 'ArrowLeft' && width === minWidth) collapseAfterResize();
+    else changeWidth(next);
   }
   function finishResize(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!drag.current) return;
-    changeWidth(drag.current.width + event.clientX - drag.current.x);
+    const active = drag.current;
+    if (!active || active.pointerId !== event.pointerId) return;
     drag.current = null;
+    const delta = event.clientX - active.x;
+    const next = active.width + delta;
+    if (delta < 0 && next <= minWidth) collapseAfterResize();
+    else changeWidth(next);
   }
-  function toggle() {
-    setCompact(!compact);
-    try { localStorage.setItem('cibo-sidebar', compact ? 'expanded' : 'compact'); } catch {}
+  function cancelResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const active = drag.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    drag.current = null;
+    changeWidth(active.width, false);
   }
   function select(action: () => void) {
     drawer.current?.close();
@@ -181,7 +206,79 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
   const {label} = useDriveLocale();
   const toggleLabel = compact ? label('사이드바 펼치기','Expand sidebar') : label('사이드바 접기','Collapse sidebar');
   const teams = user.teams ?? [];
-  const navigation = (
+  const [driveExpanded,setDriveExpanded]=useState(true);
+  const popup=useRef<HTMLDivElement>(null);
+  const [popupOpen,setPopupOpen]=useState(false);
+  function toggleDrivePopup(trigger:HTMLButtonElement) {
+    const panel=popup.current;
+    if(!panel) return;
+    if(panel.matches(':popover-open')) {panel.hidePopover();return;}
+    const anchor=trigger.getBoundingClientRect();
+    panel.style.left=(anchor.right+8)+'px';
+    panel.style.top=anchor.top+'px';
+    panel.showPopover();
+    panel.style.top=Math.max(8,Math.min(anchor.top,window.innerHeight-panel.offsetHeight-8))+'px';
+    panel.querySelector<HTMLButtonElement>('[aria-current=page],button')?.focus({preventScroll:true});
+  }
+  const driveItems=(floating:boolean)=> <>{[false,true].map(personal=>{
+    const group = designPreview ? roots.filter(r=>Boolean(locations().find(v=>v.id===r.id)?.personal)===personal)
+      : personal ? personalRoots : roots;
+    if (!group.length) {
+      if (!personal || !canUsePersonal) return null;
+      if(floating) return <div key="personal-empty">
+        <span className="ux-group">{label('개인 저장소','Personal storage')}</span>
+        <button type="button" onClick={()=>{popup.current?.hidePopover();select(onPlugins);}}>
+          <OneDriveLogo/><span>{label('OneDrive 연결','Connect OneDrive')}</span>
+        </button>
+      </div>;
+      return <details key="personal-empty" className="storage-nav-group" open>
+        <summary><span>{label('개인 저장소','Personal storage')}</span><ChevronRight size={14} aria-hidden="true"/></summary>
+        <div className="personal-storage-empty">
+          <OneDriveLogo/>
+          <strong>Microsoft OneDrive</strong>
+          <p>{label('OneDrive에 저장한 파일과 폴더를 시보에서 열어보세요.','Open your OneDrive files and folders in Cibo.')}</p>
+          <button type="button" onClick={()=>{
+            if(floating) popup.current?.hidePopover();
+            select(onPlugins);
+          }}>{label('OneDrive 연결','Connect OneDrive')}</button>
+        </div>
+      </details>;
+    }
+    const groupName = personal ? label('개인 저장소','Personal storage') : label('팀 드라이브','Team drives');
+    const rows = <ul className="storage-nav-list" aria-label={groupName}>
+        {group.map(root => <li key={root.id}>
+          <button title={root.name} aria-current={(view==='files' || view==='personal') && currentRoot===root.id ? 'page' : undefined}
+            onClick={() => {
+              if (floating) popup.current?.hidePopover();
+              select(() => onRoot(root.id));
+            }}>
+            {personal ? <Cloud aria-hidden="true"/> : <Database aria-hidden="true"/>}
+            <span>{root.name}</span>
+            {floating && (view==='files' || view==='personal') && currentRoot===root.id && <Check className="drive-popover-check" aria-hidden="true"/>}
+          </button>
+        </li>)}
+      </ul>;
+    return !floating
+      ? <details key={groupName} className="storage-nav-group" open>
+          <summary><span>{groupName}</span><ChevronRight size={14} aria-hidden="true"/></summary>
+          {rows}
+        </details>
+      : <div key={groupName}>{floating && <span className="ux-group">{groupName}</span>}{rows}</div>;
+  })}</>;
+  function personalNavigation(navigate: (view: WorkspaceView) => void) {
+    if (designPreview || !canUsePersonal) return null;
+    return <>
+      <button type="button" title={label('내 드라이브','My drives')}
+        aria-current={view === 'personal' ? 'page' : undefined} onClick={() => navigate('personal')}>
+        <Cloud aria-hidden="true"/><span>{label('내 드라이브','My drives')}</span>
+      </button>
+      <button type="button" title={label('통합 검색','Search across storage')}
+        aria-current={view === 'storage-search' ? 'page' : undefined} onClick={() => navigate('storage-search')}>
+        <Search aria-hidden="true"/><span>{label('통합 검색','Search across storage')}</span>
+      </button>
+    </>;
+  }
+  const navigation = (showChildren: boolean) => (
     <nav aria-label={label('워크스페이스','Workspace')}>
       {(teams.length > 1 || (teams.length === 1 && !user.space_id)) && (
         <label className="team-picker">
@@ -193,67 +290,92 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
           </select>
         </label>
       )}
-      <div className="drive-navigation">
-        <button aria-label={label('드라이브','Drive')} title={label('드라이브','Drive')} aria-current={view === 'files' ? 'page' : undefined}
-          onClick={() => select(() => onNavigate('files'))}><Files aria-hidden="true" /><span>{label('드라이브','Drive')}</span></button>
-        {(canSearch || canTrash || canUsePersonal) && <div className="drive-nav-children" role="group"
-          aria-label={label('드라이브 하위 메뉴','Drive navigation')}>
-          {roots.map(root=><button key={root.id} data-storage-root={root.id} title={root.name} aria-label={root.name}
-            aria-current={view==='files' && currentRoot===root.id?'page':undefined} onClick={()=>select(()=>onRoot(root.id))}>
-            <Database aria-hidden="true"/><span>{root.name}</span></button>)}
-          {canUsePersonal && <>
-            <button aria-label={label('내 드라이브','My drives')} title={label('내 드라이브','My drives')}
-              aria-current={view === 'personal' ? 'page' : undefined} onClick={() => select(() => onNavigate('personal'))}>
-              <Cloud aria-hidden="true"/><span>{label('내 드라이브','My drives')}</span>
-            </button>
-            <button aria-label={label('통합 검색','Search across storage')} title={label('통합 검색','Search across storage')}
-              aria-current={view === 'storage-search' ? 'page' : undefined} onClick={() => select(() => onNavigate('storage-search'))}>
-              <Search aria-hidden="true"/><span>{label('통합 검색','Search across storage')}</span>
-            </button>
-          </>}
-          {canSearch && <button aria-label={label('키워드 검색','Keyword search')} title={label('키워드 검색','Keyword search')}
-            aria-current={view === 'keywords' ? 'page' : undefined} onClick={() => select(() => onNavigate('keywords'))}>
-            <Tags aria-hidden="true" /><span>{label('키워드 검색','Keyword search')}</span>
-          </button>}
-          {canTrash && <button aria-label={label('휴지통','Trash')} title={label('휴지통','Trash')} aria-current={view === 'trash' ? 'page' : undefined}
-            onClick={() => select(() => onNavigate('trash'))}><Trash2 aria-hidden="true" /><span>{label('휴지통','Trash')}</span></button>}
-        </div>}
-      </div>
-      {canUsePersonal && <button aria-label={label('플러그인','Plugins')} title={label('플러그인','Plugins')}
-        aria-current={view === 'plugins' ? 'page' : undefined} onClick={() => select(() => onNavigate('plugins'))}>
-        <Plug aria-hidden="true"/><span>{label('플러그인','Plugins')}</span>
+      {canSearch && <button aria-label={label('지식 검색','Knowledge Search')} title={label('지식 검색','Knowledge Search')}
+        aria-current={view === 'evidence' ? 'page' : undefined} onClick={() => select(() => onNavigate('evidence'))}>
+        <Search aria-hidden="true" /><span>{label('지식 검색','Knowledge Search')}</span>
       </button>}
-      {canSearch && <button aria-label={label('지식 검색','Knowledge Search')} title={label('지식 검색','Knowledge Search')} aria-current={view === 'evidence' ? 'page' : undefined}
-        onClick={() => select(() => onNavigate('evidence'))}><Search aria-hidden="true" /><span>{label('지식 검색','Knowledge Search')}</span></button>}
+      <div className="drive-nav-parent">
+      <button aria-label={label('드라이브','Drive')} title={label('드라이브','Drive')}
+        aria-current={view === 'files' && (!currentRoot || (!!showChildren)) ? 'page' : undefined} aria-expanded={!showChildren ? popupOpen : undefined}
+        aria-controls={!showChildren ? "compact-drive-popup" : undefined}
+        onClick={event=>{if(!showChildren) toggleDrivePopup(event.currentTarget);
+          else select(()=>onNavigate('files'));}}>
+        <Cloud aria-hidden="true" /><span>{label('드라이브','Drive')}</span>
+      </button>
+      {showChildren && (canSearch || canUsePersonal) && <button type="button" className="drive-nav-disclosure"
+        aria-expanded={driveExpanded} aria-label={driveExpanded?'드라이브 목록 접기':'드라이브 목록 펼치기'}
+        onClick={()=>setDriveExpanded(!driveExpanded)}><ChevronRight size={15}/></button>}
+      </div>
+      {showChildren && driveExpanded && (roots.length > 0 || canSearch || canUsePersonal) && <div className="drive-nav-children"
+        role="group" aria-label={label('드라이브 하위 메뉴','Drive navigation')}>
+        {driveItems(false)}
+        {personalNavigation(view => select(() => onNavigate(view)))}
+      </div>}
+      {showChildren && canSearch && <button aria-label={label('키워드 검색','Keyword search')} title={label('키워드 검색','Keyword search')}
+          aria-current={view === 'keywords' ? 'page' : undefined} onClick={() => select(() => onNavigate('keywords'))}>
+          <Tags aria-hidden="true" /><span>{label('키워드 검색','Keyword search')}</span>
+        </button>}
+      {canUsePersonal && <button aria-label="플러그인" title="플러그인"
+        aria-current={view==='plugins'?'page':undefined} onClick={()=>select(onPlugins)}>
+        <Plug aria-hidden="true"/><span>플러그인</span>
+      </button>}
     </nav>
   );
   const profile = <AccountMenu user={user} onSettings={() => select(onSettings)} onLogout={() => select(onLogout)} />;
+  const footer = (
+    <div className="rail-footer">
+      {canTrash && <nav aria-label={label('보조 메뉴','Secondary navigation')}>
+        <button aria-label={label('휴지통','Trash')} title={label('휴지통','Trash')}
+          aria-current={view === 'trash' ? 'page' : undefined} onClick={() => select(() => onNavigate('trash'))}>
+          <Trash2 aria-hidden="true" /><span>{label('휴지통','Trash')}</span>
+        </button>
+      </nav>}
+      {profile}
+    </div>
+  );
   return (
     <>
       <aside ref={rail} id="desktop-sidebar" className={'rail desktop-rail' + (compact ? ' compact' : '')}>
         <div className="rail-head">
           <Brand />
-          <button className="rail-toggle" aria-label={toggleLabel} title={toggleLabel}
-            aria-expanded={!compact} aria-controls="desktop-sidebar" onClick={toggle}>
+          <button ref={railToggle} className="rail-toggle" aria-label={toggleLabel} title={toggleLabel}
+            aria-expanded={!compact} aria-controls="desktop-sidebar" onClick={() => changeCompact(!compact)}>
             {compact ? <PanelLeftOpen /> : <PanelLeftClose />}
           </button>
         </div>
-        {navigation}
-        {profile}
+        {navigation(!compact)}
+        {compact && <div id="compact-drive-popup" className="ux-float" popover="auto" ref={popup}
+          onToggle={event=>setPopupOpen(event.currentTarget.matches(':popover-open'))}
+          role="group" aria-label={label('드라이브 메뉴','Drive menu')}>
+          <button type="button" aria-current={view==='files'&&!currentRoot?'page':undefined}
+            onClick={()=>{popup.current?.hidePopover();onNavigate('files');}}>
+            <Cloud size={16} aria-hidden="true"/><span>{label('드라이브 홈','Drive home')}</span>
+          </button>
+          {driveItems(true)}
+          {personalNavigation(view => { popup.current?.hidePopover(); onNavigate(view); })}
+          {canSearch && <button type="button" aria-current={view==='keywords'?'page':undefined}
+            onClick={()=>{popup.current?.hidePopover();onNavigate('keywords');}}>
+            <Tags size={16} aria-hidden="true"/><span>{label('키워드 검색','Keyword search')}</span>
+          </button>}
+        </div>}
+        {footer}
         {!compact && <div className="rail-resize-handle" role="separator" tabIndex={0}
           aria-label={label('사이드바 너비','Sidebar width')} aria-orientation="vertical" aria-controls="desktop-sidebar"
           aria-valuemin={minWidth} aria-valuemax={maxWidth} aria-valuenow={width}
           onKeyDown={resizeWithKeyboard} onDoubleClick={() => changeWidth(initialWidth)}
           onPointerDown={event => {
-            if (event.button !== 0) return;
+            if (event.button !== 0 || drag.current) return;
             event.preventDefault();
-            drag.current = {x:event.clientX, width};
+            drag.current = {pointerId:event.pointerId, x:event.clientX, width};
             event.currentTarget.setPointerCapture(event.pointerId);
           }}
           onPointerMove={event => {
-            if (drag.current) changeWidth(drag.current.width + event.clientX - drag.current.x, false);
+            const active = drag.current;
+            if (active?.pointerId === event.pointerId) {
+              changeWidth(active.width + event.clientX - active.x, false);
+            }
           }}
-          onPointerUp={finishResize} onPointerCancel={() => { drag.current = null; }} />}
+          onPointerUp={finishResize} onPointerCancel={cancelResize} onLostPointerCapture={cancelResize} />}
       </aside>
       <header className="mobile-bar">
         <button className="rail-toggle" aria-label={label('메뉴 열기','Open menu')} aria-controls="mobile-sidebar" aria-expanded={open}
@@ -269,8 +391,8 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
         <div className="rail-head"><Brand />
           <button className="rail-toggle" autoFocus aria-label={label('메뉴 닫기','Close menu')} onClick={() => drawer.current?.close()}><X /></button>
         </div>
-        {navigation}
-        {profile}
+        {navigation(true)}
+        {footer}
       </dialog>
     </>
   );

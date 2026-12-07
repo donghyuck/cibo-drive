@@ -21,8 +21,8 @@
   --placeholder: #596778;
   --document-wash: #f2f4f7;
   --document-ink: #33485d;
-  --hero-shade: linear-gradient(100deg, #144b80fa, #1760a5dc 38%, #236a9290 68%, #359ad848);
-  --hero-shade-small: linear-gradient(90deg, #144b80f5, #1b5b90a8);
+  --hero-shade: linear-gradient(90deg, #15191de8, #15191d80 55%, #15191d26);
+  --hero-shade-small: linear-gradient(90deg, #15191def, #15191d73);
   --focus-ring: var(--accent);
   --green: var(--accent);
   font: 15px/1.5 var(--font-ui);
@@ -54,7 +54,7 @@
   --placeholder: #a0afc0;
   --document-wash: #18212c;
   --document-ink: #bbc9d9;
-  --hero-shade: linear-gradient(100deg, #0a192bfa, #112d4bdf 40%, #123b617a 72%, #0b223d44);
+  --hero-shade: linear-gradient(90deg, #0c1118d9, #0c111873 55%, #0c11181a);
   --hero-shade-small: linear-gradient(90deg, #0a192bf5, #112d4ba8);
   --focus-ring: var(--accent);
   --green: var(--accent);

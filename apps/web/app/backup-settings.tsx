@@ -8,7 +8,9 @@ type Policy = {
   time: string;
   retentionDays: number;
 };
+type BackupDisk = { totalBytes: number; usedBytes: number; availableBytes: number };
 type ArchiveInventory = {
+  disk?: BackupDisk | null;
   files: { name: string; size: number; at: string }[];
   lastDeletion: {
     name: string;
@@ -26,6 +28,35 @@ function date(value?: string) {
     ? new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
     : '기록 없음';
 }
+function diskSize(bytes: number) {
+  const unit = bytes >= 1024 ** 4 ? 'TiB' : bytes >= 1024 ** 3 ? 'GiB' : 'MiB';
+  const divisor = unit === 'TiB' ? 1024 ** 4 : unit === 'GiB' ? 1024 ** 3 : 1024 ** 2;
+  return new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 }).format(bytes / divisor) + ' ' + unit;
+}
+
+function BackupCapacity({ disk }: { disk?: BackupDisk | null }) {
+  const measured = disk && disk.totalBytes > 0;
+  const used = measured ? disk.usedBytes / disk.totalBytes * 100 : 0;
+  const available = measured ? disk.availableBytes / disk.totalBytes * 100 : 0;
+  const reserved = measured ? Math.max(0, disk.totalBytes - disk.usedBytes - disk.availableBytes) : 0;
+  return <section className="operation-block backup-capacity">
+    <header><h3>백업 디스크 용량</h3>{measured && <strong>{used.toFixed(1)}% 사용</strong>}</header>
+    {measured ? <>
+      <div className="backup-capacity-bar" aria-hidden="true">
+        <span style={{ width: used + '%' }} />
+        <span style={{ width: available + '%' }} />
+      </div>
+      <dl>
+        <div><dt>전체</dt><dd>{diskSize(disk.totalBytes)}</dd></div>
+        <div><dt>사용 중</dt><dd>{diskSize(disk.usedBytes)}</dd></div>
+        <div><dt>사용 가능</dt><dd>{diskSize(disk.availableBytes)}</dd></div>
+        {reserved > 0 && <div><dt>시스템 예약</dt><dd>{diskSize(reserved)}</dd></div>}
+      </dl>
+      <p>로컬 백업 사본이 저장되는 디스크 기준입니다.</p>
+    </> : <p>백업 서버의 디스크 용량 정보가 아직 없습니다.</p>}
+  </section>;
+}
+
 export function BackupSettings() {
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
@@ -82,7 +113,7 @@ export function BackupSettings() {
   }
   return (
     <section className="admin backup-settings">
-      <h1>백업 관리</h1>
+      <h2>백업 및 복구</h2>
       <p>
         <strong>백업 대상</strong> Cibo Drive가 관리하는 Object Storage의 파일
         원본과 보관 버전, PostgreSQL의 파일 정보·폴더·접근 권한·검색 색인을 함께
@@ -95,6 +126,7 @@ export function BackupSettings() {
       {message && <p role="status">{message}</p>}
       {policy && (
         <>
+          <BackupCapacity disk={archives?.disk} />
           <h2>서버 백업 일정</h2>
           <form
             onSubmit={(e) => {
@@ -179,26 +211,28 @@ export function BackupSettings() {
               일정 저장
             </button>
           </form>
-          <h2>실행 상태</h2>
-          <p>최근 성공 (KST) · {date(status?.lastSuccess)}</p>
-          <p>
-            최근 시도 (KST) · {date(status?.startedAt)}{' '}
-            {status &&
-              { running: '진행 중', success: '성공', failed: '실패' }[
-                status.outcome
-              ]}
-          </p>
-          <button
-            disabled={busy || status?.outcome === 'running'}
-            onClick={() => void send(true)}
-          >
-            지금 백업
-          </button>
+          <section className="operation-block">
+            <header>
+              <h3>실행 상태</h3>
+              <button type="button" disabled={busy || status?.outcome === 'running'} onClick={() => void send(true)}>지금 백업</button>
+            </header>
+            <ul className="operation-list backup-rows">
+              <li><strong>최근 시도</strong><span>{date(status?.startedAt)}</span>
+                {status && <span className="backup-outcome" data-outcome={status.outcome}>
+                  {{running:'진행 중', success:'성공', failed:'실패'}[status.outcome]}
+                </span>}
+              </li>
+              <li><strong>최근 성공</strong><span>{date(status?.lastSuccess)}</span></li>
+            </ul>
+            <small>실행 시각은 한국 시간 기준입니다.</small>
+          </section>
           <p>
             보관 기간은 1~365일입니다. 기간을 줄이면 다음 백업 성공 후 기존
             암호화 사본에도 적용됩니다.
           </p>
-          <h2>서버에 보관된 암호화 사본</h2>
+          <section className="operation-block">
+          <header><h3>백업 이력</h3></header>
+          <p>서버에 보관된 암호화 사본입니다.</p>
           {!archives ? (
             <p>서버 백업 목록을 기다리는 중입니다.</p>
           ) : (
@@ -216,12 +250,11 @@ export function BackupSettings() {
                 </p>
               )}
               {archives.files.length === 0 && <p>보관된 백업이 없습니다.</p>}
-              <ul className="index-list">
-                {archives.files.map((file) => (
+              <ul className="operation-list backup-rows backup-history">
+                {[...archives.files].sort((a, b) => b.at.localeCompare(a.at)).map((file) => (
                   <li key={file.name}>
                     <div>
                       <strong>{file.name}</strong>
-                      <br />
                       <small>
                         {date(file.at)} KST · {(file.size / 1048576).toFixed(1)}{' '}
                         MiB
@@ -273,6 +306,7 @@ export function BackupSettings() {
               </ul>
             </>
           )}
+          </section>
         </>
       )}
     </section>

@@ -1,3 +1,4 @@
+import keywordWelcome from './keyword-welcome.webp';
 import { Check, Search, Tags, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './drive-api';
@@ -9,7 +10,8 @@ import { KeywordRelations } from './keyword-relations';
 
 type KeywordCount = {key: string; label: string; count: number};
 
-export function KeywordExplorer({folderId, folderName, scope, onScopeChange, revision, selected, paired, onSelect, onPair}: {
+export function KeywordExplorer({teamScope,folderId, folderName, scope, onScopeChange, revision, selected, paired, onSelect, onPair}: {
+  teamScope?: {selected:string; roots:{id:string;name:string}[]; onChange:(id:string)=>void};
   folderId?: string;
   folderName: string;
   scope: 'folder' | 'space';
@@ -49,22 +51,32 @@ export function KeywordExplorer({folderId, folderName, scope, onScopeChange, rev
     setQuery('');
   };
 
-  return <section className="keyword-explorer" aria-labelledby="keyword-explorer-title">
-    <WorkspaceHero scene="keywords" className="keyword-intro">
-      <div className="keyword-intro-icon"><Tags size={24} aria-hidden="true" /></div>
+  return <section className="keyword-explorer" data-search-style={teamScope ? "knowledge" : undefined} aria-labelledby="keyword-explorer-title">
+    <WorkspaceHero scene={teamScope ? "keywordArchive" : "keywords"} className="keyword-intro">
+      {!teamScope && <><div className="keyword-intro-icon"><Tags size={24} aria-hidden="true" /></div>
       <div>
         <h1 id="keyword-explorer-title">{label('키워드 검색','Keyword search')}</h1>
         <p>{label('문서의 핵심 주제를 골라 관련 파일을 모아 보세요.',
           'Pick a topic to find documents that cover it.')}</p>
-      </div>
+      </div></>}
     </WorkspaceHero>
     <div className="keyword-discovery">
+      {teamScope && <div className="evidence-welcome keyword-welcome">
+        <img className="search-character" src={keywordWelcome.src} width={keywordWelcome.width} height={keywordWelcome.height} alt=""/>
+        <h1 id="keyword-explorer-title">{label('키워드 검색','Keyword search')}</h1>
+      </div>}
       <form className="keyword-controls" aria-label={label('키워드로 문서 찾기','Find documents by keyword')}
         onSubmit={event=>{
           event.preventDefault();
           if (term) apply(matches.find(item=>item.key===term)?.label ?? query.trim());
         }}>
-        <label className="keyword-scope">
+        {teamScope ? <label className="keyword-scope">
+          <span>검색 범위</span>
+          <select className="form-select" value={teamScope.selected} onChange={event=>{teamScope.onChange(event.target.value);setShowAll(false);}}>
+            <option value="">현재 팀의 모든 드라이브</option>
+            {teamScope.roots.map(root=><option key={root.id} value={root.id}>{root.name}</option>)}
+          </select>
+        </label> : <label className="keyword-scope">
           <span>{label('검색 범위','Search scope')}</span>
           <select className="form-select" value={scope} onChange={event=>{
             onScopeChange(event.currentTarget.value==='space' ? 'space' : 'folder');
@@ -74,7 +86,7 @@ export function KeywordExplorer({folderId, folderName, scope, onScopeChange, rev
             <option value="space">{label('팀 전체','Entire workspace')}</option>
           </select>
           {scope==='folder' && <small title={folderName}>{folderName}</small>}
-        </label>
+        </label>}
         <div className="keyword-field">
           <label htmlFor="keyword-topic-query">{label('키워드','Keyword')}</label>
           <div className="keyword-input-group">

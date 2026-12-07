@@ -1,0 +1,42 @@
+import {CloseButton} from '../app/workspace-buttons';
+import {StorageProviderIcon,storageProvider} from '../app/storage-provider';
+import type {StorageRoot} from '../app/storage-settings';
+import {StorageUsage} from '../app/storage-usage';
+import {sampleStorageCapacity} from './storage-capacity';
+import {useId,useRef,useState,type ReactNode} from 'react';
+import {Settings2} from 'lucide-react';
+import {designPreview} from './locations';
+
+export function DriveConnectionLayout({connection,onSettings,children}:{
+  connection?:StorageRoot & {personal?:boolean;agent?:boolean};
+  onSettings?:()=>void;
+  children:(trigger?:ReactNode)=>ReactNode;
+}) {
+  const [open,setOpen]=useState(false);
+  const show=Boolean(connection && open);
+  const panelId=useId();
+  const triggerRef=useRef<HTMLButtonElement>(null);
+  const trigger=connection && <button ref={triggerRef} type="button" className="drive-connection-trigger"
+    title="연결 정보" aria-label="연결 정보" aria-expanded={show} aria-controls={panelId}
+    onClick={()=>setOpen(!open)}><Settings2 size={16}/></button>;
+  return <div className="drive-connection-layout" data-panel-open={show}>
+    <div className="drive-connection-main">{children(trigger)}</div>
+    {connection && <aside id={panelId} hidden={!show} className="drive-connection-panel" aria-label="연결 정보">
+      <header><strong>연결 정보</strong><CloseButton label="연결 정보 닫기" onClick={()=>{setOpen(false);triggerRef.current?.focus();}}/></header>
+      <details open>
+        <summary>저장소</summary>
+        <dl>
+          <dt>드라이브</dt><dd>{connection.name}</dd>
+          <dt>유형</dt><dd>{connection.personal ? '개인 드라이브' : '팀 드라이브'}</dd>
+          <dt>서비스</dt><dd className="drive-connection-provider"><StorageProviderIcon provider={connection.provider}/>{connection.personal ? 'Microsoft OneDrive' : storageProvider(connection.provider).name}</dd>
+        </dl>
+      </details>
+      {designPreview && <details open><summary>저장소 용량</summary>
+        <StorageUsage capacity={sampleStorageCapacity[connection.id]} scope={connection.personal ? 'Microsoft 계정 통합 저장소 · 샘플' : 'Cibo 관리 파일 · 샘플'}/>
+      </details>}
+      {!connection.personal && <details open><summary>문서 관리</summary><p>Cibo Drive에서 파일 메타데이터와 검색 색인을 관리합니다.</p></details>}
+      {connection.agent !== undefined && <details open><summary>에이전트 접근</summary><p>{connection.agent ? '읽기 허용' : '읽기 미허용'}</p></details>}
+      {onSettings && <footer><button type="button" onClick={onSettings}>{connection.personal ? '연결 관리' : '팀 저장소 설정'}</button></footer>}
+    </aside>}
+  </div>;
+}

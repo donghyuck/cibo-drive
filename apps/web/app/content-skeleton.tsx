@@ -1,7 +1,7 @@
 type SkeletonLayout = 'list' | 'grid' | 'article' | 'session' | 'keywords';
 
-export function ContentSkeleton({layout = 'list', label}: {layout?: SkeletonLayout; label: string}) {
-  const size = layout === 'article' || layout === 'session' ? 3 : 4;
+export function ContentSkeleton({layout = 'list', label, count}: {layout?: SkeletonLayout; label: string; count?: number}) {
+  const size = count ?? (layout === 'article' || layout === 'session' ? 3 : 4);
   return <div className="content-skeleton" data-layout={layout} role="status" aria-label={label}>
     <div className="content-skeleton-layout" aria-hidden="true">
       {Array.from({length:size}, (_, index)=><div key={index} className="skeleton-item">

@@ -49,17 +49,19 @@ function isConnectionField(target: EventTarget | null) {
 
 export function StorageRegistration({
   storagePath,
+  initialProvider = 'oci',
   busy,
   onRegister,
   onCancel,
 }: {
   storagePath: 'admin/storage' | 'team/storage';
+  initialProvider?: string;
   busy: boolean;
   onRegister: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }) {
   const { label } = useDriveLocale();
-  const [provider, setProvider] = useState('oci');
+  const [provider, setProvider] = useState(initialProvider);
   const [bucket, setBucket] = useState('');
   const [preferManual, setPreferManual] = useState(false);
   const [lookup, setLookup] = useState<BucketLookup | null>(null);

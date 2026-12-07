@@ -1,8 +1,12 @@
 import { ArrowLeft, ArrowUpRight, Cloud, File, Folder, Plus, Search, Upload, X } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, apiResponse, post } from './drive-api';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, apiResponse, post, uploadFile } from './drive-api';
 import { useDriveLocale } from './drive-language';
 import { fileSize } from './file-table';
+import { UploadFeedback, type UploadFailure } from './upload-feedback';
+import { OperationNoticeContext } from './operation-toast';
+import {WorkspaceHero} from './workspace-hero';
+import { ContentSkeleton } from './content-skeleton';
 
 export type PersonalWorkspace = 'plugins' | 'personal' | 'storage-search';
 type DriveRoot = { id: string; name: string };
@@ -20,14 +24,15 @@ type SearchResult = {
 const base = 'personal-drives';
 const connectionName = (connection: Connection) => connection.rootName ? 'OneDrive · ' + connection.rootName : 'OneDrive';
 
-export function PersonalDriveWorkspace({ mode, onMode, notice }: {
+export function PersonalDriveWorkspace({ mode, onMode, notice, initialConnection, initialRoot }: {
   mode: PersonalWorkspace;
+  initialConnection?:string;initialRoot?:string;
   onMode: (mode: PersonalWorkspace) => void;
   notice: 'connected' | 'denied' | 'failed' | null;
 }) {
   const { label } = useDriveLocale();
   const [catalog, setCatalog] = useState<Catalog>();
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string|undefined>(initialConnection);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -54,14 +59,14 @@ export function PersonalDriveWorkspace({ mode, onMode, notice }: {
     : mode === 'personal' ? label('내 드라이브', 'My drives') : label('통합 검색', 'Search across storage');
   return (
     <section className="personal-workspace" aria-labelledby="personal-workspace-title">
-      <header className="personal-heading">
+      <WorkspaceHero className="personal-heading" scene={mode==='plugins'?'plugins':mode==='personal'?'personal':'netConnect'}>
         <h1 id="personal-workspace-title">{title}</h1>
         {mode === 'personal' && !active && (
           <button type="button" onClick={() => onMode('plugins')}>
             <Plus size={16} aria-hidden />{label('연결 추가', 'Add connection')}
           </button>
         )}
-      </header>
+      </WorkspaceHero>
       {mode === 'plugins' && notice && (
         <p role={notice === 'connected' ? 'status' : 'alert'}>
           {notice === 'connected' ? label('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.', 'OneDrive is connected. Select a folder to use.')
@@ -131,7 +136,7 @@ export function PersonalDriveWorkspace({ mode, onMode, notice }: {
         </ul> : <p>{label('플러그인에서 연결한 저장소가 여기에 표시됩니다.', 'Storage connected in Plugins appears here.')}</p>
       )}
       {mode === 'personal' && active && (
-        <PersonalFolder key={active.id} connection={active} onBack={() => setSelected(undefined)}
+        <PersonalFolder key={active.id} connection={active} initialRoot={initialRoot} onBack={() => setSelected(undefined)}
           onChange={(updated) => setCatalog(current => current && ({
             ...current, connections: current.connections.map(item => item.id === updated.id ? updated : item),
           }))} />
@@ -141,12 +146,12 @@ export function PersonalDriveWorkspace({ mode, onMode, notice }: {
   );
 }
 
-function PersonalFolder({ connection, onBack, onChange }: {
-  connection: Connection; onBack: () => void; onChange: (connection: Connection) => void;
+function PersonalFolder({ connection, onBack, onChange, initialRoot }: {
+  initialRoot?:string; connection: Connection; onBack: () => void; onChange: (connection: Connection) => void;
 }) {
   const { label } = useDriveLocale();
   const [folder, setFolder] = useState<string>();
-  const [rootId, setRootId] = useState<string>();
+  const [rootId, setRootId] = useState<string|undefined>(initialRoot);
   const [adding, setAdding] = useState(false);
   const [selectedFile, setSelectedFile] = useState<string>();
   const [result, setResult] = useState<FolderPage>();
@@ -154,6 +159,11 @@ function PersonalFolder({ connection, onBack, onChange }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [uploadWarning, setUploadWarning] = useState('');
+  const [uploadProgress,setUploadProgress] = useState<number>();
+  const [uploadBusy,setUploadBusy] = useState(false);
+  const [uploadFailure,setUploadFailure] = useState<(UploadFailure & {destination: {folder:string; root:string; label:string}})|null>(null);
+  const uploadLock = useRef(false);
+  const notify = useContext(OperationNoticeContext);
   const [revision, setRevision] = useState(0);
   const path = base + '/' + connection.id;
   const roots = connection.roots;
@@ -184,6 +194,31 @@ function PersonalFolder({ connection, onBack, onChange }: {
     try { await action(); }
     catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
+  }
+  async function upload(file: File, destination: {folder:string; root:string; label:string}) {
+    if (uploadLock.current) return;
+    uploadLock.current = true;
+    setBusy(true);
+    setUploadBusy(true);
+    setUploadProgress(undefined);
+    setUploadFailure(null);
+    setUploadWarning('');
+    try {
+      if (file.size > 16 * 1024 ** 2)
+        throw new Error(label('파일당 최대 16 MiB까지 올릴 수 있습니다.', 'Files can be up to 16 MiB.'));
+      const query = new URLSearchParams({name:file.name, folder:destination.folder, root:destination.root});
+      const uploaded = await uploadFile(path + '/upload?' + query, file, setUploadProgress);
+      if (uploaded?.immediatelySearchable === false)
+        setUploadWarning(label('파일은 업로드됐지만 검색 반영이 지연될 수 있습니다.', 'The file was uploaded. It may take time to appear in search.'));
+      notify({message:label('1개 파일을 업로드했습니다.', 'Uploaded 1 file.')});
+      setRevision(n => n + 1);
+    } catch (failure) {
+      setUploadFailure({file, target:destination.label, destination, message:(failure as Error).message});
+    } finally {
+      uploadLock.current = false;
+      setUploadBusy(false);
+      setBusy(false);
+    }
   }
   return (
     <div>
@@ -217,19 +252,9 @@ function PersonalFolder({ connection, onBack, onChange }: {
               <input type="file" disabled={busy || loading} onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = '';
-                if (!file) return;
-                void run(async () => {
-                  if (file.size > 16 * 1024 ** 2)
-                    throw new Error(label('파일당 최대 16 MiB까지 올릴 수 있습니다.', 'Files can be up to 16 MiB.'));
-                  const query = new URLSearchParams({ name: file.name, folder: result.current.id, root: selectedId! });
-                  setUploadWarning('');
-                  const uploaded = await api(path + '/upload?' + query, {
-                    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
-                  });
-                  if (uploaded.immediatelySearchable === false)
-                    setUploadWarning(label('파일은 업로드됐지만 검색 반영이 지연될 수 있습니다.', 'The file was uploaded. It may take time to appear in search.'));
-                  setRevision(n => n + 1);
-                });
+                if (!file || !selectedId) return;
+                const destination = [root.name, ...(root.id===result.current.id ? [] : [result.current.name])].join(' / ');
+                void upload(file,{folder:result.current.id,root:selectedId,label:'OneDrive / ' + destination});
               }} />
             </label>
           )}
@@ -258,8 +283,11 @@ function PersonalFolder({ connection, onBack, onChange }: {
       {selecting && <p className="personal-muted">{label('이 폴더와 하위 항목을 Cibo Drive에서 사용할 수 있습니다.', 'Cibo Drive can access this folder and its descendants.')}</p>}
       {error && <p role="alert">{error}</p>}
       {uploadWarning && <p role="status">{uploadWarning}</p>}
-      {loading && <p role="status">{label('폴더를 불러오는 중…', 'Loading folder…')}</p>}
-      {busy && <p role="status">{label('OneDrive 요청을 처리하는 중…', 'Working with OneDrive…')}</p>}
+      {loading && <ContentSkeleton label={label('폴더를 불러오는 중…', 'Loading folder…')}/>}
+      <UploadFeedback failure={uploadFailure} progress={uploadProgress} busy={uploadBusy}
+        retry={()=>{if(uploadFailure) void upload(uploadFailure.file, uploadFailure.destination);}}
+        dismiss={()=>setUploadFailure(null)} />
+      {busy && !uploadBusy && <p role="status">{label('OneDrive 요청을 처리하는 중…', 'Working with OneDrive…')}</p>}
       {result && !result.entries.length && <p>{label('표시할 항목이 없습니다.', 'No items to display.')}</p>}
       {result && (
         <div className={inspected ? 'personal-file-layout with-details' : 'personal-file-layout'}>
@@ -379,17 +407,20 @@ function StorageSearch() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const searching = useRef<AbortController | null>(null);
+  const lastSubmitted = useRef('');
   useEffect(() => () => searching.current?.abort(), []);
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!question.trim() || searching.current) return;
+  async function submit(event?: FormEvent, retry = false) {
+    event?.preventDefault();
+    const text = retry ? lastSubmitted.current : question.trim();
+    if (!text || searching.current) return;
+    lastSubmitted.current = text;
     const controller = new AbortController();
     searching.current = controller;
     setBusy(true);
     setError('');
-    setResult(undefined);
+    if (!retry) setResult(undefined);
     try {
-      const query = new URLSearchParams({ q: question.trim(), stream: '1' });
+      const query = new URLSearchParams({ q: text, stream: '1' });
       const response = await apiResponse(base + '/search?' + query, { signal: controller.signal });
       for await (const update of storageSearchProgress(response)) {
         if (controller.signal.aborted) return;
@@ -398,7 +429,7 @@ function StorageSearch() {
           return;
         }
         setResult(previous => ({
-          results: [...previous?.results ?? [], ...update.results],
+          results: [...new Map([...(previous?.results ?? []), ...update.results].map(hit=>[hit.href,hit])).values()],
           failures: update.failures,
         }));
       }
@@ -420,23 +451,30 @@ function StorageSearch() {
         </label>
         <button type="submit" className="primary" disabled={busy || !question.trim()}>{label('검색', 'Search')}</button>
       </form>
-      {busy && <p role="status">{label('저장소를 검색하는 중…', 'Searching storage…')}</p>}
+      {busy && <p role="status">{result?.results.some(hit=>!hit.href.startsWith('/api/personal-drives/')) &&
+        !result.results.some(hit=>hit.href.startsWith('/api/personal-drives/'))
+        ? label('팀 문서 결과 표시됨 · 개인 드라이브 확인 중', 'Team results shown · checking personal drives')
+        : label('저장소를 검색하는 중…', 'Searching storage…')}</p>}
       {error && <p role="alert">{error}</p>}
+      {(error || !!result?.failures.length) && !busy && <button type="button" onClick={()=>void submit(undefined,true)}>{label('다시 시도','Try again')}</button>}
       {result?.failures.map(({ source, reason }, index) => <p key={source + index} role="status">{source} · {reason}</p>)}
       {result && !busy && !result.results.length && <p>{label('검색 결과가 없습니다.', 'No results.')}</p>}
-      {result && (
-        <ul className="personal-list">
-          {result.results.map(({ id, name, href, source, location }) => (
-            <li key={href + id}>
+      {result && <div className="evidence-federated" data-multiple={result.results.length > 0}>
+        {([false,true] as const).map(personal=>{
+          const hits = result.results.filter(hit=>hit.href.startsWith('/api/personal-drives/')===personal);
+          if (!hits.length) return null;
+          return <section key={String(personal)}>
+            <h2>{personal ? 'OneDrive' : label('팀 드라이브','Team drives')}</h2>
+            <ul className="personal-list">{hits.map(({id,name,href,source,location})=><li key={href+id}>
               <span className="personal-provider-icon"><File size={19} aria-hidden /></span>
               <div className="personal-item-copy">
                 <a href={href} target="_blank" rel="noreferrer">{name}</a>
-                <small>{[source, ...location.filter(part => part !== source)].join(' / ')}</small>
+                <small>{[source,...location.filter(part=>part!==source)].join(' / ')}</small>
               </div>
-            </li>
-          ))}
-        </ul>
-      )}
+            </li>)}</ul>
+          </section>;
+        })}
+      </div>}
     </>
   );
 }

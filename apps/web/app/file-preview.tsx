@@ -1,7 +1,7 @@
 import { LoadingStatus } from './loading-status';
 import { DocumentCatalog } from './catalog-fields';
 import { FileInformation } from './file-information';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowLeft, Info, Maximize2, Minimize2 } from 'lucide-react';
 import type { EvidenceHit } from './evidence-search';
 import { FileVersions } from './file-versions';
@@ -50,6 +50,7 @@ export function FilePreview({
   const [citation,setCitation] = useState<(EvidenceHit & {fullText:string}) | null>();
   const [changedSource,setChangedSource] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [versions, setVersions] = useState(false);
   const [catalog, setCatalog] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -62,8 +63,19 @@ export function FilePreview({
   const pdfCitation = useMemo(() => citation ?? (pdfPage ? {start:pdfPage,unit:'page',segment:0,offset:0,text:'',fullText:''} : undefined),[citation,pdfPage]);
   const resizeLabel = expanded ? '기본 크기로 복원' : '전체 화면으로 확대';
   const src = '/api/files/' + encodeURIComponent(file.id);
-  const url = src + '/preview';
+  const url = src + (process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' ? '/preview.md' : '/preview');
   const ext = file.name.split('.').pop()?.toLowerCase();
+  const originalFailed = useCallback((message: string) => {
+    setPreview({kind:'error',message});
+    if(ext !== 'epub') setSources(true);
+  }, [ext]);
+  function reopenOriginal() {
+    setPreview(null);
+    setCatalog(false);
+    setVersions(false);
+    setSources(false);
+    setAttempt(value=>value+1);
+  }
   useEffect(() => { back.current?.focus({preventScroll:true}); }, []);
   useEffect(() => {
     if (!source || (ext !== 'pdf' && ext !== 'md')) return;
@@ -133,15 +145,10 @@ export function FilePreview({
         });
     }
     void load().catch((error) => {
-      if (!signal.aborted)
-        setPreview({
-          kind: 'error',
-          message:
-            error instanceof Error ? error.message : '파일을 읽을 수 없습니다.',
-        });
+      if (!signal.aborted) originalFailed(error instanceof Error ? error.message : '파일을 읽을 수 없습니다.');
     });
     return () => controller.abort();
-  }, [ext, url]);
+  }, [ext, url, attempt, originalFailed]);
   return (
     <section className={expanded ? 'preview workspace-reader expanded' : 'preview workspace-reader'}
       ref={panel} aria-labelledby="preview-title"
@@ -217,13 +224,16 @@ export function FilePreview({
           검색하세요.
         </p>
       )}
+      {preview?.kind === 'error' && <div className="original-load-error" role="alert">
+        <span>{preview.message}{ext !== 'epub' && ' 본문·출처에서 근거를 확인할 수 있습니다.'}</span>
+        <button type="button" onClick={reopenOriginal}>원문 다시 열기</button>
+      </div>}
       <div className="preview-modes" aria-label="문서 보기 방식">
         <button
           aria-pressed={!catalog && !versions && !sources}
           onClick={() => {
-            setCatalog(false);
-            setVersions(false);
-            setSources(false);
+            if (preview?.kind === 'error') reopenOriginal();
+            else { setCatalog(false); setVersions(false); setSources(false); }
           }}
         >
           원본 보기
@@ -280,7 +290,7 @@ export function FilePreview({
         ) : !preview ? (
           <LoadingStatus>파일을 불러오는 중…</LoadingStatus>
         ) : preview.kind === 'error' ? (
-          <p role="alert">{preview.message}</p>
+          null
         ) : preview.kind === 'epub' ? (
           <EpubReader
             singlePage
@@ -292,11 +302,11 @@ export function FilePreview({
         ) : ((preview.kind === 'pdf' || preview.kind === 'markdown') && source && citation === undefined) ? (
           <LoadingStatus>원문 위치를 확인하는 중…</LoadingStatus>
         ) : preview.kind === 'pdf' ? (
-          <PdfReader url={url} outlineTarget={outlineTarget}
+          <PdfReader onOpenError={originalFailed} url={url} outlineTarget={outlineTarget}
             source={pdfCitation}
             bookmark={`cibo.workspace.pdf.${accountId}.${file.id}`} />
         ) : preview.kind === 'markdown' ? (
-          <MarkdownReader url={url} outlineTarget={outlineTarget} source={citation ?? undefined} bookmark={`cibo.workspace.md.${accountId}.${file.id}`} />
+          <MarkdownReader onOpenError={originalFailed} url={url} outlineTarget={outlineTarget} source={citation ?? undefined} bookmark={`cibo.workspace.md.${accountId}.${file.id}`} />
         ) : (
           <article className="preview-paper">
             {preview.kind === 'text' && (preview.text.trim() ? <pre>{preview.text}</pre> : <p>표시할 본문이 없습니다.</p>)}

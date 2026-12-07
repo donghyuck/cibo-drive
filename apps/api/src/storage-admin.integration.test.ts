@@ -204,6 +204,7 @@ test(
       403,
     );
     await page.goto(origin);
+    await page.locator('.drive-overview-open').filter({hasText:/^OCI$/}).click();
     const originalText = '기존 OCI 원문과 인용 위치를 보존합니다.';
     const checksum = (text: string) =>
       createHash('sha256').update(text).digest('hex');
@@ -213,7 +214,9 @@ test(
           r.request().method() === 'POST' &&
           new URL(r.url()).pathname === '/api/files',
       );
-      await page.getByLabel('업로드할 파일').setInputFiles({
+      const chooser = page.waitForEvent('filechooser');
+      await page.getByRole('button',{name:'파일 올리기',exact:true}).click();
+      await (await chooser).setFiles({
         name,
         mimeType: 'text/markdown',
         buffer: Buffer.from(body),
@@ -268,9 +271,14 @@ test(
       .click();
     const button = (name: string) =>
       page.getByRole('button', { name, exact: true });
-    await button('설정').click();
-    await button('저장소 연결').click();
-    const initialStorage = page.locator('.storage-settings article');
+    async function openStorageSettings() {
+      await button('설정').click();
+      await page.getByRole('navigation',{name:'설정 메뉴'}).getByRole('button',{name:'저장소',exact:true}).click();
+      const systemScope = button('시스템 저장소');
+      if (await systemScope.isVisible()) await systemScope.click();
+    }
+    await openStorageSettings();
+    const initialStorage = page.locator('.storage-settings .storage-entry');
     await initialStorage
       .getByRole('heading', { name: 'OCI', exact: true })
       .waitFor();
@@ -342,7 +350,7 @@ test(
     await page
       .locator('#desktop-sidebar')
       .getByRole('button', { name: newName, exact: true })
-      .waitFor();
+      .click();
     await page
       .getByRole('heading', { name: newName, level: 1, exact: true })
       .waitFor();
@@ -351,8 +359,7 @@ test(
     await page
       .locator('#desktop-sidebar summary[aria-label="계정 메뉴"]')
       .click();
-    await button('설정').click();
-    await button('저장소 연결').click();
+    await openStorageSettings();
 
     const keys = {
       accessKeyId: base.S3_ACCESS_KEY_ID!,
@@ -465,7 +472,7 @@ test(
     );
     await button('저장소 등록').click();
     const card = page
-      .locator('.storage-settings article')
+      .locator('.storage-settings .storage-entry')
       .filter({ hasText: '프로젝트 자료' });
     const activate = card.getByRole('button', { name: '루트 활성화' });
     await activate.waitFor();
@@ -480,7 +487,10 @@ test(
       409,
     );
     assert.deepEqual(await roots(), renamedRoots);
-    await card.getByRole('button', { name: '연결 시험' }).click();
+    const connectionTest = page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/storage/2/test' && response.request().method() === 'POST');
+    await card.getByRole('button', { name: '연결 시험', exact:true }).click();
+    const tested = await connectionTest;
+    assert.equal(tested.status(), 200, await tested.text());
     await page.getByText('연결 시험을 통과했습니다.').waitFor();
     await activate.click();
     await page.getByText('루트를 활성화했습니다.').waitFor();
@@ -809,8 +819,7 @@ test(
       await page
         .locator('#desktop-sidebar summary[aria-label="계정 메뉴"]')
         .click();
-      await button('설정').click();
-      await button('저장소 연결').click();
+      await openStorageSettings();
       const ociConnection = page.locator('.storage-entry').filter({
         has: page.getByRole('heading', { name: newName, exact: true }),
       });

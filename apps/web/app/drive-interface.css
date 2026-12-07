@@ -926,6 +926,7 @@ dialog.preview::backdrop {
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
+  background: var(--canvas);
 }
 .reading-shell > main, .reading-room {
   display: flex;
@@ -933,7 +934,32 @@ dialog.preview::backdrop {
   flex: 1 1 auto;
   min-height: 0;
 }
+.reading-shell > main,
+.reading-room {
+  background: var(--canvas);
+  color: var(--ink);
+}
 .reading-room { height: calc(100dvh - 52px); }
+.reading-room .reading-header,
+.reading-room .reading-tools,
+.workspace-reader .reading-tools {
+  background: var(--toolbar);
+  color: var(--ink);
+}
+.reading-shell .drive-masthead {
+  background: var(--toolbar);
+  color: var(--ink);
+}
+:is(.reading-room, .workspace-reader) .markdown-scroll {
+  background: var(--canvas);
+  color: var(--ink);
+}
+:is(.reading-room, .workspace-reader) .reading-tools summary {
+  color: inherit;
+}
+.reading-room :is(.reading-header, .markdown-paper) a {
+  color: var(--accent);
+}
 .reading-header {
   display: flex;
   align-items: center;
