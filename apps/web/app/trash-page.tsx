@@ -15,6 +15,7 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
   onBack: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const [view, setView] = useState<'team'|'onedrive'>('team');
   const [items,setItems] = useState<DriveItem[]>([]);
   const [error,setError] = useState('');
   const [loading,setLoading] = useState(true);
@@ -23,6 +24,7 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
   const [reload,setReload] = useState(0);
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => {
+    if (view !== 'team') return;
     const controller = new AbortController();
     setError('');
     setLoading(true);
@@ -31,23 +33,27 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
       .catch((error:Error)=>{if (!controller.signal.aborted) setError(error.message);})
       .finally(()=>{if (!controller.signal.aborted) setLoading(false);});
     return () => controller.abort();
-  },[refreshKey,purged,reload]);
+  },[refreshKey,purged,reload,view]);
 
   return <section className="trash-page" aria-labelledby="drive-trash-heading">
     <WorkspaceHero scene="trash" className="trash-heading">
       <div>
         <p>드라이브 / 휴지통</p>
         <h1 id="drive-trash-heading" ref={heading} tabIndex={-1}>휴지통</h1>
-        <p>팀 문서 공간 전체의 삭제된 파일과 폴더를 확인합니다.</p>
+        <p>{view === 'team' ? '팀 문서 공간의 삭제된 파일과 폴더를 확인합니다.' : 'Cibo Drive에서 개인 OneDrive 휴지통으로 옮긴 항목을 확인합니다.'}</p>
       </div>
       <div className="trash-actions">
         <button type="button" onClick={onBack}><ArrowLeft size={17} aria-hidden />드라이브로 돌아가기</button>
-        {canPurge && !target && !loading && !error && items.length>0 &&
+        {view === 'team' && canPurge && !target && !loading && !error && items.length>0 &&
           <button type="button" onClick={()=>setTarget({name:'이 공간의 휴지통 전체'})}><Trash2 size={17} aria-hidden />휴지통 비우기</button>}
       </div>
     </WorkspaceHero>
     <div className="trash-content">
-    {target && canPurge ? <div className="trash-surface">
+    <div className="plugin-switch" role="group" aria-label="휴지통 보기">
+      <button type="button" aria-pressed={view === 'team'} onClick={() => setView('team')}>팀 드라이브</button>
+      <button type="button" aria-pressed={view === 'onedrive'} onClick={() => {setTarget(null); setView('onedrive');}}>개인 OneDrive</button>
+    </div>
+    {view === 'onedrive' ? <PersonalOneDriveTrash /> : target && canPurge ? <div className="trash-surface">
       <TrashPurge key={target.id ?? 'all'} target={target} cancel={()=>{
         setTarget(null);
         heading.current?.focus({preventScroll:true});
@@ -79,5 +85,63 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
         </li>)}
       </ul>}
     </div>
+  </section>;
+}
+
+export function PersonalTrashPage({onBack}: {onBack:()=>void}) {
+  return <section className="trash-page" aria-labelledby="personal-trash-heading">
+    <WorkspaceHero scene="trash" className="trash-heading">
+      <h1 id="personal-trash-heading">휴지통</h1>
+      <button type="button" onClick={onBack}><ArrowLeft size={17} aria-hidden />드라이브로 돌아가기</button>
+    </WorkspaceHero>
+    <div className="trash-content"><PersonalOneDriveTrash /></div>
+  </section>;
+}
+
+type OneDriveTrashItem = {id:string; name:string; folder:boolean; rootName:string; trashedAt:string};
+type OneDriveTrashResult = {items:OneDriveTrashItem[]; nextOffset:number|null; partial:boolean};
+
+function PersonalOneDriveTrash() {
+  const [items, setItems] = useState<OneDriveTrashItem[]>([]);
+  const [next, setNext] = useState<number|null>(null);
+  const [request, setRequest] = useState({offset:0});
+  const [loading, setLoading] = useState(true);
+  const [partial, setPartial] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    void api('personal-drives/trash?offset=' + request.offset, {signal:controller.signal})
+      .then((result:OneDriveTrashResult) => {
+        if (controller.signal.aborted) return;
+        setItems(previous=> request.offset === 0 ? result.items :
+          [...new Map([...previous,...result.items].map(item=>[item.id,item])).values()]);
+        setNext(result.nextOffset);
+        setPartial(previous=>result.partial || (request.offset > 0 && previous));
+      })
+      .catch((failure:Error)=>{ if (!controller.signal.aborted) setError(failure.message); })
+      .finally(()=>{ if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [request]);
+
+  return <section className="trash-surface" aria-label="개인 OneDrive 휴지통">
+    <p>Cibo Drive에서 옮긴 항목 중 현재 OneDrive 휴지통에 있다고 확인된 항목입니다.</p>
+    <p>전체 목록과 복원은 연결에 사용한 Microsoft 계정에서 확인할 수 있습니다.{' '}
+      <a href="https://onedrive.live.com/recycle" target="_blank" rel="noreferrer">OneDrive 휴지통 열기</a>
+    </p>
+    {items.length > 0 && <ul className="trash-list">{items.map(item => <li key={item.id}>
+      <div className="trash-name">
+        {item.folder ? <Folder size={18} aria-hidden /> : <FileText size={18} aria-hidden />}
+        <div><strong>{item.name}</strong><small>OneDrive · {item.rootName}</small>
+          <small>이동일 <time dateTime={item.trashedAt}>{new Date(item.trashedAt).toLocaleString('ko-KR')}</time></small>
+        </div>
+      </div>
+    </li>)}</ul>}
+    {loading ? <ContentSkeleton label="OneDrive 휴지통을 확인하는 중…" />
+      : error ? <p role="alert">{error} <button type="button" onClick={()=>setRequest({offset:request.offset})}>다시 불러오기</button></p>
+      : <>{partial && <p role="status">일부 항목의 OneDrive 상태를 확인하지 못했습니다.</p>}
+        {!items.length && next === null && !partial && <p>표시할 OneDrive 항목이 없습니다.</p>}
+        {next !== null && <button type="button" onClick={()=>setRequest({offset:next})}>더 불러오기</button>}</>}
   </section>;
 }

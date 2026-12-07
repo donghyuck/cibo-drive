@@ -172,7 +172,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   const [folderName, setFolderName] = useState('');
   const [folderError, setFolderError] = useState('');
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
-  const [trashTargets, setTrashTargets] = useState<{id:string;name:string;version:string}[]>([]);
+  const [trashTargets, setTrashTargets] = useState<{id:string;name:string;version:string;folder:boolean}[]>([]);
   const [trashErrors, setTrashErrors] = useState<string[]>([]);
   useEffect(() => {
     mounted.current = true;
@@ -199,7 +199,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   const permissions = useOneDrivePermissions(path, selectedId);
   // Keep existing uploads available while permission lookup is unavailable; OneDrive still authorizes the upload.
   const canUploadFiles = permissions?.permissions?.canCreateFiles !== false;
-  const canChooseFiles = !selecting && tab === 'files' && permissions?.permissions?.canTrashFiles === true;
+  const canChooseItems = !selecting && tab === 'files' && permissions?.permissions?.canTrashFiles === true;
   const recentScope = 'onedrive:' + accountId + ':' + connection.id + ':' + (selectedId ?? '');
   const [recent, setRecent] = useState<ReturnType<typeof recentDocuments>>([]);
   useEffect(() => { setRecent(recentDocuments(recentScope)); }, [recentScope, recentRevision]);
@@ -281,8 +281,8 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
     void upload(files[0], {folder:result.current.id, root:selectedId, label:['OneDrive', ...currentPath].join(' / ')});
   }
   function openTrash() {
-    setTrashTargets(shown.flatMap(entry => !entry.folder && entry.trashVersion && checked.has(entry.id)
-      ? [{id:entry.id,name:entry.name,version:entry.trashVersion}] : []));
+    setTrashTargets(shown.flatMap(entry => entry.trashVersion && checked.has(entry.id)
+      ? [{id:entry.id,name:entry.name,version:entry.trashVersion,folder:entry.folder}] : []));
     trashDialog.current?.showModal();
   }
   async function moveSelectedToTrash() {
@@ -295,7 +295,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
       for (const item of trashTargets) {
         if (!mounted.current) break;
         try {
-          await api(permissionUrl(path, selectedId, item.id, 'file'), {method:'DELETE',headers:{'If-Match':item.version}});
+          await api(permissionUrl(path, selectedId, item.id, item.folder ? 'folder' : 'file'), {method:'DELETE',headers:{'If-Match':item.version}});
           removed.add(item.id);
           for (const connected of roots)
             forgetRecentDocument('onedrive:' + accountId + ':' + connection.id + ':' + connected.id, item.id);
@@ -311,7 +311,10 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
       setTrashErrors(failures);
       if (removed.size) {
         setRecentRevision(n=>n+1);
-        notify({message:label(`${removed.size}개 파일을 OneDrive 휴지통으로 이동했습니다.`,`Moved ${removed.size} file(s) to the OneDrive recycle bin.`)});
+        const containsFolder = trashTargets.some(item => item.folder && removed.has(item.id));
+        notify({message:containsFolder
+          ? label(`${removed.size}개 항목을 OneDrive 휴지통으로 이동했습니다.`,`Moved ${removed.size} item(s) to the OneDrive recycle bin.`)
+          : label(`${removed.size}개 파일을 OneDrive 휴지통으로 이동했습니다.`,`Moved ${removed.size} file(s) to the OneDrive recycle bin.`)});
       }
     } finally {
       if (mounted.current) {
@@ -420,14 +423,15 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           </>}
         </>}
       </div>
-      {canChooseFiles && <div className="personal-bulk-actions">
+      {canChooseItems && <div className="personal-bulk-actions">
         <button type="button" disabled={busy || !checked.size} onClick={openTrash}>
           <Trash2 size={16} aria-hidden />{label(`선택한 ${checked.size}개 삭제`,`Delete ${checked.size} selected`)}
         </button>
         {checked.size > 0 && <button type="button" disabled={busy} onClick={() => setChecked(new Set())}>{label('선택 해제','Clear selection')}</button>}
+        <a href="https://onedrive.live.com/recycle" target="_blank" rel="noreferrer">{label('OneDrive 휴지통 열기','Open OneDrive recycle bin')}</a>
       </div>}
       {trashErrors.length > 0 && <div role="alert">
-        <p>{label('일부 파일을 휴지통으로 옮기지 못했습니다.','Some files could not be moved to the recycle bin.')}</p>
+        <p>{label('일부 항목을 휴지통으로 옮기지 못했습니다.','Some items could not be moved to the recycle bin.')}</p>
         <ul>{trashErrors.map(message=><li key={message}>{message}</li>)}</ul>
       </div>}
       {fileDrop.active && <FileDropNotice>{label('이 폴더에 파일 놓기','Drop a file in this folder')}</FileDropNotice>}
@@ -444,8 +448,8 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           {(layout === 'list' || selecting) && <div className="personal-list-head">
             <span>{label('이름','Name')}</span><span>{tab === 'recent' ? label('위치','Location') : label('종류','Type')}</span>
           </div>}
-          {shown.map(entry => <div key={entry.id} className={canChooseFiles ? 'personal-file-select-row with-checkbox' : 'personal-file-select-row'}>
-            {canChooseFiles && <div className="personal-file-checkbox">{!entry.folder && entry.trashVersion &&
+          {shown.map(entry => <div key={entry.id} className={canChooseItems ? 'personal-file-select-row with-checkbox' : 'personal-file-select-row'}>
+            {canChooseItems && <div className="personal-file-checkbox">{entry.trashVersion &&
               <input type="checkbox" aria-label={label(entry.name + ' 선택','Select ' + entry.name)}
                 checked={checked.has(entry.id)} disabled={busy || loading} onChange={event => {
                   const selected = event.currentTarget.checked;
@@ -511,7 +515,8 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
       </dialog>
       <dialog ref={trashDialog} className="ux-dialog" aria-labelledby="onedrive-bulk-trash-title"
         onCancel={event => { if (busy) event.preventDefault(); }}>
-        <h2 id="onedrive-bulk-trash-title">{label('선택한 파일을 OneDrive 휴지통으로 이동할까요?','Move the selected files to the OneDrive recycle bin?')}</h2>
+        <h2 id="onedrive-bulk-trash-title">{label('선택한 항목을 OneDrive 휴지통으로 이동할까요?','Move the selected items to the OneDrive recycle bin?')}</h2>
+        {trashTargets.some(item => item.folder) && <p>{label('선택한 폴더의 하위 항목도 함께 이동합니다.', 'Contents of selected folders will also be moved.')}</p>}
         <ul className="personal-trash-targets">{trashTargets.map(item => <li key={item.id}>{item.name}</li>)}</ul>
         <footer>
           <button type="button" autoFocus disabled={busy} onClick={() => trashDialog.current?.close()}>{label('취소','Cancel')}</button>

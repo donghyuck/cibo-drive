@@ -27,6 +27,7 @@ import {DriveHome,LocationSettings,AgentScopePreview,type PersonalHomeRoot} from
 import {StoragePlugins} from '../design-preview/storage-plugins';
 import {PersonalFiles} from '../design-preview/personal-files';
 import {StoragePermissions} from './storage-permissions';
+import {PersonalTrashPage} from './trash-page';
 import {DriveConnectionLayout} from '../design-preview/location-browser';
 import {designPreview,folders,locations,saved} from '../design-preview/locations';
 
@@ -391,7 +392,7 @@ export default function Drive() {
         {sessionChecked && !user && <ThemeSwitch />}
       </header>}
       {sessionChecked && user && !readingQuery && <Sidebar user={user} view={settingsPanel==='plugins' ? 'plugins' : settingsPanel ? 'settings' : workspace}
-        canUsePersonal={user.status === 'active'} canSearch={canSearch} canTrash={canTrash} roots={canSearch ? roots : []}
+        canUsePersonal={user.status === 'active'} canSearch={canSearch} canTrash={canTrash || (!designPreview && personalHomeRoots.length > 0)} roots={canSearch ? roots : []}
         currentRoot={workspace==='personal' ? openPersonalRoot?.id : driveHome ? undefined : browsedRoot} personalRoots={personalHomeRoots} onRoot={openHomeLocation}
         switchingTeam={switchingTeam} onTeam={id=>void switchTeam(id)}
         onNavigate={next => {
@@ -555,6 +556,8 @@ export default function Drive() {
             {showDriveHome && <DriveHome writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else setWorkspace('plugins');}} roots={roots} personalRoots={personalHomeRoots} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}/>}
             {!designPreview && user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
               ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} onConnections={updatePersonalRoots} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
+              : !designPreview && workspace === 'trash' && !canTrash && user.status === 'active' ?
+                <PersonalTrashPage onBack={() => {setDriveHome(true);setWorkspace('files');}} />
               : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout
               connection={workspace==='files' ? driveConnection : undefined}
               permissions={!personalConnection && <StoragePermissions read createFile={user.role !== 'viewer' && !driveConnection?.writesPaused}
