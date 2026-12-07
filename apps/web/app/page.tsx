@@ -1,5 +1,6 @@
 'use client';
 
+import { LoadingImage } from './loading-image';
 import { DriveLocale, LanguageSettings, useDriveLanguage } from './drive-language';
 import { OperationNoticeContext, OperationToast, type OperationNotice } from './operation-toast';
 import { EditButton } from './workspace-buttons';
@@ -388,7 +389,7 @@ export default function Drive() {
     <CatalogTypes.Provider value={canSearch || canManage ? catalogTypes : []}>
     <div data-appearance={theme.appearance} style={theme.style} className={(!sessionChecked || (user && readingQuery) ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell') + ' design-preview-shell'}>
       {(!user || readingQuery) && <header className="drive-masthead">
-        <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
+        <span className="product-wordmark"><LoadingImage src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
         {sessionChecked && !user && <ThemeSwitch />}
       </header>}
       {sessionChecked && user && !readingQuery && <Sidebar user={user} view={settingsPanel==='plugins' ? 'plugins' : settingsPanel ? 'settings' : workspace}
@@ -430,7 +431,7 @@ export default function Drive() {
         </section>}
         {sessionChecked && !user && (
           <section className="drive-landing">
-            <img src="/icon.png" alt="" className="landing-logo" width="100" height="100"/>
+            <LoadingImage src="/icon.png" alt="" className="landing-logo" width="100" height="100"/>
             <h1>Cibo Drive</h1>
             <p>{label('팀 문서를 한곳에 보관하고,','Store team documents in one place and')}<br/>{label('질문으로 원문의 페이지까지 찾아보세요.','find the original pages by asking a question.')}</p>
             <button className="landing-login" onClick={() => setSigningIn(true)}>{label('로그인','Sign in')}</button>

@@ -1,3 +1,4 @@
+import { LoadingImage } from './loading-image';
 import keywordWelcome from './keyword-welcome.webp';
 import { Check, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -55,7 +56,7 @@ export function KeywordExplorer({teamScope,folderId, folderName, scope, onScopeC
     <WorkspaceHero scene="keywordArchive" className="keyword-intro">{null}</WorkspaceHero>
     <div className="keyword-discovery">
       <div className="evidence-welcome keyword-welcome">
-        <img className="search-character" src={keywordWelcome.src} width={keywordWelcome.width} height={keywordWelcome.height} alt=""/>
+        <LoadingImage className="search-character" src={keywordWelcome.src} width={keywordWelcome.width} height={keywordWelcome.height} alt=""/>
         <h1 id="keyword-explorer-title">{label('키워드 검색','Keyword search')}</h1>
       </div>
       <form className="keyword-controls" aria-label={label('키워드로 문서 찾기','Find documents by keyword')}

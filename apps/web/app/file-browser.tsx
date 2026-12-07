@@ -1,3 +1,4 @@
+import { LoadingImage } from './loading-image';
 import {FileLayoutSwitch, CloseButton} from './workspace-buttons';
 import {UploadProgressButton,type UploadState} from './upload-progress-button';
 import { useDriveLocale } from './drive-language';
@@ -894,7 +895,7 @@ export function FileBrowser({
                       }
                     >
                       {item.thumbnail?.image ? (
-                        <img
+                        <LoadingImage
                           className="art-thumbnail"
                           alt=""
                           draggable={false}

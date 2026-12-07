@@ -1,3 +1,4 @@
+import { LoadingImage } from './loading-image';
 import knowledgeWelcome from './search-cibo.webp';
 import type { StorageRoot } from './storage-settings';
 import { useDriveLocale } from './drive-language';
@@ -221,7 +222,7 @@ export function EvidenceSearch({
       </div>
       <form className="evidence-composer" onSubmit={search}>
         {!started && <div className="evidence-welcome">
-          <img className="search-character" src={knowledgeWelcome.src} width={knowledgeWelcome.width} height={knowledgeWelcome.height} alt="" />
+          <LoadingImage className="search-character" src={knowledgeWelcome.src} width={knowledgeWelcome.width} height={knowledgeWelcome.height} alt="" />
           <h2>{label('문서에 무엇을 물어볼까요?','Ask a question about your documents')}</h2>
         </div>}
         <label className="question-label" htmlFor="drive-question">{label('내 문서에 질문하기','Ask about my documents')}</label>

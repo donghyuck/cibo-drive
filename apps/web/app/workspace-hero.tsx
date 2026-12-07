@@ -1,3 +1,4 @@
+import { LoadingImage } from './loading-image';
 import type { ReactNode } from 'react';
 import archive from './workspace-archive.webp';
 import keywords from './workspace-keywords.webp';
@@ -20,7 +21,7 @@ export function WorkspaceHero({scene,className,children,root}: {
   const art = scene ? artwork[scene] : undefined;
   return <header className={art ? className+' workspace-hero' : className} data-root={root || undefined}>
     {art && <div className="workspace-hero-backdrop" aria-hidden="true" data-scene={scene}>
-      <img src={art.src} width={art.width} height={art.height} alt="" decoding="async" loading={scene==='drive' ? 'eager' : 'lazy'} />
+      <LoadingImage src={art.src} width={art.width} height={art.height} alt="" decoding="async" loading={scene==='drive' ? 'eager' : 'lazy'} />
     </div>}
     {children}
   </header>;

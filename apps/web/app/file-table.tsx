@@ -1,3 +1,4 @@
+import { LoadingImage } from './loading-image';
 import {
   useEffect,
   useRef,
@@ -269,7 +270,7 @@ export function FileTable({
                       <span className="file-table-thumb" aria-hidden="true">
                         {item.folder ? <FolderIcon /> : <FileText />}
                         {!item.folder && item.thumbnail?.image && (
-                          <img
+                          <LoadingImage
                             alt=""
                             draggable={false}
                             loading="lazy"

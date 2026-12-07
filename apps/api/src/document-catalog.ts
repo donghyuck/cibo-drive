@@ -1,3 +1,5 @@
+import { chapterConceptPattern, chapterConcepts } from './chapter-concepts.js';
+import { keywordTitle } from './catalog-keywords.js';
 import type pg from 'pg';
 import type { CatalogTopicModel, VerifiedTopic } from './catalog-topic-model.js';
 import { bibliographyConceptPattern, catalogAttribution, catalogExcerpt, bookKeywordEvidence, editionIsbn, type CatalogPart } from './catalog-bibliography.js';
@@ -52,7 +54,7 @@ export function currentCatalog(file: string,text = 't') {
 }
 
 export function matchesKeyword(file: string,param: string,text = 't') {
-  return `(${param}::text IS NULL OR ((${currentCatalog(file,text)})->'keywordKeys') ? ${param}::text)`;
+  return `(${param}::text IS NULL OR ((${currentCatalog(file,text)})->'keywordKeys') ? ${param}::text OR ((${currentCatalog(file,text)})->'keywordAliases') ? ${param}::text)`;
 }
 
 // Match literal phrases. Short ASCII words like AI should not match inside a different word.
@@ -241,17 +243,34 @@ export async function catalogNext(
         }
       }
       const isbn = editionIsbn(relevant,format,embedded?.isbns);
-      const concepts = format === 'epub' || (job.manual_type ?? result.type) === 'book'
+      const concepts: VerifiedTopic[] = format === 'epub' || (job.manual_type ?? result.type) === 'book'
         ? bookKeywordEvidence(relevant) : [];
+      const chapters = format === 'epub' ? await client.query<CatalogPart>(`
+        WITH headings AS (
+          SELECT ord::int-1 AS idx FROM doc_artcl_txt t,
+            jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY AS e(part,ord)
+          WHERE t.artcl_idntfr=$1 AND part->>'chapterTitle' ~ $2 ORDER BY ord LIMIT 64
+        ), positions AS (
+          SELECT DISTINCT idx + delta AS i FROM headings CROSS JOIN generate_series(0,3) delta
+        )
+        SELECT i AS segment, t.src_sctn_list->i AS part FROM positions, doc_artcl_txt t
+        WHERE t.artcl_idntfr=$1 AND i < jsonb_array_length(t.src_sctn_list) ORDER BY i`,
+        [job.id,chapterConceptPattern]) : {rows:[]};
+      const supported = chapterConcepts(chapters.rows,keywordTitle(job.name));
+      // A pattern across several chapters distinguishes an explanatory book
+      // from a work that mentions a single scientific idea.
+      const structured = supported.length >= 3 ? supported : [];
+      concepts.unshift(...structured);
       const conceptLabels = concepts.map(topic=>topic.label);
-      const keywords = [...new Map([...conceptLabels,...result.keywords]
+      const keywords = [...new Map([...conceptLabels,...(structured.length ? [] : result.keywords)]
         .map(label=>[normalizeKeyword(label),label])).values()].slice(0,8);
       const topicEvidence = [...concepts,...(result.topicEvidence ?? [])
         .filter(topic=>!concepts.some(concept=>concept.label===topic.label))];
-      const attribution = catalogAttribution(rows,relevant);
-      Object.assign(result,{bibliography:{...isbn,...attribution,publisher:attribution.publisher ?? embedded?.publisher ?? null},
+      const attribution = catalogAttribution(rows,relevant,embedded?.publisher);
+      Object.assign(result,{bibliography:{...isbn,...attribution,...(!attribution.title ? {titleCandidate:keywordTitle(job.name) || null} : {})},
         embeddedBibliography:embedded,
         keywords,keywordKeys:keywords.map(normalizeKeyword),topicEvidence,
+        ...(structured.length ? {chapterConcepts:structured,keywordAliases:[...new Set(structured.flatMap(topic=>[normalizeKeyword(topic.label),...topic.aliases]))]} : {}),
         topics:[...new Set([...conceptLabels,...result.topics])],
         browseTopics:[...new Set([...conceptLabels,...result.browseTopics])].slice(0,5)});
     }
