@@ -206,6 +206,11 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await uploadDialog.waitFor({state:'hidden'});
   assert.deepEqual(teamUploads,['sent-team.txt','retry-team.txt','retry-team.txt']);
   await nav.getByRole('button', { name:'플러그인', exact:true }).click();
+  await page.getByRole('button',{name:'둘러보기',exact:true}).waitFor();
+  await page.locator('.plugin-card').getByText('Microsoft OneDrive',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'내 연결',exact:true}).click();
+  await page.getByText('연결된 OneDrive가 없습니다.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'둘러보기',exact:true}).click();
   await page.getByRole('button', { name:'연결', exact:true }).click();
   await page.getByText('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.').waitFor();
   assert.equal(attempts, 1);
@@ -312,27 +317,43 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   let releaseIndex!: () => void;
   holdIndex = new Promise(resolve => { releaseIndex = resolve; });
   try {
+    assert.equal(await nav.getByRole('button',{name:'내 드라이브',exact:true}).count(),0);
     await nav.getByRole('button', { name:'통합 검색', exact:true }).click();
-    await page.getByRole('textbox', { name:'통합 검색어' }).fill('budget');
+    const searchBox = page.getByRole('textbox', { name:'통합 검색어' });
+    await searchBox.focus();
+    assert.deepEqual(await searchBox.evaluate(input => [
+      getComputedStyle(input).outlineStyle, getComputedStyle(input.parentElement!).outlineStyle,
+    ]), ['none','solid']);
+    await searchBox.fill('budget');
     await page.getByRole('button', { name:'검색', exact:true }).click();
-    await page.getByRole('link', { name:'budget-team.md' }).waitFor({ timeout:5000 });
-    await page.getByRole('link', { name:'budget-fresh-nested.txt', exact:true }).waitFor({ timeout:5000 });
-    await page.getByRole('link', { name:'budget-fresh-overflow.txt', exact:true }).waitFor({ timeout:5000 });
+    await page.getByRole('button', { name:'budget-team.md' }).waitFor({ timeout:5000 });
+    await page.getByRole('button', { name:'budget-fresh-nested.txt', exact:true }).waitFor({ timeout:5000 });
+    await page.getByRole('button', { name:'budget-fresh-overflow.txt', exact:true }).waitFor({ timeout:5000 });
     assert.ok(await page.getByText('저장소를 검색하는 중…', { exact:true }).isVisible());
   } finally {
     releaseIndex();
     holdIndex = undefined;
   }
-  await page.getByRole('link', { name:'budget-personal.txt' }).waitFor();
-  await page.getByRole('link', { name:'budget-photo.png' }).waitFor();
-  await page.getByRole('link', { name:'budget-fresh-nested.txt', exact:true }).waitFor();
-  await page.getByRole('link', { name:'budget-fresh-overflow.txt', exact:true }).waitFor();
-  assert.equal(await page.getByRole('link', { name:'budget-outside.txt' }).count(), 0);
-  assert.equal(await page.getByRole('link', { name:'budget-unverified.txt' }).count(), 0);
+  await page.getByRole('button', { name:'budget-personal.txt' }).waitFor();
+  const teamHit = page.getByRole('button', {name:'budget-team.md',exact:true});
+  await teamHit.click();
+  const searchDetails = page.getByRole('complementary',{name:'파일 정보'});
+  assert.match((await searchDetails.getByRole('link',{name:'전용 뷰어에서 열기'}).getAttribute('href'))!, /^\/\?read=1&file=/);
+  await searchDetails.getByRole('button',{name:'파일 정보 닫기'}).click();
+  assert.ok(await teamHit.evaluate(element => element === document.activeElement));
+  await page.getByRole('button', { name:'budget-photo.png',exact:true }).click();
+  const personalDetails = page.getByRole('complementary',{name:'파일 정보'});
+  const personalOriginal = personalDetails.getByRole('link',{name:'OneDrive에서 원문 열기'});
+  assert.equal(await personalOriginal.getAttribute('href'), '/api/personal-drives/' + id + '/open?root=second&item=second-file');
+  await personalDetails.locator('img[alt="budget-photo.png"]').evaluate(image => (image as HTMLImageElement).decode());
+  await page.getByRole('button', { name:'budget-fresh-nested.txt', exact:true }).waitFor();
+  await page.getByRole('button', { name:'budget-fresh-overflow.txt', exact:true }).waitFor();
+  assert.equal(await page.getByRole('button', { name:'budget-outside.txt' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name:'budget-unverified.txt' }).count(), 0);
   await page.getByText('일부 OneDrive 검색 결과만 확인했습니다.', { exact: false }).waitFor();
-  await page.getByRole('link', { name:'budget-provider-only.txt', exact:true }).waitFor();
-  assert.equal(await page.getByRole('link', { name:'budget-far.txt', exact:true }).count(),0);
-  assert.equal(await page.getByRole('link', { name:'budget-wrong-ancestor.txt', exact:true }).count(),0);
+  await page.getByRole('button', { name:'budget-provider-only.txt', exact:true }).waitFor();
+  assert.equal(await page.getByRole('button', { name:'budget-far.txt', exact:true }).count(),0);
+  assert.equal(await page.getByRole('button', { name:'budget-wrong-ancestor.txt', exact:true }).count(),0);
   assert.equal(farFolderReads,0);
   omitProviderOnly = true;
   holdIndex = new Promise(resolve => { releaseIndex = resolve; });
@@ -365,11 +386,12 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
 
   await db.query("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key) VALUES(1,$1,'budget-tail-team.md',$2)",
     [root.id, randomUUID()]);
+  const {rows:[{olderAt}]} = await db.query('SELECT now() - interval \'1 minute\' AS "olderAt"');
   const older = Array.from({ length: 19 }, (_, i) => {
     const itemId = 'tail-old-' + i;
     const name = 'budget-tail-old-' + i + '.txt';
     items.set(itemId, file(itemId, name, i === 18 ? 'other' : 'nested'));
-    return { root_id: 'chosen', parent_id: 'nested', item_id: itemId, folded_name: name, uploaded_at: new Date().toISOString() };
+    return { root_id: 'chosen', parent_id: 'nested', item_id: itemId, folded_name: name, uploaded_at: olderAt.toISOString() };
   });
   await db.query('UPDATE personal_drive_connection SET recent_uploads=recent_uploads || $2::jsonb WHERE id=$1',
     [id, JSON.stringify(older)]);
@@ -381,8 +403,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     await uploadFresh('nested', 'budget-tail-new.txt');
     await page.getByRole('textbox', { name:'통합 검색어' }).fill('budget-tail');
     await page.getByRole('button', { name:'검색', exact:true }).click();
-    await page.getByRole('link', { name:'budget-tail-team.md' }).waitFor({ timeout:5000 });
-    await page.getByRole('link', { name:'budget-tail-new.txt', exact:true }).waitFor({ timeout:5000 });
+    await page.getByRole('button', { name:'budget-tail-team.md' }).waitFor({ timeout:5000 });
+    await page.getByRole('button', { name:'budget-tail-new.txt', exact:true }).waitFor({ timeout:5000 });
     await page.getByText('저장소를 검색하는 중…', { exact:true }).waitFor({ timeout:5000 });
     assert.deepEqual(tailItemReads, []);
   } finally {
@@ -393,14 +415,17 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   }
   await page.getByText('저장소를 검색하는 중…', { exact:true }).waitFor({ state:'hidden', timeout:5000 });
   for (const i of [0, 16, 17])
-    assert.equal(await page.getByRole('link', { name:'budget-tail-old-' + i + '.txt', exact:true }).count(), 1);
-  assert.equal(await page.getByRole('link', { name:'budget-tail-old-18.txt', exact:true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name:'budget-tail-old-' + i + '.txt', exact:true }).count(), 1);
+  assert.equal(await page.getByRole('button', { name:'budget-tail-old-18.txt', exact:true }).count(), 0);
   assert.deepEqual(tailItemReads.sort(), ['tail-old-17', 'tail-old-18']);
   assert.equal((await owner.request.delete(origin + '/api/personal-drives/' + id + '/root?root=second', { headers:{ Origin:origin } })).status(),200);
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/preview?root=second&item=second-file')).status(),404);
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/folder')).status(),200);
   await nav.getByRole('button', {name:'플러그인', exact:true}).click();
-  await page.getByRole('button', { name:'연결 해제', exact:true }).click();
-  await page.getByText('연결된 개인 드라이브가 없습니다.').waitFor();
+  await page.getByRole('button', {name:'내 연결',exact:true}).click();
+  await page.getByRole('button', {name:'연결 해제',exact:true}).click();
+  await page.getByRole('button', {name:'해제 확인',exact:true}).click();
+  await page.getByText('연결된 OneDrive가 없습니다.',{exact:true}).waitFor();
+  await nav.getByRole('button',{name:'OneDrive · 문서',exact:true}).waitFor({state:'hidden'});
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/folder')).status(), 404);
 });

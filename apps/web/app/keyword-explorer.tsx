@@ -1,5 +1,5 @@
 import keywordWelcome from './keyword-welcome.webp';
-import { Check, Search, Tags, X } from 'lucide-react';
+import { Check, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './drive-api';
 import { keywordKey } from './catalog-fields';
@@ -51,20 +51,13 @@ export function KeywordExplorer({teamScope,folderId, folderName, scope, onScopeC
     setQuery('');
   };
 
-  return <section className="keyword-explorer" data-search-style={teamScope ? "knowledge" : undefined} aria-labelledby="keyword-explorer-title">
-    <WorkspaceHero scene={teamScope ? "keywordArchive" : "keywords"} className="keyword-intro">
-      {!teamScope && <><div className="keyword-intro-icon"><Tags size={24} aria-hidden="true" /></div>
-      <div>
-        <h1 id="keyword-explorer-title">{label('키워드 검색','Keyword search')}</h1>
-        <p>{label('문서의 핵심 주제를 골라 관련 파일을 모아 보세요.',
-          'Pick a topic to find documents that cover it.')}</p>
-      </div></>}
-    </WorkspaceHero>
+  return <section className="keyword-explorer" data-search-style="knowledge" aria-labelledby="keyword-explorer-title">
+    <WorkspaceHero scene="keywordArchive" className="keyword-intro">{null}</WorkspaceHero>
     <div className="keyword-discovery">
-      {teamScope && <div className="evidence-welcome keyword-welcome">
+      <div className="evidence-welcome keyword-welcome">
         <img className="search-character" src={keywordWelcome.src} width={keywordWelcome.width} height={keywordWelcome.height} alt=""/>
         <h1 id="keyword-explorer-title">{label('키워드 검색','Keyword search')}</h1>
-      </div>}
+      </div>
       <form className="keyword-controls" aria-label={label('키워드로 문서 찾기','Find documents by keyword')}
         onSubmit={event=>{
           event.preventDefault();

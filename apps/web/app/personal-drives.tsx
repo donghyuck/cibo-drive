@@ -1,33 +1,38 @@
 import { ArrowLeft, ArrowUpRight, Cloud, File, Folder, Plus, Search, Upload, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, apiResponse, post, uploadFile } from './drive-api';
+import { api, apiResponse, filePreviewUrl, post, uploadFile } from './drive-api';
 import { useDriveLocale } from './drive-language';
 import { fileSize } from './file-table';
 import { UploadFeedback, type UploadFailure } from './upload-feedback';
 import { OperationNoticeContext } from './operation-toast';
 import {WorkspaceHero} from './workspace-hero';
 import { ContentSkeleton } from './content-skeleton';
+import { FileInformation } from './file-information';
+import { WorkspacePage } from '../design-preview/workspace-page';
+import { OneDriveLogo } from '../design-preview/onedrive-logo';
 
 export type PersonalWorkspace = 'plugins' | 'personal' | 'storage-search';
 type DriveRoot = { id: string; name: string };
-type Connection = { id: string; provider: 'onedrive'; configured: boolean; rootName: string | null; roots: DriveRoot[] };
+export type Connection = { id: string; provider: 'onedrive'; configured: boolean; rootName: string | null; roots: DriveRoot[] };
 type Catalog = { providers: { id: string; configured: boolean }[]; connections: Connection[] };
 type Entry = {
   id: string; name: string; folder: boolean; size: number | null;
   mimeType: string | null; createdAt: string | null; modifiedAt: string | null; preview: 'image' | 'pdf' | null;
 };
 type FolderPage = { current: Entry; parentId: string | null; entries: Entry[]; cursor: string | null };
+type SearchHit = { id: string; name: string; location: string[]; href: string; source: string };
 type SearchResult = {
-  results: { id: string; name: string; location: string[]; href: string; source: string }[];
+  results: SearchHit[];
   failures: { source: string; reason: string }[];
 };
 const base = 'personal-drives';
 const connectionName = (connection: Connection) => connection.rootName ? 'OneDrive · ' + connection.rootName : 'OneDrive';
 
-export function PersonalDriveWorkspace({ mode, onMode, notice, initialConnection, initialRoot }: {
+export function PersonalDriveWorkspace({ mode, onMode, notice, initialConnection, initialRoot, onConnections }: {
   mode: PersonalWorkspace;
   initialConnection?:string;initialRoot?:string;
   onMode: (mode: PersonalWorkspace) => void;
+  onConnections: (connections: Connection[]) => void;
   notice: 'connected' | 'denied' | 'failed' | null;
 }) {
   const { label } = useDriveLocale();
@@ -36,6 +41,8 @@ export function PersonalDriveWorkspace({ mode, onMode, notice, initialConnection
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pluginTab, setPluginTab] = useState<'browse'|'connected'>(notice === 'connected' ? 'connected' : 'browse');
+  const [disconnect, setDisconnect] = useState<string>();
   useEffect(() => {
     const controller = new AbortController();
     api(base, { signal: controller.signal }).then(setCatalog).catch((failure) => {
@@ -43,6 +50,7 @@ export function PersonalDriveWorkspace({ mode, onMode, notice, initialConnection
     });
     return () => controller.abort();
   }, [revision]);
+  useEffect(() => { if (catalog) onConnections(catalog.connections); }, [catalog, onConnections]);
   const open = (id: string) => {
     setSelected(id);
     onMode('personal');
@@ -55,11 +63,55 @@ export function PersonalDriveWorkspace({ mode, onMode, notice, initialConnection
     finally { setBusy(false); }
   };
   const active = catalog?.connections.find((item) => item.id === selected);
-  const title = mode === 'plugins' ? label('플러그인', 'Plugins')
-    : mode === 'personal' ? label('내 드라이브', 'My drives') : label('통합 검색', 'Search across storage');
+  if (mode === 'plugins') return <WorkspacePage title={label('플러그인','Plugins')} scene="plugins">
+    <div className="plugin-switch" role="group" aria-label={label('플러그인 보기','Plugin views')}>
+      <button type="button" aria-pressed={pluginTab === 'browse'} onClick={() => setPluginTab('browse')}>{label('둘러보기','Browse')}</button>
+      <button type="button" aria-pressed={pluginTab === 'connected'} onClick={() => setPluginTab('connected')}>{label('내 연결','My connections')}</button>
+    </div>
+    {notice && <p role={notice === 'connected' ? 'status' : 'alert'}>
+      {notice === 'connected' ? label('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.', 'OneDrive is connected. Select a folder to use.')
+        : notice === 'denied' ? label('OneDrive 연결을 취소했습니다.', 'OneDrive connection canceled.')
+          : label('OneDrive 연결에 실패했습니다. 다시 시도하세요.', 'Could not connect OneDrive. Try again.')}
+    </p>}
+    {error && <p role="alert">{error}</p>}
+    <header><h2>{pluginTab === 'browse' ? label('개인 저장소','Personal storage') : label('연결된 저장소','Connected storage')}</h2></header>
+    {!catalog && !error && <ContentSkeleton label={label('연결 목록을 불러오는 중…','Loading connections…')} />}
+    {catalog && (pluginTab === 'browse' ? catalog.providers.map(provider => <article key={provider.id} className="plugin-card">
+      <OneDriveLogo />
+      <div><strong>Microsoft OneDrive</strong><p>{label('개인 Microsoft 계정의 OneDrive를 연결해 폴더를 탐색합니다.', 'Connect your personal Microsoft account to browse OneDrive folders.')}</p></div>
+      <div className="plugin-actions">
+        {!!catalog.connections.length && <button type="button" onClick={() => setPluginTab('connected')}>{label('연결 보기','View connections')}</button>}
+        {provider.configured ? <button type="button" className={catalog.connections.length ? undefined : 'preview-primary'}
+          disabled={busy} onClick={() => void run(async () => {
+            const {url} = await post(base + '/start', {provider:provider.id});
+            window.location.assign(url);
+          })}>{label('연결','Connect')}</button>
+          : <span className="personal-muted">{label('서버 설정 필요','Server setup required')}</span>}
+      </div>
+    </article>) : catalog.connections.length ? catalog.connections.map(entry => <article className="plugin-card" key={entry.id}>
+      <OneDriveLogo />
+      <div><strong>{connectionName(entry)}</strong><p>Microsoft OneDrive</p></div>
+      <div className="plugin-actions">
+        <button type="button" disabled={busy} onClick={() => open(entry.id)}>
+          {entry.configured ? label('열기','Open') : label('폴더 선택','Select folder')}
+        </button>
+        {disconnect === entry.id ? <>
+          <button type="button" disabled={busy} onClick={() => void run(async () => {
+            await api(base + '/' + entry.id, {method:'DELETE'});
+            if (selected === entry.id) setSelected(undefined);
+            setDisconnect(undefined);
+            setRevision(n => n + 1);
+          })}>{label('해제 확인','Confirm disconnect')}</button>
+          <button type="button" disabled={busy} onClick={() => setDisconnect(undefined)}>{label('취소','Cancel')}</button>
+        </> : <button type="button" disabled={busy} onClick={() => setDisconnect(entry.id)}>{label('연결 해제','Disconnect')}</button>}
+      </div>
+    </article>) : <p>{label('연결된 OneDrive가 없습니다.','No OneDrive accounts connected.')}</p>)}
+  </WorkspacePage>;
+
+  const title = mode === 'personal' ? label('개인 저장소','Personal storage') : label('통합 검색','Search across storage');
   return (
     <section className="personal-workspace" aria-labelledby="personal-workspace-title">
-      <WorkspaceHero className="personal-heading" scene={mode==='plugins'?'plugins':mode==='personal'?'personal':'netConnect'}>
+      <WorkspaceHero className="personal-heading" scene={mode==='personal'?'personal':'netConnect'}>
         <h1 id="personal-workspace-title">{title}</h1>
         {mode === 'personal' && !active && (
           <button type="button" onClick={() => onMode('plugins')}>
@@ -67,61 +119,8 @@ export function PersonalDriveWorkspace({ mode, onMode, notice, initialConnection
           </button>
         )}
       </WorkspaceHero>
-      {mode === 'plugins' && notice && (
-        <p role={notice === 'connected' ? 'status' : 'alert'}>
-          {notice === 'connected' ? label('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.', 'OneDrive is connected. Select a folder to use.')
-            : notice === 'denied' ? label('OneDrive 연결을 취소했습니다.', 'OneDrive connection canceled.')
-              : label('OneDrive 연결에 실패했습니다. 다시 시도하세요.', 'Could not connect OneDrive. Try again.')}
-        </p>
-      )}
       {error && <p role="alert">{error}</p>}
-      {mode !== 'storage-search' && !error && !catalog && <p role="status">{label('연결 목록을 불러오는 중…', 'Loading connections…')}</p>}
-      {mode === 'plugins' && catalog && (
-        <>
-          <section className="personal-section">
-            <h2>{label('연결 가능한 저장소', 'Available storage')}</h2>
-            <ul className="personal-list">
-              {catalog.providers.map((provider) => (
-                <li key={provider.id}>
-                  <span className="personal-provider-icon"><Cloud size={21} aria-hidden /></span>
-                  <div className="personal-item-copy">
-                    <strong>OneDrive</strong>
-                    <small>{label('개인 Microsoft 계정의 폴더를 연결합니다.', 'Connect a folder from a personal Microsoft account.')}</small>
-                  </div>
-                  {provider.configured ? (
-                    <button type="button" className="primary" disabled={busy} onClick={() => void run(async () => {
-                      const { url } = await post(base + '/start', { provider: provider.id });
-                      window.location.assign(url);
-                    })}>{label('연결', 'Connect')}</button>
-                  ) : <span className="personal-muted">{label('서버 설정 필요', 'Server setup required')}</span>}
-                </li>
-              ))}
-            </ul>
-          </section>
-          <section className="personal-section">
-            <h2>{label('내 연결', 'My connections')}</h2>
-            {!catalog.connections.length && <p>{label('연결된 개인 드라이브가 없습니다.', 'No personal drives connected.')}</p>}
-            <ul className="personal-list">
-              {catalog.connections.map((entry) => (
-                <li key={entry.id}>
-                  <span className="personal-provider-icon"><Cloud size={20} aria-hidden /></span>
-                  <strong className="personal-item-copy">{connectionName(entry)}</strong>
-                  <div className="personal-actions">
-                    <button type="button" onClick={() => open(entry.id)}>
-                      {entry.configured ? label('열기', 'Open') : label('폴더 선택', 'Select folder')}
-                    </button>
-                    <button type="button" disabled={busy} onClick={() => void run(async () => {
-                      await api(base + '/' + entry.id, { method: 'DELETE' });
-                      if (selected === entry.id) setSelected(undefined);
-                      setRevision(n => n + 1);
-                    })}>{label('연결 해제', 'Disconnect')}</button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-        </>
-      )}
+      {mode === 'personal' && !error && !catalog && <p role="status">{label('연결 목록을 불러오는 중…','Loading connections…')}</p>}
       {mode === 'personal' && catalog && !active && (
         catalog.connections.length ? <ul className="personal-list">
           {catalog.connections.map((connection) => (
@@ -136,7 +135,7 @@ export function PersonalDriveWorkspace({ mode, onMode, notice, initialConnection
         </ul> : <p>{label('플러그인에서 연결한 저장소가 여기에 표시됩니다.', 'Storage connected in Plugins appears here.')}</p>
       )}
       {mode === 'personal' && active && (
-        <PersonalFolder key={active.id} connection={active} initialRoot={initialRoot} onBack={() => setSelected(undefined)}
+        <PersonalFolder key={active.id} connection={active} initialRoot={initialRoot} onBack={() => { setSelected(undefined); setPluginTab('connected'); onMode('plugins'); }}
           onChange={(updated) => setCatalog(current => current && ({
             ...current, connections: current.connections.map(item => item.id === updated.id ? updated : item),
           }))} />
@@ -224,7 +223,7 @@ function PersonalFolder({ connection, onBack, onChange, initialRoot }: {
     <div>
       <div className="personal-folder-bar">
         <button type="button" disabled={busy} onClick={onBack}>
-          <ArrowLeft size={16} aria-hidden />{label('내 드라이브 목록', 'My drives list')}
+          <ArrowLeft size={16} aria-hidden />{label('연결 관리로 돌아가기', 'Back to connections')}
         </button>
         <h2>{result?.current.name || connectionName(connection)}</h2>
         <div className="personal-actions">
@@ -337,8 +336,9 @@ function PersonalThumbnail({ url }: { url: string }) {
   );
 }
 
-function PersonalFileDetails({ entry, path, root, onClose }: {
-  entry: Entry; path: string; root: string; onClose: () => void;
+function PersonalFileDetails({ entry, path, root, onClose, location }: {
+  entry: Pick<Entry, 'id'|'name'|'preview'> & Partial<Pick<Entry, 'size'|'mimeType'|'createdAt'|'modifiedAt'>>;
+  path: string; root: string; onClose: () => void; location?: string;
 }) {
   const { label } = useDriveLocale();
   const [failed, setFailed] = useState(false);
@@ -363,7 +363,8 @@ function PersonalFileDetails({ entry, path, root, onClose }: {
       <h3>{entry.name}</h3>
       <dl>
         {fileType && <><dt>{label('형식', 'Type')}</dt><dd>{fileType}</dd></>}
-        {entry.size !== null && <><dt>{label('크기', 'Size')}</dt><dd>{fileSize(entry.size)}</dd></>}
+        {entry.size != null && <><dt>{label('크기', 'Size')}</dt><dd>{fileSize(entry.size)}</dd></>}
+        {location && <><dt>{label('위치','Location')}</dt><dd>{location}</dd></>}
         {entry.createdAt && <><dt>{label('생성일', 'Created')}</dt><dd>{date(entry.createdAt)}</dd></>}
         {entry.modifiedAt && <><dt>{label('수정일', 'Modified')}</dt><dd>{date(entry.modifiedAt)}</dd></>}
       </dl>
@@ -372,6 +373,51 @@ function PersonalFileDetails({ entry, path, root, onClose }: {
       </a>
     </aside>
   );
+}
+
+function searchLocation(hit: SearchHit) {
+  return [hit.source, ...hit.location.filter(part => part !== hit.source && 'OneDrive · ' + part !== hit.source)].join(' / ');
+}
+
+function SearchFileDetails({hit, onClose}: {hit: SearchHit; onClose: () => void}) {
+  const {label} = useDriveLocale();
+  const extension = hit.name.split('.').pop()?.toLowerCase();
+  const [hrefPath, query] = hit.href.split('?');
+  const personal = /^\/api\/(personal-drives\/[a-z0-9-]+)\/open$/i.exec(hrefPath);
+  if (personal) {
+    const params = new URLSearchParams(query);
+    const root = params.get('root');
+    if (root && params.get('item') === hit.id) {
+      const preview = extension === 'pdf' ? 'pdf'
+        : /\.(avif|bmp|gif|heic|heif|jpe?g|png|webp)$/i.test(hit.name) ? 'image' : null;
+      return <PersonalFileDetails entry={{id:hit.id,name:hit.name,preview}}
+        path={personal[1]} root={root} location={searchLocation(hit)} onClose={onClose} />;
+    }
+  }
+
+  const original = '/api/files/' + encodeURIComponent(hit.id);
+  const reader = extension === 'pdf' || extension === 'epub' || extension === 'md';
+  const viewer = reader ? '/?' + new URLSearchParams({read:'1',file:hit.id}) : filePreviewUrl(hit.id);
+  return <aside className="personal-file-details" aria-label={label('파일 정보','File details')}>
+    <header>
+      <h2>{label('파일 정보','File details')}</h2>
+      <button type="button" onClick={onClose} aria-label={label('파일 정보 닫기','Close file details')}><X size={18} aria-hidden /></button>
+    </header>
+    <div className="personal-file-preview">
+      {extension === 'pdf'
+        ? <iframe title={label('PDF 미리보기','PDF preview')} src={original + '/preview'} loading="lazy" />
+        : <PersonalThumbnail url={original + '/thumbnail'} />}
+    </div>
+    <h3>{hit.name}</h3>
+    <FileInformation file={hit} />
+    <div className="search-file-actions">
+      <a className="personal-item-link" href={viewer} target="_blank" rel="noreferrer">
+        {reader ? label('전용 뷰어에서 열기','Open document viewer') : label('미리보기 열기','Open preview')}
+        <ArrowUpRight size={14} aria-hidden />
+      </a>
+      <a className="personal-item-link" href={original}>{label('원본 다운로드','Download original')}</a>
+    </div>
+  </aside>;
 }
 
 async function* storageSearchProgress(response: Response) {
@@ -404,11 +450,19 @@ function StorageSearch() {
   const { label } = useDriveLocale();
   const [question, setQuestion] = useState('');
   const [result, setResult] = useState<SearchResult>();
+  const [selectedHref, setSelectedHref] = useState<string>();
+  const selection = useRef<HTMLButtonElement>(null);
+  const details = useRef<HTMLDivElement>(null);
+  const selected = result?.results.find(hit => hit.href === selectedHref);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const searching = useRef<AbortController | null>(null);
   const lastSubmitted = useRef('');
   useEffect(() => () => searching.current?.abort(), []);
+  useEffect(() => {
+    if (selectedHref && matchMedia('(max-width: 850px)').matches)
+      details.current?.scrollIntoView({block:'nearest'});
+  }, [selectedHref]);
   async function submit(event?: FormEvent, retry = false) {
     event?.preventDefault();
     const text = retry ? lastSubmitted.current : question.trim();
@@ -418,7 +472,10 @@ function StorageSearch() {
     searching.current = controller;
     setBusy(true);
     setError('');
-    if (!retry) setResult(undefined);
+    if (!retry) {
+      setSelectedHref(undefined);
+      setResult(undefined);
+    }
     try {
       const query = new URLSearchParams({ q: text, stream: '1' });
       const response = await apiResponse(base + '/search?' + query, { signal: controller.signal });
@@ -459,21 +516,28 @@ function StorageSearch() {
       {(error || !!result?.failures.length) && !busy && <button type="button" onClick={()=>void submit(undefined,true)}>{label('다시 시도','Try again')}</button>}
       {result?.failures.map(({ source, reason }, index) => <p key={source + index} role="status">{source} · {reason}</p>)}
       {result && !busy && !result.results.length && <p>{label('검색 결과가 없습니다.', 'No results.')}</p>}
-      {result && <div className="evidence-federated" data-multiple={result.results.length > 0}>
+      {result && <div className={'personal-file-layout search-file-layout' + (selected ? ' with-details' : '')}>
+        <div className="search-file-results">
         {([false,true] as const).map(personal=>{
           const hits = result.results.filter(hit=>hit.href.startsWith('/api/personal-drives/')===personal);
           if (!hits.length) return null;
           return <section key={String(personal)}>
             <h2>{personal ? 'OneDrive' : label('팀 드라이브','Team drives')}</h2>
-            <ul className="personal-list">{hits.map(({id,name,href,source,location})=><li key={href+id}>
+            <ul className="personal-list">{hits.map(hit=><li key={hit.href} className={selected?.href === hit.href ? 'personal-file-selected' : undefined}>
               <span className="personal-provider-icon"><File size={19} aria-hidden /></span>
               <div className="personal-item-copy">
-                <a href={href} target="_blank" rel="noreferrer">{name}</a>
-                <small>{[source,...location.filter(part=>part!==source)].join(' / ')}</small>
+                <button className="personal-item-link" type="button" aria-pressed={selected?.href === hit.href}
+                  onClick={event => { selection.current = event.currentTarget; setSelectedHref(hit.href); }}>{hit.name}</button>
+                <small>{searchLocation(hit)}</small>
               </div>
             </li>)}</ul>
           </section>;
         })}
+        </div>
+        {selected && <div ref={details} className="search-file-detail-slot"><SearchFileDetails key={selected.href} hit={selected} onClose={() => {
+          setSelectedHref(undefined);
+          selection.current?.focus();
+        }} /></div>}
       </div>}
     </>
   );

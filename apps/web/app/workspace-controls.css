@@ -607,3 +607,19 @@ dialog.appearance-dialog {
 .storage-bucket-feedback { grid-column: 1 / -1; }
 .storage-import { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
 .storage-import p { margin: 0 0 10px; color: var(--muted); }
+
+.account-backup-marker,
+.account-popover .account-backup-warning { color: var(--backup-warning-ink, #9a5a0b); }
+[data-appearance="night"] { --backup-warning-ink: #f3bc70; }
+.account-backup-marker { flex: none; }
+@media (min-width: 761px) {
+  .desktop-rail.compact .account-menu > summary { position: relative; }
+  .desktop-rail.compact .account-backup-marker {
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-end: 2px;
+    width: 13px;
+    height: 13px;
+    background: var(--rail);
+  }
+}

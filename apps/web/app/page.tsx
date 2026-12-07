@@ -9,7 +9,7 @@ import { ArrowUpRight, X } from 'lucide-react';
 import { CatalogTypes, type CatalogTypeDefinition } from './catalog-fields';
 import { DocumentTypeSettings } from './document-type-settings';
 import { StorageSettings, EmbeddingKeySettings, type StorageRoot } from './storage-settings';
-import { BackupAlert } from './backup-alert';
+import { useBackupWarning } from './backup-alert';
 import { UploadSettings } from './upload-settings';
 import { BackupSettings } from './backup-settings';
 import { IndexOperations } from './index-operations';
@@ -18,7 +18,7 @@ import { Sidebar, type WorkspaceView } from './sidebar';
 import { WorkspaceSettings, type SettingsPanel } from './workspace-settings';
 import { FileBrowser, type Folder, type FolderPath } from './file-browser';
 import { ReadingRoom } from './reading-room';
-import { PersonalDriveWorkspace } from './personal-drives';
+import { PersonalDriveWorkspace, type Connection } from './personal-drives';
 import { api, expectTeam, post } from './drive-api';
 import Script from 'next/script';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -232,18 +232,22 @@ export default function Drive() {
   const canViewIndex = canManage && Boolean(user.space_id);
   const canManageTeam = user?.status === 'active' && user.role === 'admin' && Boolean(user.space_id);
   const canSearch = user?.status === 'active' && Boolean(user.space_id);
-  useEffect(()=>{
-    if (designPreview || !user?.id || user.status !== 'active' || workspace !== 'files') return;
-    const ownerId = user.id;
+  const personalOwner = user?.id;
+  const updatePersonalRoots = useCallback((connections: Connection[]) => {
+    if (!personalOwner) return;
+    setPersonalHome({ownerId:personalOwner, roots:connections.flatMap(connection => connection.roots.map(root => ({
+      id:connection.id + ':' + root.id, connectionId:connection.id, folderId:root.id, name:'OneDrive · ' + root.name,
+    })))});
+  }, [personalOwner]);
+  useEffect(() => {
+    if (designPreview || !personalOwner || user.status !== 'active' || workspace !== 'files') return;
     const controller = new AbortController();
     const signal = controller.signal;
-    void api('personal-drives',{signal}).then((catalog:{connections:{id:string;roots:{id:string;name:string}[]}[]})=>{
-      if (!signal.aborted) setPersonalHome({ownerId,roots:catalog.connections.flatMap(connection=>connection.roots.map(root=>({
-        id:connection.id + ':' + root.id, connectionId:connection.id, folderId:root.id, name:'OneDrive · ' + root.name,
-      })))});
-    }).catch(()=>{if(!signal.aborted) setPersonalHome({ownerId,roots:[]});});
-    return ()=>controller.abort();
-  },[user?.id,user?.status,workspace]);
+    void api('personal-drives',{signal}).then((catalog:{connections:Connection[]}) => {
+      if (!signal.aborted) updatePersonalRoots(catalog.connections);
+    }).catch(() => { if (!signal.aborted) updatePersonalRoots([]); });
+    return () => controller.abort();
+  }, [personalOwner,user?.status,workspace,updatePersonalRoots]);
   function openHomeLocation(id:string, path?:FolderPath) {
     const personal = personalHomeRoots.find(root=>root.id===id);
     if (!personal) {void act(()=>selectRoot(id,path));return;}
@@ -286,6 +290,12 @@ export default function Drive() {
   }, []);
   const [readingQuery, setReadingQuery] = useState('');
   const [sessionChecked, setSessionChecked] = useState(false);
+  const notifyBackupFailure = useCallback(() => {
+    setPreviewNotice({message: locale.language === 'ko'
+      ? '서버 백업에 실패했습니다. 계정 메뉴에서 상태를 확인하세요.'
+      : 'Server backup failed. Check the status in the account menu.'});
+  }, [locale.language]);
+  const backupWarning = useBackupWarning(sessionChecked && !readingQuery && canManage ? user?.id : undefined, notifyBackupFailure);
   const [uploadLimit, setUploadLimit] = useState<number>();
   const login = useRef<HTMLDivElement>(null);
   async function refresh() {
@@ -398,8 +408,9 @@ export default function Drive() {
           setWorkspace(next);
           setSettings(null);
         }}
-        onPlugins={() => { if(designPreview) setSettings('plugins'); else {setWorkspace('plugins');setSettings(null);} }}
+        onPlugins={() => { if(designPreview) setSettings('plugins'); else {setOpenPersonalRoot(undefined);setWorkspace('plugins');setSettings(null);} }}
         onSettings={() => setSettings('profile')}
+        backupWarning={backupWarning} onBackup={() => setSettings('backup')}
         onLogout={() => void act(async () => {
           await post('logout', {});
           navigationRequest.current++;setRootLoading(false);setRoots([]);setBrowsedRoot(undefined);setUser(null);
@@ -416,7 +427,6 @@ export default function Drive() {
       <main className="design-preview-main">
         {process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
           <p role="note" style={{margin:'8px 16px'}}>디자인 프리뷰 · 샘플 워크스페이스</p>}
-        {sessionChecked && !readingQuery && canManage && <BackupAlert onOpen={() => setSettings('backup')} />}
         {message && <p role="alert">{message}</p>}
         {!sessionChecked && <section className="session-landing" aria-label="Cibo Drive 시작">
           <ContentSkeleton layout="session" label={readingQuery ? label('전용 뷰어를 여는 중…','Opening document reader…') : label('세션을 확인하는 중…','Checking session…')} />
@@ -548,7 +558,7 @@ export default function Drive() {
           <div className="drive-view" hidden={!!settingsPanel || rootLoading}>
             {showDriveHome && <DriveHome writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else setWorkspace('plugins');}} roots={roots} personalRoots={personalHomeRoots} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}/>}
             {!designPreview && user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
-              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} onMode={setWorkspace} notice={connectionNotice} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
+              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} onMode={setWorkspace} notice={connectionNotice} onConnections={updatePersonalRoots} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
               : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout
               connection={workspace==='files' ? driveConnection : undefined}
               onSettings={personalConnection ? ()=>setSettings('plugins') : canManageTeam ? ()=>setSettings('team-storage') : undefined}>{trigger => personalConnection && workspace==='files' && !driveHome
