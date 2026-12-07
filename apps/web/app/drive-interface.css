@@ -1373,3 +1373,16 @@ dialog.preview::backdrop {
   .personal-list .personal-actions { margin-left: 50px; }
   .personal-folder-bar .personal-actions { flex-basis: 100%; }
 }
+
+/* The label provides the single focus ring for this compound input. */
+.personal-search label input:focus-visible { outline: none; }
+.search-file-layout { margin-top: 12px; }
+.search-file-results, .search-file-detail-slot { min-width: 0; }
+.search-file-results h2 { margin: 0 0 8px; font-size: 16px; }
+.search-file-results .personal-list li { padding-inline: 8px; }
+.search-file-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.search-file-actions a { flex: 0 1 auto; }
+
+@media (max-width: 850px) {
+  .search-file-detail-slot { grid-row: 1; }
+}

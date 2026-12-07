@@ -90,9 +90,9 @@ test(
     t.after(() => rm(backupDirectory, { recursive: true, force: true }));
     const archiveName = 'cibo-20260101T030000Z.tar.gz.age';
     await mkdir(join(backupDirectory, 'status'));
-    await writeFile(join(backupDirectory, 'status/latest.json'), JSON.stringify({
-      startedAt: new Date().toISOString(), outcome: 'failed',
-    }));
+    const backupStatusFile = join(backupDirectory,'status/latest.json');
+    const backupBaseline = Date.now();
+    await writeFile(backupStatusFile, JSON.stringify({startedAt:new Date(backupBaseline).toISOString(),outcome:'failed'}));
     await writeFile(join(backupDirectory, 'status/archives.json'), JSON.stringify({
       lastDeletion: null, files: [{name: archiveName, size: 1024, at: '2026-01-01T03:00:00Z'}],
     }));
@@ -230,6 +230,7 @@ test(
       );
       const p = await ctx.newPage();
       p.setDefaultTimeout(8000);
+      if (subject === 'owner') await p.clock.install();
       await p.goto(origin);
       return p;
     };
@@ -248,8 +249,31 @@ test(
       }
       await menu.getByRole('button',{name,exact:true}).click();
     }
-    await owner.getByRole('alert').filter({ hasText: '서버 백업 실패' }).waitFor();
-    await button(owner, '백업 상태 확인').click();
+    const backupMenu = owner.locator('#desktop-sidebar summary[aria-label="계정 메뉴"]');
+    const warning = button(owner,'백업 확인 필요');
+    const backupToast = owner.locator('.operation-toast').getByRole('status').filter({hasText:'서버 백업에 실패했습니다.'});
+    await backupMenu.click();
+    await warning.waitFor();
+    assert.equal(await backupToast.count(),0);
+    assert.equal(await editor.locator('#desktop-sidebar .account-backup-marker').count(),0);
+    const newRun = new Date(backupBaseline + 60_000).toISOString();
+    async function reportBackup(outcome: 'running'|'failed'|'success', startedAt: string) {
+      await writeFile(backupStatusFile, JSON.stringify({startedAt,outcome}));
+      await Promise.all([
+        owner.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/backup' && response.request().method() === 'GET'),
+        owner.clock.fastForward(61_000),
+      ]);
+    }
+    await reportBackup('running',newRun);
+    await warning.waitFor();
+    await reportBackup('failed',newRun);
+    await backupToast.waitFor();
+    await reportBackup('failed',newRun);
+    await backupToast.waitFor({state:'hidden'});
+    await reportBackup('success',new Date(backupBaseline + 120_000).toISOString());
+    await warning.waitFor({state:'hidden'});
+    await reportBackup('failed',new Date(backupBaseline + 180_000).toISOString());
+    await warning.click();
     const autoBackup = owner.getByLabel('자동 백업 사용');
     await autoBackup.check();
     await owner.getByLabel('주기', { exact: true }).selectOption('weekly');
@@ -1188,7 +1212,7 @@ test(
     await taxonomySearch.goto(origin);
     const heroImages = new Set<string>();
     for (const [name,scene] of [
-      ['드라이브','driveHome'], ['키워드 검색','keywords'], ['휴지통','trash'], ['지식 검색','netConnect'],
+      ['드라이브','driveHome'], ['키워드 검색','keywordArchive'], ['휴지통','trash'], ['지식 검색','netConnect'],
     ]) {
       await button(taxonomySearch,name).click();
       const art = taxonomySearch.locator(`.workspace-hero-backdrop[data-scene="${scene}"] img`);
@@ -1229,7 +1253,7 @@ test(
             fits:element.scrollWidth<=element.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth};
         });
         assert.ok(layout.fits);
-        const expected = scene==='netConnect' ? (width===1400 ? 86 : 50) : overlap;
+        const expected = scene==='netConnect' || scene==='keywordArchive' ? (width===1400 ? 86 : 50) : overlap;
         assert.ok(Math.abs(layout.overlap-expected)<(scene==='driveHome' ? 6 : 1),`${scene} at ${width}px: ${layout.overlap}px`);
       }
       await taxonomySearch.setViewportSize({width:1400,height:900});
