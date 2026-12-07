@@ -41,6 +41,9 @@ const publicItem = ({ id, name, folder, size, mimeType, createdAt, modifiedAt }:
   id, name, folder, size, mimeType, createdAt, modifiedAt,
   preview: size !== null && size <= oneDrivePreviewLimit ? oneDrivePreviewType(mimeType) : null,
 });
+const trashVersion = (entry: OneDriveItem) => entry.folder
+  ? entry.contentVersion ?? (entry.childCount === 0 ? entry.version : null)
+  : entry.version;
 const usable = (entry: OneDriveItem) => !entry.remote && (entry.folder || entry.file);
 
 function parse<T>(schema: z.ZodType<T>, value: unknown, message: string): T {
@@ -49,7 +52,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown, message: string): T {
   return result.data;
 }
 
-function limitSearchReads(max: number) {
+function limitProviderReads(max: number) {
   let active = 0;
   const waiting: (() => void)[] = [];
   const run = async <T>(read: () => Promise<T>) => {
@@ -106,8 +109,12 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     if (!root) throw new HttpError(404, '연결된 OneDrive 폴더를 찾을 수 없습니다.');
     return root;
   }
+  async function lockConnectedFolders(accountId: string, tx: PoolClient) {
+    await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 857129))', [accountId]);
+  }
   async function changeFolders(user: Actor, id: string, update: (roots: DriveRoot[]) => DriveRoot[]) {
     return transaction(db, async (tx) => {
+      await lockConnectedFolders(user.id, tx);
       const entry = await connection(user, id, tx);
       const [first, ...rest] = update(selectedFolders(entry));
       const { rows: [updated] } = await tx.query<Connection>(
@@ -255,7 +262,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     next();
   });
 
-  const connections = async (user: Actor) => (await db.query<Connection>(
+  const connections = async (user: Actor, tx?: PoolClient) => (await (tx ?? db).query<Connection>(
     `SELECT ${connectionFields} FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.account_id=$1 AND a.acnt_stts_cd=$2 ORDER BY p.created_at,p.id`,
     [user.id, 'active'],
   )).rows;
@@ -281,6 +288,49 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     res.json({ url: graph.authorize(state, createHash('sha256').update(verifier).digest('base64url')) });
   });
 
+  router.get('/trash', async (req, res) => {
+    const user = actor(res);
+    res.set('Cache-Control', 'private, no-store');
+    if (!configured) return res.json({items:[],nextOffset:null,partial:false});
+    const offset = parse(z.coerce.number().int().min(0).max(100000), req.query.offset ?? 0, '페이지 위치를 확인하세요.');
+    const pageSize = 20;
+    const {rows} = await db.query<{connection_id:string; item_id:string; root_id:string; name:string; is_folder:boolean; trashed_at:Date}>(`
+      SELECT p.id AS connection_id,t.item_id,t.root_id,t.name,t.is_folder,t.trashed_at
+      FROM personal_drive_connection p
+      JOIN user_acnt a ON a.acnt_idntfr=p.account_id
+      CROSS JOIN LATERAL jsonb_to_recordset(p.recent_trash)
+        AS t(item_id text,root_id text,name text,is_folder boolean,trashed_at timestamptz)
+      WHERE p.account_id=$1 AND a.acnt_stts_cd='active'
+        AND (p.root_id=t.root_id OR p.additional_roots @> jsonb_build_array(jsonb_build_object('id',t.root_id)))
+        AND t.trashed_at>now()-interval '30 days'
+      ORDER BY t.trashed_at DESC,p.id,t.item_id LIMIT $2 OFFSET $3`, [user.id,pageSize+1,offset]);
+    const tokens = new Map<string, Promise<Connection & {access:string}>>();
+    const reads = limitProviderReads(5);
+    const signal = AbortSignal.timeout(12000);
+    let partial = false;
+    const confirmed = await Promise.all(rows.slice(0,pageSize).map(row => reads.run(async () => {
+      try {
+        let token = tokens.get(row.connection_id);
+        if (!token) {
+          token = connection(user,row.connection_id).then(async entry=>({...entry,access:await validToken(entry)}));
+          tokens.set(row.connection_id,token);
+        }
+        const entry = await token;
+        const root = selectedRoot(entry,row.root_id);
+        if (!await graph.isInRecycleBin(entry.access,row.item_id,signal)) return null;
+        return {id:row.connection_id+':'+row.item_id,name:row.name,folder:row.is_folder,rootName:root.name,trashedAt:row.trashed_at};
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 404)) partial = true;
+        return null;
+      }
+    })));
+    res.json({
+      items:confirmed.filter(item=>item !== null),
+      nextOffset:rows.length > pageSize ? offset + pageSize : null,
+      partial,
+    });
+  });
+
   router.get('/search', async (req, res) => {
     const question = parse(z.string().trim().min(1).max(200), req.query.q, '검색어를 확인하세요.');
     const nameQuery = foldedName(question);
@@ -300,7 +350,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       res.write('data: ' + JSON.stringify({ results, failures: done ? failures : [], done }) + '\n\n');
     };
     const streamedPersonal = new Set<string>();
-    const reads = limitSearchReads(6);
+    const reads = limitProviderReads(6);
     const team = user.space_id
       ? searchFiles(db, user.space_id, question, 20).then((hits) => hits.map((hit) => ({
           id: hit.id as string, name: hit.name as string, location: (hit.location as string[]) ?? [],
@@ -454,6 +504,33 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     } else res.json({ results, failures });
   });
 
+  async function connectedFolderAncestors(user: Actor, current: Connection, anchor: string, token: string, signal: AbortSignal, tx?: PoolClient) {
+    const protectedIds = new Set([anchor]);
+    const roots = [current, ...(await connections(user, tx)).filter(entry=>entry.id !== current.id)]
+      .flatMap(entry=> selectedFolders(entry).map(root=>({id:root.id, current:entry.id === current.id})));
+    for (const root of roots) {
+      let id: string | null = root.id;
+      const path = new Set<string>();
+      while (id && !protectedIds.has(id)) {
+        if (path.size >= 64 || path.has(id))
+          throw new HttpError(409, '연결된 OneDrive 폴더의 경로를 확인할 수 없습니다.');
+        // An account can have connections to different Microsoft drives.
+        const item: OneDriveItem | null = await graph.get(token, id, signal).catch(error => {
+          if (!root.current && path.size === 0 && error instanceof HttpError &&
+              (error.status === 404 || error.status === 403)) return null;
+          throw error;
+        });
+        if (!item) break;
+        if (!item.folder || item.remote || item.id !== id)
+          throw new HttpError(409, '연결된 OneDrive 폴더의 경로를 확인할 수 없습니다.');
+        path.add(id);
+        id = item.parentId;
+      }
+      for (const ancestor of path) protectedIds.add(ancestor);
+    }
+    return protectedIds;
+  }
+
   router.get('/:id/folder', async (req, res) => {
     const entry = await connection(actor(res), findId(req));
     const token = await validToken(entry);
@@ -465,12 +542,17 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     if (!position.folder) throw new HttpError(404, 'OneDrive 폴더를 찾을 수 없습니다.');
     const cursor = parse(z.string().min(1).max(2048).optional(), req.query.cursor, '페이지 위치를 확인하세요.');
     const listed = await graph.list(token, id, cursor, signal);
+    const entries = listed.entries.filter(item => usable(item) && item.parentId === id && (!selecting || item.folder));
+    const protectedIds = !selecting && entries.some(item => item.folder && trashVersion(item))
+      ? await connectedFolderAncestors(actor(res), entry, anchor, token, signal).catch(() => null)
+      : null;
     res.json({
       current: publicItem(position), parentId: position.id === anchor ? null : position.parentId,
-      entries: listed.entries.filter(item => usable(item) && item.parentId === id && (!selecting || item.folder)).map(item => ({
+      entries: entries.map(item => ({
         ...publicItem(item),
-        trashVersion: !selecting && item.file && !item.folder && item.parentDriveId &&
-          (!position.parentDriveId || position.parentDriveId === item.parentDriveId) ? item.version : null,
+        trashVersion: !selecting && item.parentDriveId &&
+          (!position.parentDriveId || position.parentDriveId === item.parentDriveId) &&
+          (item.folder ? protectedIds && !protectedIds.has(item.id) : item.file) ? trashVersion(item) : null,
       })),
       cursor: listed.cursor,
     });
@@ -496,14 +578,19 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     res.json(await changeFolders(actor(res), findId(req), roots => roots.filter(root => root.id !== id)));
   });
 
-  async function openedFile(req: Request, res: Response, requireWrite = false) {
+  async function openedItem(req: Request, res: Response, requireWrite = false) {
     const entry = await connection(actor(res), findId(req));
     const root = selectedRoot(entry, req.query.root);
     const token = await validToken(entry, requireWrite);
     const signal = AbortSignal.timeout(12000);
     const item = await scope(token, signal)(root.id, itemId(req.query.item));
-    if (!item.file) throw new HttpError(404, 'OneDrive 파일을 찾을 수 없습니다.');
     return { item, token, signal, rootId:root.id };
+  }
+
+  async function openedFile(req: Request, res: Response) {
+    const opened = await openedItem(req, res);
+    if (!opened.item.file) throw new HttpError(404, 'OneDrive 파일을 찾을 수 없습니다.');
+    return opened;
   }
 
   async function isOnPersonalDrive(token: string, item: OneDriveItem, signal: AbortSignal) {
@@ -541,20 +628,45 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     res.status(201).json(publicItem(created));
   });
 
-  router.delete('/:id/file', async (req, res) => {
-    const {item, token, signal, rootId} = await openedFile(req, res, true);
-    if (item.folder || !item.version || !await isOnPersonalDrive(token, item, signal))
-      throw new HttpError(403, '이 OneDrive 파일의 휴지통 이동 권한을 확인할 수 없습니다.');
-    if (req.get('If-Match') !== item.version)
-      throw new HttpError(409, 'OneDrive 파일이 변경됐습니다. 다시 선택하세요.');
-    const version = item.version;
+  async function trashItem(req: Request, res: Response, folder: boolean) {
+    const {item, token, signal, rootId} = await openedItem(req, res, true);
+    if (folder ? !item.folder : !item.file || item.folder)
+      throw new HttpError(404, 'OneDrive 항목을 찾을 수 없습니다.');
+    const version = trashVersion(item);
+    if (!version || !await isOnPersonalDrive(token, item, signal))
+      throw new HttpError(403, '이 OneDrive 항목의 휴지통 이동 권한을 확인할 수 없습니다.');
+    if (req.get('If-Match') !== version)
+      throw new HttpError(409, 'OneDrive 항목이 변경됐습니다. 다시 선택하세요.');
+    const user = actor(res);
     await transaction(db, async tx => {
-      const current = await connection(actor(res), findId(req), tx);
+      if (folder) await lockConnectedFolders(user.id, tx);
+      const current = await connection(user, findId(req), tx);
       selectedRoot(current, rootId);
-      await graph.trashFile(token, item.id, version, signal);
+      if (folder) {
+        if ((await connectedFolderAncestors(user, current, rootId, token, signal, tx)).has(item.id))
+          throw new HttpError(409, '연결된 폴더와 그 상위 폴더는 휴지통으로 이동할 수 없습니다.');
+        if (!item.contentVersion) {
+          const children = await graph.list(token, item.id, undefined, signal);
+          if (children.entries.length || children.cursor)
+            throw new HttpError(409, '폴더 내용이 변경됐습니다. 다시 선택하세요.');
+        }
+      }
+      await tx.query(`UPDATE personal_drive_connection AS p
+        SET recent_trash=jsonb_build_array(jsonb_build_object(
+          'item_id',$2::text,'root_id',$3::text,'name',$4::text,'is_folder',$5::boolean,'trashed_at',now()
+        )) || COALESCE((
+          SELECT jsonb_agg(t.record ORDER BY t.position)
+          FROM jsonb_array_elements(p.recent_trash) WITH ORDINALITY AS t(record,position)
+          WHERE t.record->>'item_id'<>$2 AND (t.record->>'trashed_at')::timestamptz>now()-interval '30 days'
+        ), '[]'::jsonb)
+        WHERE p.id=$1`, [current.id,item.id,rootId,item.name,folder]);
+      await graph.trashItem(token, item.id, version, signal);
     });
     res.sendStatus(204);
-  });
+  }
+
+  router.delete('/:id/file', (req, res) => trashItem(req, res, false));
+  router.delete('/:id/folder', (req, res) => trashItem(req, res, true));
 
   router.get('/:id/open', async (req, res) => {
     const { item } = await openedFile(req, res);

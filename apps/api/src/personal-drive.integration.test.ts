@@ -25,7 +25,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
 
   const parentReference = (id: string, path?: string) => ({ id, driveId: 'fixture-drive', path });
   const folder = (id: string, name: string, parent?: string, path?: string) => ({
-    id, name, folder: {}, parentReference: parent ? parentReference(parent, path) : undefined,
+    id, name, folder: {}, eTag:'"' + id + '-metadata"', cTag:'"' + id + '-revision"', parentReference: parent ? parentReference(parent, path) : undefined,
   });
   const file = (id: string, name: string, parent: string, path?: string) => ({
     id, name, eTag:'"' + id + '-revision"', file: { mimeType: name.endsWith('.png') ? 'image/png' : 'text/plain' }, size: 7,
@@ -39,6 +39,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     ['provider-only', file('provider-only', 'budget-provider-only.txt', 'nested')],
     ['second', folder('second', '보관', 'root')], ['second-file', file('second-file', 'budget-photo.png', 'second')],
     ['excluded', file('excluded', 'budget-outside.txt', 'other')],
+    ['protected-parent', folder('protected-parent','연결 상위 폴더','chosen')],
+    ['protected-child', folder('protected-child','연결된 하위 폴더','protected-parent')],
     ['trash-second',file('trash-second','second-trash.txt','chosen')],
     ['trash-denied',file('trash-denied','denied-trash.txt','chosen')],
     ['far-folder', folder('far-folder', '문서 Archive', 'root', '/drive/root:')],
@@ -46,6 +48,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     ['wrong-ancestor', file('wrong-ancestor', 'budget-wrong-ancestor.txt', 'other', '/drive/root:/'+encodeURIComponent('문서'))],
   ]);
   const trashed: string[] = [];
+  const recycleBin = new Set<string>();
   let uploaded = false, attempts = 0, farFolderReads = 0, uploadAttempts = 0;
   let holdIndex: Promise<void> | undefined;
   let omitProviderOnly = false;
@@ -74,12 +77,18 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer fixture-access');
     const path = decodeURIComponent(url.pathname);
     if (path === '/v1.0/me/drive') return Response.json({id:'fixture-drive',driveType:'personal'});
+    if (url.searchParams.get('includeDeletedItems') === 'true') {
+      const target = path.split('/').at(-1)!;
+      if (recycleBin.has(target)) return Response.json({id:target,deleted:{state:'deleted'}});
+      return items.has(target) ? Response.json({id:target}) : Response.json({}, {status:404});
+    }
     if (init?.method === 'DELETE') {
       const target = path.split('/').at(-1)!;
-      assert.ok(['uploaded','trash-second','trash-denied'].includes(target));
+      assert.ok(['uploaded','trash-second','trash-denied','created-folder'].includes(target));
       assert.equal(new Headers(init.headers).get('If-Match'), '"' + target + '-revision"');
       if (target === 'trash-denied') return Response.json({}, {status:403});
       trashed.push(target);
+      recycleBin.add(target);
       items.delete(target);
       return new Response(null,{status:204});
     }
@@ -245,7 +254,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button', { name:'문서', exact:true }).click();
   await page.getByRole('button', { name:'이 폴더 연결', exact:true }).click();
   await page.getByRole('button', { name:'budget-personal.txt' }).waitFor();
-  await db.query('ALTER TABLE personal_drive_connection DROP COLUMN additional_roots, DROP COLUMN recent_uploads');
+  await db.query('ALTER TABLE personal_drive_connection DROP COLUMN additional_roots, DROP COLUMN recent_uploads, DROP COLUMN recent_trash');
   await migrate(db);
   const opened = await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=inside', { maxRedirects:0 });
   assert.equal(opened.status(), 303);
@@ -340,6 +349,9 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   }
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/thumbnail?root=chosen&item=inside')).status(),502);
   await page.getByText('폴더 연결 관리',{exact:true}).click();
+  assert.equal((await owner.request.post(origin + '/api/personal-drives/' + id + '/root', {
+    headers:{Origin:origin},data:{folder:'protected-child'},
+  })).status(),200);
   await page.getByLabel('연결된 폴더').selectOption('chosen');
   await page.getByRole('button', { name:'uploaded.txt', exact:true }).waitFor();
   const deleteUrl = (root:string,item:string) => origin + '/api/personal-drives/' + id + '/file?' + new URLSearchParams({root,item});
@@ -353,21 +365,59 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal((await owner.request.delete(deleteUrl('chosen','uploaded'),{
     headers:{...deletionHeaders,'If-Match':'"stale"'},
   })).status(),409);
+  const folderDeleteUrl = (item:string) => origin + '/api/personal-drives/' + id + '/folder?' +
+    new URLSearchParams({root:'chosen',item});
+  const deleteFolder = (item:string, revision = item) => owner.request.delete(folderDeleteUrl(item),{
+    headers:{Origin:origin,'If-Match':'"' + revision + '-revision"'},
+  });
+  assert.equal((await deleteFolder('chosen')).status(),409);
+  assert.equal((await deleteFolder('protected-parent')).status(),409);
+  const duplicateConnection = randomUUID();
+  await db.query(`INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,root_id,root_name)
+    SELECT $2,account_id,provider,sealed_token,'protected-child','같은 OneDrive의 별도 연결'
+    FROM personal_drive_connection WHERE id=$1`,[id,duplicateConnection]);
+  await db.query(`UPDATE personal_drive_connection SET additional_roots=COALESCE((
+    SELECT jsonb_agg(root) FROM jsonb_array_elements(additional_roots) root WHERE root->>'id'<>'protected-child'
+  ),'[]') WHERE id=$1`,[id]);
+  assert.equal((await deleteFolder('protected-parent')).status(),409);
+  await db.query('DELETE FROM personal_drive_connection WHERE id=$1',[duplicateConnection]);
+  assert.equal((await owner.request.post(origin + '/api/personal-drives/' + id + '/root',{
+    headers:{Origin:origin},data:{folder:'protected-child'},
+  })).status(),200);
+  assert.equal((await deleteFolder('protected-child')).status(),409);
+  assert.equal((await deleteFolder('other')).status(),404);
+  assert.equal((await deleteFolder('created-folder','stale')).status(),409);
   assert.deepEqual(trashed,[]);
+  assert.equal(await page.getByRole('checkbox',{name:'연결 상위 폴더 선택',exact:true}).count(),0);
+  assert.equal(await page.getByRole('link',{name:'OneDrive 휴지통 열기',exact:true}).getAttribute('href'),
+    'https://onedrive.live.com/recycle');
   await page.getByRole('checkbox',{name:'uploaded.txt 선택',exact:true}).check();
   await page.getByRole('checkbox',{name:'second-trash.txt 선택',exact:true}).check();
   await page.getByRole('checkbox',{name:'denied-trash.txt 선택',exact:true}).check();
-  assert.equal(await page.getByRole('checkbox',{name:'새 테스트 폴더 선택',exact:true}).count(),0);
-  await page.getByRole('button',{name:'선택한 3개 삭제',exact:true}).click();
-  const trashDialog = page.getByRole('dialog',{name:'선택한 파일을 OneDrive 휴지통으로 이동할까요?'});
+  await page.getByRole('checkbox',{name:'새 테스트 폴더 선택',exact:true}).check();
+  await page.getByRole('button',{name:'선택한 4개 삭제',exact:true}).click();
+  const trashDialog = page.getByRole('dialog',{name:'선택한 항목을 OneDrive 휴지통으로 이동할까요?'});
   await trashDialog.getByText('uploaded.txt',{exact:true}).waitFor();
   await trashDialog.getByText('second-trash.txt',{exact:true}).waitFor();
+  await trashDialog.getByText('선택한 폴더의 하위 항목도 함께 이동합니다.',{exact:true}).waitFor();
   await trashDialog.getByRole('button',{name:'휴지통으로 이동',exact:true}).click();
-  await page.getByRole('status').filter({hasText:'2개 파일을 OneDrive 휴지통으로 이동했습니다.'}).waitFor();
+  await page.getByRole('status').filter({hasText:'3개 항목을 OneDrive 휴지통으로 이동했습니다.'}).waitFor();
   await page.getByRole('button',{name:'uploaded.txt',exact:true}).waitFor({state:'hidden'});
   await page.getByRole('alert').getByText(/denied-trash.txt/).waitFor();
   assert.ok(await page.getByRole('checkbox',{name:'denied-trash.txt 선택',exact:true}).isChecked());
-  assert.deepEqual(trashed.sort(),['trash-second','uploaded']);
+  await page.getByRole('button',{name:'새 테스트 폴더',exact:true}).waitFor({state:'hidden'});
+  assert.deepEqual(trashed.sort(),['created-folder','trash-second','uploaded']);
+  const trashListUrl = origin + '/api/personal-drives/trash';
+  const ownTrash = await (await owner.request.get(trashListUrl)).json();
+  assert.deepEqual(ownTrash.items.map((item:{name:string})=>item.name).sort(),['second-trash.txt','uploaded.txt','새 테스트 폴더'].sort());
+  assert.deepEqual((await (await other.request.get(trashListUrl)).json()).items,[]);
+  recycleBin.delete('trash-second');
+  assert.equal((await (await owner.request.get(trashListUrl)).json()).items
+    .some((item:{name:string})=>item.name==='second-trash.txt'),false);
+
+  assert.equal((await owner.request.delete(origin + '/api/personal-drives/' + id + '/root?root=protected-child',{
+    headers:{Origin:origin},
+  })).status(),200);
 
 
   async function uploadFresh(folderId: string, name: string) {
@@ -517,6 +567,12 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal((await owner.request.delete(origin + '/api/personal-drives/' + id + '/root?root=second', { headers:{ Origin:origin } })).status(),200);
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/preview?root=second&item=second-file')).status(),404);
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/folder')).status(),200);
+  await page.locator('#desktop-sidebar').getByRole('button',{name:'휴지통',exact:true}).click();
+  await page.getByRole('button',{name:'개인 OneDrive',exact:true}).click();
+  const personalTrash = page.getByRole('region',{name:'개인 OneDrive 휴지통',exact:true});
+  await personalTrash.getByText('새 테스트 폴더',{exact:true}).waitFor();
+  await personalTrash.getByRole('link',{name:'OneDrive 휴지통 열기',exact:true}).waitFor();
+  assert.equal(await personalTrash.getByRole('button',{name:'휴지통 비우기',exact:true}).count(),0);
   await nav.getByRole('button', {name:'플러그인', exact:true}).click();
   await page.getByRole('button', {name:'내 연결',exact:true}).click();
   await page.getByRole('button', {name:'연결 해제',exact:true}).click();
