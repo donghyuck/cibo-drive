@@ -1,5 +1,5 @@
-import { ArrowLeft, ArrowUpRight, Cloud, File, Folder, Plus, Search, Upload, X } from 'lucide-react';
-import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowLeft, ArrowUpRight, ChevronRight, Cloud, File, Folder, Plus, Search, Settings2, X } from 'lucide-react';
+import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, apiResponse, filePreviewUrl, post, uploadFile } from './drive-api';
 import { useDriveLocale } from './drive-language';
 import { fileSize } from './file-table';
@@ -10,6 +10,10 @@ import { ContentSkeleton } from './content-skeleton';
 import { FileInformation } from './file-information';
 import { WorkspacePage } from '../design-preview/workspace-page';
 import { OneDriveLogo } from '../design-preview/onedrive-logo';
+import { FileDropNotice, useFileDrop } from '../design-preview/file-drop';
+import { FileLayoutSwitch } from './workspace-buttons';
+import { UploadProgressButton } from './upload-progress-button';
+import { recentDocuments, recordRecentDocument } from './recent-documents';
 
 export type PersonalWorkspace = 'plugins' | 'personal' | 'storage-search';
 type DriveRoot = { id: string; name: string };
@@ -28,8 +32,9 @@ type SearchResult = {
 const base = 'personal-drives';
 const connectionName = (connection: Connection) => connection.rootName ? 'OneDrive · ' + connection.rootName : 'OneDrive';
 
-export function PersonalDriveWorkspace({ mode, onMode, notice, initialConnection, initialRoot, onConnections }: {
+export function PersonalDriveWorkspace({ mode, accountId, onMode, notice, initialConnection, initialRoot, onConnections }: {
   mode: PersonalWorkspace;
+  accountId:string;
   initialConnection?:string;initialRoot?:string;
   onMode: (mode: PersonalWorkspace) => void;
   onConnections: (connections: Connection[]) => void;
@@ -108,6 +113,12 @@ export function PersonalDriveWorkspace({ mode, onMode, notice, initialConnection
     </article>) : <p>{label('연결된 OneDrive가 없습니다.','No OneDrive accounts connected.')}</p>)}
   </WorkspacePage>;
 
+  if (mode === 'personal' && active) return <PersonalFolder key={active.id} accountId={accountId} connection={active} initialRoot={initialRoot}
+    onBack={() => { setSelected(undefined); setPluginTab('connected'); onMode('plugins'); }}
+    onChange={updated => setCatalog(current => current && ({
+      ...current, connections: current.connections.map(item => item.id === updated.id ? updated : item),
+    }))} />;
+
   const title = mode === 'personal' ? label('개인 저장소','Personal storage') : label('통합 검색','Search across storage');
   return (
     <section className="personal-workspace" aria-labelledby="personal-workspace-title">
@@ -134,25 +145,26 @@ export function PersonalDriveWorkspace({ mode, onMode, notice, initialConnection
           ))}
         </ul> : <p>{label('플러그인에서 연결한 저장소가 여기에 표시됩니다.', 'Storage connected in Plugins appears here.')}</p>
       )}
-      {mode === 'personal' && active && (
-        <PersonalFolder key={active.id} connection={active} initialRoot={initialRoot} onBack={() => { setSelected(undefined); setPluginTab('connected'); onMode('plugins'); }}
-          onChange={(updated) => setCatalog(current => current && ({
-            ...current, connections: current.connections.map(item => item.id === updated.id ? updated : item),
-          }))} />
-      )}
       {mode === 'storage-search' && <StorageSearch />}
     </section>
   );
 }
 
-function PersonalFolder({ connection, onBack, onChange, initialRoot }: {
-  initialRoot?:string; connection: Connection; onBack: () => void; onChange: (connection: Connection) => void;
+function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }: {
+  accountId:string; initialRoot?:string; connection: Connection; onBack: () => void; onChange: (connection: Connection) => void;
 }) {
   const { label } = useDriveLocale();
   const [folder, setFolder] = useState<string>();
   const [rootId, setRootId] = useState<string|undefined>(initialRoot);
   const [adding, setAdding] = useState(false);
   const [selectedFile, setSelectedFile] = useState<string>();
+  const [layout, setLayout] = useState<'list'|'grid'>('list');
+  const [tab, setTab] = useState<'files'|'recent'>('files');
+  const [query, setQuery] = useState('');
+  const [connectionOpen, setConnectionOpen] = useState(false);
+  const [recentRevision, setRecentRevision] = useState(0);
+  const picker = useRef<HTMLInputElement>(null);
+  const lastRow = useRef<HTMLButtonElement>(null);
   const [result, setResult] = useState<FolderPage>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -169,7 +181,27 @@ function PersonalFolder({ connection, onBack, onChange, initialRoot }: {
   const root = roots.find(item => item.id === rootId) ?? roots[0];
   const selectedId = root?.id;
   const selecting = adding || !selectedId;
-  const inspected = result?.entries.find(item => item.id === selectedFile && !item.folder);
+  const recentScope = 'onedrive:' + accountId + ':' + connection.id + ':' + (selectedId ?? '');
+  const [recent, setRecent] = useState<ReturnType<typeof recentDocuments>>([]);
+  useEffect(() => { setRecent(recentDocuments(recentScope)); }, [recentScope, recentRevision]);
+  useEffect(() => {
+    try { if (localStorage.getItem('cibo.onedrive.layout') === 'grid') setLayout('grid'); } catch {}
+  }, []);
+  const entries = result?.entries ?? [];
+  const currentPath = root ? [root.name, ...(result && root.id !== result.current.id ? [result.current.name] : [])] : [];
+  const shown = (tab === 'files' || selecting ? entries : recent.map(item => ({
+    ...item, folder:false, size:null, mimeType:null, createdAt:null, modifiedAt:null, preview:null,
+  } satisfies Entry))).filter(item => item.name.normalize('NFC').toLocaleLowerCase().includes(query.trim().normalize('NFC').toLocaleLowerCase()));
+  const inspected = shown.find(item => item.id === selectedFile && !item.folder);
+  function showFiles(next: 'files'|'recent') {
+    setSelectedFile(undefined);
+    setQuery('');
+    setTab(next);
+  }
+  function changeFolder(next?: string) {
+    showFiles('files');
+    setFolder(next);
+  }
   useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams();
@@ -219,66 +251,85 @@ function PersonalFolder({ connection, onBack, onChange, initialRoot }: {
       setBusy(false);
     }
   }
+  function uploadSelected(files: File[]) {
+    if (!result || !selectedId || !files.length || busy || loading || selecting || tab !== 'files') return;
+    if (files.length > 1) {
+      setError(label('한 번에 파일 하나를 선택하세요.', 'Choose one file at a time.'));
+      return;
+    }
+    void upload(files[0], {folder:result.current.id, root:selectedId, label:['OneDrive', ...currentPath].join(' / ')});
+  }
+  const fileDrop = useFileDrop(Boolean(result && selectedId && !selecting && !busy && !loading && tab === 'files'), uploadSelected);
+  const title = root && !selecting ? 'OneDrive · ' + root.name : label('OneDrive 폴더 선택','Select a OneDrive folder');
   return (
-    <div>
-      <div className="personal-folder-bar">
-        <button type="button" disabled={busy} onClick={onBack}>
-          <ArrowLeft size={16} aria-hidden />{label('연결 관리로 돌아가기', 'Back to connections')}
+    <WorkspacePage title={title} scene="personal" dragHandlers={fileDrop.handlers}
+      breadcrumb={!selecting && root && <nav className="personal-path" aria-label={label('원본 폴더 경로','Original folder path')}>
+        {result?.parentId ? <>
+          <button type="button" disabled={busy || loading} onClick={() => changeFolder()}>{root.name}</button>
+          <ChevronRight size={14} aria-hidden />
+          <span aria-current="location">{result.current.name}</span>
+        </> : <span aria-current="location">{label('내 파일','My files')}</span>}
+      </nav>}
+      action={!selecting && <button type="button" className="drive-connection-trigger"
+        aria-label={label('연결 정보','Connection details')} title={label('연결 정보','Connection details')}
+        aria-expanded={connectionOpen} aria-controls="onedrive-connection-controls"
+        onClick={() => setConnectionOpen(open => !open)}><Settings2 size={16} aria-hidden /></button>}>
+      {!selecting && root && <div id="onedrive-connection-controls" className="personal-root-controls personal-actions" hidden={!connectionOpen}>
+        <button type="button" disabled={busy} onClick={onBack}>{label('연결 관리로 돌아가기', 'Back to connections')}</button>
+        {roots.length > 1 && <label>
+          {label('연결된 폴더','Connected folder')}
+          <select value={root.id} disabled={busy} onChange={event => { setRootId(event.target.value); changeFolder(); }}>
+            {roots.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>}
+        <button type="button" disabled={busy} onClick={() => { changeFolder(); setAdding(true); }}>
+          <Plus size={16} aria-hidden />{label('폴더 추가','Add folder')}
         </button>
-        <h2>{result?.current.name || connectionName(connection)}</h2>
-        <div className="personal-actions">
-          {result?.parentId && <button type="button" disabled={busy || loading} onClick={() => setFolder(result.parentId ?? undefined)}>
-            {label('상위 폴더', 'Parent folder')}
-          </button>}
-          {selecting && result && (
-            <button type="button" className="primary" disabled={busy || loading} onClick={() => void run(async () => {
-              const updated = await post(path + '/root', { folder: result.current.id });
-              onChange(updated);
-              setRootId(result.current.id);
-              setFolder(undefined);
-              setAdding(false);
-            })}>{label('이 폴더 연결', 'Connect this folder')}</button>
-          )}
-          {selecting && root && (
-            <button type="button" disabled={busy} onClick={() => { setFolder(undefined); setAdding(false); }}>
-              {label('취소', 'Cancel')}
-            </button>
-          )}
-          {!selecting && result && (
-            <label className="personal-upload">
-              <Upload size={16} aria-hidden />
-              {label('파일 업로드', 'Upload file')}
-              <input type="file" disabled={busy || loading} onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = '';
-                if (!file || !selectedId) return;
-                const destination = [root.name, ...(root.id===result.current.id ? [] : [result.current.name])].join(' / ');
-                void upload(file,{folder:result.current.id,root:selectedId,label:'OneDrive / ' + destination});
-              }} />
-            </label>
-          )}
-        </div>
-      </div>
-      {!selecting && root && (
-        <div className="personal-root-controls personal-actions">
-          {roots.length > 1 && (
-            <label>
-              {label('연결된 폴더', 'Connected folder')}
-              <select value={root.id} disabled={busy} onChange={event => { setRootId(event.target.value); setFolder(undefined); }}>
-                {roots.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
-          )}
-          <button type="button" disabled={busy} onClick={() => { setFolder(undefined); setAdding(true); }}>
-            <Plus size={16} aria-hidden />{label('폴더 추가', 'Add folder')}
+        <button type="button" disabled={busy} onClick={() => void run(async () => {
+          onChange(await api(path + '/root?' + new URLSearchParams({root:root.id}), {method:'DELETE'}));
+          setRootId(undefined);
+          changeFolder();
+        })}>{label('이 폴더 연결 해제','Disconnect this folder')}</button>
+      </div>}
+      <div className="personal-file-tools workspace-action-bar">
+        {selecting ? <>
+          <button type="button" disabled={busy} onClick={onBack}>
+            <ArrowLeft size={16} aria-hidden />{label('연결 관리로 돌아가기','Back to connections')}
           </button>
-          <button type="button" disabled={busy} onClick={() => void run(async () => {
-            onChange(await api(path + '/root?' + new URLSearchParams({ root: root.id }), { method: 'DELETE' }));
-            setRootId(undefined);
-            setFolder(undefined);
-          })}>{label('이 폴더 연결 해제', 'Disconnect this folder')}</button>
-        </div>
-      )}
+          {result && <button type="button" className="primary" disabled={busy || loading} onClick={() => void run(async () => {
+            const updated = await post(path + '/root', {folder:result.current.id});
+            onChange(updated);
+            setRootId(result.current.id);
+            changeFolder();
+            setAdding(false);
+          })}>{label('이 폴더 연결','Connect this folder')}</button>}
+          {root && <button type="button" disabled={busy} onClick={() => { changeFolder(); setAdding(false); }}>
+            {label('취소','Cancel')}
+          </button>}
+        </> : <div className="plugin-switch" role="group" aria-label={label('파일 보기','File views')}>
+          <button type="button" aria-pressed={tab === 'files'} onClick={() => showFiles('files')}>{label('내 파일','My files')}</button>
+          <button type="button" aria-pressed={tab === 'recent'} onClick={() => showFiles('recent')}>{label('최근 열어본 파일','Recently opened')}</button>
+        </div>}
+        {(selecting || tab === 'files') && result?.parentId && <button type="button" disabled={busy || loading}
+          onClick={() => changeFolder(result.parentId ?? undefined)}><ArrowLeft size={16} aria-hidden />{label('상위 폴더','Parent folder')}</button>}
+        {!selecting && <>
+          <label><Search size={16} aria-hidden /><input type="search" aria-label={label('파일 이름 검색','Search filenames')}
+            placeholder={label('파일 이름 검색','Search filenames')} value={query} onChange={event => setQuery(event.target.value)} /></label>
+          <FileLayoutSwitch className="personal-layout-switch" layout={layout} onChange={next => {
+            setLayout(next);
+            try { localStorage.setItem('cibo.onedrive.layout', next); } catch {}
+          }} />
+          {tab === 'files' && result && <>
+            <UploadProgressButton state={uploadBusy ? 'pending' : 'idle'} disabled={busy || loading} onClick={() => picker.current?.click()} />
+            <input type="file" hidden ref={picker} aria-label={label('파일 업로드','Upload file')} disabled={busy || loading}
+              onChange={event => {
+                uploadSelected(Array.from(event.currentTarget.files ?? []));
+                event.currentTarget.value = '';
+              }} />
+          </>}
+        </>}
+      </div>
+      {fileDrop.active && <FileDropNotice>{label('이 폴더에 파일 놓기','Drop a file in this folder')}</FileDropNotice>}
       {selecting && <p className="personal-muted">{label('이 폴더와 하위 항목을 Cibo Drive에서 사용할 수 있습니다.', 'Cibo Drive can access this folder and its descendants.')}</p>}
       {error && <p role="alert">{error}</p>}
       {uploadWarning && <p role="status">{uploadWarning}</p>}
@@ -287,27 +338,43 @@ function PersonalFolder({ connection, onBack, onChange, initialRoot }: {
         retry={()=>{if(uploadFailure) void upload(uploadFailure.file, uploadFailure.destination);}}
         dismiss={()=>setUploadFailure(null)} />
       {busy && !uploadBusy && <p role="status">{label('OneDrive 요청을 처리하는 중…', 'Working with OneDrive…')}</p>}
-      {result && !result.entries.length && <p>{label('표시할 항목이 없습니다.', 'No items to display.')}</p>}
-      {result && (
-        <div className={inspected ? 'personal-file-layout with-details' : 'personal-file-layout'}>
-          <ul className="personal-list">
-            {result.entries.map((entry) => (
-              <li key={entry.id} className={inspected?.id === entry.id ? 'personal-file-selected' : undefined}>
-                {entry.folder ? <span className="personal-provider-icon"><Folder size={19} aria-hidden /></span>
-                  : <PersonalThumbnail key={selectedId + entry.id}
-                      url={fileUrl(path, selectedId!, entry.id, 'thumbnail')} />}
-                <button className="personal-item-link" type="button" disabled={busy || loading}
-                  aria-pressed={entry.folder ? undefined : inspected?.id === entry.id}
-                  onClick={() => entry.folder ? setFolder(entry.id) : setSelectedFile(entry.id)}>{entry.name}</button>
-                {entry.size != null && !entry.folder && <small className="personal-muted">{fileSize(entry.size)}</small>}
-              </li>
-            ))}
-          </ul>
-          {inspected && selectedId && <PersonalFileDetails key={selectedId + inspected.id} entry={inspected}
-            path={path} root={selectedId} onClose={() => setSelectedFile(undefined)} />}
+      {(result || tab === 'recent') && <div className="personal-split" data-preview={Boolean(inspected)}>
+        <div className="personal-file-list" data-layout={selecting ? 'list' : layout} aria-busy={loading}>
+          {(layout === 'list' || selecting) && <div className="personal-list-head">
+            <span>{label('이름','Name')}</span><span>{tab === 'recent' ? label('위치','Location') : label('종류','Type')}</span>
+          </div>}
+          {shown.map(entry => <button type="button" key={entry.id} className="personal-file-row"
+            data-folder={entry.folder} title={entry.name} disabled={busy || loading}
+            aria-pressed={entry.folder ? undefined : inspected?.id === entry.id} onClick={event => {
+              if (entry.folder) { changeFolder(entry.id); return; }
+              lastRow.current = event.currentTarget;
+              setSelectedFile(entry.id);
+              if (tab === 'files' && selectedId) {
+                recordRecentDocument(recentScope, {id:entry.id, name:entry.name, path:currentPath});
+                setRecentRevision(n => n + 1);
+              }
+            }}>
+            {!entry.folder && selectedId && layout === 'grid' && <span className="personal-card-art">
+              <PersonalThumbnail url={fileUrl(path, selectedId, entry.id, 'thumbnail', true)} />
+            </span>}
+            <span className="personal-card-title">
+              {entry.folder ? <Folder size={20} aria-hidden />
+                : layout === 'list' && selectedId ? <PersonalThumbnail url={fileUrl(path, selectedId, entry.id, 'thumbnail')} /> : null}
+              <strong>{entry.name}</strong>
+              {entry.folder && layout === 'grid' && <ChevronRight size={15} className="personal-folder-arrow" aria-hidden />}
+            </span>
+            <small aria-hidden="true">{tab === 'recent' ? recent.find(item => item.id === entry.id)?.path.join(' / ')
+              : entry.folder ? label('폴더','Folder') : entry.name.split('.').at(-1)?.toUpperCase()}</small>
+          </button>)}
+          {!shown.length && !loading && <p>{query ? label('불러온 항목에서 일치하는 파일이 없습니다.','No matches in the loaded items.')
+            : tab === 'recent' ? label('최근 열어본 파일이 없습니다.','No recently opened files.')
+            : label('이 폴더가 비어 있습니다.','This folder is empty.')}</p>}
         </div>
-      )}
-      {result?.cursor && (
+        {inspected && selectedId && <PersonalFileDetails key={selectedId + inspected.id} entry={inspected} path={path} root={selectedId}
+          location={tab === 'recent' ? recent.find(item => item.id === inspected.id)?.path.join(' / ') : currentPath.join(' / ')}
+          onClose={() => { setSelectedFile(undefined); lastRow.current?.focus(); }} />}
+      </div>}
+      {tab === 'files' && result?.cursor && (
         <button type="button" disabled={busy || loading} onClick={() => void run(async () => {
           const query = new URLSearchParams({ folder: result.current.id, cursor: result.cursor! });
           if (selecting) query.set('select', '1');
@@ -316,7 +383,7 @@ function PersonalFolder({ connection, onBack, onChange, initialRoot }: {
           setResult({ ...next, entries: [...new Map([...result.entries, ...next.entries].map((entry) => [entry.id, entry])).values()] });
         })}>{label('더 불러오기', 'Load more')}</button>
       )}
-    </div>
+    </WorkspacePage>
   );
 }
 
@@ -336,30 +403,63 @@ function PersonalThumbnail({ url }: { url: string }) {
   );
 }
 
+function PreviewDetailsPanel({onClose, children}: {onClose: () => void; children: ReactNode}) {
+  const {label} = useDriveLocale();
+  const [closing, setClosing] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function close() {
+    if (timer.current !== undefined) return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      onClose();
+      return;
+    }
+    setClosing(true);
+    timer.current = setTimeout(onClose, 160);
+  }
+  return <aside className="personal-file-details" aria-label={label('파일 정보','File details')}
+    data-closing={closing || undefined} onKeyDown={event => {
+      if (event.key === 'Escape') { event.stopPropagation(); close(); }
+    }}>
+    <header>
+      <h2>{label('파일 정보','File details')}</h2>
+      <button type="button" disabled={closing} onClick={close} aria-label={label('파일 정보 닫기','Close file details')}>
+        <X size={18} aria-hidden />
+      </button>
+    </header>
+    {children}
+  </aside>;
+}
+
+function PreviewMedia({src, alt, pdf = false, fallback}: {src:string;alt:string;pdf?:boolean;fallback?:string}) {
+  const {label} = useDriveLocale();
+  const [status, setStatus] = useState<'loading'|'ready'|'failed'>('loading');
+  if (status === 'failed' && fallback)
+    return <PreviewMedia key={fallback} src={fallback} alt={alt} />;
+  return <div className="personal-file-preview" data-preview-state={status}>
+    {status === 'loading' && <div className="personal-preview-loading">
+      <div className="personal-preview-skeleton" aria-hidden="true" />
+      <progress aria-label={label('미리보기 불러오는 중','Loading preview')} />
+    </div>}
+    {status === 'failed' ? <File size={28} aria-hidden /> : pdf
+      ? <iframe title={label('PDF 미리보기','PDF preview')} src={src} onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} />
+      : <img src={src} alt={alt} decoding="async" onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} />}
+  </div>;
+}
+
 function PersonalFileDetails({ entry, path, root, onClose, location }: {
   entry: Pick<Entry, 'id'|'name'|'preview'> & Partial<Pick<Entry, 'size'|'mimeType'|'createdAt'|'modifiedAt'>>;
   path: string; root: string; onClose: () => void; location?: string;
 }) {
   const { label } = useDriveLocale();
-  const [failed, setFailed] = useState(false);
   const preview = fileUrl(path, root, entry.id, 'preview');
   const thumbnail = fileUrl(path, root, entry.id, 'thumbnail', true);
   const date = (value: string) => new Date(value).toLocaleString(label('ko-KR', 'en-US'));
   const fileType = entry.name.match(/\.([^.]+)$/)?.[1].toUpperCase() ?? entry.mimeType;
   return (
-    <aside className="personal-file-details" aria-labelledby="personal-file-details-title">
-      <header>
-        <h2 id="personal-file-details-title">{label('파일 정보', 'File details')}</h2>
-        <button type="button" onClick={onClose} aria-label={label('파일 정보 닫기', 'Close file details')}>
-          <X size={18} aria-hidden />
-        </button>
-      </header>
-      <div className="personal-file-preview">
-        {entry.preview === 'pdf' ? <iframe title={label('PDF 미리보기', 'PDF preview')} src={preview} loading="lazy" />
-          : entry.preview === 'image' && !failed
-            ? <img src={preview} alt={entry.name} decoding="async" onError={() => setFailed(true)} />
-            : <PersonalThumbnail url={thumbnail} />}
-      </div>
+    <PreviewDetailsPanel onClose={onClose}>
+      <PreviewMedia src={entry.preview ? preview : thumbnail} alt={entry.name}
+        pdf={entry.preview === 'pdf'} fallback={entry.preview === 'image' ? thumbnail : undefined} />
       <h3>{entry.name}</h3>
       <dl>
         {fileType && <><dt>{label('형식', 'Type')}</dt><dd>{fileType}</dd></>}
@@ -371,7 +471,7 @@ function PersonalFileDetails({ entry, path, root, onClose, location }: {
       <a className="personal-item-link" href={fileUrl(path, root, entry.id, 'open')} target="_blank" rel="noreferrer">
         {label('OneDrive에서 원문 열기', 'Open original in OneDrive')}<ArrowUpRight size={14} aria-hidden />
       </a>
-    </aside>
+    </PreviewDetailsPanel>
   );
 }
 
@@ -402,16 +502,8 @@ function SearchFileDetails({hit, onClose}: {hit: SearchHit; onClose: () => void}
   const original = '/api/files/' + encodeURIComponent(hit.id);
   const reader = extension === 'pdf' || extension === 'epub' || extension === 'md';
   const viewer = reader ? '/?' + new URLSearchParams({read:'1',file:hit.id}) : filePreviewUrl(hit.id);
-  return <aside className="personal-file-details" aria-label={label('파일 정보','File details')}>
-    <header>
-      <h2>{label('파일 정보','File details')}</h2>
-      <button type="button" onClick={onClose} aria-label={label('파일 정보 닫기','Close file details')}><X size={18} aria-hidden /></button>
-    </header>
-    <div className="personal-file-preview">
-      {extension === 'pdf'
-        ? <iframe title={label('PDF 미리보기','PDF preview')} src={original + '/preview'} loading="lazy" />
-        : <PersonalThumbnail url={original + '/thumbnail'} />}
-    </div>
+  return <PreviewDetailsPanel onClose={onClose}>
+    <PreviewMedia src={original + (extension === 'pdf' ? '/preview' : '/thumbnail')} alt={hit.name} pdf={extension === 'pdf'} />
     <h3>{hit.name}</h3>
     <FileInformation file={hit} />
     <div className="search-file-actions">
@@ -421,7 +513,7 @@ function SearchFileDetails({hit, onClose}: {hit: SearchHit; onClose: () => void}
       </a>
       <a className="personal-item-link" href={original}>{label('원본 다운로드','Download original')}</a>
     </div>
-  </aside>;
+  </PreviewDetailsPanel>;
 }
 
 async function* storageSearchProgress(response: Response) {

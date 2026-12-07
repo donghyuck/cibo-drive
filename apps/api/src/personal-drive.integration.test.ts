@@ -252,11 +252,33 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal(recentSearch.status(),200);
   assert.ok((await recentSearch.json()).results.some((hit: { name: string }) => hit.name === 'uploaded.txt'));
 
+  await page.getByRole('heading',{name:'OneDrive · 문서',exact:true}).waitFor();
+  await page.getByRole('button',{name:'격자 보기',exact:true}).click();
+  assert.equal(await page.locator('.personal-file-list[data-layout="grid"]').count(),1);
+  await page.getByRole('button',{name:'목록 보기',exact:true}).click();
+  const personalSearch = page.getByRole('searchbox',{name:'파일 이름 검색',exact:true});
+  await personalSearch.fill('uploaded');
+  assert.equal(await page.getByRole('button',{name:'budget-personal.txt',exact:true}).count(),0);
+  await page.getByRole('button',{name:'uploaded.txt',exact:true}).click();
+  await page.getByRole('button',{name:'최근 열어본 파일',exact:true}).click();
+  await page.getByRole('button',{name:'uploaded.txt',exact:true}).waitFor();
+  await page.getByRole('button',{name:'내 파일',exact:true}).click();
+
+  await page.getByRole('button',{name:'연결 정보',exact:true}).click();
   await page.getByRole('button', { name:'폴더 추가', exact:true }).click();
   await page.getByRole('button', { name:'보관', exact:true }).click();
   await page.getByRole('button', { name:'이 폴더 연결', exact:true }).click();
+  let releasePreview!: () => void;
+  const previewHold = new Promise<void>(resolve => { releasePreview = resolve; });
+  await page.route(url => url.pathname === '/api/personal-drives/' + id + '/preview' && url.searchParams.get('item') === 'second-file',
+    async route => { await previewHold; await route.continue(); }, {times:1});
   await page.getByRole('button', { name:'budget-photo.png', exact:true }).click();
   const details = page.getByRole('complementary', { name:'파일 정보' });
+  try {
+    await details.getByRole('progressbar',{name:'미리보기 불러오는 중'}).waitFor();
+    assert.equal(await details.locator('.personal-preview-skeleton').count(),1);
+  } finally { releasePreview(); }
+  await details.getByRole('progressbar',{name:'미리보기 불러오는 중'}).waitFor({state:'hidden'});
   await details.getByRole('link', { name:'OneDrive에서 원문 열기' }).waitFor();
   await details.getByText('수정일', { exact:true }).waitFor();
   await details.locator('img').evaluate(image => image.decode());
@@ -340,6 +362,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   const searchDetails = page.getByRole('complementary',{name:'파일 정보'});
   assert.match((await searchDetails.getByRole('link',{name:'전용 뷰어에서 열기'}).getAttribute('href'))!, /^\/\?read=1&file=/);
   await searchDetails.getByRole('button',{name:'파일 정보 닫기'}).click();
+  await searchDetails.waitFor({state:'hidden'});
   assert.ok(await teamHit.evaluate(element => element === document.activeElement));
   await page.getByRole('button', { name:'budget-photo.png',exact:true }).click();
   const personalDetails = page.getByRole('complementary',{name:'파일 정보'});

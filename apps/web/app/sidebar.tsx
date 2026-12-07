@@ -6,7 +6,6 @@ import { useDriveLocale } from './drive-language';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ArrowUpRight,
-  TriangleAlert,
   BookOpen,
   ChevronRight,
   Check,
@@ -47,18 +46,14 @@ type SidebarProps = {
   onNavigate: (view: WorkspaceView) => void;
   onPlugins: () => void;
   onSettings: () => void;
-  backupWarning?: string;
-  onBackup: () => void;
   onLogout: () => void;
 };
 function Brand() {
   return <div className="brand"><img src="/icon.png" alt="" width="26" height="26" /><strong>Cibo Drive</strong></div>;
 }
-function AccountMenu({ user, onSettings, onLogout, backupWarning, onBackup }: {
+function AccountMenu({ user, onSettings, onLogout }: {
   user: NonNullable<SidebarProps['user']>;
   onSettings: () => void;
-  backupWarning?: string;
-  onBackup: () => void;
   onLogout: () => void;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
@@ -79,7 +74,6 @@ function AccountMenu({ user, onSettings, onLogout, backupWarning, onBackup }: {
     action();
   }
   const {label} = useDriveLocale();
-  const backupLabel = label('백업 확인 필요','Backup needs attention');
   const role = {admin:label('관리자','Administrator'),editor:label('편집자','Editor'),viewer:label('조회자','Viewer')}[user.role];
   return (
     <details
@@ -97,8 +91,7 @@ function AccountMenu({ user, onSettings, onLogout, backupWarning, onBackup }: {
         }
       }}
     >
-      <summary ref={trigger} aria-label={label('계정 메뉴','Account menu')}
-        aria-description={backupWarning ? backupLabel : undefined} title={backupWarning ? user.email + ' · ' + backupLabel : user.email}>
+      <summary ref={trigger} aria-label={label('계정 메뉴','Account menu')} title={user.email}>
         <span className="avatar" aria-hidden="true">
           {user.picture && user.picture !== failedPicture ? (
             <img src={user.picture} alt="" width={28} height={28} referrerPolicy="no-referrer"
@@ -106,7 +99,6 @@ function AccountMenu({ user, onSettings, onLogout, backupWarning, onBackup }: {
           ) : user.email.slice(0, 1).toUpperCase()}
         </span>
         <span className="account-menu-name">{user.email.split('@')[0]}</span>
-        {backupWarning && <TriangleAlert className="account-backup-marker" size={16} aria-hidden="true" />}
         <ChevronUp className="account-menu-chevron" aria-hidden="true" />
       </summary>
       <div className="account-popover">
@@ -114,9 +106,6 @@ function AccountMenu({ user, onSettings, onLogout, backupWarning, onBackup }: {
           <strong>{user.email}</strong>
           <small>{role}</small>
         </div>
-        {backupWarning && <button type="button" className="account-backup-warning" onClick={() => run(onBackup)}>
-          <TriangleAlert aria-hidden="true" />{backupLabel}
-        </button>}
         <button onClick={() => run(onSettings)}><Settings2 />{label('설정','Settings')}</button>
         <details className="account-help" onKeyDown={event => {
           if (event.key !== 'Escape' || !event.currentTarget.open) return;
@@ -149,7 +138,7 @@ const minWidth = 184;
 const maxWidth = 420;
 const clampWidth = (width: number) => Math.max(minWidth, Math.min(maxWidth, width));
 
-export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots, personalRoots=[], currentRoot, onRoot, onNavigate, onPlugins, onSettings, backupWarning, onBackup, onLogout, switchingTeam, onTeam }: SidebarProps) {
+export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots, personalRoots=[], currentRoot, onRoot, onNavigate, onPlugins, onSettings, onLogout, switchingTeam, onTeam }: SidebarProps) {
   const [compact, setCompact] = useState(false);
   const [width, setWidth] = useState(initialWidth);
   const [open, setOpen] = useState(false);
@@ -326,7 +315,7 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
       </button>}
     </nav>
   );
-  const profile = <AccountMenu user={user} backupWarning={backupWarning} onBackup={() => select(onBackup)} onSettings={() => select(onSettings)} onLogout={() => select(onLogout)} />;
+  const profile = <AccountMenu user={user} onSettings={() => select(onSettings)} onLogout={() => select(onLogout)} />;
   const footer = (
     <div className="rail-footer">
       {canTrash && <nav aria-label={label('보조 메뉴','Secondary navigation')}>
