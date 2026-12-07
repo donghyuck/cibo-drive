@@ -1991,10 +1991,10 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const retryEpub = await catalogueFixture('서지 읽기 재시도.epub','기존에 추출된 원문');
   assert.equal((await post(refreshCatalog,master,{fileIds:[retryEpub]})).status,202);
   assert.equal(await catalogNext(db,undefined,undefined,async()=>{throw new Error('fixture unavailable');}),true);
-  const failure = await catalogFor(retryEpub);
-  assert.equal(failure.ready,true);
-  assert.ok(failure.catalogError);
-  assert.equal(failure.extracts[0].text,'기존에 추출된 원문');
+  const bibliographyFailure = await catalogFor(retryEpub);
+  assert.equal(bibliographyFailure.ready,true);
+  assert.ok(bibliographyFailure.catalogError);
+  assert.equal(bibliographyFailure.extracts[0].text,'기존에 추출된 원문');
   const retryStatus = 'admin/catalog/reprocess?ids='+retryEpub;
   assert.deepEqual(await (await request(retryStatus,master)).json(),{pending:0,failed:1,completed:0,unavailable:0});
   assert.equal((await post(refreshCatalog,master,{fileIds:[retryEpub]})).status,202);
