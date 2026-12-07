@@ -197,7 +197,8 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   const selectedId = root?.id;
   const selecting = adding || !selectedId;
   const permissions = useOneDrivePermissions(path, selectedId);
-  const canUploadFiles = permissions?.permissions?.canCreateFiles === true;
+  // Keep existing uploads available while permission lookup is unavailable; OneDrive still authorizes the upload.
+  const canUploadFiles = permissions?.permissions?.canCreateFiles !== false;
   const canChooseFiles = !selecting && tab === 'files' && permissions?.permissions?.canTrashFiles === true;
   const recentScope = 'onedrive:' + accountId + ':' + connection.id + ':' + (selectedId ?? '');
   const [recent, setRecent] = useState<ReturnType<typeof recentDocuments>>([]);
