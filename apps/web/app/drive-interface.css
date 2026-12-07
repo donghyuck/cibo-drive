@@ -1126,7 +1126,7 @@ dialog.preview::backdrop {
   border-inline-end: 1px solid var(--line);
 }
 .file-table .file-table-resize:is(:focus-visible, :hover)::after { border-color: var(--accent); }
-.file-table td:first-child > button { width: 100%; min-width: 0; padding: .45rem .1rem; text-align: start; }
+.file-table .file-table-entry > button { width: 100%; min-width: 0; padding: .45rem .1rem; text-align: start; }
 .file-table-name { gap: .65rem; }
 .file-table-thumb {
   position: relative;
@@ -1252,7 +1252,49 @@ dialog.preview::backdrop {
   align-items: center;
   gap: .5rem;
 }
-.drive-shell input.catalog-select-file { width: 1rem; height: 1rem; margin: .25rem; }
+.drive-shell input.catalog-select-file {
+  inline-size: 1.1rem;
+  block-size: 1.1rem;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.workspace .file-table .catalog-selection-cell { padding-inline: .5rem; text-align: center; }
+.workspace .items:not(.grid)[data-catalog-selecting] .catalog-selection-cell {
+  position: absolute;
+  inset-inline-start: .65rem;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+}
+.workspace .items:not(.grid)[data-catalog-selecting] > li > button {
+  padding-inline-start: 2.4rem;
+}
+.workspace .items:not(.grid) > li[data-catalog-selected] > button {
+  background: transparent;
+}
+.workspace .items[data-catalog-selecting] .file-grid-card { position: relative; }
+.workspace .file-grid-card .catalog-selection-cell {
+  position: absolute;
+  inset-block-start: .5rem;
+  inset-inline-start: .5rem;
+  z-index: 1;
+}
+.workspace .file-grid-card .catalog-select-file { outline-offset: 2px; }
+.workspace .file-table tr[data-catalog-selected] td,
+.workspace .items li[data-catalog-selected] {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+}
+.workspace .items li[data-catalog-selected] { border-radius: 9px; }
+.workspace .items .file-grid-card[data-catalog-selected] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .workspace :is(tr, .items li):not(:hover, :focus-within, [data-catalog-selected]) .catalog-select-file {
+    opacity: 0;
+  }
+}
 .personal-workspace {
   max-width: 1080px;
   margin: 0 auto;

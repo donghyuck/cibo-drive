@@ -57,7 +57,7 @@ export function FileTable({
   sortKey,
   descending,
   writable,
-  selecting = false,
+  selection,
   sort,
   rowProps,
   open,
@@ -67,14 +67,15 @@ export function FileTable({
   sortKey: FileSortKey;
   descending: boolean;
   writable: boolean;
-  selecting?: boolean;
+  selection?: (item: Entry) => ReactNode;
   sort: (key: FileSortKey) => void;
   rowProps: (item: Entry) => HTMLAttributes<HTMLElement>;
   open: (item: Entry, body: ReactNode) => ReactNode;
   actions: (item: Entry) => ReactNode;
 }) {
   const catalogLabel = useCatalogLabel();
-  const actionsWidth = (writable ? editorActionsWidth : readerActionsWidth) + (selecting ? 28 : 0);
+  const actionsWidth = (writable ? editorActionsWidth : readerActionsWidth);
+  const selectionWidth = selection ? 36 : 0;
   const [widths, setWidths] = useState<Partial<Record<FileSortKey, number>>>(
     {},
   );
@@ -113,12 +114,12 @@ export function FileTable({
     } catch {}
   }
   const compact = available > 0 &&
-    available < fullTableWidth + actionsWidth;
+    available < fullTableWidth + actionsWidth + selectionWidth;
   const visibleColumns: readonly (typeof columns)[number][] =
     compact ? compactColumns : columns;
   const minimum = visibleColumns.reduce(
     (sum, column) => sum + column.min,
-    actionsWidth,
+    actionsWidth + selectionWidth,
   );
   const preferred = visibleColumns.map((column) => widths[column.key] ?? column.width);
   const capacity = Math.max(
@@ -126,7 +127,7 @@ export function FileTable({
     available ||
       preferred.reduce(
         (sum, width) => sum + width,
-        actionsWidth,
+        actionsWidth + selectionWidth,
       ),
   );
   const rightSlack = visibleColumns
@@ -156,6 +157,7 @@ export function FileTable({
         style={{ minWidth: minimum }}
       >
         <colgroup>
+          {selection && <col style={{width:selectionWidth}} />}
           {visibleColumns.map((column, index) => (
             <col key={column.key} style={{ width: rendered[index] }} />
           ))}
@@ -163,6 +165,7 @@ export function FileTable({
         </colgroup>
         <thead>
           <tr>
+            {selection && <th className="catalog-selection-cell" scope="col" aria-label="재추출 선택" />}
             {visibleColumns.map(({ key, label, min, width: defaultWidth }, index) => {
               const width = rendered[index];
               const maximum = Math.min(maxWidth, capacity - minimum + min);
@@ -255,7 +258,8 @@ export function FileTable({
               .join(' · ');
             return (
               <tr key={item.id} {...rowProps(item)}>
-                <td>
+                {selection && <td className="catalog-selection-cell">{selection(item)}</td>}
+                <td className="file-table-entry">
                   {open(
                     item,
                     <span

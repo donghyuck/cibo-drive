@@ -544,7 +544,8 @@ export function FileBrowser({
     });
   function rowBindings(item: Folder['entries'][number]): HTMLAttributes<HTMLElement> {
     return {
-      ...{ 'data-selected': context?.item.id === item.id || undefined },
+      ...{ 'data-selected': context?.item.id === item.id || undefined,
+        'data-catalog-selected': selecting && selected.includes(item.id) || undefined },
       onContextMenu: (event) => {
         event.preventDefault();
         setContext({item, point: {x: event.clientX, y: event.clientY}});
@@ -571,12 +572,20 @@ export function FileBrowser({
       onClick={() => item.folder ? navigate(item.id,item) : openPreview(item)}
     >{body}</button>;
   }
+  function selectionControl(item: Folder['entries'][number]) {
+    if (item.folder) return null;
+    const checked = selected.includes(item.id);
+    return <input className="catalog-select-file" type="checkbox" aria-label={item.name+' 재처리 선택'}
+      checked={checked} disabled={requesting || (selected.length>=30 && !checked)}
+      onChange={event=>{
+        const next = event.currentTarget.checked;
+        setSelected(previous=>next ? [...previous,item.id] : previous.filter(id=>id!==item.id));
+      }} />;
+  }
   function entryActions(item: Folder['entries'][number]) {
     return writable || !item.folder ? (
       <span className="item-menu">
-        {selecting && !item.folder && <input className="catalog-select-file" type="checkbox" aria-label={item.name+' 재처리 선택'}
-          checked={selected.includes(item.id)} disabled={requesting || selected.length>=30&&!selected.includes(item.id)}
-          onChange={event=>setSelected(event.target.checked ? [...selected,item.id] : selected.filter(id=>id!==item.id))}/>}
+
         {!item.folder && <button className="icon file-info-trigger"
           aria-label={item.name+' '+label('정보','information')} title={label('파일 정보','File information')}
           aria-haspopup="dialog" aria-expanded={fileInformation?.file.id===item.id}
@@ -807,11 +816,11 @@ export function FileBrowser({
               <button type="button" aria-pressed={selecting} disabled={requesting || requested.length>0} onClick={()=>{
                 setSelecting(!selecting);
                 setSelected([]);
-              }}>{selecting ? '선택 취소' : '자료 재처리 선택'}</button>
+              }}>{selecting ? '선택 취소' : label('재추출할 파일 선택','Select files to re-extract')}</button>
               {requested.length>0 && <LoadingStatus>{requested.length}개 문서 재처리 중…</LoadingStatus>}
               {selecting && <button type="button" disabled={!selected.length || requesting} onClick={()=>{
                 void enqueueCatalog(selected).catch(error=>setError(error.message));
-              }}>선택한 {selected.length}개 재처리</button>}
+              }}>{label(`선택한 ${selected.length}개 문서 정보·키워드 재추출`,`Re-extract metadata and keywords for ${selected.length} selected`)}</button>}
               {!selecting && <button type="button" disabled={requesting || requested.length>0}
                 onClick={()=>setShowBatch(true)}>{label('형식별 서지 재처리','Reprocess bibliography by format')}</button>}
             </div>}
@@ -859,7 +868,7 @@ export function FileBrowser({
           : keywordView && !searchQuery ? null
           : visible.length > 0 ? !grid && desktopList ? (
           <FileTable rows={visible} sortKey={sortKey} descending={descending} writable={writable}
-            selecting={selecting} sort={setSort} rowProps={rowBindings} open={entryButton} actions={entryActions} />
+            selection={selecting ? selectionControl : undefined} sort={setSort} rowProps={rowBindings} open={entryButton} actions={entryActions} />
         ) : (
           <>
             <div className={'list-head' + (grid ? ' hide' : '')}>
@@ -869,7 +878,7 @@ export function FileBrowser({
               <span>등록일</span>
               <span />
             </div>
-            <ul className={grid ? 'items grid' : 'items'}>
+            <ul className={grid ? 'items grid' : 'items'} data-catalog-selecting={selecting || undefined}>
               {visible.map((item) => {
                 const type = fileType(item);
                 const inside = (
@@ -966,6 +975,7 @@ export function FileBrowser({
                   </>
                 );
                 if (grid) return <li key={item.id} {...rowBindings(item)} className="file-grid-card">
+                  {selecting && !item.folder && <span className="catalog-selection-cell">{selectionControl(item)}</span>}
                   {entryButton(item,inside)}
                   <footer className="file-grid-footer">
                     <span>{item.registered_at ? '등록 '+new Date(item.registered_at).toLocaleDateString('ko-KR') : item.folder ? '폴더' : '등록일 없음'}</span>
@@ -978,6 +988,7 @@ export function FileBrowser({
                     {...rowBindings(item)}
                     className={writable ? 'manageable' : undefined}
                   >
+                    {selecting && <span className="catalog-selection-cell">{selectionControl(item)}</span>}
                     {entryButton(item, inside)}
                     {entryActions(item)}
                   </li>
