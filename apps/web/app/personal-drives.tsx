@@ -375,6 +375,10 @@ function PersonalFileDetails({ entry, path, root, onClose, location }: {
   );
 }
 
+function searchHitKey(hit: SearchHit) {
+  return JSON.stringify([hit.href.split('?')[0], hit.id]);
+}
+
 function searchLocation(hit: SearchHit) {
   return [hit.source, ...hit.location.filter(part => part !== hit.source && 'OneDrive · ' + part !== hit.source)].join(' / ');
 }
@@ -450,19 +454,19 @@ function StorageSearch() {
   const { label } = useDriveLocale();
   const [question, setQuestion] = useState('');
   const [result, setResult] = useState<SearchResult>();
-  const [selectedHref, setSelectedHref] = useState<string>();
+  const [selectedKey, setSelectedKey] = useState<string>();
   const selection = useRef<HTMLButtonElement>(null);
   const details = useRef<HTMLDivElement>(null);
-  const selected = result?.results.find(hit => hit.href === selectedHref);
+  const selected = result?.results.find(hit => searchHitKey(hit) === selectedKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const searching = useRef<AbortController | null>(null);
   const lastSubmitted = useRef('');
   useEffect(() => () => searching.current?.abort(), []);
   useEffect(() => {
-    if (selectedHref && matchMedia('(max-width: 850px)').matches)
+    if (selectedKey && matchMedia('(max-width: 850px)').matches)
       details.current?.scrollIntoView({block:'nearest'});
-  }, [selectedHref]);
+  }, [selectedKey]);
   async function submit(event?: FormEvent, retry = false) {
     event?.preventDefault();
     const text = retry ? lastSubmitted.current : question.trim();
@@ -473,7 +477,7 @@ function StorageSearch() {
     setBusy(true);
     setError('');
     if (!retry) {
-      setSelectedHref(undefined);
+      setSelectedKey(undefined);
       setResult(undefined);
     }
     try {
@@ -486,7 +490,7 @@ function StorageSearch() {
           return;
         }
         setResult(previous => ({
-          results: [...new Map([...(previous?.results ?? []), ...update.results].map(hit=>[hit.href,hit])).values()],
+          results: [...new Map([...(previous?.results ?? []), ...update.results].map(hit=>[searchHitKey(hit),hit])).values()],
           failures: update.failures,
         }));
       }
@@ -523,11 +527,11 @@ function StorageSearch() {
           if (!hits.length) return null;
           return <section key={String(personal)}>
             <h2>{personal ? 'OneDrive' : label('팀 드라이브','Team drives')}</h2>
-            <ul className="personal-list">{hits.map(hit=><li key={hit.href} className={selected?.href === hit.href ? 'personal-file-selected' : undefined}>
+            <ul className="personal-list">{hits.map(hit=><li key={searchHitKey(hit)} className={selectedKey === searchHitKey(hit) ? 'personal-file-selected' : undefined}>
               <span className="personal-provider-icon"><File size={19} aria-hidden /></span>
               <div className="personal-item-copy">
-                <button className="personal-item-link" type="button" aria-pressed={selected?.href === hit.href}
-                  onClick={event => { selection.current = event.currentTarget; setSelectedHref(hit.href); }}>{hit.name}</button>
+                <button className="personal-item-link" type="button" aria-pressed={selectedKey === searchHitKey(hit)}
+                  onClick={event => { selection.current = event.currentTarget; setSelectedKey(searchHitKey(hit)); }}>{hit.name}</button>
                 <small>{searchLocation(hit)}</small>
               </div>
             </li>)}</ul>
@@ -535,7 +539,7 @@ function StorageSearch() {
         })}
         </div>
         {selected && <div ref={details} className="search-file-detail-slot"><SearchFileDetails key={selected.href} hit={selected} onClose={() => {
-          setSelectedHref(undefined);
+          setSelectedKey(undefined);
           selection.current?.focus();
         }} /></div>}
       </div>}
