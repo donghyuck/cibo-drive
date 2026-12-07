@@ -297,11 +297,13 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     headers:{Origin:origin},data:{name:'차단 폴더',parent:'other'},
   })).status(),404);
   const hero = page.locator('.workspace-page-banner');
-  const heroWidth = (await hero.boundingBox())!.width;
+  const art = hero.locator('.workspace-hero-backdrop img');
+  const artBefore = await art.boundingBox();
   await connectionButton.click();
   const connectionDetails = page.getByRole('complementary',{name:'연결 정보',exact:true});
   await connectionDetails.locator('dl > div').filter({hasText:'폴더 생성'}).getByText('가능',{exact:true}).waitFor();
-  assert.equal((await hero.boundingBox())!.width,heroWidth);
+  assert.deepEqual(await art.boundingBox(),artBefore);
+  assert.equal(await hero.evaluate(element=>element.scrollTop),0);
   assert.equal(await connectionDetails.getByRole('button',{name:'연결할 폴더 추가',exact:true}).count(),0);
   await connectionDetails.getByRole('button',{name:'연결 정보 닫기',exact:true}).click();
   await page.getByText('폴더 연결 관리',{exact:true}).click();

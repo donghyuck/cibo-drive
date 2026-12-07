@@ -420,13 +420,16 @@ test(
     const teamHero = editor.locator('.folder-top.workspace-hero');
     const tools = editor.locator('.drive-controls.workspace-action-bar');
     const teamHeroBounds = (await teamHero.boundingBox())!;
+    const teamArt = teamHero.locator('.workspace-hero-backdrop img');
+    const teamArtBefore = await teamArt.boundingBox();
     const toolsBounds = (await tools.boundingBox())!;
     assert.ok(toolsBounds.y >= teamHeroBounds.y + teamHeroBounds.height - 1);
     assert.ok((await button(editor,'새 폴더').boundingBox())!.x < (await button(editor,'연결 정보').boundingBox())!.x);
     await button(editor,'연결 정보').click();
     const teamConnection = editor.getByRole('complementary',{name:'연결 정보',exact:true});
     await teamConnection.locator('dl > div').filter({hasText:'폴더 생성'}).getByText('가능',{exact:true}).waitFor();
-    assert.equal((await teamHero.boundingBox())!.width,teamHeroBounds.width);
+    assert.deepEqual(await teamArt.boundingBox(),teamArtBefore);
+    assert.equal(await teamHero.evaluate(element=>element.scrollTop),0);
     await teamConnection.getByRole('button',{name:'연결 정보 닫기',exact:true}).click();
     const existing = '기존 파일 ' + '내용이 긴 파일 제목을 줄바꿈으로 확인합니다 '.repeat(4).trim() + '.txt',
       renamed = '변경된 파일.txt',
