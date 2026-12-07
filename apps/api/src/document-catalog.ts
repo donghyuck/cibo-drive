@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import type { CatalogTopicModel, VerifiedTopic } from './catalog-topic-model.js';
-import { bibliographyConceptPattern, catalogAttribution, bookKeywordEvidence, editionIsbn, type CatalogPart } from './catalog-bibliography.js';
+import { bibliographyConceptPattern, catalogAttribution, catalogExcerpt, bookKeywordEvidence, editionIsbn, type CatalogPart } from './catalog-bibliography.js';
 import { recordUsage } from './embedding-usage.js';
 import { HttpError, transaction } from './drive-db.js';
 import { extractKeywords, keywordSampleIndices, keywordText } from './catalog-keywords.js';
@@ -86,6 +86,7 @@ export function deriveCatalog(
   keywordParts = samples.map(sample=>sample.part),
   themeParts = keywordParts,
   manualType?: string | null,
+  themeSegments?: number[],
 ) {
   const title = name.normalize('NFC');
   const headings = samples
@@ -115,8 +116,8 @@ export function deriveCatalog(
     ? winner.id : 'unclassified';
   const relevantText = keywordParts.map(keywordText);
   const book = (manualType ?? type)==='book' || /\.epub$/iu.test(name);
-  const themes = book ? literaryTopics(themeParts,themeParts.map(keywordText)) : [];
-  const qualified = themes.length ? themes : qualifiedTopics(name,keywordParts,relevantText,book);
+  const themes = book ? literaryTopics(themeParts) : [];
+  const qualified = themes.length ? themes.map(theme=>theme.label) : qualifiedTopics(name,keywordParts,relevantText,book);
   const primary = book && !themes.length ? primaryBookTopic(name,qualified) : undefined;
   const browseTopics = primary ? [primary] : qualified.slice(0,5);
   const labels = primary ? [primary,...qualified.filter(label=>label!==primary && label!=='AI')].slice(0,5) : browseTopics;
@@ -139,6 +140,10 @@ export function deriveCatalog(
     keywords,
     keywordKeys: keywords.map(normalizeKeyword),
     extracts: snippets.slice(0, 3),
+    ...(themeSegments && themes.length ? {topicEvidence:themes.map(({label,matches})=>({
+      label,evidence:matches.map(({index,offset,length})=>catalogExcerpt(
+        {part:themeParts[index],segment:themeSegments[index]},offset,length)),
+    }))} : {}),
     coverage: 'sampled',
   };
 }
@@ -188,7 +193,8 @@ export async function catalogNext(
       const sampled = indices.flatMap(index=>parts.has(index) ? [parts.get(index)!] : []);
       const keywordParts = keywordIndices.flatMap(index=>parts.get(index)?.part ?? []);
       const themeParts = themeIndices.flatMap(index=>parts.get(index)?.part ?? []);
-      result = deriveCatalog(job.name,sampled,definitions,keywordParts,themeParts,job.manual_type);
+      result = deriveCatalog(job.name,sampled,definitions,keywordParts,themeParts,job.manual_type,
+        themeIndices.filter(index=>parts.has(index)));
     } catch {
       await client.query(
         'UPDATE doc_artcl_txt SET catalog_req_yn=false,catalog_fail_rsn=$2 WHERE artcl_idntfr=$1',
@@ -224,7 +230,7 @@ export async function catalogNext(
         FROM doc_artcl_txt t
         CROSS JOIN LATERAL jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY AS entry(part,position)
         WHERE t.artcl_idntfr=$1 AND entry.part->>'text' ~* $2
-        ORDER BY (entry.part->>'text' ~* 'ISBN') DESC,entry.position LIMIT 48`,[job.id, 'ISBN|' + bibliographyConceptPattern]);
+        ORDER BY (entry.part->>'text' ~* 'ISBN|97[89]-[0-9]') DESC,entry.position LIMIT 48`,[job.id, 'ISBN|' + (format === 'pdf' ? '97[89]-[0-9]|' : '') + bibliographyConceptPattern]);
       let embedded = rows[0]?.part.epubMetadata ?? job.cached_bibliography;
       const initialIsbn = editionIsbn(relevant,format,embedded?.isbns);
       if (job.requested && !initialIsbn.isbn && embedded == null && readBibliography && !signal?.aborted) {

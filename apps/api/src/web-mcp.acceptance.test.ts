@@ -1404,6 +1404,10 @@ test(
     assert.equal(await catalogCheckbox.evaluate(el=>getComputedStyle(el).opacity),'1');
     assert.notEqual(await catalogRow.locator('td').first().evaluate(el=>getComputedStyle(el).backgroundColor),uncheckedBackground);
     assert.ok((await catalogCheckbox.boundingBox())!.x < (await catalogRow.locator('.file-table-thumb').boundingBox())!.x);
+    const actionCell = await catalogRow.locator('.file-table-actions').boundingBox();
+    const rowActions = await catalogRow.locator('.file-table-actions .item-menu').boundingBox();
+    assert.ok(actionCell && rowActions);
+    assert.ok(Math.abs(actionCell.y+actionCell.height/2 - rowActions.y-rowActions.height/2)<2);
     await button(taxonomySearch,'격자 보기').click();
     const selectedCard = taxonomySearch.locator('.file-grid-card').filter({has:catalogCheckbox});
     assert.equal(await selectedCard.getAttribute('data-catalog-selected'),'true');

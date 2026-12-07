@@ -6,6 +6,7 @@ export type CatalogEvidence = {
 };
 
 const isbnPattern = /\bISBN(?:[- ](?:10|13))?\s*[:：│]?\s*((?:\d[ \t-]*){12}\d|(?:\d[ \t-]*){9}[\dXx])(?![\dXx-])/giu;
+const unlabeledIsbn13 = /(?<![\d-])(97[89](?:-\d+){4})(?![\d-])/gu;
 const editionMarker = /\b(?:e[ -]?pub|pdf|hardcover|paperback|print)\b|전자책|전자출판|종이책|인쇄본/i;
 
 function validIsbn(digits: string) {
@@ -25,9 +26,11 @@ function normalizedIsbn(raw: string) {
   return prefix + (10 - sum % 10) % 10;
 }
 
-function excerpt({segment,part}: CatalogPart, position: number, length: number, padding = 60): CatalogEvidence {
-  const start = Math.max(0, position - padding);
-  const end = Math.min(part.text.length, position + length + padding);
+export function catalogExcerpt({segment,part}: CatalogPart, position: number, length: number, padding = 60): CatalogEvidence {
+  let start = Math.max(0, position - padding);
+  let end = Math.min(part.text.length, position + length + padding);
+  if (/[\uDC00-\uDFFF]/u.test(part.text.charAt(start))) start--;
+  if (/[\uDC00-\uDFFF]/u.test(part.text.charAt(end))) end++;
   return {segment,offset:Array.from(part.text.slice(0,start)).length,text:part.text.slice(start,end),unit:part.unit,start:part.start};
 }
 
@@ -41,7 +44,9 @@ function hasImprint({part}: CatalogPart) {
     /^(?:펴낸\s*곳|출판사|발행처)(?=[\s│:：])|^(?:published by|publisher)\b/iu,
     /^(?:전자책 발행|초판|펴낸날|발행일)(?=[\s│:：])|^copyright\b/iu,
   ];
-  return markers.filter(marker=>lines.some(line=>marker.test(line.trim()))).length >= 2;
+  const markerCount = markers.filter(marker=>lines.some(line=>marker.test(line.trim()))).length;
+  return markerCount >= 2 || (part.unit === 'page' && markerCount >= 1 &&
+    /판\s*권[^\r\n]{0,100}지\s*은\s*이/u.test(part.text));
 }
 
 export function editionIsbn(parts: CatalogPart[], format: 'epub'|'pdf', embeddedIsbns: string[] = []) {
@@ -50,6 +55,14 @@ export function editionIsbn(parts: CatalogPart[], format: 'epub'|'pdf', embedded
   for (const source of parts) {
     const text = source.part.text;
     const imprint = hasImprint(source);
+    // A damaged PDF text layer can corrupt the ISBN label. A valid number
+    // from the imprint remains a candidate until the file format is explicit.
+    if (format === 'pdf' && imprint) {
+      for (const match of text.matchAll(unlabeledIsbn13)) {
+        const isbn = normalizedIsbn(match[1]);
+        if (isbn) values.add(isbn);
+      }
+    }
     for (const match of text.matchAll(isbnPattern)) {
       const isbn = normalizedIsbn(match[1]);
       if (!isbn) continue;
@@ -59,7 +72,7 @@ export function editionIsbn(parts: CatalogPart[], format: 'epub'|'pdf', embedded
       const marker = after.match(editionMarker)?.[0].toLowerCase();
       const prefix = text.slice(text.lastIndexOf('\n',match.index - 1) + 1,match.index);
       if (imprint && !/참고|인용|reference|see also/iu.test(prefix) && marker && marker.replace(/[ -]/g,'') === format) {
-        candidates.set(isbn,excerpt(source,match.index,match[0].length,35));
+        candidates.set(isbn,catalogExcerpt(source,match.index,match[0].length,35));
       }
     }
   }
@@ -98,7 +111,7 @@ export function bookKeywordEvidence(parts: CatalogPart[]) {
       if (/^(?:주|각주|참고문헌|색인|차례|목차|판권|index|contents|references|bibliography)$/iu.test(source.part.chapterTitle?.trim() ?? '')) continue;
       const match = source.part.text.match(pattern);
       if (match?.index !== undefined && !evidence.has(source.part.start))
-        evidence.set(source.part.start,excerpt(source,match.index,match[0].length));
+        evidence.set(source.part.start,catalogExcerpt(source,match.index,match[0].length));
       if (evidence.size === 2) break;
     }
     return evidence.size === 2 ? [{label,evidence:[...evidence.values()]}] : [];
