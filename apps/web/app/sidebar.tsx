@@ -1,3 +1,4 @@
+import { LoadingImage } from './loading-image';
 import {OneDriveLogo} from '../design-preview/onedrive-logo';
 import {locations,designPreview} from '../design-preview/locations';
 import type {PersonalHomeRoot} from '../design-preview/drive-workspace';
@@ -49,7 +50,7 @@ type SidebarProps = {
   onLogout: () => void;
 };
 function Brand() {
-  return <div className="brand"><img src="/icon.png" alt="" width="26" height="26" /><strong>Cibo Drive</strong></div>;
+  return <div className="brand"><LoadingImage src="/icon.png" alt="" width="26" height="26" /><strong>Cibo Drive</strong></div>;
 }
 function AccountMenu({ user, onSettings, onLogout }: {
   user: NonNullable<SidebarProps['user']>;
@@ -94,7 +95,7 @@ function AccountMenu({ user, onSettings, onLogout }: {
       <summary ref={trigger} aria-label={label('계정 메뉴','Account menu')} title={user.email}>
         <span className="avatar" aria-hidden="true">
           {user.picture && user.picture !== failedPicture ? (
-            <img src={user.picture} alt="" width={28} height={28} referrerPolicy="no-referrer"
+            <LoadingImage src={user.picture} alt="" width={28} height={28} referrerPolicy="no-referrer"
               onError={() => setFailedPicture(user.picture ?? null)} />
           ) : user.email.slice(0, 1).toUpperCase()}
         </span>
@@ -374,7 +375,7 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
       <header className="mobile-bar">
         <button className="rail-toggle" aria-label={label('메뉴 열기','Open menu')} aria-controls="mobile-sidebar" aria-expanded={open}
           onClick={() => { drawer.current?.showModal(); setOpen(true); }}><Menu /></button>
-        <span className="product-wordmark"><img src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
+        <span className="product-wordmark"><LoadingImage src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
       </header>
       <dialog id="mobile-sidebar" className="drawer rail" ref={drawer} aria-label={label('사이드바','Sidebar')}
         onClose={() => setOpen(false)} onClick={event => {

@@ -1475,6 +1475,8 @@ dialog.preview::backdrop {
 .personal-bulk-actions { display: flex; align-items: center; gap: 8px; margin-block: 8px; }
 .personal-bulk-actions button { display: inline-flex; align-items: center; gap: 6px; }
 .personal-file-select-row { position: relative; min-width: 0; }
+.personal-file-list[data-layout="list"] .personal-file-select-row { border-bottom: 1px solid var(--line); }
+.personal-file-list[data-layout="list"] .personal-file-select-row > .personal-file-row { border: 0; border-radius: 0; }
 .personal-file-list[data-layout="list"] .personal-file-select-row.with-checkbox {
   display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center;
 }

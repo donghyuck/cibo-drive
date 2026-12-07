@@ -1,3 +1,4 @@
+import { LoadingImage } from '../../loading-image';
 import { Download, ExternalLink } from 'lucide-react';
 import plugin from '../../chatgpt-plugin.json';
 import setting from '../../workspace-net-connect.webp';
@@ -7,9 +8,9 @@ export const metadata = { title: '서비스 소개 | Cibo Drive' };
 export default function About() {
   return <article className="archive-about">
     <header className="archive-hero">
-      <img className="archive-photo" src={setting.src} width={setting.width} height={setting.height}
+      <LoadingImage className="archive-photo" src={setting.src} width={setting.width} height={setting.height}
         alt="" fetchPriority="high" />
-      <img className="archive-character" src={cibo.src} width={cibo.width} height={cibo.height} alt="" />
+      <LoadingImage className="archive-character" src={cibo.src} width={cibo.width} height={cibo.height} alt="" />
       <div className="archive-intro">
         <h1>팀 문서를 찾고,<br />원문을 읽으세요</h1>
         <p>Cibo Drive는 사람과 AI 도구가 함께 쓰는 팀 문서함입니다.

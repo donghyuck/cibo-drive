@@ -1,3 +1,4 @@
+import { LoadingImage } from './loading-image';
 import { ArrowLeft, ArrowUpRight, ChevronRight, Cloud, File, Folder, FolderPlus, Plus, Search, Trash2, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, apiResponse, filePreviewUrl, post, uploadFile } from './drive-api';
@@ -561,7 +562,7 @@ function PersonalThumbnail({ url }: { url: string }) {
   return (
     <span className="personal-provider-icon personal-thumb">
       {failed ? <File size={21} aria-hidden />
-        : <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />}
+        : <LoadingImage src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />}
     </span>
   );
 }
@@ -621,7 +622,7 @@ function PersonalFileDetails({ entry, path, root, onClose, location }: {
   const fileType = entry.name.match(/\.([^.]+)$/)?.[1].toUpperCase() ?? entry.mimeType;
   return (
     <PreviewDetailsPanel onClose={onClose}>
-      <PreviewMedia src={entry.preview ? preview : thumbnail} alt={entry.name}
+      <PreviewMedia key={preview} src={entry.preview ? preview : thumbnail} alt={entry.name}
         pdf={entry.preview === 'pdf'} fallback={entry.preview === 'image' ? thumbnail : undefined} />
       <h3>{entry.name}</h3>
       <dl>
@@ -666,7 +667,7 @@ function SearchFileDetails({hit, onClose}: {hit: SearchHit; onClose: () => void}
   const reader = extension === 'pdf' || extension === 'epub' || extension === 'md';
   const viewer = reader ? '/?' + new URLSearchParams({read:'1',file:hit.id}) : filePreviewUrl(hit.id);
   return <PreviewDetailsPanel onClose={onClose}>
-    <PreviewMedia src={original + (extension === 'pdf' ? '/preview' : '/thumbnail')} alt={hit.name} pdf={extension === 'pdf'} />
+    <PreviewMedia key={original} src={original + (extension === 'pdf' ? '/preview' : '/thumbnail')} alt={hit.name} pdf={extension === 'pdf'} />
     <h3>{hit.name}</h3>
     <FileInformation file={hit} />
     <div className="search-file-actions">

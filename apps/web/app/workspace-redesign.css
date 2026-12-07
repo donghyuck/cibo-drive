@@ -1832,3 +1832,21 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
   margin: 0;
   box-shadow: 0 12px 30px rgb(0 0 0 / .25);
 }
+
+/* Keep the native image box (including lazy loading and intrinsic sizing).
+   Paint a progress track while the resource is arriving. */
+img[data-image-state="loading"] {
+  object-position: 100vw 100vh !important;
+  background-color: var(--surface);
+  background-image: linear-gradient(var(--accent), var(--accent)), linear-gradient(var(--line), var(--line));
+  background-size: 24% 3px, 80% 3px;
+  background-position: 50% 50%;
+  background-repeat: no-repeat;
+}
+@media (prefers-reduced-motion: no-preference) {
+  img[data-image-state="loading"] { animation: cibo-image-loading 1.2s ease-in-out infinite alternate; }
+  @keyframes cibo-image-loading {
+    from { background-position: 14% 50%, center; }
+    to { background-position: 86% 50%, center; }
+  }
+}
