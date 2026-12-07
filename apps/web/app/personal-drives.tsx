@@ -388,8 +388,8 @@ function SearchFileDetails({hit, onClose}: {hit: SearchHit; onClose: () => void}
     const params = new URLSearchParams(query);
     const root = params.get('root');
     if (root && params.get('item') === hit.id) {
-      const preview = extension === 'pdf' ? 'pdf'
-        : /\.(avif|bmp|gif|heic|heif|jpe?g|png|webp)$/i.test(hit.name) ? 'image' : null;
+      // Search hits lack the size and MIME metadata needed to enable the inline PDF viewer.
+      const preview = /\.(avif|bmp|gif|heic|heif|jpe?g|png|webp)$/i.test(hit.name) ? 'image' : null;
       return <PersonalFileDetails entry={{id:hit.id,name:hit.name,preview}}
         path={personal[1]} root={root} location={searchLocation(hit)} onClose={onClose} />;
     }
