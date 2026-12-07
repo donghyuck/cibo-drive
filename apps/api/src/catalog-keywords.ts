@@ -42,7 +42,7 @@ function headingKey(text: string) {
   return text.trim().replace(/^#{1,6}\s+/u,'').trim();
 }
 
-export function keywordText(part: Segment) {
+function keywordSource(part: Segment) {
   if (part.unit === 'page') {
     const koreanWords = part.text.match(/[가-힣]+/gu) ?? [];
     // Broken PDF text layers can split Korean words into isolated syllables.
@@ -51,12 +51,23 @@ export function keywordText(part: Segment) {
   }
   const opening = part.text.slice(0,300).split('\n',1)[0];
   if ((part.chapterTitle && bookMatter.test(headingKey(part.chapterTitle))) || bookMatter.test(headingKey(opening))) return '';
-  return part.text.slice(0,6000).normalize('NFC').replace(sourceAddress,' ')
-    .split(/\r?\n/u)
-    .filter(line=>{
-      const clean = headingKey(line);
-      return !bookMatter.test(clean) && !imprintLine.test(clean);
-    }).join('\n');
+  return part.text.slice(0,6000);
+}
+
+function keywordLine(line: string) {
+  const clean = headingKey(line);
+  return !bookMatter.test(clean) && !imprintLine.test(clean);
+}
+
+export function keywordText(part: Segment) {
+  return keywordSource(part).normalize('NFC').replace(sourceAddress,' ')
+    .split(/\r?\n/u).filter(keywordLine).join('\n');
+}
+
+// Keep original UTF-16 offsets so matches can be cited in the source segment.
+export function keywordEvidenceText(part: Segment) {
+  return keywordSource(part).replace(sourceAddress, value=>' '.repeat(value.length))
+    .split('\n').map(line=>keywordLine(line) ? line : ' '.repeat(line.length)).join('\n');
 }
 
 export function keywordSampleIndices(total: number, limit = 10) {

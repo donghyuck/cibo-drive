@@ -1,3 +1,4 @@
+import { keywordEvidenceText } from './catalog-keywords.js';
 import type { Segment } from './passages.js';
 
 type TopicRule = {
@@ -57,16 +58,20 @@ function nearby(text: string,cue: RegExp,context: RegExp) {
   for (const hit of text.matchAll(new RegExp(cue.source,cue.flags+'g'))) {
     const start = Math.max(hit.index-130,0);
     const end = hit.index+hit[0].length+130;
-    if (context.test(text.slice(start,end))) return hit[0];
+    const support = context.exec(text.slice(start,end));
+    if (!support) continue;
+    const offset = Math.min(hit.index,start+support.index);
+    const stop = Math.max(hit.index+hit[0].length,start+support.index+support[0].length);
+    return {offset,length:stop-offset};
   }
   return undefined;
 }
 
 const nonNarrative = /^(?:해설|작품 해설|옮긴이|번역 후기|책 소개|추천사|판권|서문|afterword|foreword|preface|copyright|introduction)(?:[\s_.:·-]|$)/iu;
 
-export function literaryTopics(parts: Segment[], samples: string[]) {
+export function literaryTopics(parts: Segment[]) {
   const narrative = parts.flatMap((part,index)=>{
-    const text = samples[index];
+    const text = keywordEvidenceText(part);
     if (!text || nonNarrative.test(part.chapterTitle?.trim() ?? '') || !speaker.test(text) || !dialogue.test(text))
       return [];
     return [{part,index,text}];
@@ -75,14 +80,12 @@ export function literaryTopics(parts: Segment[], samples: string[]) {
   return rules.flatMap(rule=>{
     const matches = new Map<string,{index:number;offset:number;length:number;direct:boolean}>();
     for (const {part,index,text} of narrative) {
-      const direct = rule.direct?.exec(text)?.[0];
-      const anchor = direct ?? nearby(text,rule.cue,rule.context);
-      if (!anchor) continue;
-      const offset = part.text.indexOf(anchor);
-      if (offset < 0) continue;
+      const direct = rule.direct?.exec(text);
+      const span = direct ? {offset:direct.index,length:direct[0].length} : nearby(text,rule.cue,rule.context);
+      if (!span) continue;
       const key = part.unit+':'+part.start;
       if (!matches.has(key) || (direct && !matches.get(key)?.direct))
-        matches.set(key,{index,offset,length:anchor.length,direct:Boolean(direct)});
+        matches.set(key,{index,...span,direct:Boolean(direct)});
     }
     const entries = [...matches.values()].sort((a,b)=>Number(b.direct)-Number(a.direct));
     // At least one explicit expression and evidence in a second narrative section.

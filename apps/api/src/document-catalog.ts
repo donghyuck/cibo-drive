@@ -116,7 +116,7 @@ export function deriveCatalog(
     ? winner.id : 'unclassified';
   const relevantText = keywordParts.map(keywordText);
   const book = (manualType ?? type)==='book' || /\.epub$/iu.test(name);
-  const themes = book ? literaryTopics(themeParts,themeParts.map(keywordText)) : [];
+  const themes = book ? literaryTopics(themeParts) : [];
   const qualified = themes.length ? themes.map(theme=>theme.label) : qualifiedTopics(name,keywordParts,relevantText,book);
   const primary = book && !themes.length ? primaryBookTopic(name,qualified) : undefined;
   const browseTopics = primary ? [primary] : qualified.slice(0,5);

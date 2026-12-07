@@ -27,8 +27,10 @@ function normalizedIsbn(raw: string) {
 }
 
 export function catalogExcerpt({segment,part}: CatalogPart, position: number, length: number, padding = 60): CatalogEvidence {
-  const start = Math.max(0, position - padding);
-  const end = Math.min(part.text.length, position + length + padding);
+  let start = Math.max(0, position - padding);
+  let end = Math.min(part.text.length, position + length + padding);
+  if (/[\uDC00-\uDFFF]/u.test(part.text.charAt(start))) start--;
+  if (/[\uDC00-\uDFFF]/u.test(part.text.charAt(end))) end++;
   return {segment,offset:Array.from(part.text.slice(0,start)).length,text:part.text.slice(start,end),unit:part.unit,start:part.start};
 }
 

@@ -294,3 +294,19 @@ test('PDF keyword sampling skips text layers dominated by isolated Korean syllab
   assert.deepEqual(deriveCatalog('스캔본.pdf',samples(damaged),[]).keywords,[]);
   assert.equal(keywordText(samples(clean)[0].part),clean);
 });
+
+
+test('literary citations retain the actual occurrence and both ends of its supporting span', () => {
+  const parts:Segment[] = [
+    {unit:'chapter',start:1,end:1,text:'나는 말했다. “정말 외로웠어.”'},
+    {unit:'chapter',start:2,end:2,text:'나는 혼자 일어나 식사했다. ' + '😀아침 '.repeat(45) +
+      '나는 말했다. “혼자 남았어. ' + '낯선 길을 걸었지. '.repeat(9) + '친구도 없었어.”'},
+  ];
+  const catalog = deriveCatalog('홀로 걷기.epub',[],[],parts,parts,undefined,[0,1]);
+  const hit = catalog.topicEvidence?.find(topic=>topic.label==='소외와 외로움')?.evidence[1];
+  assert.ok(hit);
+  assert.match(hit.text,/혼자 남았어/);
+  assert.match(hit.text,/친구도 없었어/);
+  assert.doesNotMatch(hit.text,/혼자 일어나 식사했다/);
+  assert.equal(Array.from(parts[1].text).slice(hit.offset,hit.offset+Array.from(hit.text).length).join(''),hit.text);
+});
