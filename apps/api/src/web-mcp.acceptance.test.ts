@@ -475,7 +475,7 @@ test(
     await editor.reload();
     await openTeamDrive(editor);
     const mobileFilters = button(editor,'검색 필터');
-    const mobileGuide = button(editor,'ChatGPT 안내');
+    const mobileGuide = button(editor,'첫 질문');
     const mobileScope = editor.getByRole('combobox',{name:'파일 검색 범위'});
     await mobileFilters.waitFor();
     await mobileGuide.waitFor();
@@ -567,7 +567,7 @@ test(
       '[aria-label="이름 열 너비"]',
     )?.getAttribute('aria-valuemax')) < max, wideMax);
     assert.equal(await desktopTable.getAttribute('data-layout'), 'compact');
-    assert.equal(await desktopTable.getByRole('button', { name: '형식 정렬' }).count(), 0);
+    assert.deepEqual(await desktopTable.locator('th[data-column]').allTextContents(),['이름','등록일','크기','형식']);
     await desktopTable.locator('.file-table-detail').filter({ hasText: 'TXT' }).first().waitFor();
     await desktopTable.getByRole('button', { name: '크기 정렬' }).waitFor();
     await desktopTable.getByRole('button', { name: '등록일 정렬' }).waitFor();
@@ -596,6 +596,8 @@ test(
     await editor.setViewportSize({ width: 1400, height: 900 });
     await button(editor, '격자 보기').click();
     const guide=editor.getByRole('region',{name:'ChatGPT 첫 질문'});
+    assert.equal(await guide.getByRole('button',{name:'첫 질문'}).getAttribute('aria-expanded'),'false');
+    await guide.getByRole('button',{name:'첫 질문'}).click();
     await guide.getByText('본문과 색인을 준비하고 있습니다.').waitFor();
     await extractNext(
       db,
@@ -632,6 +634,7 @@ test(
     await setting(owner,'색인 및 사용량');
     const systemScope = button(owner,'시스템 색인 및 사용량');
     if (await systemScope.isVisible()) await systemScope.click();
+    await guide.getByRole('button',{name:'첫 질문'}).click();
     await guide.getByText('문서 처리가 실패했습니다. 관리자에게 재처리를 요청하세요.').waitFor();
     await owner.getByText('Embedding HTTP 429', { exact: true }).waitFor();
     await button(owner, existing + ' 재시도').click();
@@ -649,6 +652,7 @@ test(
     assert.ok(await modelFilter.inputValue());
     await editor.reload();
     await openTeamDrive(editor);
+    await guide.getByRole('button',{name:'첫 질문'}).click();
     await guide.getByText('질문 가능',{exact:true}).waitFor();
     assert.match((await guide.innerText()),/파일 ID .*핵심 세 가지/);
     const ask = guide.getByRole('link',{name:'질문 복사하고 ChatGPT 열기'});
@@ -1363,28 +1367,8 @@ test(
       await button(taxonomySearch,view).click();
       const entry = button(taxonomySearch,'개정.txt 미리보기');
       const labels = entry.locator('.file-keyword');
-      await labels.first().waitFor();
-      assert.deepEqual(await labels.allTextContents(),beforeCatalog.keywords.slice(0,3));
-      const labelColors = await labels.first().evaluate(element=>{
-        const shell = element.closest('.shell')!;
-        const original = shell.getAttribute('data-appearance')!;
-        try {
-          return ['day','night'].map(theme=>{
-            shell.setAttribute('data-appearance',theme);
-            const style = getComputedStyle(element);
-            return [style.color,style.backgroundColor];
-          });
-        } finally { shell.setAttribute('data-appearance',original); }
-      });
-      const luminance = (color:string) => (color.match(/\d+/gu) ?? []).slice(0,3).reduce((sum,value,index)=>{
-        const channel = Number(value)/255;
-        return sum+[.2126,.7152,.0722][index]*(channel<=.04045?channel/12.92:((channel+.055)/1.055)**2.4);
-      },0);
-      for (const [ink,background] of labelColors) {
-        const levels = [luminance(ink),luminance(background)].sort((a,b)=>a-b);
-        assert.ok((levels[1]+.05)/(levels[0]+.05)>=4.5);
-      }
-      assert.match(await entry.getAttribute('aria-description') ?? '',/핵심 키워드/);
+      assert.equal(await labels.count(),0);
+      assert.equal(await entry.getAttribute('aria-description'),null);
     }
     await taxonomySearch.setViewportSize({width:1400,height:900});
     await button(taxonomySearch,'목록 보기').click();

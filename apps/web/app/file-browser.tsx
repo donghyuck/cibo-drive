@@ -584,7 +584,7 @@ export function FileBrowser({
       onDragEnd={endDrag}
       disabled={item.folder && busy}
       aria-label={item.folder ? (item.location?.length ? item.name : undefined) : item.name + ' 미리보기'}
-      aria-description={!item.folder && item.keywords?.length ? '핵심 키워드 '+item.keywords.slice(0,3).join(', ') : undefined}
+      aria-description={!teamView && !item.folder && item.keywords?.length ? '핵심 키워드 '+item.keywords.slice(0,3).join(', ') : undefined}
       onClick={() => item.folder ? navigate(item.id,item) : openPreview(item)}
     >{body}</button>;
   }
@@ -971,7 +971,7 @@ export function FileBrowser({
                     <span className="filename">
                       <span>{item.name}</span>
                       {!!item.location?.length && <small className="search-entry-location">{item.location.join(' / ')}</small>}
-                      {!item.folder && <FileKeywords keywords={item.keywords} />}
+                      {!teamView && !item.folder && <FileKeywords keywords={item.keywords} />}
                       {item.folder && item.file_count !== undefined && (
                         <small className="folder-count">
                           {item.file_count === 0

@@ -26,6 +26,7 @@ const columns = [
   { key: 'date', label: '등록일', width: 116, min: 82 },
 ] as const;
 export type FileSortKey = (typeof columns)[number]['key'];
+const teamColumns = (['name','date','size','format'] as const).map(key=>columns.find(column=>column.key===key)!);
 const widthKey = 'cibo-file-table-widths-v1';
 const compactColumns = columns.filter(({ key }) =>
   key === 'name' || key === 'size' || key === 'date',
@@ -118,7 +119,7 @@ export function FileTable({
   const compact = available > 0 &&
     available < fullTableWidth + actionsWidth + selectionWidth;
   const visibleColumns: readonly (typeof columns)[number][] =
-    compact ? compactColumns : team ? columns.filter(c=>c.key!=='category' && c.key!=='project') : columns;
+    team ? teamColumns : compact ? compactColumns : columns;
   const minimum = visibleColumns.reduce(
     (sum, column) => sum + column.min,
     actionsWidth + selectionWidth,
@@ -174,6 +175,7 @@ export function FileTable({
               return (
                 <th
                   key={key}
+                  data-column={key}
                   scope="col"
                   aria-sort={
                     sortKey === key
@@ -247,7 +249,7 @@ export function FileTable({
                 </th>
               );
             })}
-            <th scope="col">{writable ? '관리' : '정보'}</th>
+            <th scope="col" aria-label={team ? '항목 작업' : undefined}>{!team && (writable ? '관리' : '정보')}</th>
           </tr>
         </thead>
         <tbody>
@@ -293,7 +295,7 @@ export function FileTable({
                           </span>
                         )}
                         {!!item.location?.length && <small className="search-entry-location">{item.location.join(' / ')}</small>}
-                        {!item.folder && <FileKeywords keywords={item.keywords} />}
+                        {!team && !item.folder && <FileKeywords keywords={item.keywords} />}
                       </span>
                       {item.folder && item.file_count !== undefined && (
                         <small
@@ -305,37 +307,15 @@ export function FileTable({
                     </span>,
                   )}
                 </td>
-                {!compact && (
-                  <>
-                    <td>{fileType(item)}</td>
-                    {!team && <><td title={category}>{category}</td>
-                    <td title={item.project ?? undefined}>{item.project ?? '—'}</td></>}
-                  </>
-                )}
-                <td
-                  className="file-table-size"
-                  title={
-                    item.size == null
-                      ? undefined
-                      : item.size.toLocaleString('ko-KR') + ' 바이트'
+                {visibleColumns.slice(1).map(({key})=>{
+                  switch(key){
+                    case 'format': return <td key={key}>{fileType(item)}</td>;
+                    case 'category': return <td key={key} title={category}>{category}</td>;
+                    case 'project': return <td key={key} title={item.project ?? undefined}>{item.project ?? '—'}</td>;
+                    case 'size': return <td key={key} className="file-table-size" title={item.size == null ? undefined : item.size.toLocaleString('ko-KR')+' 바이트'}>{fileSize(item.size)}</td>;
+                    case 'date': return <td key={key}>{item.registered_at ? <time dateTime={item.registered_at} title={new Date(item.registered_at).toLocaleString('ko-KR')}>{new Date(item.registered_at).toLocaleDateString('ko-KR')}</time> : '—'}</td>;
                   }
-                >
-                  {fileSize(item.size)}
-                </td>
-                <td>
-                  {item.registered_at ? (
-                    <time
-                      dateTime={item.registered_at}
-                      title={new Date(item.registered_at).toLocaleString(
-                        'ko-KR',
-                      )}
-                    >
-                      {new Date(item.registered_at).toLocaleDateString('ko-KR')}
-                    </time>
-                  ) : (
-                    '—'
-                  )}
-                </td>
+                })}
                 <td className="file-table-actions">{actions(item)}</td>
               </tr>
             );

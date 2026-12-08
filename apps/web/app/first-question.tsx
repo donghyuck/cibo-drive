@@ -94,7 +94,7 @@ export function FirstQuestion({
     <section className="first-question" data-expanded={expanded} aria-label="ChatGPT 첫 질문">
       <button className="first-question-toggle" type="button" aria-controls={bodyId} aria-expanded={expanded}
         onClick={()=>setExpanded(value=>!value)}>
-        {label('ChatGPT 안내','ChatGPT guide')}<ChevronDown size={16} aria-hidden="true" />
+        {label('첫 질문','First question')}<ChevronDown size={16} aria-hidden="true" />
       </button>
       <div className="first-question-body" id={bodyId}>
         <div>
@@ -117,13 +117,12 @@ export function FirstQuestion({
           </small>
         )}
         {doc?.state === 'ready' && (
-          <details open>
-            <summary>첫 질문</summary>
+          <div className="first-question-prompt">
             <p>{prompt}</p>
             <button type="button" onClick={copyQuestion}>
               {copied ? '복사됨' : '질문 복사'}
             </button>
-          </details>
+          </div>
         )}
         <a
           onClick={() => {
