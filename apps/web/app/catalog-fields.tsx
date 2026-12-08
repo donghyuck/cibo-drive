@@ -77,7 +77,7 @@ type Catalog = {
   canReprocess: boolean;
   catalogError?: string;
   extracts: EvidenceExcerpt[];
-  bibliography?: {title:string|null;author:string|null;isbn:string|null;publisher?:string|null;candidates?:string[];relatedEdition?:{isbn:string;provider:string;url:string};external?:{provider:string;url:string;subjects:string[];kdc?:string};isbnSource?:'imprint'|'epubMetadata'|'external'|null;evidence:EvidenceExcerpt|null};
+  bibliography?: {title:string|null;author:string|null;isbn:string|null;publisher?:string|null;candidates?:string[];titleAliases?:string[];publisherSource?:{provider:string;url:string};relatedEdition?:{isbn:string;provider:string;url:string};external?:{provider:string;url:string;subjects:string[];kdc?:string};isbnSource?:'imprint'|'epubMetadata'|'external'|null;evidence:EvidenceExcerpt|null};
   topicEvidence?: {label: string; evidence: EvidenceExcerpt[]}[];
   topicModelOutcome?: 'verified' | 'no_evidence' | 'unavailable' | null;
 };
@@ -163,8 +163,9 @@ export function DocumentCatalog({
           {data.bibliography && (data.bibliography.title || data.bibliography.author || data.bibliography.publisher || data.bibliography.isbn || data.bibliography.candidates?.length) &&
             <dl className="file-information-fields">
               {data.bibliography.title && <><dt>{localeLabel('서명','Title')}</dt><dd>{data.bibliography.title}</dd></>}
+              {!!data.bibliography.titleAliases?.length && <><dt>{localeLabel('검색용 서명','Search title aliases')}</dt><dd>{data.bibliography.titleAliases.join(' · ')}</dd></>}
               {data.bibliography.author && <><dt>{localeLabel('저자','Author')}</dt><dd>{data.bibliography.author}</dd></>}
-              {data.bibliography.publisher && <><dt>{localeLabel('출판사','Publisher')}</dt><dd>{data.bibliography.publisher}</dd></>}
+              {data.bibliography.publisher && <><dt>{localeLabel('출판사','Publisher')}</dt><dd>{data.bibliography.publisher}{data.bibliography.publisherSource && <> · <a href={data.bibliography.publisherSource.url} target="_blank" rel="noreferrer">{data.bibliography.publisherSource.provider}</a></>}</dd></>}
               {data.bibliography.relatedEdition && <><dt>{localeLabel('관련 판본 후보','Related edition candidate')}</dt>
                 <dd><a href={data.bibliography.relatedEdition.url} target="_blank" rel="noreferrer">{data.bibliography.relatedEdition.provider} · {data.bibliography.relatedEdition.isbn}</a></dd></>}
               {data.bibliography.external && <>

@@ -2005,6 +2005,27 @@ test('team approval, space access and original file lifecycle', async (t) => {
     assert.equal(updated.keywords.includes('원문에 없는 주제'),false);
     assert.equal(updated.bibliography.external?.publisher,enabled?'시험 출판사':undefined);
   }
+  // The filename deliberately omits the Korean title, so this hit requires a catalog alias.
+  const scanned = await catalogueFixture('scan-2012.pdf','표제지');
+  const scans = [
+    {unit:'page',start:1,end:1,text:'여 수 의 사랑\n한 강\n문 학 과 지성사',documentTitle:'Yŏsu ŭi sarang',author:'Han, Kang, 1970-'},
+    {unit:'page',start:2,end:2,text:'15841 978-89-320-2280-2 03810\n이 책의 판권은 지은이와 출판사에 있습니다.'},
+  ];
+  await db.query('UPDATE doc_artcl_txt SET src_sctn_list=$2 WHERE artcl_idntfr=$1',[scanned,JSON.stringify(scans)]);
+  await post(refreshCatalog,master,{fileIds:[scanned]});
+  const work = {isbn:'9788932022802',provider:'Open Library' as const,title:'여수의 사랑',author:'Han Kang',
+    publisher:'문학과지성사',url:'https://openlibrary.org/isbn/9788932022802',subjects:[]};
+  await catalogNext(db,undefined,undefined,undefined,async()=>work);
+  const details = (await catalogFor(scanned)).bibliography;
+  assert.equal(details.title,'Yŏsu ŭi sarang');
+  assert.deepEqual(details.titleAliases,[work.title]);
+  assert.deepEqual(details.publisherSource,{provider:work.provider,url:work.url});
+  assert.equal(details.publisher,work.publisher);
+  assert.equal(details.isbn,null);
+  assert.deepEqual(details.candidates,[work.isbn]);
+  const byAlias = await readTool('search_files',{query:'여수의사랑'});
+  assert.ok(byAlias.entries.some((f:{id:string;matched_title_alias:string})=>f.id===scanned && f.matched_title_alias===work.title));
+  assert.equal((await change(scanned,'trash')).status,204);
   const cachedEpub = await catalogueFixture('패키지 정보 시험.epub','판권 번호가 없는 전자책 본문');
   const cachedPdf = await catalogueFixture('XMP 정보 시험.pdf','컨테이너 형식을 알 수 없는 판권 없는 본문');
   const bibliographyReads:string[]=[];

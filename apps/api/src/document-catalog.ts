@@ -1,4 +1,4 @@
-import { matchesEdition, relatedBook, nonfictionClass, supportedSubjects, type IsbnLookup } from './isbn-enrichment.js';
+import { corroboratesWork, matchesEdition, relatedBook, nonfictionClass, supportedSubjects, type IsbnLookup } from './isbn-enrichment.js';
 import { chapterConceptPattern, chapterConcepts } from './chapter-concepts.js';
 import { keywordTitle } from './catalog-keywords.js';
 import type pg from 'pg';
@@ -165,7 +165,7 @@ export async function catalogNext(
       await client.query(`SELECT t.artcl_idntfr AS id,a.cn_ver_no AS revision,a.artcl_nm AS name,a.manual_doc_type AS manual_type,a.doc_space_idntfr AS space,t.catalog_req_yn AS requested,
       jsonb_array_length(t.src_sctn_list) AS segments,a.s3_objt_key AS key,a.storage_id,
       CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN t.catalog_json->'embeddedBibliography' END AS cached_bibliography,
-      CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN t.catalog_json->'bibliography'->'external' END AS previous_external
+      CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN coalesce(t.catalog_json->'bibliography'->'external', t.catalog_json->'bibliography'->'workSource') END AS previous_external
       FROM doc_artcl_txt t JOIN doc_artcl a USING(artcl_idntfr)
       WHERE a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL AND t.prcs_stts_cd='ready'
         AND (t.catalog_req_yn OR (t.catalog_auto_yn AND t.catalog_rev_no IS NULL)) AND t.catalog_fail_rsn IS NULL
@@ -271,6 +271,7 @@ export async function catalogNext(
       const identifier = isbn.isbn ?? (isbn.candidates.length === 1 ? isbn.candidates[0] : null);
       let external = null;
       let relatedEdition = null;
+      let workSource = null;
       if (lookup && identifier && !signal?.aborted) {
         const {rows:[setting]} = await client.query('SELECT enabled FROM catalog_isbn_setting WHERE singleton');
         if (setting.enabled) {
@@ -288,8 +289,15 @@ export async function catalogNext(
             }
             const supported = supportedSubjects(record.subjects,rows);
             concepts.push(...supported.filter(subject=>!concepts.some(topic=>normalizeKeyword(topic.label)===normalizeKeyword(subject.label))));
-          } else if (record?.isbn === identifier && relatedBook(record,title,attribution.author)) {
-            relatedEdition = {isbn:record.isbn,provider:record.provider,url:record.url};
+          } else if (record?.isbn === identifier) {
+            const opening = await client.query<CatalogPart>(`
+              SELECT i AS segment,src_sctn_list->i AS part FROM doc_artcl_txt,
+                generate_series(0,least(jsonb_array_length(src_sctn_list),12)-1) i WHERE artcl_idntfr=$1`,[job.id]);
+            if (corroboratesWork(record,opening.rows,relevant,attribution.author,format)) {
+              workSource = record;
+            } else if (relatedBook(record,title,attribution.author)) {
+              relatedEdition = {isbn:record.isbn,provider:record.provider,url:record.url};
+            }
           }
         }
       }
@@ -298,7 +306,12 @@ export async function catalogNext(
         .map(label=>[normalizeKeyword(label),label])).values()].slice(0,8);
       const topicEvidence = [...concepts,...(result.topicEvidence ?? [])
         .filter(topic=>!concepts.some(concept=>concept.label===topic.label))];
-      Object.assign(result,{bibliography:{...isbn,...attribution,...(relatedEdition ? {relatedEdition} : {}),...(external ? {
+      const source = external ?? workSource;
+      const publisherSource = !attribution.publisher && source?.publisher
+        ? {provider:source.provider,url:source.url} : undefined;
+      Object.assign(result,{bibliography:{...isbn,...attribution,
+        ...(source ? {titleAliases:source.title !== attribution.title ? [source.title] : [],publisherSource} : {}),
+        ...(workSource ? {workSource,publisher:attribution.publisher ?? workSource.publisher} : {}),...(relatedEdition ? {relatedEdition} : {}),...(external ? {
         external,title:attribution.title ?? external.title,author:attribution.author ?? external.author,
         publisher:attribution.publisher ?? external.publisher,isbn:identifier,isbnSource:isbn.isbnSource ?? 'external',
       } : !attribution.title ? {titleCandidate:title || null} : {})},

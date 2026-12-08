@@ -368,7 +368,7 @@ function userServer(
     'search_files',
     {
       description:
-        'Find filenames within the permitted folder subtree. Exact and literal substring matches come before Korean spacing variants.',
+        'Find filenames and verified title aliases within the permitted folder subtree. Exact and literal substring matches come before Korean spacing variants.',
       inputSchema: {
         query: z.string().trim().max(200).default(''),
         keyword: keywordInput,
@@ -569,7 +569,7 @@ function userServer(
           file.revision,true) : undefined;
         return {
           ...(bibliography ? {bibliography:{
-            title:bibliography.title,titleCandidate:bibliography.titleCandidate,translator:bibliography.translator,
+            title:bibliography.title,titleAliases:bibliography.titleAliases,publisherSource:bibliography.publisherSource,workSource:bibliography.workSource,titleCandidate:bibliography.titleCandidate,translator:bibliography.translator,
             ebookPublishedOn:bibliography.ebookPublishedOn,author:bibliography.author,publisher:bibliography.publisher,isbn:bibliography.isbn,
             external:bibliography.external,relatedEdition:bibliography.relatedEdition,isbnSource:bibliography.isbnSource,isbnCandidates:bibliography.candidates,previewUrl:sourceUrl,
           }} : {}),
