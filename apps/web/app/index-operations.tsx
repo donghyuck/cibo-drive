@@ -176,6 +176,7 @@ function UsageReport({
   );
 }
 type Result = {
+  isbnEnrichment?: boolean;
   currentModel: string | null;
   usage?: UsageRow[];
   roots?: { id: string; name: string }[];
@@ -261,6 +262,24 @@ export function IndexOperations({ team = false }: { team?: boolean }) {
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {busy && !result && <ContentSkeleton label="색인 상태를 불러오는 중…" />}
+      {!team && typeof result?.isbnEnrichment === 'boolean' && <section className="operation-block">
+        <h3>{label('도서 정보 보강','Book metadata enrichment')}</h3>
+        <label><input type="checkbox" checked={result.isbnEnrichment} disabled={busy} onChange={event => {
+          const enabled = event.currentTarget.checked;
+          setResult(current => current && {...current,isbnEnrichment:enabled});
+          void act(async () => {
+            try {
+              await post('admin/indexing/isbn-enrichment',{enabled});
+            } catch (error) {
+              setResult(current => current && {...current,isbnEnrichment:!enabled});
+              throw error;
+            }
+            setNotice(label('ISBN 보강 설정을 저장했습니다.','ISBN enrichment setting saved.'));
+          });
+        }} /> {label('ISBN으로 외부 서지정보 조회','Look up book metadata by ISBN')}</label>
+        <p>{label('모든 팀의 신규 추출·재추출에 적용합니다. 외부 서비스에는 ISBN만 전송합니다.',
+          'Applies to new and reprocessed books across teams. Only the ISBN is sent to external services.')}</p>
+      </section>}
       {result && !result.enabled && (
         <p>서버에 임베딩 모델을 설정하면 임베딩 대기열을 처리합니다.</p>
       )}

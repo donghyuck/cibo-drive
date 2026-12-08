@@ -112,6 +112,11 @@ test('literary keywords favor independently supported themes over characters and
     assert.ok(catalog.keywords.includes(label),JSON.stringify(catalog.keywords));
   }
   assert.ok(!catalog.keywords.includes('모라') && !catalog.keywords.includes('항구'));
+  for (const [title,expected] of [['AI 패권 전쟁','AI 산업·정책'],['AI 시대 생존 전략','AI 활용'],
+    ['10대를 위한 AI 리더 젠슨황 이야기','기술 인물·기업가'],['AX 터뷸런스 TRUST AND SAFETY','AI 신뢰·안전']]) {
+    const technical = deriveCatalog(title+'.epub',representative,[],[chapters[0]],chapters);
+    assert.deepEqual(technical.keywords,[expected]);
+  }
   assert.deepEqual(catalog.extracts,ordinary.extracts);
   assert.deepEqual(catalog.topicEvidence?.find(topic=>topic.label==='소외와 외로움')?.evidence.map(hit=>hit.segment),[0,1]);
 });
@@ -333,4 +338,28 @@ test('normalizes imprint display fields and keeps an ebook date distinct from an
   assert.equal(result.ebookPublishedOn,'2025-05-16');
   assert.equal(editionIsbn(parts,'epub').isbn,null);
   assert.deepEqual(editionIsbn(parts,'epub').candidates,['9788962626599']);
+});
+
+test('explanation lookup requires a single, unqualified chapter concept', async () => {
+  const {explanationConcept} = await import('./chapter-concepts.js');
+  for (const q of ['암흑 물질','Dark Matter','Cibo Drive 암흑물질에 대한 내용을 확인해서 알려줘.'])
+    assert.equal(explanationConcept(q),'암흑 물질');
+  for (const q of ['암흑물질과 암흑에너지의 차이를 알려줘','2024년 이후 암흑물질 관측을 설명해줘'])
+    assert.equal(explanationConcept(q),undefined);
+});
+
+test('ISBN enrichment distinguishes title and edition conflicts and verifies subject excerpts', async () => {
+  const {matchesEdition,nonfictionClass,supportedSubjects} = await import('./isbn-enrichment.js');
+  const book = {provider:'국립중앙도서관' as const,isbn:'9788962626599',title:'우주를 만드는 16가지 방법',author:'제프 엥겔스타인',
+    publisher:'동아시아',format:'전자책 EPUB',subjects:['암흑 물질','미확인 주제'],url:'https://www.nl.go.kr/'};
+  assert.ok(matchesEdition(book,book.title.normalize('NFD'),book.author,false,'epub'));
+  assert.equal(matchesEdition(book,'다른 책',book.author,true,'epub'),false);
+  assert.equal(matchesEdition({...book,format:'종이책'},book.title,book.author,false,'epub'),false);
+  assert.equal(matchesEdition(book,book.title,'다른 저자',true,'epub'),false);
+  assert.equal(matchesEdition({...book,format:undefined},book.title,book.author,false,'epub'),false);
+  assert.equal(nonfictionClass('443.1'),'자연과학');
+  assert.equal(nonfictionClass('813.6'),null);
+  const [subject] = supportedSubjects(book.subjects,[{segment:3,part:{start:2,end:2,unit:'chapter',text:'암흑 물질의 존재는 관측으로 추론한다.'}}]);
+  assert.equal(subject.label,'암흑 물질');
+  assert.equal(subject.evidence[0].segment,3);
 });

@@ -64,12 +64,20 @@ export function qualifiedTopics(filename: string, parts: Segment[], samples: str
 const subtitleSeparator = '[[:space:]]+[-–—][[:space:]]+|[:：][[:space:]]+';
 const javascriptSubtitleSeparator = new RegExp(javascriptPattern(subtitleSeparator),'u');
 
-export function primaryBookTopic(filename: string, qualified: string[]) {
+export function titleBookTopic(filename: string) {
   const title = keywordTitle(filename).toLowerCase();
   const mainTitle = title.split(javascriptSubtitleSeparator,1)[0];
   const mainMatch = matchers.find(matcher=>matcher.title.test(mainTitle));
   const titleMatch = mainMatch ?? matchers.find(matcher=>matcher.title.test(title));
-  return titleMatch?.rule.label ?? qualified[0];
+  return titleMatch?.rule.label;
+}
+
+// A specific subject in the title is stronger evidence of the book's purpose
+// than an incidental narrative in a case study or founder biography.
+export function technicalTitleTopic(filename: string) {
+  const label = titleBookTopic(filename);
+  if (!label || ['AI','역사','교육','문학·예술 비평'].includes(label)) return undefined;
+  return label;
 }
 
 const literal = (text: string) => "'" + text.replaceAll("'","''") + "'";

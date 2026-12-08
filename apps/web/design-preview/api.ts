@@ -43,6 +43,12 @@ export function previewApi(path: string, init?: RequestInit) {
   const method = init?.method ?? 'GET';
   const roots = locations();
   const extra = saved<Folder['entries']>('uploads',[]);
+  if (route === 'admin/indexing' && method === 'GET') return {...indexing,isbnEnrichment:saved('isbn-enrichment',true)};
+  if (route === 'admin/indexing/isbn-enrichment' && method === 'POST') {
+    const {enabled} = JSON.parse(String(init?.body));
+    save('isbn-enrichment',enabled);
+    return {enabled};
+  }
   if (route === 'document-types') return saved('document-types', types);
   if (method === 'POST' && /^admin\/document-types(?:\/[^/]+)?$/.test(route)) {
     const id = route.split('/')[2];

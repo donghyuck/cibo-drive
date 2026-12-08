@@ -6,6 +6,7 @@ type Phase =
   | 'embedding_http'
   | 'embedding_usage'
   | 'embedding'
+  | 'concept_lookup'
   | 'database_search'
   | 'evidence_projection'
   | 'first_read'

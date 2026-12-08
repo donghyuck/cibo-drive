@@ -1930,6 +1930,10 @@ test('team approval, space access and original file lifecycle', async (t) => {
     {unit:'chapter',start:2,end:2,text:'러셀과 화이트헤드는 수학 원리를 함께 썼다.'},
     {unit:'chapter',start:3,end:3,text:'수학 원리의 저술은 논리학의 발전에 영향을 주었다.'},
   ];
+  for (const label of ['암흑 물질','핵융합','열역학']) {
+    const start = evidenceParts.length + 1;
+    evidenceParts.push({unit:'chapter',start,end:start,chapterTitle:label,text:label+' 개념을 설명하는 확인 가능한 본문 문장입니다.'});
+  }
   await db.query('UPDATE doc_artcl_txt SET src_sctn_list=$2 WHERE artcl_idntfr=$1',[epubBatch,JSON.stringify(evidenceParts)]);
   const candidatePath = 'admin/catalog/bibliography-candidates';
   const candidates = async (format: string) => {
@@ -1958,6 +1962,17 @@ test('team approval, space access and original file lifecycle', async (t) => {
   while (await catalogNext(db)) {}
   const epubCatalog = await catalogFor(epubBatch);
   assert.equal(epubCatalog.bibliography.isbn,'9788952228086');
+  const beforeExplanation = embedCalls;
+  const explanation = await readTool('search_passages',{question:'Cibo Drive 암흑물질에 대한 내용을 확인해서 알려줘.'});
+  assert.equal(explanation.results[0].fileId,epubBatch);
+  assert.match(explanation.results[0].text,/확인 가능한 본문/u);
+  assert.equal(new URL(explanation.results[0].previewUrl).searchParams.get('segment'),'3');
+  assert.equal(embedCalls,beforeExplanation);
+  const {rows:[{space:conceptSpace}]} = await db.query('SELECT doc_space_idntfr AS space FROM doc_artcl WHERE artcl_idntfr=$1',[epubBatch]);
+  for (const kind of ['mcp','web'] as const) {
+    const revoked = await searchPassages(db,provider!,origin,conceptSpace,{kind,hash:'revoked'},'암흑물질',3);
+    assert.deepEqual(revoked.results,[]);
+  }
   const mcpBook = await readTool('get_file_metadata',{fileId:epubBatch});
   assert.equal(mcpBook.bibliography.isbn,'9788952228086');
   assert.equal(mcpBook.bibliography.isbnSource,'imprint');
@@ -1970,6 +1985,26 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal((await catalogFor(pdfBatch)).bibliography.isbn,'9788952228093');
   assert.ok(!(await candidates('epub')).includes(epubBatch));
   assert.ok(!(await candidates('pdf')).includes(pdfBatch));
+  const isbnSettings = 'admin/indexing/isbn-enrichment';
+  assert.equal((await (await request('admin/indexing',master)).json()).isbnEnrichment,true);
+  assert.equal((await post(isbnSettings,member,{enabled:false})).status,403);
+  assert.equal((await post(isbnSettings,master,{enabled:'false'})).status,400);
+  let isbnRequests = 0;
+  for (const enabled of [false,true]) {
+    assert.equal((await post(isbnSettings,master,{enabled})).status,200);
+    assert.equal((await (await request('admin/indexing',master)).json()).isbnEnrichment,enabled);
+    await post(refreshCatalog,master,{fileIds:[epubBatch]});
+    await catalogNext(db,undefined,undefined,undefined,async isbn=>{
+      isbnRequests++;
+      return {isbn,provider:'Open Library',title:'서지 배치 시험',author:null,publisher:'시험 출판사',
+        subjects:['화이트헤드','원문에 없는 주제'],url:'https://openlibrary.org/isbn/'+isbn};
+    });
+    assert.equal(isbnRequests,Number(enabled));
+    const updated = await catalogFor(epubBatch);
+    assert.equal(updated.keywords.includes('화이트헤드'),enabled);
+    assert.equal(updated.keywords.includes('원문에 없는 주제'),false);
+    assert.equal(updated.bibliography.external?.publisher,enabled?'시험 출판사':undefined);
+  }
   const cachedEpub = await catalogueFixture('패키지 정보 시험.epub','판권 번호가 없는 전자책 본문');
   const cachedPdf = await catalogueFixture('XMP 정보 시험.pdf','컨테이너 형식을 알 수 없는 판권 없는 본문');
   const bibliographyReads:string[]=[];

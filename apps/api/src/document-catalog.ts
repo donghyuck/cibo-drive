@@ -1,3 +1,4 @@
+import { matchesEdition, relatedBook, nonfictionClass, supportedSubjects, type IsbnLookup } from './isbn-enrichment.js';
 import { chapterConceptPattern, chapterConcepts } from './chapter-concepts.js';
 import { keywordTitle } from './catalog-keywords.js';
 import type pg from 'pg';
@@ -6,8 +7,8 @@ import { bibliographyConceptPattern, catalogAttribution, catalogExcerpt, bookKey
 import { recordUsage } from './embedding-usage.js';
 import { HttpError, transaction } from './drive-db.js';
 import { extractKeywords, keywordSampleIndices, keywordText } from './catalog-keywords.js';
-import { primaryBookTopic, qualifiedTopics } from './catalog-topics.js';
-import { literarySampleLimit, literaryTopics } from './literary-topics.js';
+import { titleBookTopic, technicalTitleTopic, qualifiedTopics } from './catalog-topics.js';
+import { literarySampleLimit, literaryTopicLabels, literaryTopics } from './literary-topics.js';
 import type { EmbeddedBibliography, Segment } from './passages.js';
 import { documentTypeCode, listCatalogTypes, normalizeKeyword, type CatalogTypeDefinition } from './catalog-types.js';
 
@@ -118,9 +119,9 @@ export function deriveCatalog(
     ? winner.id : 'unclassified';
   const relevantText = keywordParts.map(keywordText);
   const book = (manualType ?? type)==='book' || /\.epub$/iu.test(name);
-  const themes = book ? literaryTopics(themeParts) : [];
+  const themes = book && !technicalTitleTopic(name) ? literaryTopics(themeParts) : [];
   const qualified = themes.length ? themes.map(theme=>theme.label) : qualifiedTopics(name,keywordParts,relevantText,book);
-  const primary = book && !themes.length ? primaryBookTopic(name,qualified) : undefined;
+  const primary = book && !themes.length ? (titleBookTopic(name) ?? qualified[0]) : undefined;
   const browseTopics = primary ? [primary] : qualified.slice(0,5);
   const labels = primary ? [primary,...qualified.filter(label=>label!==primary && label!=='AI')].slice(0,5) : browseTopics;
   const terms = [...new Set(candidates.flatMap(candidate=>candidate.matched))];
@@ -155,6 +156,7 @@ export function deriveCatalog(
 export async function catalogNext(
   db: pg.Pool, topicModel?: CatalogTopicModel, signal?: AbortSignal,
   readBibliography?: (key: string, storageId: number, format: 'epub'|'pdf', tx: pg.PoolClient) => Promise<EmbeddedBibliography>,
+  lookup?: IsbnLookup,
 ) {
   return transaction(db, async (client) => {
     const {
@@ -162,7 +164,8 @@ export async function catalogNext(
     } =
       await client.query(`SELECT t.artcl_idntfr AS id,a.cn_ver_no AS revision,a.artcl_nm AS name,a.manual_doc_type AS manual_type,a.doc_space_idntfr AS space,t.catalog_req_yn AS requested,
       jsonb_array_length(t.src_sctn_list) AS segments,a.s3_objt_key AS key,a.storage_id,
-      CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN t.catalog_json->'embeddedBibliography' END AS cached_bibliography
+      CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN t.catalog_json->'embeddedBibliography' END AS cached_bibliography,
+      CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN t.catalog_json->'bibliography'->'external' END AS previous_external
       FROM doc_artcl_txt t JOIN doc_artcl a USING(artcl_idntfr)
       WHERE a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL AND t.prcs_stts_cd='ready'
         AND (t.catalog_req_yn OR (t.catalog_auto_yn AND t.catalog_rev_no IS NULL)) AND t.catalog_fail_rsn IS NULL
@@ -218,10 +221,12 @@ export async function catalogNext(
         }
         await client.query('RELEASE SAVEPOINT topic_usage');
       }
-      if (analysis.topics.length) {
-        const labels = analysis.topics.map(topic=>topic.label);
+      const titleTopic = book && technicalTitleTopic(job.name);
+      const verified = titleTopic ? analysis.topics.filter(topic=>!literaryTopicLabels.includes(topic.label)) : analysis.topics;
+      if (verified.length) {
+        const labels = [...new Set([...(titleTopic ? [titleTopic] : []),...verified.map(topic=>topic.label)])];
         result = {...result,topics:labels,browseTopics:labels,keywords:labels,
-          keywordKeys:labels.map(normalizeKeyword),topicEvidence:analysis.topics};
+          keywordKeys:labels.map(normalizeKeyword),topicEvidence:verified};
       }
     }
     let bibliographyError: string | null = null;
@@ -261,13 +266,42 @@ export async function catalogNext(
       // from a work that mentions a single scientific idea.
       const structured = supported.length >= 3 ? supported : [];
       concepts.unshift(...structured);
+      const attribution = catalogAttribution(rows,relevant,embedded?.publisher);
+      const title = attribution.title || keywordTitle(job.name);
+      const identifier = isbn.isbn ?? (isbn.candidates.length === 1 ? isbn.candidates[0] : null);
+      let external = null;
+      let relatedEdition = null;
+      if (lookup && identifier && !signal?.aborted) {
+        const {rows:[setting]} = await client.query('SELECT enabled FROM catalog_isbn_setting WHERE singleton');
+        if (setting.enabled) {
+          const previous = job.previous_external;
+          const record = await lookup(identifier,client,signal) ?? (previous?.isbn === identifier ? previous : null);
+          if (record?.isbn === identifier && matchesEdition(record,title,attribution.author,Boolean(isbn.isbn),format)) {
+            external = record;
+            const category = nonfictionClass(record.kdc);
+            if (category) {
+              const isSubject = (label:string) => !literaryTopicLabels.includes(label);
+              result.keywords = result.keywords.filter(isSubject);
+              result.topics = [...new Set([...result.topics.filter(isSubject),category])];
+              result.browseTopics = [...new Set([...result.browseTopics.filter(isSubject),category])];
+              result.topicEvidence = result.topicEvidence?.filter(topic=>isSubject(topic.label));
+            }
+            const supported = supportedSubjects(record.subjects,rows);
+            concepts.push(...supported.filter(subject=>!concepts.some(topic=>normalizeKeyword(topic.label)===normalizeKeyword(subject.label))));
+          } else if (record?.isbn === identifier && relatedBook(record,title,attribution.author)) {
+            relatedEdition = {isbn:record.isbn,provider:record.provider,url:record.url};
+          }
+        }
+      }
       const conceptLabels = concepts.map(topic=>topic.label);
       const keywords = [...new Map([...conceptLabels,...(structured.length ? [] : result.keywords)]
         .map(label=>[normalizeKeyword(label),label])).values()].slice(0,8);
       const topicEvidence = [...concepts,...(result.topicEvidence ?? [])
         .filter(topic=>!concepts.some(concept=>concept.label===topic.label))];
-      const attribution = catalogAttribution(rows,relevant,embedded?.publisher);
-      Object.assign(result,{bibliography:{...isbn,...attribution,...(!attribution.title ? {titleCandidate:keywordTitle(job.name) || null} : {})},
+      Object.assign(result,{bibliography:{...isbn,...attribution,...(relatedEdition ? {relatedEdition} : {}),...(external ? {
+        external,title:attribution.title ?? external.title,author:attribution.author ?? external.author,
+        publisher:attribution.publisher ?? external.publisher,isbn:identifier,isbnSource:isbn.isbnSource ?? 'external',
+      } : !attribution.title ? {titleCandidate:title || null} : {})},
         embeddedBibliography:embedded,
         keywords,keywordKeys:keywords.map(normalizeKeyword),topicEvidence,
         ...(structured.length ? {chapterConcepts:structured,keywordAliases:[...new Set(structured.flatMap(topic=>[normalizeKeyword(topic.label),...topic.aliases]))]} : {}),

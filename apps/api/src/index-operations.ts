@@ -70,13 +70,20 @@ export function indexOperations(
     res.json({
       enabled: Boolean(embeddings),
       currentModel: embeddings?.model ?? null,
-      ...(teamSession ? { roots: snapshot.roots } : { usage: await usageSummary(db, space) }),
+      ...(teamSession ? { roots: snapshot.roots } : { usage: await usageSummary(db, space),
+        isbnEnrichment: (await db.query('SELECT enabled FROM catalog_isbn_setting WHERE singleton')).rows[0].enabled }),
       totals: snapshot.totals,
       entries: snapshot.entries.slice(0, 50),
       nextOffset: snapshot.entries.length > 50 ? offset + 50 : null,
     });
   });
   if (teamSession) return router;
+  router.post('/isbn-enrichment', async (req, res) => {
+    const setting = z.strictObject({enabled:z.boolean()}).safeParse(req.body);
+    if (!setting.success) throw new HttpError(400, 'ISBN 보강 설정을 확인하세요.');
+    await db.query('UPDATE catalog_isbn_setting SET enabled=$1 WHERE singleton',[setting.data.enabled]);
+    res.json(setting.data);
+  });
   router.post('/:id/retry', async (req, res) => {
     const parsed = z.uuid().safeParse(req.params.id);
     if (!parsed.success) throw new HttpError(400, '파일 ID를 확인하세요.');
