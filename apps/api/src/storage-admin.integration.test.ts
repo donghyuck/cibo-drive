@@ -224,7 +224,7 @@ test(
       });
       const uploaded = await response;
       assert.equal(uploaded.status(), 201, await uploaded.text());
-      await page.getByText(name, { exact: true }).first().waitFor();
+      await page.getByRole('button', {name:name+' 미리보기',exact:true}).waitFor();
       return (await uploaded.json()).id as string;
     }
     const legacyId = await webUpload('legacy.md', originalText);
@@ -533,7 +533,7 @@ test(
     const uploaded = await upload;
     assert.equal(uploaded.status(), 201, await uploaded.text());
     const uploadedFile = await uploaded.json();
-    await page.getByText('note.md', { exact: true }).first().waitFor();
+    await page.getByRole('button', {name:'note.md 미리보기',exact:true}).waitFor();
     const {
       rows: [file],
     } = await db.query(
