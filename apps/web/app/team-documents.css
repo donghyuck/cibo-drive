@@ -266,3 +266,4 @@
 .workspace[data-team-documents] .team-path-and-guide .first-question{margin:0;min-width:0;max-width:100%;box-sizing:border-box;color:var(--ink)}
 .team-path-and-guide .first-question-toggle{gap:6px;white-space:nowrap}
 .team-path-and-guide .first-question[data-expanded=true]{flex-basis:100%}
+.workspace[data-team-documents] .folder-top.workspace-hero:has(.td-create[open]){z-index:3}
