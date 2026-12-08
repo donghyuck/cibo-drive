@@ -638,6 +638,8 @@ export function FileBrowser({
       </span>
     ) : null;
   }
+  const firstQuestion = !keywordView && (questionFile || current.id===initial.current.id) &&
+    <FirstQuestion key={questionFile} fileId={questionFile} reveal={questionReveal} clear={()=>showQuestion('')}/>;
   const itemTypeControls = (<div className="filters" role="group" aria-label={label('항목 종류','Item type')}>
               {([['전체','All'],['폴더','Folders'],['파일','Files']] as const).map(([f,english]) => (
                 <button
@@ -687,6 +689,7 @@ export function FileBrowser({
             {roots.map(root => <option key={root.id} value={root.id}>{root.name}</option>)}
           </select>
         </label>}
+        <div className={teamView ? "team-path-and-guide" : "path-only"}>
         <nav className="crumbs" aria-label={label('폴더 경로','Folder path')}>
           <button
             className="path-shortcut"
@@ -743,6 +746,8 @@ export function FileBrowser({
             </span>
           ))}
         </nav>
+        {teamView && firstQuestion}
+        </div>
         {!keywordView && <div className="cover">
           <div className="heading">
             <div className="folder-heading">
@@ -901,8 +906,7 @@ export function FileBrowser({
         {!keywordView && <UploadFeedback failure={failedUpload} progress={uploadPercent} busy={uploadState==='pending'}
           retry={()=>{if(failedUpload) upload(failedUpload.pending, failedUpload.parent, failedUpload.target);}}
           dismiss={()=>{setFailedUpload(null);setUploadState('idle');}}/>}
-        {!keywordView && (questionFile || current.id===initial.current.id) &&
-          <FirstQuestion key={questionFile} fileId={questionFile} reveal={questionReveal} clear={()=>showQuestion('')}/>}
+        {!teamView && firstQuestion}
         {busy && !folderLoading && uploadState!=='pending' && <LoadingStatus>{progress || '파일을 처리하는 중…'}</LoadingStatus>}
         <div className={teamView?"td-list-split":undefined}><div className={teamView?"td-results":undefined}>
         {folderLoading || (searchQuery && remote?.query !== searchQuery)
