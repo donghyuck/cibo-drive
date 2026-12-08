@@ -238,3 +238,25 @@
   }
   .workspace[data-team-documents] .items:not(.grid) .file-icon.folder > svg {width:36px;height:36px}
 }
+
+.workspace[data-team-documents] .file-table-scroll {
+  border: solid var(--td-panel);
+  border-width: 2px 10px 10px;
+}
+.workspace[data-team-documents] .file-table th {
+  height: 50px;
+  box-sizing: border-box;
+  background: var(--td-panel);
+}
+.workspace[data-team-documents] .file-table :is(th,td) { padding-inline: 9px; }
+.workspace[data-team-documents] .file-table .file-table-title {
+  font-size: .92rem;
+  font-weight: 400;
+}
+.workspace[data-team-documents] .file-table .file-table-resize:not(:hover,:focus-visible)::after {
+  border-color: transparent;
+}
+@media (hover:hover) {
+  .workspace[data-team-documents] .file-table tr:not(:hover,:focus-within,[data-catalog-selected]) .item-menu,
+  .workspace[data-team-documents] .file-table:not(:has(input:checked)) thead:not(:hover,:focus-within) input {opacity:0}
+}

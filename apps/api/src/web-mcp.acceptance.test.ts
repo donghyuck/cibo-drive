@@ -547,6 +547,7 @@ test(
     await filterType.selectOption('book');
     await desktopTable.waitFor({ state: 'hidden' });
     await filterType.selectOption('');
+    await editor.waitForFunction(()=>Number(document.querySelector('[aria-label="이름 열 너비"]')?.getAttribute('aria-valuenow'))>600);
     const autoWidth=Number(await sizer.getAttribute('aria-valuenow'));
     const measuredName=()=>desktopTable.locator('th[data-column=name]').evaluate(el=>el.getBoundingClientRect().width);
     assert.ok(autoWidth>600);
