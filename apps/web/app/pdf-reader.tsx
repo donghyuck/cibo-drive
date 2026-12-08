@@ -1,3 +1,4 @@
+import {ChevronUp,ChevronDown,ZoomIn,ZoomOut,MoveHorizontal,Search,CornerDownLeft} from 'lucide-react';
 import { LoadingStatus } from './loading-status';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
@@ -164,7 +165,7 @@ export function PdfReader({
       const sheet = await document.getPage(page);
       if (canceled) return;
       const natural = sheet.getViewport({ scale: 1 });
-      const availableScale=Math.max(0.1,(width-28)/natural.width);
+      const availableScale=Math.max(0.1,(width-(previewSize?0:28))/natural.width);
       const scale=fit ? (initialFit?Math.min(1,availableScale):availableScale) : zoom;
       const view = sheet.getViewport({ scale });
       // Bound the rendering buffer on high-DPI mobile screens and oversized pages.
@@ -209,7 +210,7 @@ export function PdfReader({
       textLayer?.cancel();
       text.replaceChildren();
     };
-  }, [document, page, width, fit, initialFit, zoom, activeQuery, citation]);
+  }, [document, page, width, fit, initialFit, previewSize, zoom, activeQuery, citation]);
 
   function go(target: number) {
     if (!Number.isSafeInteger(target)) return;
@@ -277,12 +278,12 @@ export function PdfReader({
             go(Number(input));
           }}
         >
-          <button
+          <button aria-label="이전 페이지" title="이전 페이지"
             type="button"
             onClick={() => go(page - 1)}
             disabled={page <= 1}
           >
-            이전 페이지
+            {previewSize?<ChevronUp size={17} aria-hidden/>:'이전 페이지'}
           </button>
           <label>
             페이지{' '}
@@ -295,36 +296,36 @@ export function PdfReader({
             />
           </label>
           <span> / {maxPage}</span>
-          <button disabled={!document}>이동</button>
-          <button
+          <button aria-label="이동" title="입력한 페이지로 이동" disabled={!document}>{previewSize?<CornerDownLeft size={16} aria-hidden/>:'이동'}</button>
+          <button aria-label="다음 페이지" title="다음 페이지"
             type="button"
             onClick={() => go(page + 1)}
             disabled={page >= maxPage}
           >
-            다음 페이지
+            {previewSize?<ChevronDown size={17} aria-hidden/>:'다음 페이지'}
           </button>
-          <button type="button" aria-pressed={fit && !initialFit} onClick={() => {setInitialFit(false);setFit(true)}}>
-            폭 맞춤
+          <button aria-label="폭 맞춤" title="폭 맞춤" type="button" aria-pressed={fit && !initialFit} onClick={() => {setInitialFit(false);setFit(true)}}>
+            {previewSize?<MoveHorizontal size={17} aria-hidden/>:'폭 맞춤'}
           </button>
           <button
             type="button"
-            aria-label="PDF 축소"
+            aria-label="PDF 축소" title="PDF 축소"
             onClick={() => {
               setZoom(Math.max(0.25, (fit ? (size?.scale ?? 1) : zoom) - 0.25));
               setFit(false);
             }}
           >
-            −
+            {previewSize?<ZoomOut size={17} aria-hidden/>:'−'}
           </button>
           <button
             type="button"
-            aria-label="PDF 확대"
+            aria-label="PDF 확대" title="PDF 확대"
             onClick={() => {
               setZoom(Math.min(4, (fit ? (size?.scale ?? 1) : zoom) + 0.25));
               setFit(false);
             }}
           >
-            +
+            {previewSize?<ZoomIn size={17} aria-hidden/>:'+'}
           </button>
         </form>
         <form
@@ -339,8 +340,8 @@ export function PdfReader({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <button disabled={!document || searching || !query.trim()}>
-            찾기
+          <button aria-label="찾기" title="찾기" disabled={!document || searching || !query.trim()}>
+            {previewSize?<Search size={17} aria-hidden/>:'찾기'}
           </button>
           <span role="status">{notice}</span>
         </form>

@@ -34,15 +34,15 @@
 .workspace-reader[data-pdf] .preview-actions{display:contents}
 .workspace-reader[data-pdf] .preview-actions>.reader-mode-trigger,.workspace-reader[data-pdf] .preview-actions>.reader-info-action,.workspace-reader[data-pdf] .preview-actions>.reader-outline-host,.workspace-reader[data-pdf] .preview-actions>a[download]{grid-column:1;grid-row:1;justify-self:start}
 .workspace-reader[data-pdf] .preview-actions>a[download]{margin-left:0}.workspace-reader[data-pdf] .preview-actions>a[download] span{display:none}
-.workspace-reader[data-pdf] .reader-info-action{margin-left:40px}.workspace-reader[data-pdf] .reader-mode-trigger{margin-left:80px}.workspace-reader[data-pdf] .reader-outline-host{margin-left:190px}
+.workspace-reader[data-pdf] .reader-info-action{margin-left:40px}.workspace-reader[data-pdf] .reader-mode-trigger{margin-left:80px}.workspace-reader[data-pdf] .reader-outline-host{margin-left:120px}
 .workspace-reader[data-pdf] .preview-actions>button.icon,.workspace-reader[data-pdf] .preview-actions>a:not([download]){grid-column:3;grid-row:1;justify-self:end}
-.workspace-reader[data-pdf] .preview-actions>a:not([download]){margin-right:86px}.workspace-reader[data-pdf] .preview-actions>button.icon:not(:last-child){margin-right:42px}
+.workspace-reader[data-pdf] .preview-actions>a:not([download]){margin-right:42px}.workspace-reader[data-pdf] .preview-actions>button.icon:not(:last-child){margin-right:42px}
 .workspace-reader[data-pdf] .preview-file-nav{position:fixed;inset:50% 8px auto;z-index:3;justify-content:space-between;pointer-events:none}
 .workspace-reader[data-pdf] .preview-file-nav span{display:none}
 .workspace-reader[data-pdf] .preview-file-nav button{pointer-events:auto;width:38px;height:38px;border-radius:50%;border:1px solid #ffffff65;background:#212329e6;color:white}
 .workspace-reader[data-pdf]:has(.preview-details-rail) .preview-file-nav{right:calc(min(320px,30%) + 8px)}
-.workspace-reader[data-pdf] .pdf-scroll{padding-block:4px 16px}
-.workspace-reader[data-pdf] .pdf-sheet{background:#fff;box-shadow:0 2px 18px #0006}
+.workspace-reader[data-pdf] .pdf-scroll{padding:0}
+.workspace-reader[data-pdf] .pdf-sheet{background:#fff;box-shadow:none;border:0;border-radius:0}
 .workspace-reader[data-pdf] .preview-body:has(.pdf-scroll){display:flex;flex-direction:column}
 .workspace-reader[data-pdf] .preview-body:has(.pdf-scroll)>.reading-tools{order:1;flex:none;margin:0;background:var(--surface);color:var(--ink);padding:4px 10px}
 @media(max-width:760px){
@@ -53,3 +53,8 @@
   .preview-details-rail{position:absolute;inset:90px 0 0 auto;width:min(280px,72%);z-index:4;box-shadow:-5px 0 20px #0004}
   .workspace-reader[data-pdf] .preview-file-nav button{width:32px;height:32px}
 }
+
+.workspace .workspace-reader .preview-actions>button,.workspace .workspace-reader .preview-actions>a,.workspace .workspace-reader .reader-info-action>button,.workspace .workspace-reader .reader-toc>button{border:0;min-width:34px;min-height:34px;background:transparent;color:#f4f6fa}
+.workspace .workspace-reader .preview-actions :is(button,a):is(:hover,:focus-visible):enabled,.workspace .workspace-reader .preview-actions>a:hover{background:#ffffff24}
+.workspace .workspace-reader[data-pdf] .reading-tools button{display:inline-grid;place-items:center;min-width:32px;min-height:32px;padding:4px 6px;background:transparent;color:var(--ink);border:0}
+.workspace .workspace-reader[data-pdf] .reading-tools button:is(:hover,:focus-visible):enabled{background:var(--hover)}

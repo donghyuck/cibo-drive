@@ -2,7 +2,7 @@ import { LoadingStatus } from './loading-status';
 import { DocumentCatalog } from './catalog-fields';
 import { FileInformation } from './file-information';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDownToLine, ChevronLeft, ChevronRight, ChevronDown, FileText, X, Info, Maximize2, Minimize2 } from 'lucide-react';
+import { ArrowDownToLine, ChevronLeft, ChevronRight, Ellipsis, ExternalLink, FileText, X, Info, Maximize2, Minimize2 } from 'lucide-react';
 import type { EvidenceHit } from './evidence-search';
 import { FileVersions } from './file-versions';
 import { DocumentSources, sourceLocation } from './document-sources';
@@ -174,11 +174,11 @@ export function FilePreview({
             <span>{navigation.position} / {navigation.total}</span>
             <button type="button" disabled={navigation.position>=navigation.total} aria-label="다음 파일" onClick={()=>navigation.step(1)}><ChevronRight size={17}/></button>
           </div>}
-          <button type="button" className="reader-mode-trigger" popoverTarget={modeId} aria-label="문서 보기 방식" onClick={e=>{
+          <button type="button" className="reader-mode-trigger" popoverTarget={modeId} aria-label="문서 보기 방식" title="문서 보기 방식" onClick={e=>{
               const rect=e.currentTarget.getBoundingClientRect();const menu=modeMenu.current;
               if(menu){menu.style.left=Math.max(8,Math.min(innerWidth-180,rect.left))+'px';menu.style.right='auto';menu.style.top=(rect.bottom+4)+'px'}
             }}>
-            {catalog?'자료 분류·요약':versions?'버전 기록':sources?'본문·출처':'원본 보기'} <ChevronDown size={14}/>
+            <Ellipsis size={18} aria-hidden/>
           </button>
       <div ref={modeMenu} id={modeId} popover="auto" onClick={event=>{if((event.target as Element).closest('button'))modeMenu.current?.hidePopover()}} className="preview-modes reader-mode-menu" aria-label="문서 보기 방식">
         <button
@@ -238,15 +238,15 @@ export function FilePreview({
                     : {}),
                 })
               }
-              target="_blank"
+              aria-label="전용 뷰어" title="전용 뷰어 열기" target="_blank"
               rel="noopener noreferrer"
             >
-              전용 뷰어
+              <ExternalLink size={17} aria-hidden/>
             </a>
           )}
-          <a href={src} download aria-label="원본 다운로드">
+          <a href={src} download aria-label="원본 다운로드" title="원본 다운로드">
             <ArrowDownToLine size={17} />
-            <span>다운로드</span>
+
           </a>
           {ext!=='pdf' && <button
             className="icon"
