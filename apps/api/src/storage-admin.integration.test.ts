@@ -214,6 +214,7 @@ test(
           r.request().method() === 'POST' &&
           new URL(r.url()).pathname === '/api/files',
       );
+      await page.locator('.td-create summary').click();
       const chooser = page.waitForEvent('filechooser');
       await page.getByRole('button',{name:'파일 올리기',exact:true}).click();
       await (await chooser).setFiles({
@@ -506,6 +507,7 @@ test(
     const sidebarRoot = page
       .locator('#desktop-sidebar')
       .getByRole('button', { name: root.name, exact: true });
+    await button('검색 필터').click();
     await page.getByLabel('파일 검색 범위').selectOption('space');
     await page.getByLabel('파일명 검색').fill('NAVER 교차 검색');
     await button('NAVER 교차 검색').click();
@@ -513,7 +515,8 @@ test(
       .getByRole('heading', { name: 'NAVER 교차 검색', level: 1, exact: true })
       .waitFor();
     assert.equal(await sidebarRoot.getAttribute('aria-current'), 'page');
-    await button('최상위로').click();
+    await button('NAVER 교차 검색 경로 메뉴').click();
+    await page.getByRole('group',{name:'폴더 경로 선택'}).getByRole('button',{name:root.name,exact:true}).click();
     await page
       .getByRole('heading', { name: root.name, level: 1, exact: true })
       .waitFor();
