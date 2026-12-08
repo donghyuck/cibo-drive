@@ -1151,7 +1151,7 @@ test(
     const recentHome=await editor.context().newPage();
     await recentHome.goto(origin);
     const recentTable=recentHome.getByRole('table',{name:'최근 문서'});
-    const recentRow=recentTable.getByRole('row').filter({has:recentTable.getByRole('link',{name:new RegExp(renamed)})});
+    const recentRow=recentTable.getByRole('row').filter({has:recentHome.getByRole('link',{name:new RegExp(renamed)})});
     await recentRow.waitFor();
     assert.equal(await recentRow.getByRole('link').getAttribute('href'),'/?file='+id);
     assert.match(await recentRow.innerText(),/TXT/);
