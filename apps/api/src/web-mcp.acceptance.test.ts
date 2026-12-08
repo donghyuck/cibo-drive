@@ -547,6 +547,7 @@ test(
     await filterType.selectOption('book');
     await desktopTable.waitFor({ state: 'hidden' });
     await filterType.selectOption('');
+    await editor.waitForFunction(()=>Number(document.querySelector('[aria-label="이름 열 너비"]')?.getAttribute('aria-valuenow'))>600);
     const autoWidth=Number(await sizer.getAttribute('aria-valuenow'));
     const measuredName=()=>desktopTable.locator('th[data-column=name]').evaluate(el=>el.getBoundingClientRect().width);
     assert.ok(autoWidth>600);
@@ -2215,6 +2216,17 @@ test(
     await thumb.waitFor({state:'visible'});
     await thumbs.waitForFunction(id=>document.querySelector<HTMLImageElement>(
       'img[src="/api/files/'+id+'/thumbnail"]')?.naturalWidth, pdfId);
+    const geometry=await thumb.evaluate(image=>{
+      const slot=image.parentElement!;
+      const title=slot.nextElementSibling!;
+      return {
+        row:image.closest('tr')!.getBoundingClientRect().height,
+        slot:slot.getBoundingClientRect().width,
+        cover:image.getBoundingClientRect().height,
+        gap:title.getBoundingClientRect().left-slot.getBoundingClientRect().right,
+      };
+    });
+    assert.deepEqual(geometry,{row:50,slot:42,cover:40,gap:13});
     await button(thumbs,'격자 보기').click();
     await thumbs.close();
     const pdfSource = await read('read_file_text',{fileId:pdfId,limit:1});
