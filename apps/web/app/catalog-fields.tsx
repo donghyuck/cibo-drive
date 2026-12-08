@@ -77,7 +77,7 @@ type Catalog = {
   canReprocess: boolean;
   catalogError?: string;
   extracts: EvidenceExcerpt[];
-  bibliography?: {title:string|null;author:string|null;isbn:string|null;publisher?:string|null;candidates?:string[];isbnSource?:'imprint'|'epubMetadata'|null;evidence:EvidenceExcerpt|null};
+  bibliography?: {title:string|null;author:string|null;isbn:string|null;publisher?:string|null;candidates?:string[];relatedEdition?:{isbn:string;provider:string;url:string};external?:{provider:string;url:string;subjects:string[];kdc?:string};isbnSource?:'imprint'|'epubMetadata'|'external'|null;evidence:EvidenceExcerpt|null};
   topicEvidence?: {label: string; evidence: EvidenceExcerpt[]}[];
   topicModelOutcome?: 'verified' | 'no_evidence' | 'unavailable' | null;
 };
@@ -165,6 +165,13 @@ export function DocumentCatalog({
               {data.bibliography.title && <><dt>{localeLabel('서명','Title')}</dt><dd>{data.bibliography.title}</dd></>}
               {data.bibliography.author && <><dt>{localeLabel('저자','Author')}</dt><dd>{data.bibliography.author}</dd></>}
               {data.bibliography.publisher && <><dt>{localeLabel('출판사','Publisher')}</dt><dd>{data.bibliography.publisher}</dd></>}
+              {data.bibliography.relatedEdition && <><dt>{localeLabel('관련 판본 후보','Related edition candidate')}</dt>
+                <dd><a href={data.bibliography.relatedEdition.url} target="_blank" rel="noreferrer">{data.bibliography.relatedEdition.provider} · {data.bibliography.relatedEdition.isbn}</a></dd></>}
+              {data.bibliography.external && <>
+                <dt>{localeLabel('서지정보 출처','Bibliographic source')}</dt><dd><a href={data.bibliography.external.url} target="_blank" rel="noreferrer">{data.bibliography.external.provider}</a></dd>
+                {data.bibliography.external.kdc && <><dt>KDC</dt><dd>{data.bibliography.external.kdc}</dd></>}
+                {!!data.bibliography.external.subjects.length && <><dt>{localeLabel('외부 주제어','External subjects')}</dt><dd>{data.bibliography.external.subjects.join(' · ')}</dd></>}
+              </>}
               {!data.bibliography.isbn && !!data.bibliography.candidates?.length &&
                 <><dt>{localeLabel('ISBN 확인 필요','ISBN needs confirmation')}</dt><dd>{data.bibliography.candidates.join(' · ')}</dd></>}
               {data.bibliography.isbn && <><dt>ISBN</dt><dd>{data.bibliography.isbn}{' '}

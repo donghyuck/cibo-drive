@@ -17,7 +17,7 @@ function validIsbn(digits: string) {
   return [...digits].reduce((sum,n,i)=>sum + (n === 'X' ? 10 : Number(n)) * (10 - i),0) % 11 === 0;
 }
 
-function normalizedIsbn(raw: string) {
+export function normalizedIsbn(raw: string) {
   const digits = raw.replace(/^urn:isbn:/i,'').replace(/[ \t-]/g,'').toUpperCase();
   if (!/^(?:\d{9}[\dX]|\d{13})$/.test(digits) || !validIsbn(digits)) return null;
   if (digits.length === 13) return digits;

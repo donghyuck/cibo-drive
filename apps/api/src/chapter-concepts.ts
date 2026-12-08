@@ -8,6 +8,15 @@ const concepts = [
   ['엔트로피','entropy'], ['프랙털','fractal'], ['외계 행성','exoplanet'], ['빅뱅','big bang'],
 ] as const;
 
+// Match the whole subject. Extra qualifiers and comparison targets must reach semantic search.
+export function explanationConcept(question: string) {
+  const subject = normalizeKeyword(question).replace(/^cibo drive\s+/u,'')
+    .replace(/[.!?。？！]+$/u,'').trim()
+    .replace(/(?:에\s*(?:대한\s*내용을|대해(?:서)?)|(?:을|를))?\s*(?:확인(?:해서|하고)\s*)?(?:알려|설명해)\s*(?:줘|주세요)$/u,'').trim();
+  return concepts.find(([label,english]) =>
+    subject === label || subject === label.replaceAll(' ','') || subject === english)?.[0];
+}
+
 export const chapterConceptPattern = concepts.map(([label])=>label.replaceAll(' ','[[:space:]]*')).join('|');
 
 export function chapterConcepts(rows: CatalogPart[], bookTitle: string) {

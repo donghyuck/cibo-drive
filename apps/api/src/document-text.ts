@@ -1,3 +1,4 @@
+import { lookupIsbn } from './isbn-enrichment.js';
 import { storageFor, type StorageSettings } from './object-storage.js';
 import { materializeComparisonPassages } from './comparison-passages.js';
 import { spawn } from 'node:child_process';
@@ -206,7 +207,7 @@ export async function runExtraction(
       const result = await parse<{bibliography?: EmbeddedBibliography}>(stream,'.'+format,'--bibliography');
       if (!result.bibliography) throw new Error('Bibliography extraction failed');
       return result.bibliography;
-    }),
+    },lookupIsbn),
     () => thumbnailNext(db, read),
     () =>
       disposeReplacedObject(db, async (key, storageId, tx) => {

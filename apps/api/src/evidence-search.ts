@@ -4,6 +4,7 @@ import {
   matchesKeyword,
   type DocumentFilters,
 } from './document-catalog.js';
+import { explanationConcept } from './chapter-concepts.js';
 import { epubSourceLabel } from './passages.js';
 import type pg from 'pg';
 import type { EmbeddingProvider } from './embeddings.js';
@@ -116,6 +117,32 @@ export async function searchPassages(
   filters: DocumentFilters = {},
   folderId?: string,
 ) {
+  const access = credential.kind === 'mcp' ? tokenAccess('$5') : sessionAccess;
+  const concept = explanationConcept(question);
+  if (concept) {
+    const {rows} = await timed('concept_lookup', () => db.query(tree + `,
+      permitted AS (${access})
+      SELECT f.artcl_idntfr AS "fileId", f.artcl_nm AS name, f.path, f.cn_ver_no AS revision,
+        os.display_name AS root, 1 AS score, 1 AS "rankScore",
+        jsonb_strip_nulls(jsonb_build_object('segment',e.segment,'offset',e."offset",'text',substr(source->>'text',e."offset"+1,650),
+          'unit',source->>'unit','start',source->'start','end',source->'end','chapterTitle',source->'chapterTitle',
+          'href',source->'href','tocPath',source->'tocPath','titleSource',source->'titleSource')) AS passage
+      FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr) JOIN object_storage os USING(storage_id)
+      CROSS JOIN LATERAL jsonb_array_elements(t.catalog_json->'chapterConcepts') c
+      CROSS JOIN LATERAL jsonb_to_recordset(c->'evidence') AS e(segment int,"offset" int,text text)
+      CROSS JOIN LATERAL (SELECT t.src_sctn_list->e.segment AS source) original
+      WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
+        AND t.catalog_rev_no=f.cn_ver_no AND t.prcs_stts_cd='ready' AND f.s3_objt_key IS NOT NULL
+        AND c->>'label'=$2 AND ($3::uuid IS NULL OR f.artcl_idntfr=$3)
+        AND ($6::uuid IS NULL OR $6=ANY(f.ids)) AND ($7::text[] IS NULL OR ${catalogType('f')}=ANY($7))
+        AND ($8::text IS NULL OR lower(f.project_nm)=lower($8)) AND ${matchesKeyword('f','$9')}
+        AND ($10::text IS NULL OR (source->>'unit'=$10 AND (source->>'start')::int BETWEEN $11 AND $12))
+        AND e."offset" >= 0 AND length(e.text)>0 AND substr(source->>'text',e."offset"+1,length(e.text))=e.text
+      ORDER BY f.artcl_idntfr,e.segment LIMIT $4`,
+      [space,concept,fileId ?? null,limit,credential.hash,folderId ?? null,typesForFilter(filters.documentType),
+        filters.project ?? null,filters.keyword ?? null,range?.unit ?? null,range?.start ?? null,range?.end ?? null]));
+    if (rows.length) return passageResults(rows,limit,origin);
+  }
   const vector = await questionEmbedding(
     embeddings,
     space,
@@ -155,7 +182,6 @@ export async function searchPassages(
   ]
     .slice(0, 16)
     .filter((term) => terms.includes(term));
-  const access = credential.kind === 'mcp' ? tokenAccess('$5') : sessionAccess;
   // The extension is optional. Retain the existing float arrays and both
   // candidate stages, replacing only the cosine calculation when enabled.
   const nativeCosine = process.env.CIBO_PGVECTOR === 'true';
@@ -341,6 +367,10 @@ export async function searchPassages(
     }
     rows.sort((a, b) => b.rankScore - a.rankScore || b.score - a.score);
   }
+  return passageResults(rows,limit,origin);
+}
+
+function passageResults(rows: pg.QueryResultRow[], limit: number, origin: string) {
   const results = rows.slice(0, limit).map(({ passage, ...file }) => ({
     ...file,
     ...passage,
