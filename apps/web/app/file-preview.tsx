@@ -48,6 +48,7 @@ export function FilePreview({
   const modeMenu = useRef<HTMLDivElement>(null);
   const modeId = useId();
   useEffect(()=>{const node=panel.current!;node.showModal();return ()=>node.close()},[]);
+  const [pdfTools,setPdfTools]=useState<HTMLDivElement|null>(null);
   const [outlineTarget,setOutlineTarget]=useState<HTMLDivElement|null>(null);
   const back = useRef<HTMLButtonElement>(null);
   const infoButton = useRef<HTMLButtonElement>(null);
@@ -170,6 +171,7 @@ export function FilePreview({
           </small>
           <h2 id="preview-title">{file.name}</h2>
         </div>
+        {ext==='pdf' && <div className="pdf-header-tools" ref={setPdfTools}/>}
         <div className="preview-actions">
           <button type="button" className="reader-mode-trigger" popoverTarget={modeId} aria-label="문서 보기 방식" title="문서 보기 방식" onClick={e=>{
               const rect=e.currentTarget.getBoundingClientRect();const menu=modeMenu.current;
@@ -312,7 +314,7 @@ export function FilePreview({
         ) : ((preview.kind === 'pdf' || preview.kind === 'markdown') && source && citation === undefined) ? (
           <ContentSkeleton layout="article" label="원문 위치를 확인하는 중…"/>
         ) : preview.kind === 'pdf' ? (
-          <PdfReader previewSize onOpenError={originalFailed} url={url} outlineTarget={outlineTarget}
+          <PdfReader controlsTarget={pdfTools} previewSize onOpenError={originalFailed} url={url} outlineTarget={outlineTarget}
             source={pdfCitation}
             bookmark={`cibo.workspace.pdf.${accountId}.${file.id}`} />
         ) : preview.kind === 'markdown' ? (

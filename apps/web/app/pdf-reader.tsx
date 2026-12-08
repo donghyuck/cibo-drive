@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom';
 import {ReaderSearchMenu} from './reader-search-menu';
 import {ContentSkeleton} from './content-skeleton';
 import {ContentEdges} from './content-edges';
@@ -43,6 +44,7 @@ function locate(layer: HTMLElement, quote: string): Box[] {
 
 export function PdfReader({
   previewSize=false,
+  controlsTarget,
   url,
   source,
   bookmark,
@@ -51,6 +53,7 @@ export function PdfReader({
 }: {
   url: string;
   previewSize?:boolean;
+  controlsTarget?:HTMLElement|null;
   source?: PdfCitation;
   bookmark: string;
   outlineTarget?: HTMLElement | null;
@@ -267,31 +270,7 @@ export function PdfReader({
     }
   }
 
-  const searchForm=(<form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void search();
-          }}
-        >
-          <input
-            type="search"
-            aria-label="PDF 문서 내 검색"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <button aria-label="찾기" title="찾기" disabled={!document || searching || !query.trim()}>
-            {previewSize?<Search size={17} aria-hidden/>:'찾기'}
-          </button>
-          <span role="status">{notice}</span>
-        </form>);
-  return (
-    <>
-      <div className="reading-tools">
-        {outline.length>0 && <ReaderOutline label="PDF 목차" target={outlineTarget}>
-          {outline.map((item,index)=><button type="button" key={index} style={{paddingInlineStart:8+Math.min(5,item.depth)*12}}
-            onClick={()=>void goToDestination(item.dest)}>{item.title}</button>)}
-        </ReaderOutline>}
-        <form
+  const pageTools=(<form aria-label="PDF 페이지 및 배율"
           onSubmit={(e) => {
             e.preventDefault();
             go(Number(input));
@@ -346,7 +325,32 @@ export function PdfReader({
           >
             {previewSize?'가+':'+'}
           </button>
-        </form>
+        </form>);
+  const searchForm=(<form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void search();
+          }}
+        >
+          <input
+            type="search"
+            aria-label="PDF 문서 내 검색"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button aria-label="찾기" title="찾기" disabled={!document || searching || !query.trim()}>
+            {previewSize?<Search size={17} aria-hidden/>:'찾기'}
+          </button>
+          <span role="status">{notice}</span>
+        </form>);
+  return (
+    <>
+      <div className="reading-tools">
+        {outline.length>0 && <ReaderOutline label="PDF 목차" target={outlineTarget}>
+          {outline.map((item,index)=><button type="button" key={index} style={{paddingInlineStart:8+Math.min(5,item.depth)*12}}
+            onClick={()=>void goToDestination(item.dest)}>{item.title}</button>)}
+        </ReaderOutline>}
+        {controlsTarget ? createPortal(pageTools,controlsTarget) : pageTools}
         {previewSize && outlineTarget ? <ReaderSearchMenu target={outlineTarget}>{searchForm}</ReaderSearchMenu> : searchForm}
         {citation?.text && (
           <details
