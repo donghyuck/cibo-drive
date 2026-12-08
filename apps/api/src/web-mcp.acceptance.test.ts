@@ -567,7 +567,7 @@ test(
       '[aria-label="이름 열 너비"]',
     )?.getAttribute('aria-valuemax')) < max, wideMax);
     assert.equal(await desktopTable.getAttribute('data-layout'), 'compact');
-    assert.deepEqual(await desktopTable.locator('th[data-column]').allTextContents(),['이름','등록일','크기','형식']);
+    assert.deepEqual((await desktopTable.locator('th[data-column]').allTextContents()).map(label=>label.trim()),['이름','등록일','크기','형식']);
     await desktopTable.locator('.file-table-detail').filter({ hasText: 'TXT' }).first().waitFor();
     await desktopTable.getByRole('button', { name: '크기 정렬' }).waitFor();
     await desktopTable.getByRole('button', { name: '등록일 정렬' }).waitFor();
