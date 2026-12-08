@@ -546,9 +546,6 @@ export function FileBrowser({
       if (sortKey === 'project') order = (a.project ?? '').localeCompare(b.project ?? '', 'ko');
       return (descending ? -1 : 1) * (order || a.name.localeCompare(b.name, 'ko', {numeric:true}));
     });
-  const previewFiles = preview && !preview.source && mode==='files'
-    ? visible.filter(item=>!item.folder) : [];
-  const previewIndex = previewFiles.findIndex(item=>item.id===preview?.id);
   function rowBindings(item: Folder['entries'][number]): HTMLAttributes<HTMLElement> {
     return {
       ...{ 'data-selected': context?.item.id === item.id || undefined,
@@ -1108,8 +1105,6 @@ export function FileBrowser({
           file={preview}
           accountId={accountId}
           detailsPane={{open:previewDetails,toggle:setPreviewDetails}}
-          navigation={previewIndex>=0 && previewFiles.length>1 ? {position:previewIndex+1,total:previewFiles.length,
-            step:delta=>{const next=previewFiles[previewIndex+delta];if(next)setPreview({id:next.id,name:next.name})}} : undefined}
           returnToSearch={mode==='evidence'}
           source={preview.source}
           writable={writable}

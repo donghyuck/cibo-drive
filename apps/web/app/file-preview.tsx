@@ -2,7 +2,7 @@ import { LoadingStatus } from './loading-status';
 import { DocumentCatalog } from './catalog-fields';
 import { FileInformation } from './file-information';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDownToLine, ChevronLeft, ChevronRight, Ellipsis, ExternalLink, FileText, X, Info, Maximize2, Minimize2 } from 'lucide-react';
+import { ArrowDownToLine, Ellipsis, ExternalLink, FileText, X, Info, Maximize2, Minimize2 } from 'lucide-react';
 import type { EvidenceHit } from './evidence-search';
 import { FileVersions } from './file-versions';
 import { DocumentSources, sourceLocation } from './document-sources';
@@ -26,7 +26,6 @@ export function FilePreview({
   accountId,
   returnToSearch = false,
   detailsPane,
-  navigation,
   writable,
   canClassify = false,
   onClassified = () => {},
@@ -38,7 +37,6 @@ export function FilePreview({
   accountId: string;
   returnToSearch?: boolean;
   detailsPane?:{open:boolean;toggle:(open:boolean)=>void;content?:ReactNode};
-  navigation?: {position:number;total:number;step:(delta:number)=>void};
   writable: boolean;
   canClassify?: boolean;
   onClassified?: () => void;
@@ -169,11 +167,6 @@ export function FilePreview({
           <h2 id="preview-title">{file.name}</h2>
         </div>
         <div className="preview-actions">
-          {navigation && <div className="preview-file-nav" role="group" aria-label="파일 간 이동">
-            <button type="button" disabled={navigation.position<=1} aria-label="이전 파일" onClick={()=>navigation.step(-1)}><ChevronLeft size={17}/></button>
-            <span>{navigation.position} / {navigation.total}</span>
-            <button type="button" disabled={navigation.position>=navigation.total} aria-label="다음 파일" onClick={()=>navigation.step(1)}><ChevronRight size={17}/></button>
-          </div>}
           <button type="button" className="reader-mode-trigger" popoverTarget={modeId} aria-label="문서 보기 방식" title="문서 보기 방식" onClick={e=>{
               const rect=e.currentTarget.getBoundingClientRect();const menu=modeMenu.current;
               if(menu){menu.style.left=Math.max(8,Math.min(innerWidth-180,rect.left))+'px';menu.style.right='auto';menu.style.top=(rect.bottom+4)+'px'}
@@ -328,7 +321,7 @@ export function FilePreview({
           </article>
         )}
       </div>
-      {showInfo && <div id="reader-file-info" className="preview-details-rail">{detailsPane?.content ??
+      {showInfo && <div id="reader-file-info" tabIndex={0} role="region" aria-label="파일 정보 패널" className="preview-details-rail">{detailsPane?.content ??
         <aside aria-label="파일 정보" className="reader-metadata"><header><h3>{file.name}</h3><button aria-label="파일 정보 닫기" onClick={()=>setShowInfo(false)}><X size={16}/></button></header>
           <FileInformation file={file}/><DocumentCatalog fileId={file.id} canClassify={false} compact/></aside>}</div>}
       </div>
