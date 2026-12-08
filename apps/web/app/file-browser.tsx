@@ -210,12 +210,12 @@ export function FileBrowser({
   const [sortKey, setSortKey] = useState<FileSortKey>('name');
   const [desktopList, setDesktopList] = useState(false);
   useEffect(() => {
-    const media = window.matchMedia('(min-width: 900px)');
+    const media = window.matchMedia(teamView ? '(min-width: 761px)' : '(min-width: 900px)');
     const update = () => setDesktopList(media.matches);
     media.addEventListener('change', update);
     update();
     return () => media.removeEventListener('change', update);
-  }, []);
+  }, [teamView]);
   function setSort(key: FileSortKey) {
     setDescending(key === sortKey ? !descending : key === 'date' || key === 'size');
     setSortKey(key);
@@ -1012,6 +1012,7 @@ export function FileBrowser({
                             )
                           : '—'}
                       </time>
+                      {teamView && !grid && <span className="entry-format">{type}</span>}
                     </span>
                     <span className="row-action">
                       {item.folder ? <ChevronRight /> : <Eye />}

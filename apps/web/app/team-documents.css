@@ -189,3 +189,5 @@
 .workspace[data-team-documents] .first-question-prompt {flex-basis:100%;overflow-wrap:anywhere}
 .workspace[data-team-documents] th[data-column=name] .file-table-sort {justify-content:flex-start;text-align:start}
 .workspace[data-team-documents] .file-table-entry>button {justify-content:flex-start;text-align:start}
+
+@media(max-width:760px){.workspace[data-team-documents] .items:not(.grid) .entry-meta time{order:-1}}
