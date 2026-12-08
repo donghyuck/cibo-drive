@@ -1,4 +1,5 @@
-import { LoadingStatus } from './loading-status';
+import {createPortal} from 'react-dom';
+import {ContentSkeleton} from './content-skeleton';
 import { ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
 import {
   useContext,
@@ -275,7 +276,7 @@ export function EpubReader({
   }
   if (error) return <p role="alert">{error}</p>;
   if (!book || book.status === 'processing')
-    return <LoadingStatus>책의 목차와 본문을 준비하고 있습니다.</LoadingStatus>;
+    return <ContentSkeleton layout="article" label="책의 목차와 본문을 준비하고 있습니다."/>;
   if (book.status === 'failed')
     return (
       <div>
@@ -313,6 +314,32 @@ export function EpubReader({
   }
   const atStart = !text || (index === 0 && pages.first === 0);
   const atEnd = !text || (index === book.chapters.length - 1 && pages.first + pages.visible >= pages.count);
+  const preferences=(<div className="reader-preferences">
+          <button
+            aria-label="어두운 배경"
+            aria-pressed={night}
+            title="읽기 배경 전환"
+            onClick={toggleTheme}
+          >
+            {night ? <Moon size={17} /> : <Sun size={17} />}
+          </button>
+          <div className="ebook-size" role="group" aria-label="본문 글자 크기">
+            <button
+              aria-label="글자 작게"
+              disabled={fontSize <= 16}
+              onClick={() => resize(fontSize - 2)}
+            >
+              가−
+            </button>
+            <button
+              aria-label="글자 크게"
+              disabled={fontSize >= 26}
+              onClick={() => resize(fontSize + 2)}
+            >
+              가＋
+            </button>
+          </div>
+        </div>);
   return (
     <section
       className="ebook"
@@ -340,32 +367,7 @@ export function EpubReader({
             <small>{ch.title!=='구간 '+ch.number?'구간 '+ch.number:''}</small></button>)}
         </ReaderOutline>}
         <span className="current-chapter">{chapter.title}</span>
-        <div className="reader-preferences">
-          <button
-            aria-label="어두운 배경"
-            aria-pressed={night}
-            title="읽기 배경 전환"
-            onClick={toggleTheme}
-          >
-            {night ? <Moon size={17} /> : <Sun size={17} />}
-          </button>
-          <div className="ebook-size" role="group" aria-label="본문 글자 크기">
-            <button
-              aria-label="글자 작게"
-              disabled={fontSize <= 16}
-              onClick={() => resize(fontSize - 2)}
-            >
-              가−
-            </button>
-            <button
-              aria-label="글자 크게"
-              disabled={fontSize >= 26}
-              onClick={() => resize(fontSize + 2)}
-            >
-              가＋
-            </button>
-          </div>
-        </div>
+        {singlePage && outlineTarget ? createPortal(preferences,outlineTarget) : preferences}
       </div>
       <div
         className="book-stage"
@@ -399,7 +401,7 @@ export function EpubReader({
       >
         <div className="book-sheet">
           {text === null ? (
-            <LoadingStatus>챕터를 불러오는 중…</LoadingStatus>
+            <ContentSkeleton layout="article" label="챕터를 불러오는 중…"/>
           ) : (
             <div className="book-clip">
               <article

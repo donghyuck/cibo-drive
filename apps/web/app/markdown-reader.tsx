@@ -1,5 +1,8 @@
-import { LoadingStatus } from './loading-status';
+import {ContentSkeleton} from './content-skeleton';
+import {ScrollEdges} from './content-edges';
 import { ReaderOutline } from './reader-outline';
+import {ReaderSearchMenu} from './reader-search-menu';
+import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -34,12 +37,14 @@ const content: Components = {
 };
 
 export function MarkdownReader({
+  compactSearch=false,
   url,
   bookmark,
   source,
   outlineTarget,
   onOpenError,
 }: {
+  compactSearch?:boolean;
   url: string;
   bookmark: string;
   source?: Source;
@@ -150,18 +155,8 @@ export function MarkdownReader({
   }
 
   if (error) return <p role="alert">{error}</p>;
-  if (raw === undefined) return <LoadingStatus>Markdown을 여는 중…</LoadingStatus>;
-  return (
-    <>
-      <div className="reading-tools">
-        {outline.length > 0 && (
-          <ReaderOutline label="Markdown 목차" target={outlineTarget}>
-            {outline.map(({line,title}) => <button type="button" key={line} onClick={()=>
-              body.current?.querySelector('[data-first-line="'+line+'"]')?.scrollIntoView({block:'start'})
-            }>{title}</button>)}
-          </ReaderOutline>
-        )}
-        <form
+  if (raw === undefined) return <ContentSkeleton layout="article" label="Markdown을 여는 중…"/>;
+  const searchForm=(<form
           onSubmit={(event) => {
             event.preventDefault();
             const term = query.trim().toLocaleLowerCase();
@@ -190,9 +185,20 @@ export function MarkdownReader({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <button>다음 결과</button>
+          <button disabled={!query.trim()} aria-label="다음 결과" title="다음 검색 결과">{compactSearch?<ChevronDown size={16}/>:'다음 결과'}</button>
           <span role="status">{searchResult}</span>
-        </form>
+        </form>);
+  return (
+    <>
+      <div className="reading-tools">
+        {outline.length > 0 && (
+          <ReaderOutline label="Markdown 목차" target={outlineTarget}>
+            {outline.map(({line,title}) => <button type="button" key={line} onClick={()=>
+              body.current?.querySelector('[data-first-line="'+line+'"]')?.scrollIntoView({block:'start'})
+            }>{title}</button>)}
+          </ReaderOutline>
+        )}
+        {compactSearch ? outlineTarget && <ReaderSearchMenu target={outlineTarget} onClose={()=>{result.current?.removeAttribute('data-search-hit');result.current=null;setSearchResult('')}}>{searchForm}</ReaderSearchMenu> : searchForm}
         {source?.text && (
           <details>
             <summary>인용 구절</summary>
@@ -207,6 +213,7 @@ export function MarkdownReader({
           </details>
         )}
       </div>
+      {compactSearch && <ScrollEdges viewport={scroll}/>}
       <div ref={scroll} className="markdown-scroll" onScroll={savePosition}>
         <article ref={body} className="markdown-paper">
           <Markdown skipHtml remarkPlugins={[remarkGfm]} components={content}>

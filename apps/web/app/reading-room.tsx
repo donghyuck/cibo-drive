@@ -1,4 +1,4 @@
-import { LoadingStatus } from './loading-status';
+import {ContentSkeleton} from './content-skeleton';
 import { DocumentSources } from './document-sources';
 import type { EvidenceHit } from './evidence-search';
 import { useCallback, useEffect, useState } from 'react';
@@ -88,7 +88,7 @@ export function ReadingRoom({
     return () => controller.abort();
   }, [query]);
   if (error) return <p role="alert">{error}</p>;
-  if (!file) return <LoadingStatus>문서를 여는 중…</LoadingStatus>;
+  if (!file) return <ContentSkeleton layout="article" label="문서를 여는 중…"/>;
   const path = '/api/files/' + file.id;
   const previewUrl = path + (process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' ? '/preview.md' : '/preview');
   const epub = file.name.toLowerCase().endsWith('.epub');

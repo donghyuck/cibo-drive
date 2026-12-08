@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import {
   ArrowDownToLine,
   BookOpen,
-  Eye,
+  Eye, Info, Link,
   FolderInput,
   FolderOpen,
   Pencil,
@@ -17,11 +17,13 @@ export function FileActions({
   point,
   writable,
   close,
-  choose,
+  choose, details, copyLink,
 }: {
   item: DriveItem;
   point: { x: number; y: number };
   writable: boolean;
+  details?:()=>void;
+  copyLink?:()=>void;
   close: () => void;
   choose: (action: FileAction) => void;
 }) {
@@ -73,6 +75,8 @@ export function FileActions({
         {item.folder ? <FolderOpen /> : <Eye />}
         {item.folder ? '폴더 열기' : '미리보기'}
       </button>
+      {details && <button onClick={()=>{details();close()}}><Info/>상세정보</button>}
+      {copyLink && !item.folder && <button onClick={()=>{copyLink();close()}}><Link/>링크 복사</button>}
       {!item.folder && /\.(pdf|epub|md)$/i.test(item.name) && (
         <a
           href={'/?' + new URLSearchParams({ read: '1', file: item.id })}
