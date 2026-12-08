@@ -191,3 +191,50 @@
 .workspace[data-team-documents] .file-table-entry>button {justify-content:flex-start;text-align:start}
 
 @media(max-width:760px){.workspace[data-team-documents] .items:not(.grid) .entry-meta time{order:-1}}
+
+/* Reserve the same thumbnail slot for folders, covers and fallback icons. */
+.workspace[data-team-documents] .file-table td {
+  height: 50px;
+  box-sizing: border-box;
+  padding-block: 0;
+}
+.workspace[data-team-documents] .file-table-entry > button { padding: 0; }
+.workspace[data-team-documents] .file-table .file-table-name { gap: 13px; }
+.workspace[data-team-documents] .file-table-name .file-table-thumb {
+  flex: 0 0 42px;
+  width: 42px;
+  height: 46px;
+  background: transparent;
+}
+.workspace[data-team-documents] .file-table-thumb img {
+  inset: 0;
+  margin: auto;
+  width: auto;
+  max-width: 100%;
+  height: 40px;
+  object-fit: contain;
+}
+.workspace[data-team-documents] .file-table-name[data-folder] .file-table-thumb > svg {
+  width: 36px;
+  height: 36px;
+}
+@media (max-width:760px) {
+  .workspace[data-team-documents] .items:not(.grid) > li > button {
+    grid-template-columns: 42px minmax(0,1fr) 24px;
+    column-gap: 13px;
+    min-height: 50px;
+    padding-block: 2px;
+  }
+  .workspace[data-team-documents] .items:not(.grid) .file-icon {
+    grid-row: 1 / 3;
+    width: 42px;
+    height: 46px;
+  }
+  .workspace[data-team-documents] .items:not(.grid) .art-thumbnail {
+    width: auto;
+    max-width: 100%;
+    height: 40px;
+    object-fit: contain;
+  }
+  .workspace[data-team-documents] .items:not(.grid) .file-icon.folder > svg {width:36px;height:36px}
+}
