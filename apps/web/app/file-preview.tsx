@@ -1,8 +1,9 @@
-import { LoadingStatus } from './loading-status';
+import {ContentSkeleton} from './content-skeleton';
+import {ScrollEdges} from './content-edges';
 import { DocumentCatalog } from './catalog-fields';
 import { FileInformation } from './file-information';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDownToLine, Ellipsis, ExternalLink, FileText, X, Info, Maximize2, Minimize2 } from 'lucide-react';
+import { Moon, Sun, ArrowDownToLine, Ellipsis, ExternalLink, FileText, X, Info, Maximize2, Minimize2 } from 'lucide-react';
 import type { EvidenceHit } from './evidence-search';
 import { FileVersions } from './file-versions';
 import { DocumentSources, sourceLocation } from './document-sources';
@@ -59,6 +60,9 @@ export function FilePreview({
   const [attempt, setAttempt] = useState(0);
   const [versions, setVersions] = useState(false);
   const [catalog, setCatalog] = useState(false);
+  const textViewport=useRef<HTMLDivElement>(null);
+  const [night,setNight]=useState(false);
+  const [fontSize,setFontSize]=useState(18);
   const [expanded, setExpanded] = useState(false);
   const [sources, setSources] = useState(
     source?.unit === 'paragraph' || (source?.unit === 'line' && !file.name.toLowerCase().endsWith('.md')),
@@ -148,7 +152,7 @@ export function FilePreview({
     return () => controller.abort();
   }, [ext, url, attempt, originalFailed]);
   return (
-    <dialog data-pdf={ext==='pdf' || undefined} className={expanded ? 'preview workspace-reader expanded' : 'preview workspace-reader'}
+    <dialog data-night={night || undefined} data-pdf={ext==='pdf' || undefined} className={expanded ? 'preview workspace-reader expanded' : 'preview workspace-reader'}
       onCancel={event=>{event.preventDefault();close()}}
       ref={panel} aria-labelledby="preview-title"
       onKeyDown={event=>{
@@ -209,6 +213,10 @@ export function FilePreview({
         </button>
       </div>
           <div className="reader-outline-host" ref={setOutlineTarget} />
+          {!catalog && !versions && !sources && preview && ['pdf','markdown','text'].includes(preview.kind) && <div className="preview-reading-prefs">
+            <button type="button" aria-label="어두운 배경" title="읽기 배경 전환" aria-pressed={night} onClick={()=>setNight(!night)}>{night?<Sun size={17}/>:<Moon size={17}/>}</button>
+            {preview.kind!=='pdf' && <><button title="글자 작게" aria-label="글자 작게" disabled={fontSize<=14} onClick={()=>setFontSize(fontSize-2)}>가−</button><button title="글자 크게" aria-label="글자 크게" disabled={fontSize>=28} onClick={()=>setFontSize(fontSize+2)}>가+</button></>}
+          </div>}
           <div className="reader-info-action">
             <button ref={infoButton} type="button" className="icon" aria-label="파일 정보" title="파일 정보"
               aria-expanded={showInfo} aria-controls="reader-file-info" onClick={()=>setShowInfo(!showInfo)}><Info /></button>
@@ -265,7 +273,7 @@ export function FilePreview({
         <span>{preview.message}{ext !== 'epub' && ' 본문·출처에서 근거를 확인할 수 있습니다.'}</span>
         <button type="button" onClick={reopenOriginal}>원문 다시 열기</button>
       </div>}
-      <div className="preview-split"><div className="preview-body" key={String(sources)}>
+      <div className="preview-split"><div className="preview-body" style={{"--preview-font-size":fontSize+"px"} as React.CSSProperties} key={String(sources)}>
         {catalog ? (
           <DocumentCatalog
             fileId={file.id}
@@ -290,7 +298,7 @@ export function FilePreview({
             }}
           />
         ) : !preview ? (
-          <LoadingStatus>파일을 불러오는 중…</LoadingStatus>
+          <ContentSkeleton layout="article" label="파일을 불러오는 중…"/>
         ) : preview.kind === 'error' ? (
           null
         ) : preview.kind === 'epub' ? (
@@ -302,7 +310,7 @@ export function FilePreview({
             writable={writable}
           />
         ) : ((preview.kind === 'pdf' || preview.kind === 'markdown') && source && citation === undefined) ? (
-          <LoadingStatus>원문 위치를 확인하는 중…</LoadingStatus>
+          <ContentSkeleton layout="article" label="원문 위치를 확인하는 중…"/>
         ) : preview.kind === 'pdf' ? (
           <PdfReader previewSize onOpenError={originalFailed} url={url} outlineTarget={outlineTarget}
             source={pdfCitation}
@@ -310,7 +318,7 @@ export function FilePreview({
         ) : preview.kind === 'markdown' ? (
           <MarkdownReader compactSearch onOpenError={originalFailed} url={url} outlineTarget={outlineTarget} source={citation ?? undefined} bookmark={`cibo.workspace.md.${accountId}.${file.id}`} />
         ) : (
-          <article className="preview-paper">
+          <><ScrollEdges viewport={textViewport}/><div className="text-scroll" ref={textViewport}><article className="preview-paper">
             {preview.kind === 'text' && (preview.text.trim() ? <pre>{preview.text}</pre> : <p>표시할 본문이 없습니다.</p>)}
             {preview.kind === 'text' && preview.truncated && (
               <p>
@@ -318,7 +326,7 @@ export function FilePreview({
                 확인하세요.
               </p>
             )}
-          </article>
+          </article></div></>
         )}
       </div>
       {showInfo && <div id="reader-file-info" tabIndex={0} role="region" aria-label="파일 정보 패널" className="preview-details-rail">{detailsPane?.content ??

@@ -1,5 +1,7 @@
-import {ChevronUp,ChevronDown,ZoomIn,ZoomOut,MoveHorizontal,Search,CornerDownLeft} from 'lucide-react';
-import { LoadingStatus } from './loading-status';
+import {ReaderSearchMenu} from './reader-search-menu';
+import {ContentSkeleton} from './content-skeleton';
+import {ContentEdges} from './content-edges';
+import {ChevronUp,ChevronDown,MoveHorizontal,Search,CornerDownLeft} from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   getDocument,
@@ -265,6 +267,23 @@ export function PdfReader({
     }
   }
 
+  const searchForm=(<form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void search();
+          }}
+        >
+          <input
+            type="search"
+            aria-label="PDF 문서 내 검색"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button aria-label="찾기" title="찾기" disabled={!document || searching || !query.trim()}>
+            {previewSize?<Search size={17} aria-hidden/>:'찾기'}
+          </button>
+          <span role="status">{notice}</span>
+        </form>);
   return (
     <>
       <div className="reading-tools">
@@ -315,7 +334,7 @@ export function PdfReader({
               setFit(false);
             }}
           >
-            {previewSize?<ZoomOut size={17} aria-hidden/>:'−'}
+            {previewSize?'가−':'−'}
           </button>
           <button
             type="button"
@@ -325,26 +344,10 @@ export function PdfReader({
               setFit(false);
             }}
           >
-            {previewSize?<ZoomIn size={17} aria-hidden/>:'+'}
+            {previewSize?'가+':'+'}
           </button>
         </form>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void search();
-          }}
-        >
-          <input
-            type="search"
-            aria-label="PDF 문서 내 검색"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <button aria-label="찾기" title="찾기" disabled={!document || searching || !query.trim()}>
-            {previewSize?<Search size={17} aria-hidden/>:'찾기'}
-          </button>
-          <span role="status">{notice}</span>
-        </form>
+        {previewSize && outlineTarget ? <ReaderSearchMenu target={outlineTarget}>{searchForm}</ReaderSearchMenu> : searchForm}
         {citation?.text && (
           <details
             open={painted && !boxes.length && !activeQuery ? true : undefined}
@@ -361,9 +364,10 @@ export function PdfReader({
           </details>
         )}
       </div>
+      {previewSize && maxPage>1 && <ContentEdges first={page<=1} last={page>=maxPage} turn={delta=>go(page+delta)}/>}
       <div ref={viewport} className="pdf-scroll">
         {error && <p role="alert">{error}</p>}
-        {!painted && !error && <LoadingStatus>PDF 페이지를 불러오는 중…</LoadingStatus>}
+        {!painted && !error && <ContentSkeleton layout="article" label="PDF 페이지를 불러오는 중…"/>}
         <div
           className="pdf-sheet"
           style={
