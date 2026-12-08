@@ -1,8 +1,8 @@
 import { LoadingStatus } from './loading-status';
 import { DocumentCatalog } from './catalog-fields';
 import { FileInformation } from './file-information';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ArrowDownToLine, ChevronLeft, ChevronRight, ChevronDown, X, Info, Maximize2, Minimize2 } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowDownToLine, ChevronLeft, ChevronRight, ChevronDown, FileText, X, Info, Maximize2, Minimize2 } from 'lucide-react';
 import type { EvidenceHit } from './evidence-search';
 import { FileVersions } from './file-versions';
 import { DocumentSources, sourceLocation } from './document-sources';
@@ -25,6 +25,7 @@ export function FilePreview({
   source,
   accountId,
   returnToSearch = false,
+  detailsPane,
   navigation,
   writable,
   canClassify = false,
@@ -36,6 +37,7 @@ export function FilePreview({
   file: { id: string; name: string; replaced?: boolean };
   accountId: string;
   returnToSearch?: boolean;
+  detailsPane?:{open:boolean;toggle:(open:boolean)=>void;content?:ReactNode};
   navigation?: {position:number;total:number;step:(delta:number)=>void};
   writable: boolean;
   canClassify?: boolean;
@@ -50,8 +52,9 @@ export function FilePreview({
   const [outlineTarget,setOutlineTarget]=useState<HTMLDivElement|null>(null);
   const back = useRef<HTMLButtonElement>(null);
   const infoButton = useRef<HTMLButtonElement>(null);
-  const infoArea = useRef<HTMLDivElement>(null);
-  const [showInfo,setShowInfo] = useState(false);
+  const [localInfo,setLocalInfo] = useState(false);
+  const showInfo=detailsPane?.open ?? localInfo;
+  const setShowInfo=detailsPane?.toggle ?? setLocalInfo;
   const [citation,setCitation] = useState<(EvidenceHit & {fullText:string}) | null>();
   const [changedSource,setChangedSource] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -100,14 +103,6 @@ export function FilePreview({
     return () => controller.abort();
   },[file.id,ext,source]);
   useEffect(() => {
-    if (!showInfo) return;
-    function outside(event: PointerEvent) {
-      if (event.target instanceof Node && !infoArea.current?.contains(event.target)) setShowInfo(false);
-    }
-    document.addEventListener('pointerdown',outside);
-    return () => document.removeEventListener('pointerdown',outside);
-  },[showInfo]);
-  useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
@@ -155,18 +150,18 @@ export function FilePreview({
     return () => controller.abort();
   }, [ext, url, attempt, originalFailed]);
   return (
-    <dialog className={expanded ? 'preview workspace-reader expanded' : 'preview workspace-reader'}
+    <dialog data-pdf={ext==='pdf' || undefined} className={expanded ? 'preview workspace-reader expanded' : 'preview workspace-reader'}
       onCancel={event=>{event.preventDefault();close()}}
       ref={panel} aria-labelledby="preview-title"
       onKeyDown={event=>{
         if (event.key !== 'Escape' || event.defaultPrevented || panel.current?.querySelector(':popover-open')) return;
         event.preventDefault();
-        if (showInfo) { setShowInfo(false); infoButton.current?.focus(); }
-        else if (expanded) setExpanded(false);
+        if (expanded) setExpanded(false);
         else close();
       }}>
       <header>
         <div className="preview-filename">
+          {ext==='pdf' && <FileText className="preview-pdf-icon" size={18} aria-hidden/>}
           <small>
             {ext?.toUpperCase()} ·{' '}
             {source && !changedSource ? sourceLocation(source) : ext === 'docx' ? '본문 미리보기' : '미리보기'}
@@ -221,13 +216,10 @@ export function FilePreview({
         </button>
       </div>
           <div className="reader-outline-host" ref={setOutlineTarget} />
-          <div className="reader-info-action" ref={infoArea}>
+          <div className="reader-info-action">
             <button ref={infoButton} type="button" className="icon" aria-label="파일 정보" title="파일 정보"
-              aria-expanded={showInfo} aria-controls="reader-file-info" onClick={()=>setShowInfo(value=>!value)}><Info /></button>
-            <section className="reader-info-panel" id="reader-file-info" aria-label="파일 정보" hidden={!showInfo}>
-              <h3>{file.name}</h3>
-              {showInfo && <FileInformation file={file} />}
-            </section>
+              aria-expanded={showInfo} aria-controls="reader-file-info" onClick={()=>setShowInfo(!showInfo)}><Info /></button>
+
           </div>
           {ext && ['pdf', 'epub', 'md'].includes(ext) && (
             <a
@@ -256,7 +248,7 @@ export function FilePreview({
             <ArrowDownToLine size={17} />
             <span>다운로드</span>
           </a>
-          <button
+          {ext!=='pdf' && <button
             className="icon"
             type="button"
             aria-label={resizeLabel}
@@ -264,7 +256,7 @@ export function FilePreview({
             onClick={() => setExpanded((value) => !value)}
           >
             {expanded ? <Minimize2 /> : <Maximize2 />}
-          </button>
+          </button>}
         <button ref={back} className="icon" onClick={close}
           aria-label={returnToSearch?'검색으로 돌아가기':'목록으로 돌아가기'}
           title={returnToSearch?'검색으로 돌아가기':'목록으로 돌아가기'}><X /></button>
@@ -280,7 +272,7 @@ export function FilePreview({
         <span>{preview.message}{ext !== 'epub' && ' 본문·출처에서 근거를 확인할 수 있습니다.'}</span>
         <button type="button" onClick={reopenOriginal}>원문 다시 열기</button>
       </div>}
-      <div className="preview-body" key={String(sources)}>
+      <div className="preview-split"><div className="preview-body" key={String(sources)}>
         {catalog ? (
           <DocumentCatalog
             fileId={file.id}
@@ -319,7 +311,7 @@ export function FilePreview({
         ) : ((preview.kind === 'pdf' || preview.kind === 'markdown') && source && citation === undefined) ? (
           <LoadingStatus>원문 위치를 확인하는 중…</LoadingStatus>
         ) : preview.kind === 'pdf' ? (
-          <PdfReader onOpenError={originalFailed} url={url} outlineTarget={outlineTarget}
+          <PdfReader previewSize onOpenError={originalFailed} url={url} outlineTarget={outlineTarget}
             source={pdfCitation}
             bookmark={`cibo.workspace.pdf.${accountId}.${file.id}`} />
         ) : preview.kind === 'markdown' ? (
@@ -335,6 +327,10 @@ export function FilePreview({
             )}
           </article>
         )}
+      </div>
+      {showInfo && <div id="reader-file-info" className="preview-details-rail">{detailsPane?.content ??
+        <aside aria-label="파일 정보" className="reader-metadata"><header><h3>{file.name}</h3><button aria-label="파일 정보 닫기" onClick={()=>setShowInfo(false)}><X size={16}/></button></header>
+          <FileInformation file={file}/><DocumentCatalog fileId={file.id} canClassify={false} compact/></aside>}</div>}
       </div>
     </dialog>
   );

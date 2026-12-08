@@ -139,7 +139,9 @@ export function FileBrowser({
   >(null);
   const [fileInformation,setFileInformation] = useState<{file:Pick<DriveItem,'id'|'name'>;anchor:HTMLButtonElement} | null>(null);
   const previewTrigger = useRef<HTMLElement | null>(null);
+  const [previewDetails,setPreviewDetails]=useState(false);
   function openPreview(file: NonNullable<typeof preview>) {
+    setPreviewDetails(Boolean(fileInformation));
     setFileInformation(null);
     previewTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if(designPreview)markRecent(file.id);
@@ -1100,6 +1102,7 @@ export function FileBrowser({
           key={preview.id}
           file={preview}
           accountId={accountId}
+          detailsPane={{open:previewDetails,toggle:setPreviewDetails}}
           navigation={previewIndex>=0 && previewFiles.length>1 ? {position:previewIndex+1,total:previewFiles.length,
             step:delta=>{const next=previewFiles[previewIndex+delta];if(next)setPreview({id:next.id,name:next.name})}} : undefined}
           returnToSearch={mode==='evidence'}

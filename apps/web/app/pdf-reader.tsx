@@ -39,6 +39,7 @@ function locate(layer: HTMLElement, quote: string): Box[] {
 }
 
 export function PdfReader({
+  previewSize=false,
   url,
   source,
   bookmark,
@@ -46,6 +47,7 @@ export function PdfReader({
   onOpenError,
 }: {
   url: string;
+  previewSize?:boolean;
   source?: PdfCitation;
   bookmark: string;
   outlineTarget?: HTMLElement | null;
@@ -76,6 +78,7 @@ export function PdfReader({
   const [page, setPage] = useState(1);
   const [input, setInput] = useState('1');
   const [fit, setFit] = useState(true);
+  const [initialFit,setInitialFit]=useState(previewSize);
   const [zoom, setZoom] = useState(1);
   const [width, setWidth] = useState(0);
   const [size, setSize] = useState<{
@@ -161,7 +164,8 @@ export function PdfReader({
       const sheet = await document.getPage(page);
       if (canceled) return;
       const natural = sheet.getViewport({ scale: 1 });
-      const scale = fit ? Math.max(0.1, (width - 28) / natural.width) : zoom;
+      const availableScale=Math.max(0.1,(width-28)/natural.width);
+      const scale=fit ? (initialFit?Math.min(1,availableScale):availableScale) : zoom;
       const view = sheet.getViewport({ scale });
       // Bound the rendering buffer on high-DPI mobile screens and oversized pages.
       const ratio = Math.min(
@@ -205,7 +209,7 @@ export function PdfReader({
       textLayer?.cancel();
       text.replaceChildren();
     };
-  }, [document, page, width, fit, zoom, activeQuery, citation]);
+  }, [document, page, width, fit, initialFit, zoom, activeQuery, citation]);
 
   function go(target: number) {
     if (!Number.isSafeInteger(target)) return;
@@ -299,7 +303,7 @@ export function PdfReader({
           >
             다음 페이지
           </button>
-          <button type="button" aria-pressed={fit} onClick={() => setFit(true)}>
+          <button type="button" aria-pressed={fit && !initialFit} onClick={() => {setInitialFit(false);setFit(true)}}>
             폭 맞춤
           </button>
           <button
