@@ -537,7 +537,7 @@ export function FileBrowser({
   const effectiveFilter = keywordView ? '전체' : filter;
   const showWorkspaceImage = !keywordView && !searchQuery && (!personalPreview || !current.parent_id);
   const selectionKey = JSON.stringify([current.id,mode,filenameQuery,keywordFilter,relatedKey,searchScope,filter,catalogFilter,currentProject]);
-  useEffect(()=>{setFileInformation(null);},[selectionKey,active,grid,desktopList]);
+  useEffect(()=>{setFileInformation(null);setInspectedId(undefined);},[selectionKey,active,grid,desktopList]);
   useEffect(()=>{
     setSelecting(false);
     setSelected([]);
@@ -823,7 +823,7 @@ export function FileBrowser({
                 `“${shownTopic}” · ${visible.length} ${visible.length===1 ? 'file' : 'files'} shown`)
               : shownTopic}</p>
           </div> : teamView && chosen.length ? <div className="file-search-controls td-action-slot"><TeamSelectionActions key={chosen.map(i=>i.id).join(',')} items={chosen} writable={writable} reprocess={canClassify && !requesting && !requested.length?enqueueCatalog:undefined}
-            clear={()=>setSelected([])} open={item=>item.folder?navigate(item.id,item):openPreview(item)} folderId={current.id}
+            clear={()=>setSelected([])} open={item=>item.folder?navigate(item.id,item):openPreview(item)} folderId={current.id} rootId={trail[0].id}
             refresh={()=>{setRevision(n=>n+1);return read(current.id).then(updated=>setFolder(previous=>previous.current.id===updated.current.id?updated:previous))}} notify={message=>notify({message})}/></div> : <div className="file-search-controls">
             {teamView && itemTypeControls}
             <select className="form-select drive-search-scope" id={filterPanelId+'-scope'} aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
