@@ -148,7 +148,7 @@
 .workspace[data-team-documents] .content>.folder-top.workspace-hero{
   display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
   width:100%;max-width:var(--preview-content-width,1120px);min-height:clamp(126px,12vw,168px);
-  padding:16px 0 22px;margin:0 auto var(--hero-overlap,24px);gap:8px 16px;border-radius:0;
+  padding:16px 0 22px;margin:0 auto;gap:8px 16px;border-radius:0;
 }
 .workspace[data-team-documents] .content>.folder-top.workspace-hero .workspace-hero-backdrop{
   inset:-22px calc((100% - 100cqw)/2 - var(--content-gutter)) 0;overflow:hidden;border-radius:0;
@@ -161,7 +161,7 @@
 }
 .workspace[data-team-documents] .content>.folder-top.workspace-hero .heading{width:auto;gap:8px}
 .workspace[data-team-documents] .folder-top .heading>div:has(>.actions){display:none}
-.workspace[data-team-documents] .content>.drive-controls.workspace-action-bar{margin-block-start:0}
+.workspace[data-team-documents] .content>.drive-controls.workspace-action-bar{margin-block-start:0;padding-block:6px}
 @container team-documents (max-width:640px){
   .workspace[data-team-documents] .content>.folder-top.workspace-hero{grid-template-columns:minmax(0,1fr);padding-block:12px 18px}
   .workspace[data-team-documents] .content>.folder-top.workspace-hero .cover{justify-self:start}
@@ -260,3 +260,10 @@
   .workspace[data-team-documents] .file-table tr:not(:hover,:focus-within,[data-catalog-selected]) .item-menu,
   .workspace[data-team-documents] .file-table:not(:has(input:checked)) thead:not(:hover,:focus-within) input {opacity:0}
 }
+
+.path-only{display:contents}
+.team-path-and-guide{display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:6px 10px}
+.workspace[data-team-documents] .team-path-and-guide .first-question{margin:0;min-width:0;max-width:100%;box-sizing:border-box;color:var(--ink)}
+.team-path-and-guide .first-question-toggle{gap:6px;white-space:nowrap}
+.team-path-and-guide .first-question[data-expanded=true]{flex-basis:100%}
+.workspace[data-team-documents] .folder-top.workspace-hero:has(.td-create[open]){z-index:3}

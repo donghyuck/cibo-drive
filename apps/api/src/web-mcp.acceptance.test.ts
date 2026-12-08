@@ -425,7 +425,7 @@ test(
     const teamArt = teamHero.locator('.workspace-hero-backdrop img');
     const teamArtBefore = await teamArt.boundingBox();
     const toolsBounds = (await tools.boundingBox())!;
-    assert.ok(toolsBounds.y >= teamHeroBounds.y + teamHeroBounds.height - 1);
+    assert.ok(Math.abs(toolsBounds.y - teamHeroBounds.y - teamHeroBounds.height)<=1);
     assert.ok((await editor.locator('.td-create summary').boundingBox())!.x < (await button(editor,'연결 정보').boundingBox())!.x);
     await button(editor,'연결 정보').click();
     const teamConnection = editor.getByRole('complementary',{name:'연결 정보',exact:true});
@@ -482,6 +482,7 @@ test(
     assert.equal(await button(editor,'목록 보기').getAttribute('aria-pressed'),'true');
     assert.equal(await mobileFilters.getAttribute('aria-expanded'),'false');
     assert.equal(await mobileGuide.getAttribute('aria-expanded'),'false');
+    assert.ok(await teamHero.getByRole('button',{name:'첫 질문',exact:true}).isVisible());
     assert.equal(await mobileScope.isVisible(),false);
     assert.equal(await editor.getByRole('searchbox',{name:'파일명 검색'}).isVisible(),true);
     const mobileHero = await editor.locator('.folder-top.workspace-hero').boundingBox();
