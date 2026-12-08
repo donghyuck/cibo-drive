@@ -58,7 +58,7 @@ export function FileTable({
   sortKey,
   descending,
   writable,
-  selection,
+  selection, team=false, selectAll,
   sort,
   rowProps,
   open,
@@ -68,6 +68,7 @@ export function FileTable({
   sortKey: FileSortKey;
   descending: boolean;
   writable: boolean;
+  team?:boolean; selectAll?:ReactNode;
   selection?: (item: Entry) => ReactNode;
   sort: (key: FileSortKey) => void;
   rowProps: (item: Entry) => HTMLAttributes<HTMLElement>;
@@ -117,7 +118,7 @@ export function FileTable({
   const compact = available > 0 &&
     available < fullTableWidth + actionsWidth + selectionWidth;
   const visibleColumns: readonly (typeof columns)[number][] =
-    compact ? compactColumns : columns;
+    compact ? compactColumns : team ? columns.filter(c=>c.key!=='category' && c.key!=='project') : columns;
   const minimum = visibleColumns.reduce(
     (sum, column) => sum + column.min,
     actionsWidth + selectionWidth,
@@ -166,7 +167,7 @@ export function FileTable({
         </colgroup>
         <thead>
           <tr>
-            {selection && <th className="catalog-selection-cell" scope="col" aria-label="재추출 선택" />}
+            {selection && <th className="catalog-selection-cell" scope="col" aria-label="선택">{selectAll}</th>}
             {visibleColumns.map(({ key, label, min, width: defaultWidth }, index) => {
               const width = rendered[index];
               const maximum = Math.min(maxWidth, capacity - minimum + min);
@@ -307,8 +308,8 @@ export function FileTable({
                 {!compact && (
                   <>
                     <td>{fileType(item)}</td>
-                    <td title={category}>{category}</td>
-                    <td title={item.project ?? undefined}>{item.project ?? '—'}</td>
+                    {!team && <><td title={category}>{category}</td>
+                    <td title={item.project ?? undefined}>{item.project ?? '—'}</td></>}
                   </>
                 )}
                 <td

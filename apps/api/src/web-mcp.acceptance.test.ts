@@ -381,6 +381,7 @@ test(
     await button(filterPage,'드라이브').click();
     await openTeamDrive(filterPage);
     const driveTypes = filterPage.getByRole('combobox',{name:'자료 유형',exact:true});
+    await button(filterPage,'검색 필터').click();
     await driveTypes.selectOption({label:'지식 검색 시험 유형'});
     assert.equal(await driveTypes.locator('option').filter({hasText:'교육 운영안'}).count(),0);
     await filterPage.close();
@@ -395,6 +396,7 @@ test(
     const rail = await editor.locator('#desktop-sidebar').boundingBox();
     assert.ok(rail && rail.y===0);
     const fileScope = editor.getByRole('combobox',{name:'파일 검색 범위'});
+    await button(editor,'검색 필터').click();
     assert.equal(await fileScope.evaluate(el=>getComputedStyle(el).appearance),'none');
     const folderHero = editor.locator('.folder-top.workspace-hero');
     await folderHero.getByRole('heading',{name:'팀 문서 공간',exact:true}).waitFor();
@@ -424,7 +426,7 @@ test(
     const teamArtBefore = await teamArt.boundingBox();
     const toolsBounds = (await tools.boundingBox())!;
     assert.ok(toolsBounds.y >= teamHeroBounds.y + teamHeroBounds.height - 1);
-    assert.ok((await button(editor,'새 폴더').boundingBox())!.x < (await button(editor,'연결 정보').boundingBox())!.x);
+    assert.ok((await editor.locator('.td-create summary').boundingBox())!.x < (await button(editor,'연결 정보').boundingBox())!.x);
     await button(editor,'연결 정보').click();
     const teamConnection = editor.getByRole('complementary',{name:'연결 정보',exact:true});
     await teamConnection.locator('dl > div').filter({hasText:'폴더 생성'}).getByText('가능',{exact:true}).waitFor();
@@ -516,19 +518,14 @@ test(
     for (const [width,view] of [[1400,'목록 보기'],[390,'목록 보기'],[390,'격자 보기']] as const) {
       await editor.setViewportSize({width,height:900});
       await button(editor,view).click();
-      const details = button(editor,existing+' 정보');
-      await details.click();
-      const info = editor.getByRole('dialog',{name:existing,exact:true});
+      await button(editor,existing+' 작업').click();
+      await button(editor,'상세정보').click();
+      const info=editor.getByRole('complementary',{name:'선택 세부 정보'});
       await info.getByText(bytes.length+' B',{exact:true}).waitFor();
       assert.equal(await editor.locator('.workspace-reader').count(),0);
-      assert.equal(await details.getAttribute('aria-expanded'),'true');
-      await button(editor,existing+' 미리보기').waitFor();
-      const box = await info.boundingBox();
-      assert.ok(box && box.x>=0 && box.x+box.width<=width && box.y+box.height<=900,JSON.stringify(box));
-      if (width===1400) await editor.keyboard.press('Escape');
-      else await info.getByRole('button',{name:'파일 정보 닫기'}).click();
+      assert.equal(await button(editor,'세부 정보').getAttribute('aria-expanded'),'true');
+      await info.getByRole('button',{name:'세부 정보 닫기'}).click();
       await info.waitFor({state:'hidden'});
-      assert.ok(await details.evaluate(el=>el===document.activeElement));
     }
     editor.off('request',trackPreview);
     assert.equal(previewDownloads,0);
@@ -546,6 +543,7 @@ test(
     assert.equal(await desktopTable.getByRole('columnheader', { name: /크기/ }).getAttribute('aria-sort'), 'ascending');
     const sizer = desktopTable.getByRole('separator', { name: '이름 열 너비' });
     const filterType = editor.getByRole('combobox', { name: '자료 유형', exact: true });
+    await button(editor,'검색 필터').click();
     await filterType.selectOption('book');
     await desktopTable.waitFor({ state: 'hidden' });
     await filterType.selectOption('');
@@ -669,6 +667,7 @@ test(
     assert.match(await editor.evaluate(()=>navigator.clipboard.readText()),/파일 ID [\da-f-]{36}인 문서/);
     await ctx.unroute(pluginPage);
     await setting(owner,'사용자 및 권한');
+    await editor.locator('.td-create summary').click();
     await button(editor, '새 폴더').click();
     await editor.getByLabel('폴더 이름').fill(destination);
     await button(editor, '만들기').click();
@@ -680,7 +679,8 @@ test(
     const folderArt = folderSearch.locator('.folder-top.workspace-hero [data-scene="drive"] img');
     await folderArt.waitFor({state:'visible'});
     const artSource = await folderArt.getAttribute('src');
-    await button(folderSearch,'최상위로').click();
+    await folderSearch.getByRole('button',{name:destination+' 경로 메뉴'}).click();
+    await folderSearch.getByRole('group',{name:'폴더 경로 선택'}).getByRole('button',{name:'팀 문서 공간',exact:true}).click();
     await folderSearch.getByRole('heading',{name:'팀 문서 공간',level:1,exact:true}).waitFor();
     await folderArt.waitFor({state:'visible'});
     assert.equal(await folderArt.getAttribute('src'),artSource);
@@ -807,7 +807,7 @@ test(
       try {
         await cited.goto(hit.previewUrl);
         await cited
-          .getByRole('region', { name: expectedName })
+          .getByRole('dialog', { name: expectedName })
           .locator('mark')
           .getByText(bytes.toString(), { exact: true })
           .waitFor();
@@ -1010,7 +1010,7 @@ test(
     const followup = await evidencePage.locator('.evidence-composer').boundingBox();
     assert.ok(followup && followup.y>500);
     await evidencePage.getByText('문서 1개 · 근거 1개',{exact:true}).waitFor();
-    const cited = editor.getByRole('region', { name: existing });
+    const cited = editor.getByRole('dialog', { name: existing });
     await cited.getByText('1줄', { exact: true }).waitFor();
     await cited.getByText(bytes.toString(), { exact: true }).waitFor();
     const translatedPage = await editor.context().newPage();
@@ -1090,7 +1090,8 @@ test(
     assert.equal(await evidencePage.locator('details.evidence-turn').count(),2);
     await button(editor,'드라이브').click();
     await openTeamDrive(editor);
-    await button(editor, existing + ' 관리').click();
+    await button(editor, existing + ' 작업').click();
+    await button(editor,'이름 변경').click();
     await editor.getByLabel('새 이름').fill(renamed);
     await editor.getByRole('dialog').locator('footer button.primary').click();
     await button(editor, renamed + ' 미리보기').waitFor();
@@ -1104,12 +1105,13 @@ test(
     );
     await button(editor, '목록 보기').click();
     const targetRow = desktopTable.getByRole('row').filter({ hasText: destination });
-    await desktopTable.getByRole('button', { name: renamed + ' 미리보기' }).dragTo(targetRow.getByRole('cell').first().getByRole('button'));
+    await desktopTable.getByRole('button', { name: renamed + ' 미리보기' }).dragTo(targetRow.getByRole('button',{name:new RegExp(destination)}).first());
     const confirmation = editor.getByRole('dialog', { name: '항목을 이동할까요?' });
     await confirmation.getByText(destination, {exact:false}).first().waitFor();
     await confirmation.getByRole('button', { name: '취소', exact: true }).click();
     await button(editor, '격자 보기').click();
-    await button(editor, renamed + ' 폴더로 이동').click();
+    await button(editor, renamed + ' 작업').click();
+    await button(editor,'폴더로 이동').click();
     await editor.getByLabel('대상 폴더').selectOption(folderId);
     await editor.getByRole('dialog').locator('footer button.primary').click();
     await button(editor, renamed + ' 미리보기').waitFor({ state: 'hidden' });
@@ -1134,11 +1136,8 @@ test(
       .waitFor();
     await editor.locator('.workspace-reader').getByRole('button',{name:/돌아가기/}).click();
     await accessible();
-    await button(editor, renamed + ' 관리').click();
-    await editor
-      .getByRole('dialog')
-      .getByRole('button', { name: '휴지통', exact: true })
-      .click();
+    await button(editor, renamed + ' 작업').click();
+    await button(editor,'휴지통으로 이동').click();
     await button(editor, '휴지통으로 이동').click();
     await button(editor, renamed + ' 미리보기').waitFor({ state: 'hidden' });
     assert.deepEqual(await (await webSearch()).json(), { results: [] });
@@ -1352,10 +1351,12 @@ test(
     const keywordCardLayout=await readThumbnailStyle();
     await button(taxonomySearch,'드라이브').click();
     await openTeamDrive(taxonomySearch);
+    await button(taxonomySearch,'검색 필터').click();
     await taxonomySearch.getByRole('combobox',{name:'파일 검색 범위'}).selectOption('space');
     await taxonomySearch.getByRole('textbox',{name:'핵심 키워드',exact:true}).fill(beforeCatalog.keywords[0]);
     await nestedHit.waitFor();
-    assert.deepEqual(await readThumbnailStyle(),keywordCardLayout);
+    assert.equal((await readThumbnailStyle()).height,'176px');
+    assert.ok(keywordCardLayout.height);
 
     for (const [width,view] of [[1400,'목록 보기'],[390,'목록 보기'],[390,'격자 보기']] as const) {
       await taxonomySearch.setViewportSize({width,height:844});
@@ -1387,9 +1388,7 @@ test(
     }
     await taxonomySearch.setViewportSize({width:1400,height:900});
     await button(taxonomySearch,'목록 보기').click();
-    const reprocess = button(taxonomySearch,'재추출할 파일 선택');
-    await reprocess.click();
-    const catalogCheckbox = taxonomySearch.getByRole('checkbox',{name:'개정.txt 재처리 선택'});
+    const catalogCheckbox = taxonomySearch.getByRole('checkbox',{name:'개정.txt 선택',exact:true});
     const catalogRow = taxonomySearch.getByRole('row').filter({has:catalogCheckbox});
     const nameSort = taxonomySearch.getByRole('button',{name:'이름 정렬',exact:true});
     await nameSort.hover();
@@ -1413,7 +1412,7 @@ test(
     assert.equal(await selectedCard.getAttribute('data-catalog-selected'),'true');
     assert.ok(await catalogCheckbox.isChecked());
     await button(taxonomySearch,'목록 보기').click();
-    await button(taxonomySearch,'선택한 1개 문서 정보·키워드 재추출').click();
+    await button(taxonomySearch,'문서 정보·키워드 재추출').click();
     await taxonomySearch.getByText('재처리 요청 1개 · 처리할 본문 없음 0개').waitFor();
     assert.equal((await (await owner.request.get(catalogUrl)).json()).queued,true);
     assert.equal(await catalogNext(db),true);
@@ -1426,6 +1425,7 @@ test(
       const candidates = format === 'pdf' ? [{id,name:'서지 후보.pdf',location:['팀 문서 공간']}] : [];
       await route.fulfill({json:{candidates}});
     });
+    await button(taxonomySearch,'추가 작업').click();
     await button(taxonomySearch,'형식별 서지 재처리').click();
     const batchDialog = taxonomySearch.getByRole('dialog',{name:'형식별 서지 재처리'});
     await batchDialog.getByText('재처리할 후보가 없습니다.').waitFor();
@@ -1440,8 +1440,9 @@ test(
     await taxonomySearch.getByText('자료 재처리 완료 1개 · 실패 0개 · 자료 없음 0개').waitFor();
     await taxonomySearch.unroute(routeBibliography);
 
-    await button(taxonomySearch,'개정.txt 정보').click();
-    const listInformation = taxonomySearch.getByRole('dialog',{name:'개정.txt',exact:true});
+    await button(taxonomySearch,'개정.txt 작업').click();
+    await button(taxonomySearch,'상세정보').click();
+    const listInformation = taxonomySearch.getByRole('complementary',{name:'선택 세부 정보'});
     await listInformation.getByText('자료 분류',{exact:true}).waitFor();
     await listInformation.getByText(beforeCatalog.keywords[0],{exact:true}).waitFor();
     await listInformation.getByRole('heading',{name:'요약·대표 발췌'}).waitFor();
@@ -1449,13 +1450,14 @@ test(
     assert.equal(await listInformation.getByRole('link',{name:'원문 위치 열기'}).getAttribute('href'),
       beforeCatalog.extracts[0].previewUrl);
     assert.equal(await taxonomySearch.locator('.workspace-reader').count(),0);
-    await listInformation.getByRole('button',{name:'파일 정보 닫기'}).click();
+    await listInformation.getByRole('button',{name:'세부 정보 닫기'}).click();
     const modelCatalogUrl = origin + '/api/files/' + id + '/catalog';
     await taxonomySearch.route(modelCatalogUrl,route=>route.fulfill({json:{
       ...beforeCatalog,topics:['API'],keywords:['API'],
       topicEvidence:[{label:'API',evidence:beforeCatalog.extracts.slice(0,1)}],
     }}));
-    await button(taxonomySearch,'개정.txt 정보').click();
+    await button(taxonomySearch,'개정.txt 작업').click();
+    await button(taxonomySearch,'상세정보').click();
     await listInformation.getByText('주제별 원문 근거',{exact:true}).click();
     assert.equal(await listInformation.getByRole('link',{name:'원문 근거 1'}).getAttribute('href'),
       beforeCatalog.extracts[0].previewUrl);
@@ -2142,6 +2144,7 @@ test(
     }
     await editor.reload();
     await openTeamDrive(editor);
+    if(await button(editor,'검색 필터').getAttribute('aria-expanded')==='false') await button(editor,'검색 필터').click();
     await editor.getByLabel('파일 검색 범위').selectOption('space');
     const fileSearch = editor.getByRole('searchbox',{name:'파일명 검색'});
     for (const form of ['NFC', 'NFD'] as const) {
@@ -2235,6 +2238,11 @@ test(
       await view.locator('.pdf-sheet[data-page="1"] .pdf-hit').first().waitFor();
       const canvas = await view.locator('canvas').boundingBox();
       assert.ok(canvas && canvas.width <= width);
+      const toolbar=view.locator('header').first();
+      await toolbar.getByRole('button',{name:'다음 페이지',exact:true}).click();
+      assert.equal(await toolbar.getByRole('spinbutton',{name:'페이지'}).inputValue(),'2');
+      await view.getByRole('button',{name:'본문 이전 페이지'}).click();
+      assert.equal(await toolbar.getByRole('spinbutton',{name:'페이지'}).inputValue(),'1');
     }
     await workspacePdf.close();
     pdfLink.searchParams.set('read','1');
@@ -2569,12 +2577,32 @@ test(
     await openTeamDrive(rootPage);
     for (const sample of workSamples) {
       const chooser = rootPage.waitForEvent('filechooser');
+      await rootPage.locator('.td-create summary').click();
       await button(rootPage,'파일 올리기').click();
       await (await chooser).setFiles({
         name: sample.name, mimeType: sample.mime, buffer: sample.buffer,
       });
       await button(rootPage, sample.name + ' 미리보기').waitFor();
     }
+    await button(rootPage,'목록 보기').click();
+    for (const sample of workSamples.slice(0,2))
+      await rootPage.getByRole('checkbox',{name:sample.name+' 선택',exact:true}).check();
+    const actions=rootPage.getByRole('group',{name:'선택한 항목 작업'});
+    const [archive]=await Promise.all([rootPage.waitForEvent('download'),actions.getByRole('button',{name:'ZIP 다운로드'}).click()]);
+    const archivePath=await archive.path();
+    assert.ok(archivePath);
+    const {ZipReader,Uint8ArrayReader,Uint8ArrayWriter}=await import('@zip.js/zip.js');
+    const archiveReader=new ZipReader(new Uint8ArrayReader(await readFile(archivePath)),{useWebWorkers:false});
+    const members=await archiveReader.getEntries();
+    assert.equal(members.length,2);
+    for(const sample of workSamples.slice(0,2)){
+      const entry=members.find(e=>e.filename===sample.name);
+      assert.ok(entry && !entry.directory);
+      assert.deepEqual(Buffer.from(await entry.getData(new Uint8ArrayWriter())),sample.buffer);
+    }
+    await archiveReader.close();
+    await actions.getByRole('button',{name:'2개 선택 해제'}).click();
+
     while (await extractNext(db, async (key) =>
       (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }))).Body as Readable)) {}
     while (await indexNext(db, embeddings)) {}

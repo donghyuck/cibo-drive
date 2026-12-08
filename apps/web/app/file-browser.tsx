@@ -1,3 +1,8 @@
+import {TeamDocumentDetails} from './team-document-details';
+import {TeamDrivePicker} from './team-drive-picker';
+import {PathPicker} from './path-picker';
+import {useAnchoredPopover} from './anchored-popover';
+import {TeamSelectionActions} from './team-selection-actions';
 import {DriveTooltips} from './drive-tooltips';
 import { LoadingImage } from './loading-image';
 import {FileLayoutSwitch, CloseButton} from './workspace-buttons';
@@ -26,7 +31,7 @@ import {
   Home,
   ArrowUp,
   Search,
-  SlidersHorizontal, RefreshCw,
+  PanelRight, SlidersHorizontal, RefreshCw,
   Upload,
 } from 'lucide-react';
 import { FileActions, type FileAction } from './file-actions';
@@ -37,7 +42,7 @@ import { EvidenceSearch, type EvidenceHit } from './evidence-search';
 import { FirstQuestion } from './first-question';
 import {recordRecentDocument} from './recent-documents';
 import { FilePreview } from './file-preview';
-import { api, post, uploadFile } from './drive-api';
+import { api, post, uploadFile, filePreviewUrl } from './drive-api';
 import { UploadFeedback, type UploadFailure } from './upload-feedback';
 import type { WorkspaceView } from './sidebar';
 import { indexLabels } from './index-operations';
@@ -169,6 +174,11 @@ export function FileBrowser({
   const keyword = keywordView ? explorerKeyword : driveKeyword;
   const selectTopic = (label:string)=>{setTopicPair(undefined);setExplorerKeyword(label);};
   const setKeyword = keywordView ? selectTopic : setDriveKeyword;
+  const teamView = mode==='files' && !personalPreview;
+  const uploadAllowed = writable && !roots.find(root=>root.id===trail[0]?.id)?.writesPaused;
+  const [details,setDetails]=useState(false);
+  const [inspectedId,setInspectedId]=useState<string>();
+  const moreActions=useAnchoredPopover('end');
   const [selecting,setSelecting] = useState(false);
   const [selected,setSelected] = useState<string[]>([]);
   const [requesting,setRequesting] = useState(false);
@@ -479,7 +489,8 @@ export function FileBrowser({
     };
   }
   function upload(files: File[], parent = current.id, target = trail.map(part => part.name).join(' / ') || current.name) {
-    if (!writable || !files.length || pending.current) return;
+    if (!files.length || pending.current || !writable) return;
+    if (!uploadAllowed) { setError('이 저장소의 쓰기가 일시 중지되었습니다.');return; }
     setFailedUpload(null);
     setUploadState('pending');
     void perform(async () => {
@@ -546,10 +557,11 @@ export function FileBrowser({
       if (sortKey === 'project') order = (a.project ?? '').localeCompare(b.project ?? '', 'ko');
       return (descending ? -1 : 1) * (order || a.name.localeCompare(b.name, 'ko', {numeric:true}));
     });
+  const chosen=visible.filter(item=>selected.includes(item.id));
   function rowBindings(item: Folder['entries'][number]): HTMLAttributes<HTMLElement> {
     return {
       ...{ 'data-selected': context?.item.id === item.id || undefined,
-        'data-catalog-selected': selecting && selected.includes(item.id) || undefined },
+        'data-catalog-selected': (teamView || selecting) && selected.includes(item.id) || undefined },
       onContextMenu: (event) => {
         event.preventDefault();
         setContext({item, point: {x: event.clientX, y: event.clientY}});
@@ -577,16 +589,19 @@ export function FileBrowser({
     >{body}</button>;
   }
   function selectionControl(item: Folder['entries'][number]) {
-    if (item.folder) return null;
+    if (!teamView && item.folder) return null;
     const checked = selected.includes(item.id);
-    return <input className="catalog-select-file" type="checkbox" aria-label={item.name+' 재처리 선택'}
-      checked={checked} disabled={requesting || (selected.length>=30 && !checked)}
+    return <input className="catalog-select-file" type="checkbox" aria-label={item.name+(teamView?' 선택':' 재처리 선택')}
+      checked={checked} disabled={requesting || (!teamView && selected.length>=30 && !checked)}
       onChange={event=>{
-        const next = event.currentTarget.checked;
+        const next = event.currentTarget.checked;setInspectedId(undefined);
         setSelected(previous=>next ? [...previous,item.id] : previous.filter(id=>id!==item.id));
       }} />;
   }
   function entryActions(item: Folder['entries'][number]) {
+    if(teamView)return <span className="item-menu"><button type="button" className="icon" aria-haspopup="dialog" aria-label={item.name+' 작업'} title="항목 작업"
+      onClick={e=>{const r=e.currentTarget.getBoundingClientRect();setContext({item,point:{x:r.left,y:r.bottom}})}}><Ellipsis/></button></span>;
+
     return writable || !item.folder ? (
       <span className="item-menu">
 
@@ -623,9 +638,20 @@ export function FileBrowser({
       </span>
     ) : null;
   }
+  const itemTypeControls = (<div className="filters" role="group" aria-label={label('항목 종류','Item type')}>
+              {([['전체','All'],['폴더','Folders'],['파일','Files']] as const).map(([f,english]) => (
+                <button
+                  key={f}
+                  aria-pressed={filter === f}
+                  onClick={() => setFilter(f)}
+                >
+                  {label(f,english)}
+                </button>
+              ))}
+            </div>);
   return (
     <section
-      className="workspace"
+      className="workspace" data-team-documents={teamView || undefined}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
@@ -654,7 +680,7 @@ export function FileBrowser({
       <div className="content">
         {(!keywordView || current.parent_id) && <WorkspaceHero scene={showWorkspaceImage ? (personalPreview ? 'keywords' : 'drive') : undefined} className="folder-top"
           root={current.parent_id===null}>
-        {!designPreview && mode === 'files' && roots.length > 1 && <label className="drive-root-picker">
+        {!teamView && !designPreview && mode === 'files' && roots.length > 1 && <label className="drive-root-picker">
           <span>{label('저장소','Storage')}</span>
           <select className="form-select" value={trail[0].id} disabled={busy}
             onChange={event => onSelectRoot(event.target.value)}>
@@ -695,8 +721,10 @@ export function FileBrowser({
           {trail.map((part, i) => (
             <span key={part.id}>
               {i > 0 && <ChevronRight size={14} />}{' '}
-              {i === trail.length - 1 ? (
-                <span aria-current="page">{part.name}</span>
+              {teamView && i===0 && roots.some(root=>root.id===part.id) ? (
+                <TeamDrivePicker roots={roots} current={part.id} disabled={busy} choose={onSelectRoot}/>
+              ) : i === trail.length - 1 ? (
+                teamView?<PathPicker name={part.name} ancestors={trail.slice(0,-1).reverse()} childrenFolders={folder.entries.filter(item=>item.folder)} navigate={navigate}/>:<span aria-current="page">{part.name}</span>
               ) : (
                 <button
                   disabled={busy}
@@ -730,6 +758,19 @@ export function FileBrowser({
                 </p>
               </div>
             </div>
+            {teamView && <div className="td-head-tools">
+              <button type="button" onClick={()=>searchFolder?.(current.id)}><Search size={15}/>{label('지식검색','Knowledge search')}</button>
+              {canClassify && <>
+                <button type="button" ref={moreActions.trigger} popoverTarget={moreActions.id} aria-expanded={moreActions.open} aria-controls={moreActions.id} aria-label="추가 작업" title="추가 작업" className="td-more-trigger"><Ellipsis size={18}/></button>
+                <div ref={moreActions.panel} id={moreActions.id} popover="auto" role="group" aria-label="추가 작업 메뉴" className="td-more-menu" onToggle={e=>moreActions.setOpen(e.newState==='open')}>
+                  <button type="button" disabled={requesting || requested.length>0} onClick={()=>{moreActions.close();setShowBatch(true)}}>형식별 서지 재처리</button>
+                </div></>}
+              {writable && <details className="td-create"><summary>＋ {label('만들기 또는 업로드','Create or upload')}</summary><div>
+                <button onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setName('');setError('');dialog.current?.showModal();}}><FolderPlus size={16}/>{label('새 폴더','New folder')}</button>
+                <button disabled={!uploadAllowed || busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');picker.current?.click();}}><Upload size={16}/>{label('파일 올리기','Upload files')}</button>
+              </div></details>}
+            </div>}
+            {teamView && connectionTrigger}
             <div className="actions drive-heading-actions">
               {writable && !keywordView && <>
                   {designPreview && <button onClick={()=>searchFolder?.(current.id)}>이 폴더에서 검색</button>}
@@ -757,7 +798,7 @@ export function FileBrowser({
                     }}
                   />
               </>}
-              {connectionTrigger}
+              {!teamView && connectionTrigger}
             </div>
           </div>
         </div>}
@@ -781,7 +822,10 @@ export function FileBrowser({
               ? label(`‘${shownTopic}’ · 표시된 파일 ${visible.length}개`,
                 `“${shownTopic}” · ${visible.length} ${visible.length===1 ? 'file' : 'files'} shown`)
               : shownTopic}</p>
-          </div> : <div className="file-search-controls">
+          </div> : teamView && chosen.length ? <div className="file-search-controls td-action-slot"><TeamSelectionActions key={chosen.map(i=>i.id).join(',')} items={chosen} writable={writable} reprocess={canClassify && !requesting && !requested.length?enqueueCatalog:undefined}
+            clear={()=>setSelected([])} open={item=>item.folder?navigate(item.id,item):openPreview(item)} folderId={current.id}
+            refresh={()=>{setRevision(n=>n+1);return read(current.id).then(updated=>setFolder(previous=>previous.current.id===updated.current.id?updated:previous))}} notify={message=>notify({message})}/></div> : <div className="file-search-controls">
+            {teamView && itemTypeControls}
             <select className="form-select drive-search-scope" id={filterPanelId+'-scope'} aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
               <option value="folder">{label('현재 폴더와 하위 폴더','This folder and subfolders')}</option><option value="space">{label('팀 전체','Entire workspace')}</option>
             </select>
@@ -797,17 +841,7 @@ export function FileBrowser({
             </button>
           </div>}
           {!keywordView && <div className="drive-filter-fields" id={filterPanelId}>
-            <div className="filters" aria-label={label('항목 종류','Item type')}>
-              {([['전체','All'],['폴더','Folders'],['파일','Files']] as const).map(([f,english]) => (
-                <button
-                  key={f}
-                  aria-pressed={filter === f}
-                  onClick={() => setFilter(f)}
-                >
-                  {label(f,english)}
-                </button>
-              ))}
-            </div>
+            {!teamView && itemTypeControls}
             <div className="catalog-filters">
               <input aria-label={label('핵심 키워드','Keywords')} placeholder={label('핵심 키워드','Keywords')} value={keyword} maxLength={48} onChange={event=>setKeyword(event.target.value)}/>
               <select className="form-select" aria-label={label('자료 유형','Document type')} value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
@@ -817,7 +851,7 @@ export function FileBrowser({
                 <option value="">{label('모든 프로젝트','All projects')}</option>{[...new Set(currentProject ? [currentProject,...projects] : projects)].map(project=><option key={project}>{project}</option>)}
               </select>}
             </div>
-            {canClassify && <div className="catalog-reprocess">
+            {canClassify && !teamView && <div className="catalog-reprocess">
               <button type="button" aria-pressed={selecting} disabled={requesting || requested.length>0} onClick={()=>{
                 setSelecting(!selecting);
                 setSelected([]);
@@ -853,7 +887,8 @@ export function FileBrowser({
               </button>
             </div>
             <FileLayoutSwitch className="switch" layout={grid ? 'grid' : 'list'} onChange={layout => chooseView(layout === 'grid')} />
-            {!keywordView && writable &&
+            {teamView && <button type="button" className="td-details-toggle" aria-expanded={details} onClick={()=>{setInspectedId(undefined);setDetails(!details)}}><PanelRight size={16}/>{label('세부 정보','Details')}</button>}
+            {!keywordView && writable && (!teamView || uploadState==='pending') &&
               <UploadProgressButton state={uploadState === 'failed' ? 'idle' : uploadState} disabled={busy} title={uploadHint}
                 onClick={()=>picker.current?.click()}/>}
           </div>
@@ -869,14 +904,15 @@ export function FileBrowser({
         {!keywordView && (questionFile || current.id===initial.current.id) &&
           <FirstQuestion key={questionFile} fileId={questionFile} reveal={questionReveal} clear={()=>showQuestion('')}/>}
         {busy && !folderLoading && uploadState!=='pending' && <LoadingStatus>{progress || '파일을 처리하는 중…'}</LoadingStatus>}
+        <div className={teamView?"td-list-split":undefined}><div className={teamView?"td-results":undefined}>
         {folderLoading || (searchQuery && remote?.query !== searchQuery)
           ? <ContentSkeleton layout={grid?'grid':'list'} label={folderLoading
             ? label('폴더를 불러오는 중…','Loading folder…') : label('파일을 찾고 있습니다…','Finding files…')} />
           : searchQuery && remote?.error ? <p role="alert">{remote.error}</p>
           : keywordView && !searchQuery ? null
-          : visible.length > 0 ? !grid && desktopList ? (
+           : visible.length > 0 ? !grid && desktopList ? (
           <FileTable rows={visible} sortKey={sortKey} descending={descending} writable={writable}
-            selection={selecting ? selectionControl : undefined} sort={setSort} rowProps={rowBindings} open={entryButton} actions={entryActions} />
+            team={teamView} selectAll={teamView?<input type="checkbox" aria-label="모두 선택" checked={!!visible.length && chosen.length===visible.length} ref={node=>{if(node)node.indeterminate=chosen.length>0 && chosen.length<visible.length}} onChange={e=>{setInspectedId(undefined);setSelected(e.target.checked?visible.map(i=>i.id):[])}}/>:undefined} selection={teamView || selecting ? selectionControl : undefined} sort={setSort} rowProps={rowBindings} open={entryButton} actions={entryActions} />
         ) : (
           <>
             <div className={'list-head' + (grid ? ' hide' : '')}>
@@ -886,7 +922,7 @@ export function FileBrowser({
               <span>등록일</span>
               <span />
             </div>
-            <ul className={grid ? 'items grid' : 'items'} data-catalog-selecting={selecting || undefined}>
+            <ul className={grid ? 'items grid' : 'items'} data-catalog-selecting={(teamView || selecting) || undefined}>
               {visible.map((item) => {
                 const type = fileType(item);
                 const inside = (
@@ -982,7 +1018,8 @@ export function FileBrowser({
                     </span>
                   </>
                 );
-                if (grid) return <li key={item.id} {...rowBindings(item)} className="file-grid-card">
+                if (grid) return <li key={item.id} {...rowBindings(item)} className="file-grid-card" data-picked={teamView && selected.includes(item.id) || undefined}>
+                  {teamView && <label className="td-tile-pick"><input type="checkbox" aria-label={item.name+' 선택'} checked={selected.includes(item.id)} onChange={e=>{setInspectedId(undefined);setSelected(e.target.checked?[...selected,item.id]:selected.filter(id=>id!==item.id))}}/></label>}
                   {selecting && !item.folder && <span className="catalog-selection-cell">{selectionControl(item)}</span>}
                   {entryButton(item,inside)}
                   <footer className="file-grid-footer">
@@ -996,7 +1033,7 @@ export function FileBrowser({
                     {...rowBindings(item)}
                     className={writable ? 'manageable' : undefined}
                   >
-                    {selecting && <span className="catalog-selection-cell">{selectionControl(item)}</span>}
+                    {(teamView || selecting) && <span className="catalog-selection-cell">{selectionControl(item)}</span>}
                     {entryButton(item, inside)}
                     {entryActions(item)}
                   </li>
@@ -1024,7 +1061,8 @@ export function FileBrowser({
               writable && <p>파일을 여기에 끌어 놓거나 업로드하세요.</p>
             )}
           </div>
-        )}
+        )}</div>
+        {teamView && details && <TeamDocumentDetails selected={inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
       </div>
       </div>
       </div>
@@ -1050,7 +1088,7 @@ export function FileBrowser({
           }}
         />
       )}
-      {context && <FileActions item={context.item} point={context.point} writable={writable}
+      {context && <FileActions copyLink={teamView?()=>{void navigator.clipboard.writeText(new URL(filePreviewUrl(context.item.id),location.origin).href).then(()=>notify({message:'링크를 복사했습니다.'})).catch(()=>setError('링크를 복사할 수 없습니다.'))}:undefined} details={teamView?()=>{setInspectedId(context.item.id);setDetails(true)}:undefined} item={context.item} point={context.point} writable={writable}
         close={()=>setContext(null)} choose={action=>{
           const {item} = context;
           setContext(null);
@@ -1104,7 +1142,7 @@ export function FileBrowser({
           key={preview.id}
           file={preview}
           accountId={accountId}
-          detailsPane={{open:previewDetails,toggle:setPreviewDetails}}
+          detailsPane={teamView?{open:details,toggle:setDetails,content:visible.some(f=>f.id===preview.id)?<TeamDocumentDetails panelId="preview-document-details" selected={visible.filter(f=>f.id===preview.id)} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>:undefined}:{open:previewDetails,toggle:setPreviewDetails}}
           returnToSearch={mode==='evidence'}
           source={preview.source}
           writable={writable}
