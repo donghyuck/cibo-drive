@@ -188,13 +188,19 @@ def package_bibliography(meta):
         if publisher:
             metadata["publisher"] = publisher
         identifiers = []
+        candidates = []
         for identifier in meta.iterfind(dc + "identifier"):
             value = (identifier.text or "").strip()
             scheme = next((v for k, v in identifier.attrib.items() if k.rsplit("}", 1)[-1] == "scheme"), "")
-            if len(value) <= 50 and (scheme.casefold() == "isbn" or value.casefold().startswith("urn:isbn:")):
+            if len(value) > 64:
+                continue
+            named = scheme.casefold() == "isbn" or value.casefold().startswith("urn:isbn:") or identifier.get("id", "").casefold() == "isbn"
+            if named and len(identifiers) < 8:
                 identifiers.append(value)
-                if len(identifiers) == 8:
-                    break
+            elif len(candidates) < 8 and re.fullmatch(r"(?:97[89][\d\s‐‑‒–—−-]+|[\d‐‑‒–—−-]{9,}[0-9Xx])", value):
+                candidates.append(value)
+        if candidates:
+            metadata["isbnCandidates"] = candidates
         if identifiers:
             metadata["isbns"] = identifiers
     return metadata

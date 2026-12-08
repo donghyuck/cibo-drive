@@ -3,7 +3,7 @@ import { chapterConceptPattern, chapterConcepts } from './chapter-concepts.js';
 import { keywordTitle } from './catalog-keywords.js';
 import type pg from 'pg';
 import type { CatalogTopicModel, VerifiedTopic } from './catalog-topic-model.js';
-import { bibliographyConceptPattern, catalogAttribution, catalogExcerpt, bookKeywordEvidence, editionIsbn, type CatalogPart } from './catalog-bibliography.js';
+import { isbnSectionPattern, bibliographyConceptPattern, catalogAttribution, catalogExcerpt, bookKeywordEvidence, editionIsbn, type CatalogPart } from './catalog-bibliography.js';
 import { recordUsage } from './embedding-usage.js';
 import { HttpError, transaction } from './drive-db.js';
 import { extractKeywords, keywordSampleIndices, keywordText } from './catalog-keywords.js';
@@ -165,6 +165,7 @@ export async function catalogNext(
       await client.query(`SELECT t.artcl_idntfr AS id,a.cn_ver_no AS revision,a.artcl_nm AS name,a.manual_doc_type AS manual_type,a.doc_space_idntfr AS space,t.catalog_req_yn AS requested,
       jsonb_array_length(t.src_sctn_list) AS segments,a.s3_objt_key AS key,a.storage_id,
       CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN t.catalog_json->'embeddedBibliography' END AS cached_bibliography,
+      CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN t.catalog_json->>'isbnParserVersion' END AS isbn_version,
       CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN coalesce(t.catalog_json->'bibliography'->'external', t.catalog_json->'bibliography'->'workSource') END AS previous_external
       FROM doc_artcl_txt t JOIN doc_artcl a USING(artcl_idntfr)
       WHERE a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL AND t.prcs_stts_cd='ready'
@@ -237,17 +238,22 @@ export async function catalogNext(
         FROM doc_artcl_txt t
         CROSS JOIN LATERAL jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY AS entry(part,position)
         WHERE t.artcl_idntfr=$1 AND entry.part->>'text' ~* $2
-        ORDER BY (entry.part->>'text' ~* 'ISBN|97[89]-[0-9]') DESC,entry.position LIMIT 48`,[job.id, 'ISBN|' + (format === 'pdf' ? '97[89]-[0-9]|' : '') + bibliographyConceptPattern]);
-      let embedded = rows[0]?.part.epubMetadata ?? job.cached_bibliography;
-      const initialIsbn = editionIsbn(relevant,format,embedded?.isbns);
-      if (job.requested && !initialIsbn.isbn && embedded == null && readBibliography && !signal?.aborted) {
+        ORDER BY (entry.part->>'text' ~* $3 AND (entry.position <= 16 OR entry.position > jsonb_array_length(t.src_sctn_list)-12
+          OR entry.part->>'chapterTitle' ~* '판권|copyright|imprint')) DESC NULLS LAST,
+          (entry.part->>'text' ~* $3) DESC,entry.position LIMIT 48`,[job.id, isbnSectionPattern+'|'+bibliographyConceptPattern,isbnSectionPattern]);
+      let embedded = job.cached_bibliography ?? rows[0]?.part.epubMetadata;
+      const initialIsbn = editionIsbn(relevant,format,embedded?.isbns,embedded?.isbnCandidates);
+      let packageChecked = job.isbn_version==='2';
+      const legacyPackage = format==='epub' && embedded!=null && !packageChecked;
+      if (job.requested && (legacyPackage || (!initialIsbn.isbn && embedded==null)) && readBibliography && !signal?.aborted) {
         try {
           embedded = await readBibliography(job.key,job.storage_id,format,client);
+          packageChecked = true;
         } catch {
           bibliographyError = '원본 서지 정보를 읽지 못했습니다. 다시 시도하세요.';
         }
       }
-      const isbn = editionIsbn(relevant,format,embedded?.isbns);
+      const isbn = editionIsbn(relevant,format,embedded?.isbns,embedded?.isbnCandidates);
       const concepts: VerifiedTopic[] = format === 'epub' || (job.manual_type ?? result.type) === 'book'
         ? bookKeywordEvidence(relevant) : [];
       const chapters = format === 'epub' ? await client.query<CatalogPart>(`
@@ -315,7 +321,7 @@ export async function catalogNext(
         external,title:attribution.title ?? external.title,author:attribution.author ?? external.author,
         publisher:attribution.publisher ?? external.publisher,isbn:identifier,isbnSource:isbn.isbnSource ?? 'external',
       } : !attribution.title ? {titleCandidate:title || null} : {})},
-        embeddedBibliography:embedded,
+        isbnParserVersion:packageChecked ? 2 : undefined,embeddedBibliography:embedded,
         keywords,keywordKeys:keywords.map(normalizeKeyword),topicEvidence,
         ...(structured.length ? {chapterConcepts:structured,keywordAliases:[...new Set(structured.flatMap(topic=>[normalizeKeyword(topic.label),...topic.aliases]))]} : {}),
         topics:[...new Set([...conceptLabels,...result.topics])],

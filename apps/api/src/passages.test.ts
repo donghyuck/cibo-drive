@@ -363,3 +363,22 @@ test('ISBN enrichment distinguishes title and edition conflicts and verifies sub
   assert.equal(subject.label,'암흑 물질');
   assert.equal(subject.evidence[0].segment,3);
 });
+
+test('ISBN extraction distinguishes digital, print, original and cited identifiers without losing source offsets', () => {
+  const row = (text:string,chapterTitle='판권') => ({segment:1,part:{unit:'chapter' as const,start:2,end:2,text,chapterTitle}});
+  const dual = row('ISBN\n979-11-303-2393-0 (03500)\neISBN\n979-11-303-9225-7 (05500)');
+  const result = editionIsbn([dual],'epub');
+  assert.equal(result.isbn,'9791130392257');
+  const e = result.evidence!;
+  assert.equal(Array.from(dual.part.text).slice(e.offset,e.offset+Array.from(e.text).length).join(''),e.text);
+  assert.equal(editionIsbn([row('전자책 ISBN 978-89-522-7374-1')],'epub').isbn,'9788952273741');
+  assert.equal(editionIsbn([row('ISBN 979–11–6224–735–8 95000')],'pdf').candidates[0],'9791162247358');
+  assert.deepEqual(editionIsbn([row('89-7199-005-8 03910','구간 5')],'epub').candidates,['9788971990056']);
+  assert.deepEqual(editionIsbn([row('전화 031-955-1350')],'epub').candidates,[]);
+  assert.deepEqual(editionIsbn([row('ISBN\n978\n-\n89\n-\n6848\n-\n932\n-\n7 95000\nEnglish\nedition\nof Introducing Python, ISBN 9781449359362'),
+    row('[1] Other title, ISBN 9780201616224','참고문헌')],'epub').candidates,['9788968489327']);
+  assert.deepEqual(editionIsbn([row('ISBN 9788997924912 95000 (전자책)\n(종이책 ISBN 9788997924875)')],'pdf').candidates,['9788997924912']);
+  assert.equal(editionIsbn([row('ISBN 9791185221304')],'epub',['9788996776659']).isbn,null);
+  assert.equal(editionIsbn([],'epub',['ISBN 979-11-94156-12-3(05190)']).isbn,'9791194156123');
+  assert.equal(editionIsbn([],'epub',[],['9781098175511']).isbn,null);
+});
