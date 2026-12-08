@@ -77,7 +77,7 @@ export function FileTable({
   actions: (item: Entry) => ReactNode;
 }) {
   const catalogLabel = useCatalogLabel();
-  const actionsWidth = (writable ? editorActionsWidth : readerActionsWidth);
+  const actionsWidth = team ? 42 : writable ? editorActionsWidth : readerActionsWidth;
   const selectionWidth = selection ? 36 : 0;
   const [widths, setWidths] = useState<Partial<Record<FileSortKey, number>>>(
     {},
@@ -99,18 +99,20 @@ export function FileTable({
       const valid: Partial<Record<FileSortKey, number>> = {};
       for (const column of columns) {
         if (Number.isFinite(saved?.[column.key]))
-          valid[column.key] = bounded(saved[column.key], column.min);
+          valid[column.key] = column.key === 'name' ? Math.max(column.min, saved.name) : bounded(saved[column.key], column.min);
       }
       setWidths(valid);
     } catch {}
   }, []);
   function saveWidth(
     key: FileSortKey,
-    width: number,
+    width: number | undefined,
     min: number,
     max: number,
   ) {
-    const next = { ...widths, [key]: Math.min(max, bounded(width, min)) };
+    const next = {...widths};
+    if (width === undefined) delete next[key];
+    else next[key] = Math.max(min, Math.min(max, Math.round(width)));
     setWidths(next);
     try {
       localStorage.setItem(widthKey, JSON.stringify(next));
@@ -136,7 +138,12 @@ export function FileTable({
   const rightSlack = visibleColumns
     .slice(1)
     .reduce((sum, column, index) => sum + preferred[index + 1] - column.min, 0);
-  const title = Math.min(preferred[0], capacity - minimum + columns[0].min);
+  const rightBudget = capacity - actionsWidth - selectionWidth;
+  const autoName = rightBudget - preferred.slice(1).reduce((sum, width) => sum + width, 0);
+  const title = Math.min(
+    team && widths.name === undefined ? Math.max(columns[0].min, autoName) : Math.min(preferred[0], team ? Infinity : maxWidth),
+    capacity - minimum + columns[0].min,
+  );
   const availableSlack = capacity - minimum - (title - columns[0].min);
   const rightScale =
     rightSlack > 0 ? Math.min(1, availableSlack / rightSlack) : 1;
@@ -145,6 +152,18 @@ export function FileTable({
       ? title
       : column.min + Math.floor((preferred[index] - column.min) * rightScale),
   );
+  // A fixed-layout table spreads unassigned pixels over every column, including
+  // a manually resized one. Keep saved widths exact and share spare space
+  // among the remaining metadata columns when the name is explicitly sized.
+  let spare = Math.max(0, rightBudget - rendered.reduce((sum, width) => sum + width, 0));
+  if (team) {
+    const flexible = visibleColumns.map((column, index) => index > 0 && widths[column.key] === undefined ? index : -1).filter(index => index >= 0);
+    flexible.forEach((index, position) => {
+      const extra = Math.floor(spare / (flexible.length - position));
+      rendered[index] += extra;
+      spare -= extra;
+    });
+  }
   return (
     <div
       ref={scroll}
@@ -164,14 +183,14 @@ export function FileTable({
           {visibleColumns.map((column, index) => (
             <col key={column.key} style={{ width: rendered[index] }} />
           ))}
-          <col style={{ width: actionsWidth }} />
+          <col style={{ width: team ? actionsWidth + spare : actionsWidth }} />
         </colgroup>
         <thead>
           <tr>
             {selection && <th className="catalog-selection-cell" scope="col" aria-label="선택">{selectAll}</th>}
             {visibleColumns.map(({ key, label, min, width: defaultWidth }, index) => {
               const width = rendered[index];
-              const maximum = Math.min(maxWidth, capacity - minimum + min);
+              const maximum = team && key==='name' ? capacity - minimum + min : Math.min(maxWidth, capacity - minimum + min);
               return (
                 <th
                   key={key}
@@ -231,7 +250,7 @@ export function FileTable({
                       resize.current = null;
                     }}
                     onDoubleClick={() =>
-                      saveWidth(key, defaultWidth, min, maximum)
+                      saveWidth(key, team ? undefined : defaultWidth, min, maximum)
                     }
                     onKeyDown={(event) => {
                       const sizes: Partial<Record<string, number>> = {
