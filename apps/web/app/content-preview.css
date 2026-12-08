@@ -1,0 +1,22 @@
+/* Keep reading tools on the perimeter and give the document its own scroll area. */
+.workspace dialog.workspace-reader {position:fixed;inset:0;margin:auto;box-sizing:border-box;width:calc(100vw - 32px);height:calc(100dvh - 32px);max-width:none;max-height:none;border:1px solid #48515e;border-radius:12px;overflow:hidden;background:var(--canvas);box-shadow:0 16px 64px #0007}
+.workspace dialog.workspace-reader:not([open]){display:none}
+.workspace dialog.workspace-reader::backdrop{background:rgb(12 16 22 / .75)}
+.workspace dialog.workspace-reader.expanded{width:100vw;height:100dvh;border:0;border-radius:0}
+.workspace .workspace-reader>header{display:flex;align-items:center;justify-content:space-between;padding:8px 14px;min-height:48px;box-sizing:border-box;background:#20242c;color:#f4f6fa;border:0;gap:12px}
+.workspace-reader .preview-filename h2{font-size:1rem;margin:0;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.workspace-reader .preview-filename small{font-size:.75rem;color:#ced4dd}
+.workspace .workspace-reader .preview-actions{display:flex;align-items:center;justify-content:flex-end;flex:none;gap:6px}
+.workspace-reader .preview-actions>button,.workspace-reader .preview-actions>a,.workspace-reader .preview-actions>.reader-info-action>button{display:inline-flex;align-items:center;justify-content:center;gap:4px;background:transparent;color:inherit;border:1px solid #535965;border-radius:7px;min-height:32px;padding:4px 8px;text-decoration:none}
+.workspace-reader .preview-actions :is(a,button):focus-visible{outline:2px solid #86b8ff;outline-offset:2px}
+.workspace-reader .reader-mode-menu[popover]{position:fixed;inset:64px 18px auto auto;margin:0;padding:5px;min-width:150px;max-width:calc(100vw - 36px);background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 25px #0004}
+.workspace-reader .reader-mode-menu:not(:popover-open){display:none}
+.workspace-reader .reader-mode-menu:popover-open{display:grid}.workspace-reader .reader-mode-menu button{text-align:start;padding:8px}
+.workspace-reader .reader-info-panel{color:var(--ink)}
+.workspace .workspace-reader>.preview-body{background:var(--document-wash);overflow:auto;overscroll-behavior:contain}
+.workspace-reader .preview-body :is(.markdown-paper,.preview-paper){box-sizing:border-box;width:min(100% - 32px,78ch);max-width:100%;margin:20px auto;padding:clamp(20px,4vw,56px);line-height:1.75;border-radius:4px;box-shadow:0 2px 12px #0002}
+.workspace-reader .preview-paper pre{font:inherit;white-space:pre-wrap}
+@media(max-width:760px){.workspace dialog.workspace-reader{width:100vw;height:100dvh;border:0;border-radius:0}.workspace .workspace-reader>header{flex-wrap:wrap;padding:8px;gap:5px}.workspace-reader .preview-filename{flex:1 0 100%}.workspace .workspace-reader .preview-actions{width:100%;flex-wrap:wrap}.workspace-reader .reader-mode-menu[popover]{inset-block-start:88px}.workspace-reader .preview-body :is(.markdown-paper,.preview-paper){margin:8px auto;width:calc(100% - 16px);padding:18px}}
+.preview-file-nav{display:inline-flex;align-items:center;gap:4px;color:#f4f6fa;font-size:.85rem;white-space:nowrap}
+.preview-file-nav button{display:grid;place-items:center;padding:4px;min-height:32px;background:transparent;border:0;color:inherit}
+.preview-file-nav button:disabled{opacity:.4}

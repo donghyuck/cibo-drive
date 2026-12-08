@@ -6,6 +6,8 @@ import './drive-interface.css';
 import './workspace-controls.css';
 import './workspace-redesign.css';
 
+import './content-preview.css';
+
 export const metadata: Metadata = {
   title: 'Cibo Drive',
   description: '사람과 AI 에이전트가 함께 쓰는 팀 파일 저장소',

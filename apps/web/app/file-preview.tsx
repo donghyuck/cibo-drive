@@ -1,8 +1,8 @@
 import { LoadingStatus } from './loading-status';
 import { DocumentCatalog } from './catalog-fields';
 import { FileInformation } from './file-information';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowLeft, Info, Maximize2, Minimize2 } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowDownToLine, ChevronLeft, ChevronRight, ChevronDown, X, Info, Maximize2, Minimize2 } from 'lucide-react';
 import type { EvidenceHit } from './evidence-search';
 import { FileVersions } from './file-versions';
 import { DocumentSources, sourceLocation } from './document-sources';
@@ -25,6 +25,7 @@ export function FilePreview({
   source,
   accountId,
   returnToSearch = false,
+  navigation,
   writable,
   canClassify = false,
   onClassified = () => {},
@@ -35,13 +36,17 @@ export function FilePreview({
   file: { id: string; name: string; replaced?: boolean };
   accountId: string;
   returnToSearch?: boolean;
+  navigation?: {position:number;total:number;step:(delta:number)=>void};
   writable: boolean;
   canClassify?: boolean;
   onClassified?: () => void;
   onRestored: (revision: number) => void;
   close: () => void;
 }) {
-  const panel = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDialogElement>(null);
+  const modeMenu = useRef<HTMLDivElement>(null);
+  const modeId = useId();
+  useEffect(()=>{const node=panel.current!;node.showModal();return ()=>node.close()},[]);
   const [outlineTarget,setOutlineTarget]=useState<HTMLDivElement|null>(null);
   const back = useRef<HTMLButtonElement>(null);
   const infoButton = useRef<HTMLButtonElement>(null);
@@ -150,7 +155,8 @@ export function FilePreview({
     return () => controller.abort();
   }, [ext, url, attempt, originalFailed]);
   return (
-    <section className={expanded ? 'preview workspace-reader expanded' : 'preview workspace-reader'}
+    <dialog className={expanded ? 'preview workspace-reader expanded' : 'preview workspace-reader'}
+      onCancel={event=>{event.preventDefault();close()}}
       ref={panel} aria-labelledby="preview-title"
       onKeyDown={event=>{
         if (event.key !== 'Escape' || event.defaultPrevented || panel.current?.querySelector(':popover-open')) return;
@@ -160,9 +166,6 @@ export function FilePreview({
         else close();
       }}>
       <header>
-        <button ref={back} className="icon" onClick={close}
-          aria-label={returnToSearch?'검색으로 돌아가기':'목록으로 돌아가기'}
-          title={returnToSearch?'검색으로 돌아가기':'목록으로 돌아가기'}><ArrowLeft /></button>
         <div className="preview-filename">
           <small>
             {ext?.toUpperCase()} ·{' '}
@@ -171,6 +174,52 @@ export function FilePreview({
           <h2 id="preview-title">{file.name}</h2>
         </div>
         <div className="preview-actions">
+          {navigation && <div className="preview-file-nav" role="group" aria-label="파일 간 이동">
+            <button type="button" disabled={navigation.position<=1} aria-label="이전 파일" onClick={()=>navigation.step(-1)}><ChevronLeft size={17}/></button>
+            <span>{navigation.position} / {navigation.total}</span>
+            <button type="button" disabled={navigation.position>=navigation.total} aria-label="다음 파일" onClick={()=>navigation.step(1)}><ChevronRight size={17}/></button>
+          </div>}
+          <button type="button" className="reader-mode-trigger" popoverTarget={modeId} aria-label="문서 보기 방식" onClick={e=>{
+              const rect=e.currentTarget.getBoundingClientRect();const menu=modeMenu.current;
+              if(menu){menu.style.left=Math.max(8,Math.min(innerWidth-180,rect.left))+'px';menu.style.right='auto';menu.style.top=(rect.bottom+4)+'px'}
+            }}>
+            {catalog?'자료 분류·요약':versions?'버전 기록':sources?'본문·출처':'원본 보기'} <ChevronDown size={14}/>
+          </button>
+      <div ref={modeMenu} id={modeId} popover="auto" onClick={event=>{if((event.target as Element).closest('button'))modeMenu.current?.hidePopover()}} className="preview-modes reader-mode-menu" aria-label="문서 보기 방식">
+        <button
+          aria-pressed={!catalog && !versions && !sources}
+          onClick={() => {
+            if (preview?.kind === 'error') reopenOriginal();
+            else { setCatalog(false); setVersions(false); setSources(false); }
+          }}
+        >
+          원본 보기
+        </button>
+        {ext !== 'epub' && (
+          <button
+            aria-pressed={!catalog && !versions && sources}
+            onClick={() => {
+              setCatalog(false);
+              setVersions(false);
+              setSources(true);
+            }}
+          >
+            본문·출처
+          </button>
+        )}
+        <button
+          aria-pressed={!catalog && versions}
+          onClick={() => {
+            setCatalog(false);
+            setVersions(true);
+          }}
+        >
+          버전 기록
+        </button>
+        <button aria-pressed={catalog} onClick={() => setCatalog(true)}>
+          자료 분류·요약
+        </button>
+      </div>
           <div className="reader-outline-host" ref={setOutlineTarget} />
           <div className="reader-info-action" ref={infoArea}>
             <button ref={infoButton} type="button" className="icon" aria-label="파일 정보" title="파일 정보"
@@ -216,6 +265,9 @@ export function FilePreview({
           >
             {expanded ? <Minimize2 /> : <Maximize2 />}
           </button>
+        <button ref={back} className="icon" onClick={close}
+          aria-label={returnToSearch?'검색으로 돌아가기':'목록으로 돌아가기'}
+          title={returnToSearch?'검색으로 돌아가기':'목록으로 돌아가기'}><X /></button>
         </div>
       </header>
       {(file.replaced || changedSource) && (
@@ -228,41 +280,6 @@ export function FilePreview({
         <span>{preview.message}{ext !== 'epub' && ' 본문·출처에서 근거를 확인할 수 있습니다.'}</span>
         <button type="button" onClick={reopenOriginal}>원문 다시 열기</button>
       </div>}
-      <div className="preview-modes" aria-label="문서 보기 방식">
-        <button
-          aria-pressed={!catalog && !versions && !sources}
-          onClick={() => {
-            if (preview?.kind === 'error') reopenOriginal();
-            else { setCatalog(false); setVersions(false); setSources(false); }
-          }}
-        >
-          원본 보기
-        </button>
-        {ext !== 'epub' && (
-          <button
-            aria-pressed={!catalog && !versions && sources}
-            onClick={() => {
-              setCatalog(false);
-              setVersions(false);
-              setSources(true);
-            }}
-          >
-            본문·출처
-          </button>
-        )}
-        <button
-          aria-pressed={!catalog && versions}
-          onClick={() => {
-            setCatalog(false);
-            setVersions(true);
-          }}
-        >
-          버전 기록
-        </button>
-        <button aria-pressed={catalog} onClick={() => setCatalog(true)}>
-          자료 분류·요약
-        </button>
-      </div>
       <div className="preview-body" key={String(sources)}>
         {catalog ? (
           <DocumentCatalog
@@ -319,6 +336,6 @@ export function FilePreview({
           </article>
         )}
       </div>
-    </section>
+    </dialog>
   );
 }

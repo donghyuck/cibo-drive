@@ -1465,7 +1465,8 @@ test(
     assert.equal(beforeCatalog.extracts[0].text, bytes.toString().trim());
     const catalogPage = await owner.context().newPage();
     await catalogPage.goto(hit.previewUrl);
-    const catalogDialog = catalogPage.getByRole('region', { name: '개정.txt' });
+    const catalogDialog = catalogPage.getByRole('dialog', { name: '개정.txt' });
+    await catalogDialog.getByRole('button', {name:'문서 보기 방식'}).click();
     await catalogDialog.getByRole('button', {name:'자료 분류·요약'}).click();
     await catalogDialog.getByText('핵심 키워드',{exact:true}).waitFor();
     await catalogDialog.getByLabel('자료 유형 지정').selectOption('specification');
@@ -1612,12 +1613,12 @@ test(
       .getByText(/파일 내용이 교체되어/)
       .waitFor();
     await view
-      .getByRole('region', { name: '개정.txt' })
+      .getByRole('dialog', { name: '개정.txt' })
       .getByText(replacement.toString(), { exact: true })
       .waitFor();
     await view.goto(newHits[0].previewUrl);
     await view
-      .getByRole('region', { name: '개정.txt' })
+      .getByRole('dialog', { name: '개정.txt' })
       .locator('mark')
       .getByText(replacement.toString(), { exact: true })
       .waitFor();
@@ -1660,7 +1661,7 @@ test(
     assert.equal((await search()).results[0].previewUrl, newHits[0].previewUrl);
     await view.reload();
     await view
-      .getByRole('region', { name: '개정.txt' })
+      .getByRole('dialog', { name: '개정.txt' })
       .locator('mark')
       .getByText(replacement.toString(), { exact: true })
       .waitFor();
@@ -1783,9 +1784,10 @@ test(
     assert.equal((await (await get(link)).body()).toString(), '수정 1');
     const versionsPage = await editor.context().newPage();
     await versionsPage.goto(hit.previewUrl);
-    const previewDialog = versionsPage.getByRole('region', {
+    const previewDialog = versionsPage.getByRole('dialog', {
       name: '개정.txt',
     });
+    await previewDialog.getByRole('button', {name:'문서 보기 방식'}).click();
     await previewDialog.getByRole('button', { name: '버전 기록' }).click();
     await versionsPage.setViewportSize({ width: 390, height: 844 });
     const currentCard = previewDialog.locator('.version-current');
