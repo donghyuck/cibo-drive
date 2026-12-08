@@ -1811,7 +1811,7 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
 .design-preview-main .workspace .folder-top + .upload-zone:not([data-dragging]) + .drive-controls,
 .design-preview-main .workspace .folder-top + .drive-controls {
   margin-block-start: 0;
-  padding-block-start: 8px;
+  padding-block-start: var(--drive-toolbar-padding-start, 8px);
 }
 
 /* Clip the artwork without making the header a scroll container on focus. */
