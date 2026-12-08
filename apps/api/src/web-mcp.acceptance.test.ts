@@ -1148,6 +1148,16 @@ test(
       .getByText(bytes.toString(), { exact: true })
       .waitFor();
     await editor.locator('.workspace-reader').getByRole('button',{name:/돌아가기/}).click();
+    const recentHome=await editor.context().newPage();
+    await recentHome.goto(origin);
+    const recentTable=recentHome.getByRole('table',{name:'최근 문서'});
+    const recentRow=recentTable.getByRole('row').filter({has:recentTable.getByRole('link',{name:new RegExp(renamed)})});
+    await recentRow.waitFor();
+    assert.equal(await recentRow.getByRole('link').getAttribute('href'),'/?file='+id);
+    assert.match(await recentRow.innerText(),/TXT/);
+    assert.ok((await recentRow.innerText()).includes(destination));
+    assert.equal(Math.round((await recentRow.boundingBox())!.height),50);
+    await recentHome.close();
     await accessible();
     await button(editor, renamed + ' 작업').click();
     await button(editor,'휴지통으로 이동').click();
@@ -1386,6 +1396,12 @@ test(
     const nameSort = taxonomySearch.getByRole('button',{name:'이름 정렬',exact:true});
     await nameSort.hover();
     assert.equal(await catalogCheckbox.evaluate(el=>getComputedStyle(el).opacity),'0');
+    for(const control of [catalogCheckbox,taxonomySearch.getByRole('checkbox',{name:'모두 선택',exact:true})]){
+      assert.deepEqual(await control.evaluate(el=>{
+        const style=getComputedStyle(el);
+        return [style.appearance,style.borderRadius,style.width,style.height];
+      }),['none','50%','18px','18px']);
+    }
     await catalogRow.hover();
     assert.equal(await catalogCheckbox.evaluate(el=>getComputedStyle(el).opacity),'1');
     const uncheckedBackground = await catalogRow.locator('td').first().evaluate(el=>getComputedStyle(el).backgroundColor);
