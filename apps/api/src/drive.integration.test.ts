@@ -2009,7 +2009,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const scanned = await catalogueFixture('scan-2012.pdf','표제지');
   const scans = [
     {unit:'page',start:1,end:1,text:'여 수 의 사랑\n한 강\n문 학 과 지성사',documentTitle:'Yŏsu ŭi sarang',author:'Han, Kang, 1970-'},
-    {unit:'page',start:2,end:2,text:'15841 978-89-320-2280-2 03810\n이 책의 판권은 지은이와 출판사에 있습니다.'},
+    {unit:'page',start:2,end:2,text:'초판 1쇄 발행 1995년\n재판 1쇄 발행 2012년\n15841 978-89-320-2280-2 03810\n이 책의 판권은 지은이와 출판사에 있습니다.'},
   ];
   await db.query('UPDATE doc_artcl_txt SET src_sctn_list=$2 WHERE artcl_idntfr=$1',[scanned,JSON.stringify(scans)]);
   await post(refreshCatalog,master,{fileIds:[scanned]});
