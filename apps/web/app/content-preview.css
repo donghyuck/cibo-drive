@@ -1,7 +1,7 @@
 /* Keep reading tools on the perimeter and give the document its own scroll area. */
-.workspace dialog.workspace-reader {position:fixed;inset:0;margin:auto;box-sizing:border-box;width:calc(100vw - 32px);height:calc(100dvh - 32px);max-width:none;max-height:none;border:1px solid #48515e;border-radius:12px;overflow:hidden;background:var(--canvas);box-shadow:0 16px 64px #0007}
+.workspace dialog.workspace-reader {position:fixed;inset:0;margin:auto;box-sizing:border-box;width:calc(100vw - 32px);height:calc(100dvh - 32px);max-width:none;max-height:none;border:1px solid #48515e;border-radius:12px;overflow:hidden;background:transparent;box-shadow:0 16px 64px #0007}
 .workspace dialog.workspace-reader:not([open]){display:none}
-.workspace dialog.workspace-reader::backdrop{background:rgb(12 16 22 / .75)}
+.workspace dialog.workspace-reader::backdrop{background:rgb(19 24 33 / .57);backdrop-filter:blur(3px)}
 .workspace dialog.workspace-reader.expanded{width:100vw;height:100dvh;border:0;border-radius:0}
 .workspace .workspace-reader>header{display:flex;align-items:center;justify-content:space-between;padding:8px 14px;min-height:48px;box-sizing:border-box;background:#20242c;color:#f4f6fa;border:0;gap:12px}
 .workspace-reader .preview-filename h2{font-size:1rem;margin:0;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -26,7 +26,7 @@
 .workspace .workspace-reader .preview-details-rail .td-inspector{width:100%;max-height:none;border:0;border-radius:0}
 .reader-metadata{padding:16px;overflow-wrap:anywhere}.reader-metadata header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.reader-metadata h3{margin:0}
 .workspace dialog.workspace-reader[data-pdf]{width:100vw;height:100dvh;border:0;border-radius:0;background:transparent;box-shadow:none}
-.workspace dialog.workspace-reader[data-pdf]::backdrop{background:rgb(14 15 18 / .91)}
+
 .workspace-reader[data-pdf] .preview-split>.preview-body,.workspace-reader[data-pdf] .pdf-scroll{background:transparent}
 .workspace .workspace-reader[data-pdf]>header{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);min-height:40px;padding:4px 12px;background:#202124;color:#fff}
 .workspace-reader[data-pdf] .preview-filename{grid-column:2;grid-row:1;display:flex;align-items:center;gap:6px;max-width:36vw}
@@ -58,3 +58,14 @@
 .workspace .workspace-reader .preview-actions :is(button,a):is(:hover,:focus-visible):enabled,.workspace .workspace-reader .preview-actions>a:hover{background:#ffffff24}
 .workspace .workspace-reader[data-pdf] .reading-tools button{display:inline-grid;place-items:center;min-width:32px;min-height:32px;padding:4px 6px;background:transparent;color:var(--ink);border:0}
 .workspace .workspace-reader[data-pdf] .reading-tools button:is(:hover,:focus-visible):enabled{background:var(--hover)}
+.workspace-reader .reading-tools:not(:has(button,input,details,summary)){display:none}
+.workspace-reader .md-find-popover{position:fixed;inset:auto;margin:0;padding:6px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px #0003;max-width:calc(100vw - 16px)}
+.md-find-popover form{display:flex;align-items:center;flex-wrap:wrap;gap:5px}.md-find-popover input{min-width:0;max-width:55vw}.md-find-popover button{display:grid;place-items:center}
+.drive-action-tip{position:fixed;z-index:9999;pointer-events:none;background:#222732;color:#fff;font:500 .8rem/1.35 system-ui,sans-serif;padding:5px 9px;border-radius:6px;max-width:min(36ch,calc(100vw - 18px));overflow-wrap:anywhere;box-shadow:0 2px 6px #0003}
+
+.workspace .workspace-reader .preview-split>.preview-body:has(:is(.pdf-scroll,.markdown-scroll,.preview-paper,.ebook)),
+.workspace .workspace-reader .preview-body :is(.markdown-scroll,.pdf-scroll){background:transparent}
+.workspace .workspace-reader .preview-body .markdown-paper{background:var(--surface);color:var(--ink)}
+.workspace .workspace-reader .preview-split>.preview-body:has(:is(.catalog-panel,.version-panel,.source-sections)){background:var(--canvas)}
+.workspace .workspace-reader .preview-split>.preview-body:has(.preview-paper) .preview-paper{background:var(--surface);color:var(--ink)}
+@media(prefers-reduced-transparency:reduce){.workspace dialog.workspace-reader::backdrop{background:#20242c;backdrop-filter:none}}

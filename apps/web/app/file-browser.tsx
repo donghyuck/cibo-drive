@@ -1,3 +1,4 @@
+import {DriveTooltips} from './drive-tooltips';
 import { LoadingImage } from './loading-image';
 import {FileLayoutSwitch, CloseButton} from './workspace-buttons';
 import {UploadProgressButton,type UploadState} from './upload-progress-button';
@@ -25,7 +26,7 @@ import {
   Home,
   ArrowUp,
   Search,
-  SlidersHorizontal,
+  SlidersHorizontal, RefreshCw,
   Upload,
 } from 'lucide-react';
 import { FileActions, type FileAction } from './file-actions';
@@ -646,6 +647,7 @@ export function FileBrowser({
           setDragging(false);
       }}
     >
+      {active && <DriveTooltips team={mode==='files'}/>}
       <div className="workspace-flow" inert={!!preview && active}>
       <div hidden={mode !== 'evidence'}>
         <EvidenceSearch key={previewScope} previewScope={previewScope} roots={roots} active={active && mode === 'evidence'} initialDocumentType={catalogFilter}
@@ -832,6 +834,9 @@ export function FileBrowser({
             </div>}
           </div>}
           <div className="display">
+            {mode==='files' && <button type="button" aria-label="목록 새로고침" title="목록 새로고침" disabled={busy} onClick={()=>void perform(async()=>{
+              setFolder(await read(current.id));setRevision(n=>n+1);
+            })}><RefreshCw size={16} aria-hidden/></button>}
             <div className="drive-sort-fields" id={keywordView ? undefined : filterPanelId+'-sort'}>
               <label className="file-sort-label">
                 <select className="form-select" aria-label={label('정렬 기준','Sort by')} value={sortKey} onChange={event => setSort(event.target.value as FileSortKey)}>

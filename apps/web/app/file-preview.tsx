@@ -315,7 +315,7 @@ export function FilePreview({
             source={pdfCitation}
             bookmark={`cibo.workspace.pdf.${accountId}.${file.id}`} />
         ) : preview.kind === 'markdown' ? (
-          <MarkdownReader onOpenError={originalFailed} url={url} outlineTarget={outlineTarget} source={citation ?? undefined} bookmark={`cibo.workspace.md.${accountId}.${file.id}`} />
+          <MarkdownReader compactSearch onOpenError={originalFailed} url={url} outlineTarget={outlineTarget} source={citation ?? undefined} bookmark={`cibo.workspace.md.${accountId}.${file.id}`} />
         ) : (
           <article className="preview-paper">
             {preview.kind === 'text' && (preview.text.trim() ? <pre>{preview.text}</pre> : <p>표시할 본문이 없습니다.</p>)}

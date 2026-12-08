@@ -1,6 +1,8 @@
 import { LoadingStatus } from './loading-status';
 import { ReaderOutline } from './reader-outline';
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { createPortal } from 'react-dom';
+import { Search, ChevronDown } from 'lucide-react';
+import { useId, useEffect, useRef, useState, type ComponentProps } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { uniqueQuoteRange } from './rendered-text-range';
@@ -34,12 +36,14 @@ const content: Components = {
 };
 
 export function MarkdownReader({
+  compactSearch=false,
   url,
   bookmark,
   source,
   outlineTarget,
   onOpenError,
 }: {
+  compactSearch?:boolean;
   url: string;
   bookmark: string;
   source?: Source;
@@ -49,6 +53,8 @@ export function MarkdownReader({
   const [raw, setRaw] = useState<string>();
   const [error, setError] = useState('');
   const [outline, setOutline] = useState<{ line: number; title: string }[]>([]);
+  const searchId=useId();
+  const searchButton=useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   const [searchResult, setSearchResult] = useState('');
   const scroll = useRef<HTMLDivElement>(null);
@@ -151,17 +157,7 @@ export function MarkdownReader({
 
   if (error) return <p role="alert">{error}</p>;
   if (raw === undefined) return <LoadingStatus>Markdown을 여는 중…</LoadingStatus>;
-  return (
-    <>
-      <div className="reading-tools">
-        {outline.length > 0 && (
-          <ReaderOutline label="Markdown 목차" target={outlineTarget}>
-            {outline.map(({line,title}) => <button type="button" key={line} onClick={()=>
-              body.current?.querySelector('[data-first-line="'+line+'"]')?.scrollIntoView({block:'start'})
-            }>{title}</button>)}
-          </ReaderOutline>
-        )}
-        <form
+  const searchForm=(<form
           onSubmit={(event) => {
             event.preventDefault();
             const term = query.trim().toLocaleLowerCase();
@@ -190,9 +186,29 @@ export function MarkdownReader({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <button>다음 결과</button>
+          <button disabled={!query.trim()} aria-label="다음 결과" title="다음 검색 결과">{compactSearch?<ChevronDown size={16}/>:'다음 결과'}</button>
           <span role="status">{searchResult}</span>
-        </form>
+        </form>);
+  return (
+    <>
+      <div className="reading-tools">
+        {outline.length > 0 && (
+          <ReaderOutline label="Markdown 목차" target={outlineTarget}>
+            {outline.map(({line,title}) => <button type="button" key={line} onClick={()=>
+              body.current?.querySelector('[data-first-line="'+line+'"]')?.scrollIntoView({block:'start'})
+            }>{title}</button>)}
+          </ReaderOutline>
+        )}
+        {compactSearch ? outlineTarget && createPortal(<>
+          <button type="button" ref={searchButton} className="icon" popoverTarget={searchId} aria-label="문서 내 검색" title="문서 내 검색"><Search size={17}/></button>
+          <div id={searchId} className="md-find-popover" popover="auto" onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();e.currentTarget.hidePopover();searchButton.current?.focus()}}} onToggle={e=>{
+            const box=e.currentTarget,anchor=searchButton.current?.getBoundingClientRect();
+            if(e.newState==='open' && anchor){
+              box.style.left=Math.max(8,Math.min(innerWidth-box.offsetWidth-8,anchor.left))+'px';
+              box.style.top=(anchor.bottom+6)+'px';box.querySelector('input')?.focus();
+            }else if(e.newState==='closed'){result.current?.removeAttribute('data-search-hit');result.current=null;setSearchResult('')}
+          }}>{searchForm}</div>
+        </>,outlineTarget) : searchForm}
         {source?.text && (
           <details>
             <summary>인용 구절</summary>
