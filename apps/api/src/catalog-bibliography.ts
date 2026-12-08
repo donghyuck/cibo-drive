@@ -34,7 +34,7 @@ export function catalogExcerpt({segment,part}: CatalogPart, position: number, le
   return {segment,offset:Array.from(part.text.slice(0,start)).length,text:part.text.slice(start,end),unit:part.unit,start:part.start};
 }
 
-function hasImprint({part}: CatalogPart) {
+export function hasImprint({part}: CatalogPart) {
   const heading = part.chapterTitle?.trim() ?? '';
   if (/^(?:주|각주|참고문헌|참고 자료|bibliography|references|further reading)/iu.test(heading)) return false;
   if (/^(?:판권|저작권|copyright|imprint)(?:[\s.:-]|$)/iu.test(heading)) return true;

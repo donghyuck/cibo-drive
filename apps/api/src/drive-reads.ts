@@ -168,15 +168,24 @@ export async function searchFiles(
       WHERE lower(topic.label)=$9::text)` : ''}` : matchesKeyword('tree',keywordParam);
   const compact = /[가-힣]/u.test(query) ? query.replace(/\s+/gu, '') : null;
   const ancestry = cards?.includeFolders ? ',ids[1:cardinality(ids)-1] AS ancestor_ids' : '';
+  const aliasJoin = query ? `LEFT JOIN LATERAL (
+      SELECT alias AS matched_title_alias FROM doc_artcl_txt t,
+        jsonb_array_elements_text(t.catalog_json->'bibliography'->'titleAliases') alias
+      WHERE t.artcl_idntfr=tree.artcl_idntfr AND t.catalog_rev_no=tree.cn_ver_no
+        AND (strpos(lower(normalize(alias,NFC)),lower($2))>0 OR
+          ($6::text IS NOT NULL AND strpos(regexp_replace(lower(normalize(alias,NFC)),'[[:space:]]+','','g'),lower($6))>0))
+      ORDER BY alias LIMIT 1
+    ) aliases ON true` : '';
   const fileCondition = cards?.includeFolders && !keyword ? 'true' : 's3_objt_key IS NOT NULL';
   const { rows } = await db.query(
     tree +
       ` SELECT ${fields},path[1:cardinality(path)-1] AS location,
-    (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at ${cards ? ',up_artcl_idntfr AS parent_id'+cardFields('tree','$7') : ''}${ancestry} FROM tree
+    (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at ${cards ? ',up_artcl_idntfr AS parent_id'+cardFields('tree','$7') : ''}${ancestry} ${query ? ",matched_title_alias" : ""} FROM tree
     CROSS JOIN LATERAL (SELECT lower(normalize(artcl_nm, NFC)) AS filename) n
+    ${aliasJoin}
     WHERE ${fileCondition} AND ($5::uuid IS NULL OR ($5=ANY(ids) AND artcl_idntfr<>$5)) AND up_artcl_idntfr IS NOT NULL
       ${keyword? `AND EXISTS (SELECT FROM doc_artcl_txt t WHERE t.artcl_idntfr=tree.artcl_idntfr AND ${keywordFilter})` : ''}
-      AND ($2='' OR strpos(n.filename,lower($2))>0 OR
+      AND ($2='' ${query ? 'OR matched_title_alias IS NOT NULL' : ''} OR strpos(n.filename,lower($2))>0 OR
            ($6::text IS NOT NULL AND strpos(regexp_replace(n.filename,'[[:space:]]+','','g'),lower($6))>0))
     ORDER BY CASE WHEN n.filename=lower($2) THEN 0
                   WHEN regexp_replace(n.filename,'[.][^.]+$','')=lower($2) THEN 1

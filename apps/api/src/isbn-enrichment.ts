@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { z } from 'zod';
-import { normalizedIsbn, catalogExcerpt, type CatalogPart } from './catalog-bibliography.js';
+import { editionIsbn, hasImprint, normalizedIsbn, catalogExcerpt, type CatalogPart } from './catalog-bibliography.js';
 
 export type IsbnRecord = {
   provider: '국립중앙도서관' | 'Open Library'; isbn: string; title: string;
@@ -71,6 +71,23 @@ function matchesBook(record:IsbnRecord, title:string, author:string|null) {
 
 export function relatedBook(record:IsbnRecord,title:string,author:string|null) {
   return Boolean(key(title) && author && record.author && matchesBook(record,title,author));
+}
+
+// A title page and imprint can identify the published work even when the file
+// is a scan and the external ISBN describes its print edition.
+export function corroboratesWork(record:IsbnRecord, opening:CatalogPart[], imprint:CatalogPart[],
+  author:string|null, format:'epub'|'pdf') {
+  if (!record.publisher || !record.author || !author) return false;
+  const authorKey = (name:string) => key(name.replace(/[,\s]+\d{4}[-–](?:\d{4})?$/u,''));
+  if (authorKey(author) !== authorKey(record.author)) return false;
+  const title = key(record.title), publisher = key(record.publisher);
+  if (!title || !publisher) return false;
+  const titlePage = opening.some(({part}) => {
+    const lines = part.text.split(/\r?\n/u).map(key);
+    return lines.includes(title) && lines.includes(publisher);
+  });
+  return titlePage && imprint.some(source => hasImprint(source) &&
+    editionIsbn([source],format).candidates.includes(record.isbn));
 }
 
 export function matchesEdition(record:IsbnRecord, title:string, author:string|null, confirmed:boolean, format:string) {
