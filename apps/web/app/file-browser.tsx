@@ -151,7 +151,13 @@ export function FileBrowser({
     setFileInformation(null);
     previewTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if(designPreview)markRecent(file.id);
-    else if(recentScope) recordRecentDocument(recentScope,{id:file.id,name:file.name,path:trail.map(part=>part.name)});
+    else if(recentScope) {
+      const item=visible.find(entry=>entry.id===file.id);
+      recordRecentDocument(recentScope,{
+        id:file.id,name:file.name,path:item?.location ?? trail.map(part=>part.name),
+        size:item?.size,registered_at:item?.registered_at,hasThumbnail:item?.thumbnail?.image,
+      });
+    }
     setPreview(file);
   }
   const filterPanelId = useId();

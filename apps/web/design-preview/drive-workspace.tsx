@@ -4,6 +4,7 @@ import {UploadProgressButton} from '../app/upload-progress-button';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {api,filePreviewUrl,uploadFile} from '../app/drive-api';
 import {UploadFeedback} from '../app/upload-feedback';
+import {RecentDocumentTable} from '../app/recent-document-table';
 import {recentDocuments} from '../app/recent-documents';
 import {Database,Cloud,FileText,Pin,ChevronRight,Check,Copy,Search} from 'lucide-react';
 import {FileDropNotice,useFileDrop} from './file-drop';
@@ -160,18 +161,18 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
         </section>)}</div>
       </section>}
       <header><h2>{term?'검색 결과':'최근 문서'}</h2>{term && designPreview && <small role="status">{visible.length+uploads.length}개</small>}</header>
-      {designPreview ? <>
+      {!term ? <RecentDocumentTable
+        items={designPreview ? visible.map(doc=>({id:doc.id,name:doc.title+'.md',path:pathFor(doc)})) : liveRecent}
+        preview={designPreview} onOpen={designPreview?id=>{markRecent(id);setRecent(recentIds())}:undefined}/>
+        : designPreview ? <>
       <div className="ux-recents">{visible.map(d=><a key={d.id} href={sourceUrl(d.id)} target="_blank" rel="noopener" onClick={()=>{markRecent(d.id);setRecent(recentIds());}}><FileText size={19}/><strong>{d.title}.md</strong><small>{pathFor(d).join(' / ')}</small><ChevronRight size={15}/></a>)}{uploads.map(f=><button key={f.id} onClick={()=>onRoot(f.parent_id)}><FileText size={19}/><strong>{f.name}</strong><small>{f.location.join(' / ')} · 폴더 열기</small><ChevronRight size={15}/></button>)}</div>
       {term && !visible.length && !uploads.length && <p role="status">일치하는 문서가 없습니다. 다른 파일명이나 폴더명으로 검색해 보세요.</p>}
-      {!term && !visible.length && <p>최근에 연 문서가 없습니다.</p>}
       </> : <>
         {searchError && term && <p role="alert">{searchError}</p>}
         {searching && term && <p role="status">저장소를 검색하는 중…</p>}
-        <div className="ux-recents">{term ? liveHits.map(hit=>hit.folder
+        <div className="ux-recents">{liveHits.map(hit=>hit.folder
           ? <button type="button" key={hit.id} onClick={()=>onRoot(hit.id,hit)}><Database size={19}/><strong>{hit.name}</strong><small>{hit.location?.join(' / ')}</small></button>
-          : <a key={hit.id} href={hit.href ?? filePreviewUrl(hit.id)} target="_blank" rel="noopener"><FileText size={19}/><strong>{hit.name}</strong><small>{hit.location?.join(' / ')}</small></a>)
-          : liveRecent.map(item=><a key={item.id} href={filePreviewUrl(item.id)} target="_blank" rel="noopener"><FileText size={19}/><strong>{item.name}</strong><small>{item.path.join(' / ')}</small></a>)}</div>
-        {!term && !liveRecent.length && <p>최근에 연 문서가 없습니다.</p>}
+          : <a key={hit.id} href={hit.href ?? filePreviewUrl(hit.id)} target="_blank" rel="noopener"><FileText size={19}/><strong>{hit.name}</strong><small>{hit.location?.join(' / ')}</small></a>)}</div>
         {term && !searching && !searchError && !liveHits.length && <p>일치하는 파일이나 폴더가 없습니다.</p>}
       </>}
     <dialog className="ux-dialog" ref={dialog} aria-labelledby="home-upload-title" onCancel={event=>{if(uploadLock.current)event.preventDefault();}}><h2 id="home-upload-title">업로드 위치 선택</h2>
