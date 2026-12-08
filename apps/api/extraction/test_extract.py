@@ -110,12 +110,14 @@ class SourceTests(unittest.TestCase):
             archive.writestr("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
             archive.writestr("book.opf", '<package xmlns:dc="http://purl.org/dc/elements/1.1/">'
                 '<metadata><dc:identifier>urn:isbn:9781633436114</dc:identifier>'
+                '<dc:identifier id="pub-identifier">9781098175511</dc:identifier>'
+                '<dc:identifier id="isbn">9788950900489</dc:identifier>'
                 '<dc:identifier>urn:uuid:1234</dc:identifier><dc:publisher>출판사</dc:publisher></metadata>'
                 '<manifest><item id="body" href="body.xhtml" media-type="application/xhtml+xml"/></manifest>'
                 '<spine><itemref idref="body"/></spine></package>')
             archive.writestr("body.xhtml", '<html><body><p>' + "본문" * 1700 + '</p></body></html>')
         segments = extract(book.getvalue(), ".epub")["segments"]
-        self.assertEqual(segments[0]["epubMetadata"], {"publisher": "출판사", "isbns": ["urn:isbn:9781633436114"]})
+        self.assertEqual(segments[0]["epubMetadata"], {"publisher": "출판사", "isbns": ["urn:isbn:9781633436114", "9788950900489"], "isbnCandidates": ["9781098175511"]})
         self.assertNotIn("epubMetadata", segments[1])
         self.assertEqual(bibliography(book.getvalue(), ".epub"), segments[0]["epubMetadata"])
 

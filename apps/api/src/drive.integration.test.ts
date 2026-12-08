@@ -2044,6 +2044,21 @@ test('team approval, space access and original file lifecycle', async (t) => {
     assert.deepEqual(pdf.candidates,['9781633436114']);
     assert.deepEqual(bibliographyReads.slice().sort(),['epub','pdf']);
   }
+  // Older extracts may cache only a publisher. Refresh that package once to discover bare OPF IDs.
+  await db.query(`UPDATE doc_artcl_txt SET catalog_json=jsonb_set(catalog_json-'isbnParserVersion',
+    '{embeddedBibliography}','{"publisher":"기존 출판사"}') WHERE artcl_idntfr=$1`,[cachedEpub]);
+  let packageReads = 0;
+  for (let attempt=0;attempt<2;attempt++) {
+    assert.equal((await post(refreshCatalog,master,{fileIds:[cachedEpub]})).status,202);
+    await catalogNext(db,undefined,undefined,async()=>{
+      packageReads++;
+      return {publisher:'기존 출판사',isbnCandidates:['9781098175511']};
+    });
+    const upgraded = (await catalogFor(cachedEpub)).bibliography;
+    assert.deepEqual(upgraded.candidates,['9781098175511']);
+    assert.equal(upgraded.isbn,null);
+  }
+  assert.equal(packageReads,1);
   const retryEpub = await catalogueFixture('서지 읽기 재시도.epub','기존에 추출된 원문');
   assert.equal((await post(refreshCatalog,master,{fileIds:[retryEpub]})).status,202);
   assert.equal(await catalogNext(db,undefined,undefined,async()=>{throw new Error('fixture unavailable');}),true);

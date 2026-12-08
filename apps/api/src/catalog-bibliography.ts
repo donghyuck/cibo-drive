@@ -5,9 +5,10 @@ export type CatalogEvidence = {
   segment: number; offset: number; text: string; unit: Segment['unit']; start: number;
 };
 
-const isbnPattern = /\bISBN(?:[- ](?:10|13))?\s*[:：│]?\s*((?:\d[ \t-]*){12}\d|(?:\d[ \t-]*){9}[\dXx])(?![\dXx-])/giu;
-const unlabeledIsbn13 = /(?<![\d-])(97[89](?:-\d+){4})(?![\d-])/gu;
-const editionMarker = /\b(?:e[ -]?pub|pdf|hardcover|paperback|print)\b|전자책|전자출판|종이책|인쇄본/i;
+// SQL only shortlists source sections. The parser checks context and check digits.
+export const isbnSectionPattern = 'ISBN|97[89][[:space:]‐‑‒–—−-]*[0-9]|[0-9]{1,5}[-‐‑‒–—−][0-9]{2,7}[-‐‑‒–—−][0-9]+[-‐‑‒–—−][0-9X]';
+const isbnPattern = /(?<![0-9])(?:(e?ISBN)(?:[- ](?:10|13))?[ \t:：│=]*|(?=97[89]|[0-9]{1,5}[-‐‑‒–—−]))((?:97[89][ \t‐‑‒–—−-]*(?:[0-9][ \t‐‑‒–—−-]*){9}[0-9])|(?:[0-9][ \t‐‑‒–—−-]*){9}[0-9Xx])(?![0-9Xx‐‑‒–—−-])/giu;
+const editionMarker = /^(?:e[ -]?pub|pdf|print|paperback|hardcover)\b|^(?:전자책|전자북|종이책|인쇄본)/iu;
 
 function validIsbn(digits: string) {
   if (digits.length === 13) {
@@ -18,7 +19,10 @@ function validIsbn(digits: string) {
 }
 
 export function normalizedIsbn(raw: string) {
-  const digits = raw.replace(/^urn:isbn:/i,'').replace(/[ \t-]/g,'').toUpperCase();
+  const value = raw.trim().replace(/^(?:urn:isbn:|e?ISBN(?:[- ](?:10|13))?\s*[:：]?\s*)/iu,'');
+  const compact = (s:string) => s.replace(/[ \t‐‑‒–—−-]/gu,'').toUpperCase();
+  let digits = compact(value);
+  if (!/^(?:\d{9}[\dX]|\d{13})$/.test(digits)) digits = compact(value.replace(/(?:\s+\d{5}|\s*\(\d{5}\))$/u,''));
   if (!/^(?:\d{9}[\dX]|\d{13})$/.test(digits) || !validIsbn(digits)) return null;
   if (digits.length === 13) return digits;
   const prefix = '978' + digits.slice(0,-1);
@@ -40,7 +44,7 @@ export function hasImprint({part}: CatalogPart) {
   if (/^(?:판권|저작권|copyright|imprint)(?:[\s.:-]|$)/iu.test(heading)) return true;
   const lines = part.text.split(/\r?\n/u);
   const markers = [
-    /^(?:지은이|저자|translated by|author)\b|^(?:지은이|저자)(?=[\s│:：])/iu,
+    /^(?:지은이|저자|translated by|author)\b|^(?:지은이|저자|엮은이|옮긴이)(?=[\s│:：])/iu,
     /^(?:펴낸\s*곳|출판사|발행처)(?=[\s│:：])|^(?:published by|publisher)\b/iu,
     /^(?:전자책 발행|초판|펴낸날|발행일)(?=[\s│:：])|^copyright\b/iu,
   ];
@@ -49,46 +53,81 @@ export function hasImprint({part}: CatalogPart) {
     /판\s*권[^\r\n]{0,100}지\s*은\s*이/u.test(part.text));
 }
 
-export function editionIsbn(parts: CatalogPart[], format: 'epub'|'pdf', embeddedIsbns: string[] = []) {
-  const candidates = new Map<string,CatalogEvidence>();
-  const values = new Set<string>();
-  for (const source of parts) {
-    const text = source.part.text;
-    const imprint = hasImprint(source);
-    // A damaged PDF text layer can corrupt the ISBN label. A valid number
-    // from the imprint remains a candidate until the file format is explicit.
-    if (format === 'pdf' && imprint) {
-      for (const match of text.matchAll(unlabeledIsbn13)) {
-        const isbn = normalizedIsbn(match[1]);
-        if (isbn) values.add(isbn);
-      }
-    }
-    for (const match of text.matchAll(isbnPattern)) {
-      const isbn = normalizedIsbn(match[1]);
-      if (!isbn) continue;
-      values.add(isbn);
-      const end = text.indexOf('\n',match.index);
-      const after = text.slice(match.index + match[0].length,end < 0 ? undefined : end).split(/\bISBN\b/i,1)[0];
-      const marker = after.match(editionMarker)?.[0].toLowerCase();
-      const prefix = text.slice(text.lastIndexOf('\n',match.index - 1) + 1,match.index);
-      if (imprint && !/참고|인용|reference|see also/iu.test(prefix) && marker && marker.replace(/[ -]/g,'') === format) {
-        candidates.set(isbn,catalogExcerpt(source,match.index,match[0].length,35));
-      }
-    }
-  }
-  const embedded = new Set<string>();
-  for (const raw of embeddedIsbns) {
-    const isbn = normalizedIsbn(raw);
-    if (isbn) embedded.add(isbn);
-  }
-  for (const isbn of embedded) values.add(isbn);
-  const supported = new Set([...(format === 'epub' ? embedded : []),...candidates.keys()]);
-  const isbn = supported.size === 1 ? supported.keys().next().value : undefined;
-  const evidence = isbn ? candidates.get(isbn) ?? null : null;
-  return {isbn:isbn ?? null,evidence,
-    isbnSource:isbn ? evidence ? 'imprint' as const : 'epubMetadata' as const : null,
-    candidates:[...values]};
+type IsbnRole = 'epub'|'pdf'|'electronic'|'print'|'original'|'reference'|'unspecified';
 
+function numberRole(before:string, after:string, label:string|undefined, heading:string):IsbnRole {
+  if (/참고문헌|bibliography|references/iu.test(heading) || /참고 자료|참고문헌|see also|^\s*\[\d+\]/iu.test(before)) return 'reference';
+  if (/(?:translation|English edition) of|원서|원저|원본 도서/iu.test(before)) return 'original';
+  const prefix = before.match(/(전자책|전자북|종이책|인쇄본|epub|pdf|print)\s*$/iu)?.[1];
+  const following = after.replace(/^\s*(?:\(?\d{5}\)?\s*)?[(（[]?\s*/u,'');
+  const suffix = /^(?:전자책|전자북)\s*(?:정가|가격|발행)/u.test(following) ? undefined : following.match(editionMarker)?.[0];
+  const marker = (prefix ?? suffix ?? '').toLowerCase().replace(/[ -]/g,'');
+  if (marker==='epub' || marker==='pdf') return marker;
+  if (/종이책|인쇄본|print|paperback|hardcover/iu.test(marker)) return 'print';
+  if (label?.toLowerCase()==='eisbn' || /^전자/u.test(marker)) return 'electronic';
+  return 'unspecified';
+}
+
+export function editionIsbn(parts: CatalogPart[], format: 'epub'|'pdf', embeddedIsbns: string[] = [], packageCandidates: string[] = []) {
+  const strong = new Set<string>(), weak = new Set<string>(), supported = new Set<string>();
+  const citations = new Map<string,CatalogEvidence>();
+  const observations = new Map<string,{isbn:string;role:IsbnRole;evidence:CatalogEvidence}>();
+  const excluded = new Set<string>();
+  for (const source of parts) {
+    const {text,chapterTitle='',href=''} = source.part;
+    const imprint = hasImprint(source) || /(?:^|\/)(?:copyright|rights|colophon)[-_.]/iu.test(href);
+    const referenceList = !imprint && (text.match(/^\s*\[\d+\]/gmu)?.length ?? 0)>=2;
+    // EPUB extraction may put each inline span on its own line. Keep every
+    // character position intact so evidence still addresses the original text.
+    const searchable = text.replace(/[\r\n]/gu,' ');
+    for (const match of searchable.matchAll(isbnPattern)) {
+      const isbn = normalizedIsbn(match[2]);
+      if (!isbn) continue;
+      const before = text.slice(text.lastIndexOf('\n',match.index-1)+1,match.index);
+      const after = text.slice(match.index+match[0].length).split('\n',1)[0];
+      const standalone = /^\s*$/u.test(before) && /^\s*(?:\d{5}|\[LSI\])?\s*$/iu.test(after);
+      if (!match[1]) {
+        if (!standalone && !imprint) continue;
+        if (match[2].replace(/[^0-9Xx]/g,'').length===10 &&
+          !(standalone && /^\d{1,5}[-‐‑‒–—−]\d+[-‐‑‒–—−]\d+[-‐‑‒–—−][0-9Xx]$/u.test(match[2]))) continue;
+      }
+      const context = searchable.slice(Math.max(0,match.index-160),match.index).split(/\bISBN/iu).pop() ?? before;
+      const translation = /(?:translation|English edition) of [^.!?]{0,100}$/iu.test(context);
+      const convertedPrint = /(?:초판|종이책).{0,16}(?:쇄본|인쇄본).{0,16}(?:epub|전자책)/iu.test(after);
+      const role = translation ? 'original' : referenceList ? 'reference' :
+        convertedPrint ? 'print' : numberRole(before,after,match[1],chapterTitle);
+      const evidence = catalogExcerpt(source,match.index,match[0].length,45);
+      const observationKey = role+':'+isbn;
+      if (!observations.has(observationKey)) observations.set(observationKey,{isbn,role,evidence});
+      if (role==='reference' || role==='original' || role==='print' || (role==='epub' || role==='pdf') && role!==format) {
+        excluded.add(isbn);
+        continue;
+      }
+      const ownNumber = imprint || (!match[1] && standalone) || /errata[^\s]*[?&]$/iu.test(before);
+      if (ownNumber) strong.add(isbn);
+      else weak.add(isbn);
+      if (imprint && (role===format || role==='electronic' && format==='epub')) {
+        supported.add(isbn);
+        citations.set(isbn,evidence);
+      }
+    }
+  }
+  const explicit = embeddedIsbns.map(normalizedIsbn).filter((s):s is string=>!!s);
+  const generic = packageCandidates.map(normalizedIsbn).filter((id):id is string=>!!id);
+  const candidates = new Set(strong.size || explicit.length || generic.length ? strong : weak);
+  for (const id of [...explicit,...generic]) {
+    if (!excluded.has(id)) candidates.add(id);
+  }
+  const packageEvidence = explicit.filter(id=>!excluded.has(id));
+  // Treat a conflicting package and imprint as unresolved, not as two editions to merge.
+  const conflict = format==='epub' && packageEvidence.some(id=>
+    strong.size>0 && !strong.has(id) || !supported.has(id) && [...strong].some(other=>other!==id));
+  if (format==='epub') for (const id of packageEvidence) supported.add(id);
+  const [only] = supported;
+  const isbn = !conflict && supported.size===1 && !excluded.has(only) ? only : null;
+  const evidence = isbn ? citations.get(isbn) ?? null : null;
+  return {isbn,evidence,isbnSource:isbn ? evidence ? 'imprint' as const : 'epubMetadata' as const : null,
+    candidates:[...candidates],...(observations.size ? {isbnObservations:[...observations.values()]} : {})};
 }
 
 const bookConcepts = [

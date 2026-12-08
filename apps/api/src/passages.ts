@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { transaction } from './drive-db.js';
 
-export type EmbeddedBibliography = {publisher?: string; isbns?: string[]};
+export type EmbeddedBibliography = {publisher?: string; isbns?: string[]; isbnCandidates?: string[]};
 
 export type Segment = {
   unit: 'page' | 'paragraph' | 'line' | 'chapter';
