@@ -293,3 +293,21 @@
   .recent-document-list .recent-date,.recent-document-list :is(th,td):nth-child(2){display:none}
   .recent-document-list .recent-size{width:74px}.recent-document-list .recent-format{width:56px}
 }
+
+.workspace.personal-drive-page {--td-panel:color-mix(in srgb,var(--canvas) 90%,var(--ink));--page-overlap:0px}
+.personal-drive-page .workspace-page-banner{align-items:center;flex-wrap:wrap;gap:8px 16px;overflow:visible;z-index:3}
+.personal-drive-page .workspace-hero-backdrop{overflow:hidden}
+.personal-drive-page .drive-heading-actions,.pd-tabs,.pd-filters{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.personal-drive-page .pd-tabs,.personal-drive-page .pd-filters{padding:2px;border-radius:9px;background:var(--surface);border:1px solid var(--line);color:var(--ink)}
+.personal-drive-page :is(.pd-tabs,.pd-filters) button{background:transparent;border:0;padding:5px 9px;border-radius:6px;color:var(--muted);font:inherit}
+.personal-drive-page :is(.pd-tabs,.pd-filters) button[aria-pressed=true]{background:var(--active);color:var(--ink)}
+.personal-drive-page .td-create summary{list-style:none;background:#769cff;color:#102654;border:1px solid #6086ed;border-radius:18px;padding:7px 12px;cursor:pointer}
+.personal-drive-page .td-create>div{color:var(--ink)}
+.personal-drive-page .personal-file-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 0;margin:0 auto 10px}
+.personal-drive-page .personal-file-tools>label{flex:1;min-width:min(180px,100%);margin:0}
+.personal-drive-page .personal-file-tools>button,.personal-drive-page .personal-file-tools>select{min-height:34px}
+.personal-drive-page .personal-bulk-actions{flex:1;margin:0;flex-wrap:wrap}
+.personal-drive-page .personal-file-list[data-layout=list]{display:block;padding:0;min-width:0;overflow:auto;background:transparent;border:0}
+.personal-drive-page .personal-file-list[data-layout=grid] .personal-card-art{height:176px}
+.personal-drive-page .personal-connection-management{margin-top:16px}
+.personal-document-reader .preview-body>img,.personal-document-reader .preview-body>iframe{display:block;width:100%;height:100%;border:0;object-fit:contain}

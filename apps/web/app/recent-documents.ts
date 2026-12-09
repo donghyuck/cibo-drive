@@ -1,4 +1,4 @@
-export type RecentDocument = {id:string; name:string; path:string[]; size?:number|null; registered_at?:string|null; hasThumbnail?:boolean};
+export type RecentDocument = {id:string; name:string; path:string[]; size?:number|null; registered_at?:string|null; hasThumbnail?:boolean; personalPreview?:'pdf'|'image'|'docx'|null};
 
 export function recentDocuments(scope:string): RecentDocument[] {
   try { return JSON.parse(localStorage.getItem('cibo.recent.' + scope) ?? '[]'); }

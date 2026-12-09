@@ -54,6 +54,7 @@ def report_docx():
                          + '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="4200"/></w:tblGrid><w:tr>'
                          + '<w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>점검 항목</w:t></w:r></w:p></w:tc>'
                          + '<w:tc><w:p><w:r><w:t>확인 결과</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+                         + '<w:p><w:r><w:br w:type="page"/></w:r></w:p><w:p><w:r><w:t>부록</w:t></w:r></w:p>'
                          + "</w:body></w:document>")
     return out.getvalue()
 

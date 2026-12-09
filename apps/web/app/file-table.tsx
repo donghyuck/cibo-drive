@@ -54,27 +54,28 @@ export function fileType(entry: Entry) {
   return entry.name.split('.').pop()?.toUpperCase() || '파일';
 }
 
-export function FileTable({
+export function FileTable<Row extends Entry>({
   rows,
   sortKey,
   descending,
   writable,
-  selection, team=false, selectAll,
+  selection, team=false, selectAll, thumbnailSrc,
   sort,
   rowProps,
   open,
   actions,
 }: {
-  rows: Entry[];
+  rows: Row[];
   sortKey: FileSortKey;
   descending: boolean;
   writable: boolean;
+  thumbnailSrc?:(item:Row)=>string|undefined;
   team?:boolean; selectAll?:ReactNode;
-  selection?: (item: Entry) => ReactNode;
+  selection?: (item: Row) => ReactNode;
   sort: (key: FileSortKey) => void;
-  rowProps: (item: Entry) => HTMLAttributes<HTMLElement>;
-  open: (item: Entry, body: ReactNode) => ReactNode;
-  actions: (item: Entry) => ReactNode;
+  rowProps: (item: Row) => HTMLAttributes<HTMLElement>;
+  open: (item: Row, body: ReactNode) => ReactNode;
+  actions: (item: Row) => ReactNode;
 }) {
   const catalogLabel = useCatalogLabel();
   const actionsWidth = team ? 42 : writable ? editorActionsWidth : readerActionsWidth;
@@ -273,6 +274,7 @@ export function FileTable({
         </thead>
         <tbody>
           {rows.map((item) => {
+            const cover=thumbnailSrc ? thumbnailSrc(item) : item.thumbnail?.image ? '/api/files/'+item.id+'/thumbnail' : undefined;
             const category = item.folder
               ? '—'
               : catalogLabel(item.document_type);
@@ -291,13 +293,13 @@ export function FileTable({
                     >
                       <span className="file-table-thumb" aria-hidden="true">
                         {item.folder ? <FolderIcon /> : <FileText />}
-                        {!item.folder && item.thumbnail?.image && (
+                        {!item.folder && cover && (
                           <LoadingImage
                             alt=""
                             draggable={false}
                             loading="lazy"
                             decoding="async"
-                            src={'/api/files/' + item.id + '/thumbnail'}
+                            src={cover}
                             onError={(event) => {
                               event.currentTarget.hidden = true;
                             }}

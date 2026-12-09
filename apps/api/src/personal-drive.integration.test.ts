@@ -82,6 +82,14 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
       if (recycleBin.has(target)) return Response.json({id:target,deleted:{state:'deleted'}});
       return items.has(target) ? Response.json({id:target}) : Response.json({}, {status:404});
     }
+    if(init?.method==='PATCH'){
+      const edited=items.get('edit-sample')!;
+      assert.ok(path.endsWith('/items/edit-sample'));
+      assert.equal(new Headers(init.headers).get('If-Match'),edited.eTag);
+      const change=JSON.parse(String(init.body));
+      const updated={...edited,name:change.name??edited.name,parentReference:change.parentReference?parentReference(change.parentReference.id):edited.parentReference};
+      items.set('edit-sample',updated);return Response.json(updated);
+    }
     if (init?.method === 'DELETE') {
       const target = path.split('/').at(-1)!;
       assert.ok(['uploaded','trash-second','trash-denied','created-folder'].includes(target));
@@ -253,7 +261,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button', { name:'폴더 선택', exact:true }).click();
   await page.getByRole('button', { name:'문서', exact:true }).click();
   await page.getByRole('button', { name:'이 폴더 연결', exact:true }).click();
-  await page.getByRole('button', { name:'budget-personal.txt' }).waitFor();
+  await page.getByRole('button', { name:'budget-personal.txt',exact:true }).waitFor();
   await db.query('ALTER TABLE personal_drive_connection DROP COLUMN additional_roots, DROP COLUMN recent_uploads, DROP COLUMN recent_trash');
   await migrate(db);
   const opened = await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=inside', { maxRedirects:0 });
@@ -268,7 +276,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await failedUpload.getByText('대상 위치 · OneDrive / 문서').waitFor();
   assert.equal(uploaded, false);
   await failedUpload.locator('..').getByRole('button', {name:'다시 시도',exact:true}).click();
-  await page.getByRole('button', { name:'uploaded.txt' }).waitFor();
+  await page.getByRole('button', { name:'uploaded.txt',exact:true }).waitFor();
   assert.equal(uploadAttempts, 2);
   assert.equal(await failedUpload.count(), 0);
   await page.getByRole('status').filter({hasText:'1개 파일을 업로드했습니다.'}).waitFor();
@@ -277,6 +285,22 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     headers: { Origin: origin, 'Content-Type':'application/octet-stream' }, data:Buffer.from('illegal'),
   });
   assert.equal(deniedUpload.status(),404);
+  items.set('edit-sample',file('edit-sample','편집 시험.txt','chosen'));
+  const changeUrl=origin+'/api/personal-drives/'+id+'/file-change?root=chosen&item=edit-sample';
+  const writeHeaders={Origin:origin,'If-Match':'"edit-sample-revision"'};
+  assert.equal((await other.request.post(changeUrl,{headers:writeHeaders,data:{name:'거부.txt'}})).status(),404);
+  assert.equal((await owner.request.post(changeUrl,{headers:{...writeHeaders,'If-Match':'"old"'},data:{name:'거부.txt'}})).status(),409);
+  assert.equal((await owner.request.post(changeUrl,{headers:writeHeaders,data:{parent:'other'}})).status(),404);
+  assert.equal((await owner.request.post(changeUrl,{headers:writeHeaders,data:{name:'변경.txt'}})).status(),204);
+  assert.equal(items.get('edit-sample')!.name,'변경.txt');
+  assert.equal((await owner.request.post(changeUrl,{headers:writeHeaders,data:{parent:'nested'}})).status(),204);
+  assert.equal(items.get('edit-sample')!.parentReference!.id,'nested');
+  items.delete('edit-sample');
+  const scoped=await owner.request.get(origin+'/api/personal-drives/search?'+new URLSearchParams({q:'budget',connection:id,root:'chosen'}));
+  assert.equal(scoped.status(),200);
+  const scopedHits=(await scoped.json()).results;
+  assert.ok(scopedHits.length>0 && scopedHits.every((hit:{href:string})=>hit.href.includes('/'+id+'/open?root=chosen&')));
+  assert.equal((await other.request.get(origin+'/api/personal-drives/search?'+new URLSearchParams({q:'budget',connection:id,root:'chosen'}))).status(),404);
   const recentSearch = await owner.request.get(origin + '/api/personal-drives/search?q=uploaded.txt');
   assert.equal(recentSearch.status(),200);
   assert.ok((await recentSearch.json()).results.some((hit: { name: string }) => hit.name === 'uploaded.txt'));
@@ -295,6 +319,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
 
   const newFolder = page.getByRole('button',{name:'새 폴더',exact:true});
   const connectionButton = page.getByRole('button',{name:'연결 정보',exact:true});
+  await page.locator('.pd-tabs + .td-create summary').click();
   await newFolder.waitFor();
   assert.ok((await newFolder.boundingBox())!.x < (await connectionButton.boundingBox())!.x);
   await newFolder.click();
@@ -321,9 +346,14 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button', { name:'이 폴더 연결', exact:true }).click();
   let releasePreview!: () => void;
   const previewHold = new Promise<void>(resolve => { releasePreview = resolve; });
+  const photo=page.getByRole('button',{name:'budget-photo.png',exact:true});
+  await photo.click();
+  const photoDialog=page.getByRole('dialog',{name:'budget-photo.png 미리보기'});
+  await photoDialog.getByRole('img',{name:'budget-photo.png'}).waitFor();
+  await photoDialog.getByRole('button',{name:'미리보기 닫기'}).click();
   await page.route(url => url.pathname === '/api/personal-drives/' + id + '/preview' && url.searchParams.get('item') === 'second-file',
     async route => { await previewHold; await route.continue(); }, {times:1});
-  await page.getByRole('button', { name:'budget-photo.png', exact:true }).click();
+  await page.getByRole('button',{name:'budget-photo.png 상세정보'}).click();
   const details = page.getByRole('complementary', { name:'파일 정보' });
   try {
     await details.getByRole('progressbar',{name:'미리보기 불러오는 중'}).waitFor();
@@ -343,7 +373,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal(ownThumbnail.status(),200);
   assert.equal(ownThumbnail.headers()['content-type'],'image/png');
   assert.equal(ownThumbnail.headers()['cache-control'],'private, no-store');
-  for (const route of ['thumbnail','preview']) {
+  for (const route of ['thumbnail','preview','download']) {
     assert.equal((await other.request.get(origin + '/api/personal-drives/' + id + '/' + route + '?root=second&item=second-file')).status(),404);
     assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/' + route + '?root=chosen&item=second-file')).status(),404);
   }
@@ -479,7 +509,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     releaseIndex();
     holdIndex = undefined;
   }
-  await page.getByRole('button', { name:'budget-personal.txt' }).waitFor();
+  await page.getByRole('button', { name:'budget-personal.txt',exact:true }).waitFor();
   const teamHit = page.getByRole('button', {name:'budget-team.md',exact:true});
   await teamHit.click();
   const searchDetails = page.getByRole('complementary',{name:'파일 정보'});
