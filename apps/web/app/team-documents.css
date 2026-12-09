@@ -308,23 +308,94 @@
 .personal-drive-page .personal-file-tools>button,.personal-drive-page .personal-file-tools>select{min-height:34px}
 .personal-drive-page .personal-bulk-actions{flex:1;margin:0;flex-wrap:wrap}
 .personal-drive-page .personal-file-list[data-layout=list]{display:block;padding:0;min-width:0;overflow:auto;background:transparent;border:0}
-.personal-drive-page .personal-file-list[data-layout=grid] .personal-card-art{height:176px}
-.personal-drive-page .personal-connection-management{margin-top:16px}
-.personal-document-reader .preview-body>img,.personal-document-reader .preview-body>iframe{display:block;width:100%;height:100%;border:0;object-fit:contain}
 .pd-row-actions[popover]{position:fixed;inset:auto;margin:0;min-width:142px;padding:5px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink);box-shadow:0 8px 24px #0003}
 .pd-row-actions:popover-open{display:grid}
 .pd-row-actions :is(button,a){display:block;text-align:start;text-decoration:none;padding:6px 10px;border:0;border-radius:5px;color:inherit;background:transparent;font:inherit}
 .pd-row-actions :is(button,a):is(:hover,:focus-visible){background:var(--hover)}
-.personal-drive-page .personal-file-list[data-layout=grid] .personal-file-select-row>.item-menu{position:absolute;right:6px;bottom:6px}
 .personal-document-reader .preview-body>.personal-file-preview{width:100%;height:100%;max-height:none;position:relative;background:transparent}
 .personal-document-reader .preview-body>.personal-file-preview :is(img,iframe){display:block;max-height:none;width:100%;height:100%;object-fit:contain;border:0}
 
-.personal-drive-page .content>.personal-split,.personal-drive-page .content>.personal-connection-management{width:100%;max-width:var(--preview-content-width,1120px);margin-inline:auto;box-sizing:border-box}
+.personal-drive-page .content>.personal-split{width:100%;max-width:var(--preview-content-width,1120px);margin-inline:auto;box-sizing:border-box}
 .personal-drive-page .personal-file-list[data-layout=list] .file-table-entry>button{padding:0}
-.personal-drive-page .personal-file-details{max-height:72vh;overflow:auto;scrollbar-gutter:stable}
+.personal-drive-page .personal-file-details{max-height:72vh;overflow:auto}
 .personal-drive-page .personal-file-details header h2{font-size:1.05rem;line-height:1.4;overflow-wrap:anywhere}
 .personal-drive-page .personal-file-details header button{flex:none;border:0;border-radius:50%;width:28px;height:28px;min-height:28px;padding:0}
 .personal-drive-page .personal-file-details .personal-file-preview{height:176px;max-height:176px}
 .personal-drive-page .personal-file-details .personal-file-preview img{height:100%;width:100%;object-fit:contain}
 /* The personal toolbar uses one fewer grid row than the team toolbar. */
 .personal-drive-page[data-team-documents] .content>.drive-controls{margin-block-end:10px}
+
+.drive-connection-panel .personal-connection-management .personal-actions {
+  display:grid;
+  gap:8px;
+  margin-top:10px;
+}
+.personal-connection-management .personal-actions :is(select,button,label) {
+  min-width:0;
+  width:100%;
+  white-space:normal;
+}
+.personal-drive-page .personal-file-list[data-layout=grid] {
+  display:block;
+  min-width:0;
+  padding:0;
+  border:0;
+  background:transparent;
+}
+.personal-drive-page .personal-file-list .items.grid {
+  grid-template-columns:repeat(auto-fill,minmax(min(238px,100%),1fr));
+  gap:22px 18px;
+  margin:0;
+  padding:0;
+}
+.personal-drive-page .file-grid-card {position:relative}
+.personal-drive-page .file-grid-card .personal-thumb {
+  width:100%;
+  height:100%;
+  background:transparent;
+  border:0;
+  border-radius:0;
+}
+.personal-drive-page .file-grid-card .personal-thumb img {object-fit:cover}
+.personal-drive-page .file-grid-card .filename {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  overflow:hidden;
+  line-height:1.45;
+  min-height:calc(2.9em + 12px);
+}
+.personal-drive-page .file-grid-footer {min-height:47px}
+.personal-drive-page .personal-bulk-actions a {color:inherit;text-decoration:none}
+@media(min-width:761px) {
+  .personal-drive-page .personal-split[data-preview=true] {
+    grid-template-columns:minmax(0,1fr) min(330px,33%);
+    gap:12px;
+  }
+}
+.personal-drive-page .personal-file-details .personal-file-preview {
+  margin-inline:-14px;
+  border:0;
+  border-radius:0;
+  box-shadow:none;
+}
+.personal-drive-page .personal-file-details .personal-file-preview iframe {height:100%}
+.design-preview-main .workspace.personal-drive-page .content>dialog.personal-document-reader[open] {
+  inset:0;
+  margin:0;
+  padding:0;
+  border:0;
+  width:100vw;
+  height:100dvh;
+  max-width:none;
+  max-height:none;
+}
+.personal-document-reader .preview-body>.personal-file-preview {
+  margin:0;
+  padding:0;
+  border:0;
+  border-radius:0;
+  box-shadow:none;
+  min-height:0;
+  grid-template:minmax(0,1fr)/minmax(0,1fr);
+}

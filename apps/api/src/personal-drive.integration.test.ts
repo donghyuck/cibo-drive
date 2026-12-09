@@ -325,6 +325,11 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('heading',{name:'OneDrive · 문서',exact:true}).waitFor();
   await page.getByRole('button',{name:'격자 보기',exact:true}).click();
   assert.equal(await page.locator('.personal-file-list[data-layout="grid"]').count(),1);
+  const card=page.locator('.file-grid-card').filter({hasText:'budget-personal.txt'}).first();
+  const artBox=await card.locator('.file-icon').boundingBox();
+  const titleBox=await card.locator('.filename').boundingBox();
+  const footerBox=await card.locator('.file-grid-footer').boundingBox();
+  assert.ok(artBox && titleBox && footerBox && artBox.y+artBox.height<=titleBox.y && titleBox.y+titleBox.height<=footerBox.y);
   await page.getByRole('button',{name:'목록 보기',exact:true}).click();
   const pickerButton=page.getByRole('button',{name:'개인 드라이브 선택 · OneDrive · 문서',exact:true});
   await pickerButton.click();
@@ -365,8 +370,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.deepEqual(await art.boundingBox(),artBefore);
   assert.equal(await hero.evaluate(element=>element.scrollTop),0);
   assert.equal(await connectionDetails.getByRole('button',{name:'연결할 폴더 추가',exact:true}).count(),0);
-  await connectionDetails.getByRole('button',{name:'연결 정보 닫기',exact:true}).click();
-  await page.getByText('폴더 연결 관리',{exact:true}).click();
+  await connectionDetails.getByText('폴더 연결 관리',{exact:true}).click();
   await page.getByRole('button', { name:'연결할 폴더 추가', exact:true }).click();
   await page.getByRole('button', { name:'보관', exact:true }).click();
   await page.getByRole('button', { name:'이 폴더 연결', exact:true }).click();
@@ -376,6 +380,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await photo.click();
   const photoDialog=page.getByRole('dialog',{name:'budget-photo.png 미리보기'});
   await photoDialog.getByRole('img',{name:'budget-photo.png'}).waitFor();
+  const readerBounds=await photoDialog.boundingBox();
+  assert.equal(readerBounds?.width,page.viewportSize()?.width);
   await photoDialog.getByRole('button',{name:'미리보기 닫기'}).click();
   await page.route(url => url.pathname === '/api/personal-drives/' + id + '/preview' && url.searchParams.get('item') === 'second-file',
     async route => { await previewHold; await route.continue(); }, {times:1});
@@ -405,10 +411,13 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/' + route + '?root=chosen&item=second-file')).status(),404);
   }
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/thumbnail?root=chosen&item=inside')).status(),502);
-  await page.getByText('폴더 연결 관리',{exact:true}).click();
+  await connectionButton.click();
+  await connectionDetails.getByText('폴더 연결 관리',{exact:true}).click();
   assert.equal((await owner.request.post(origin + '/api/personal-drives/' + id + '/root', {
     headers:{Origin:origin},data:{folder:'protected-child'},
   })).status(),200);
+  assert.equal(await page.getByRole('link',{name:'OneDrive 휴지통 열기',exact:true}).getAttribute('href'),
+    'https://onedrive.live.com/recycle');
   await page.getByLabel('연결된 폴더').selectOption('chosen');
   await page.getByRole('button', { name:'uploaded.txt', exact:true }).waitFor();
   const deleteUrl = (root:string,item:string) => origin + '/api/personal-drives/' + id + '/file?' + new URLSearchParams({root,item});
@@ -446,8 +455,6 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal((await deleteFolder('created-folder','stale')).status(),409);
   assert.deepEqual(trashed,[]);
   assert.equal(await page.getByRole('checkbox',{name:'연결 상위 폴더 선택',exact:true}).count(),0);
-  assert.equal(await page.getByRole('link',{name:'OneDrive 휴지통 열기',exact:true}).getAttribute('href'),
-    'https://onedrive.live.com/recycle');
   await page.getByRole('checkbox',{name:'uploaded.txt 선택',exact:true}).check();
   await page.getByRole('checkbox',{name:'second-trash.txt 선택',exact:true}).check();
   await page.getByRole('checkbox',{name:'denied-trash.txt 선택',exact:true}).check();
