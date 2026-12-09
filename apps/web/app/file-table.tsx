@@ -303,6 +303,7 @@ export function FileTable<Row extends Entry>({
                           </span>
                         )}
                         {!!item.location?.length && <small className="search-entry-location">{item.location.join(' / ')}</small>}
+                        {item.note_match && <small className="search-entry-location note-search-match" title={item.note_match.snippet}>노트에서 일치 · {item.note_match.title}<br/>{item.note_match.snippet}</small>}
                         {!team && !item.folder && <FileKeywords keywords={item.keywords} />}
                       </span>
                       {item.folder && item.file_count !== undefined && (

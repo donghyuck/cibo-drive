@@ -496,3 +496,14 @@
 }
 .personal-mail-form:has(input[type=search]) label:has(input[type=search]) { flex:1 1 230px }
 .mail-results .personal-list button[aria-pressed=true] { background:var(--active);color:var(--ink) }
+
+.document-notes { margin-block-start:16px }
+.document-notes header,.document-notes footer { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.document-notes header { justify-content:space-between }
+.document-notes form label { display:grid;gap:4px;margin-block:8px }
+.document-notes form :is(input,textarea) { width:100%;min-width:0 }
+.document-notes details { padding-block:9px;border-top:1px solid var(--line) }
+.document-notes summary { cursor:pointer;font-weight:600 }
+.document-note-body { white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65 }
+.document-note-page { max-width:780px;margin:30px auto;padding:20px }
+.note-search-match { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }

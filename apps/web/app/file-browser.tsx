@@ -68,6 +68,7 @@ export type Folder = FolderPath & {
     folder: boolean;
     file_count?: number;
     document_type?:CatalogType;
+    note_match?: {id:string;title:string;snippet:string}|null;
     keywords?: string[] | null;
     project?:string|null;
     size: number | null;
@@ -959,6 +960,7 @@ export function FileBrowser({
                     <span className="filename">
                       <span>{item.name}</span>
                       {!!item.location?.length && <small className="search-entry-location">{item.location.join(' / ')}</small>}
+                      {item.note_match && <small className="search-entry-location" title={item.note_match.snippet}>노트에서 일치 · {item.note_match.title}<br/>{item.note_match.snippet}</small>}
                       {!teamView && !item.folder && <FileKeywords keywords={item.keywords} />}
                       {item.folder && item.file_count !== undefined && (
                         <small className="folder-count">
@@ -1051,7 +1053,7 @@ export function FileBrowser({
             )}
           </div>
         )}</div>
-        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails selected={inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
+        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails accountId={accountId} writable={writable} admin={canClassify} selected={inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
       </div>
       </div>
       </div>
@@ -1132,7 +1134,7 @@ export function FileBrowser({
           key={preview.id}
           file={preview}
           accountId={accountId}
-          detailsPane={teamView?{open:details,toggle:setDetails,content:visible.some(f=>f.id===preview.id)?<TeamDocumentDetails panelId="preview-document-details" selected={visible.filter(f=>f.id===preview.id)} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>:undefined}:{open:previewDetails,toggle:setPreviewDetails}}
+          detailsPane={teamView?{open:details,toggle:setDetails,content:visible.some(f=>f.id===preview.id)?<TeamDocumentDetails accountId={accountId} writable={writable} admin={canClassify} panelId="preview-document-details" selected={visible.filter(f=>f.id===preview.id)} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>:undefined}:{open:previewDetails,toggle:setPreviewDetails}}
           returnToSearch={mode==='evidence'}
           source={preview.source}
           writable={writable}

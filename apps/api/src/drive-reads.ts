@@ -147,6 +147,11 @@ export async function listFolder(
   await addFolderCounts(db,space,entries);
   return { current, entries };
 }
+export function noteMatch(note: string, parameter: string) {
+  return `NOT EXISTS (SELECT 1 FROM regexp_split_to_table(lower(normalize(trim(${parameter}),NFC)), '[[:space:]]+') AS query(term)
+    WHERE strpos(lower(normalize(${note}.title || ' ' || ${note}.body,NFC)),query.term)=0)`;
+}
+
 export async function searchFiles(
   db: pg.Pool,
   space: number,
@@ -176,16 +181,24 @@ export async function searchFiles(
           ($6::text IS NOT NULL AND strpos(regexp_replace(lower(normalize(alias,NFC)),'[[:space:]]+','','g'),lower($6))>0))
       ORDER BY alias LIMIT 1
     ) aliases ON true` : '';
+  const includeNotes = !!query && !cards?.topicsOnly;
+  const noteJoin = includeNotes ? `LEFT JOIN LATERAL (
+      SELECT jsonb_build_object('id',d.id,'title',d.title,'snippet',
+        substr(d.body,greatest(1,strpos(lower(d.body),split_part(lower($2),' ',1))-48),240)) AS note_match
+      FROM document_note d WHERE d.file_id=tree.artcl_idntfr AND ${noteMatch('d','$2')}
+      ORDER BY d.updated_at DESC,d.id LIMIT 1
+    ) notes ON true` : '';
   const fileCondition = cards?.includeFolders && !keyword ? 'true' : 's3_objt_key IS NOT NULL';
   const { rows } = await db.query(
     tree +
       ` SELECT ${fields},path[1:cardinality(path)-1] AS location,
-    (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at ${cards ? ',up_artcl_idntfr AS parent_id'+cardFields('tree','$7') : ''}${ancestry} ${query ? ",matched_title_alias" : ""} FROM tree
+    (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at ${cards ? ',up_artcl_idntfr AS parent_id'+cardFields('tree','$7') : ''}${ancestry} ${query ? ",matched_title_alias" : ""}${includeNotes ? ",note_match" : ""} FROM tree
     CROSS JOIN LATERAL (SELECT lower(normalize(artcl_nm, NFC)) AS filename) n
     ${aliasJoin}
+    ${noteJoin}
     WHERE ${fileCondition} AND ($5::uuid IS NULL OR ($5=ANY(ids) AND artcl_idntfr<>$5)) AND up_artcl_idntfr IS NOT NULL
       ${keyword? `AND EXISTS (SELECT FROM doc_artcl_txt t WHERE t.artcl_idntfr=tree.artcl_idntfr AND ${keywordFilter})` : ''}
-      AND ($2='' ${query ? 'OR matched_title_alias IS NOT NULL' : ''} OR strpos(n.filename,lower($2))>0 OR
+      AND ($2='' ${query ? 'OR matched_title_alias IS NOT NULL' : ''} OR strpos(n.filename,lower($2))>0 ${includeNotes ? 'OR note_match IS NOT NULL' : ''} OR
            ($6::text IS NOT NULL AND strpos(regexp_replace(n.filename,'[[:space:]]+','','g'),lower($6))>0))
     ORDER BY CASE WHEN n.filename=lower($2) THEN 0
                   WHEN regexp_replace(n.filename,'[.][^.]+$','')=lower($2) THEN 1

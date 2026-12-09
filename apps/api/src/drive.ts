@@ -1,3 +1,4 @@
+import { documentNotes } from './document-notes.js';
 import { personalMail } from './personal-mail.js';
 import { teamShares } from './team-shares.js';
 import { compareDocuments } from './compare-documents.js';
@@ -448,6 +449,7 @@ export function driveRouter(settings: Settings) {
     next();
   });
   router.use(shares.manage);
+  router.use(documentNotes(db));
   router.use(entryRoutes(db,settings.embeddings?.model));
   router.get('/folder', async (req, res) => {
     const space = res.locals.user.space_id;

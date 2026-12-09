@@ -242,6 +242,8 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/041-team-file-shares.sql', import.meta.url), 'utf8'));
     if (!(await client.query("SELECT to_regclass(current_schema() || '.personal_mail_connection') AS tab")).rows[0].tab)
       await client.query(await readFile(new URL('../migrations/042-personal-mail.sql', import.meta.url), 'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.document_note') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/043-document-notes.sql', import.meta.url), 'utf8'));
     // Preserve account IDs, memberships and history from earlier M1 builds.
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);

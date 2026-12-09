@@ -6,7 +6,7 @@
 	}
 	handle {
 		root * /srv
-		@publicPages path /about /terms /privacy
+		@publicPages path /about /terms /privacy /notes
 		rewrite @publicPages {path}.html
 		file_server
 	}
