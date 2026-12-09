@@ -1,0 +1,4 @@
+interface:
+  display_name: "개인 메일 검색"
+  short_description: "Cibo Drive에서 네이버와 Bizbee 메일을 검색합니다."
+  default_prompt: "내 네이버 메일에서 요청과 관련된 내용을 찾아 제목, 발신자, 날짜와 함께 정리해줘."

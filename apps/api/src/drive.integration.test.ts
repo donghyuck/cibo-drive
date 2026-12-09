@@ -373,8 +373,12 @@ test('team approval, space access and original file lifecycle', async (t) => {
     'list_document_types',
     'list_file_versions',
     'list_folder',
+    'list_mail_accounts',
+    'list_mail_folders',
     'read_file_text',
+    'read_mail',
     'search_files',
+    'search_mail',
     'search_passages',
   ]);
   const call = (name: string, args: Record<string, unknown> = {}) =>

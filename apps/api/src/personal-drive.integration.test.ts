@@ -1,3 +1,6 @@
+import { ImapFlow } from 'imapflow';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
@@ -252,6 +255,66 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await nav.getByRole('button', { name:'플러그인', exact:true }).click();
   await page.getByRole('button',{name:'둘러보기',exact:true}).waitFor();
   await page.locator('.plugin-card').getByText('Microsoft OneDrive',{exact:true}).waitFor();
+  const mockConnect=t.mock.method(ImapFlow.prototype,'connect',async()=>{});
+  const mockClose=t.mock.method(ImapFlow.prototype,'close',()=>{});
+  const mockList=t.mock.method(ImapFlow.prototype,'list',async()=>[{path:'INBOX',flags:new Set()}]);
+  const mockLock=t.mock.method(ImapFlow.prototype,'getMailboxLock',async function(this:ImapFlow,folder:string,opts:{readOnly:boolean}){
+    assert.equal(folder,'INBOX');assert.equal(opts.readOnly,true);
+    Object.assign(this,{mailbox:{uidValidity:12n}});
+    return {release(){}};
+  });
+  const mockSearch=t.mock.method(ImapFlow.prototype,'search',async(criteria)=>{assert.equal(criteria.text,'납기');return [7]});
+  const envelope={subject:'납기 안내',from:[{address:'notice@example.test'}],date:new Date('2026-12-04')};
+  const rawMail=Buffer.from('Content-Type: text/plain; charset=utf-8\r\n\r\n납기는 12월 9일입니다.');
+  const mockHeaders=t.mock.method(ImapFlow.prototype,'fetchAll',async()=>[{uid:7,envelope}]);
+  const mockRead=t.mock.method(ImapFlow.prototype,'fetchOne',async(_uid,query)=>query.source?{source:rawMail}:{size:rawMail.length,envelope});
+  const mailUrl=origin+'/api/personal-mail';
+  const originHeader={Origin:origin};
+  await page.getByRole('button',{name:'네이버 메일 연결',exact:true}).click();
+  await page.getByLabel('메일 주소',{exact:true}).fill('sample@naver.com');
+  await page.getByLabel('애플리케이션 비밀번호',{exact:true}).fill('fixture-not-a-secret');
+  await page.getByRole('button',{name:'연결 확인 및 저장',exact:true}).click();
+  await page.getByText('네이버 메일에 연결했습니다.',{exact:true}).waitFor();
+  const [mailConnection]=((await (await owner.request.get(mailUrl)).json()).connections);
+  assert.equal(mailConnection.mcpEnabled,false);
+  assert.equal(JSON.stringify(mailConnection).includes('password'),false);
+  assert.equal(((await (await other.request.get(mailUrl)).json()).connections).length,0);
+  const args={connectionId:mailConnection.id,folder:'INBOX',uid:7,uidValidity:'12'};
+  assert.equal((await other.request.post(mailUrl+'/read',{headers:originHeader,data:args})).status(),404);
+  assert.equal((await owner.request.post(mailUrl+'/read',{headers:originHeader,data:{...args,uidValidity:'11'}})).status(),409);
+  await page.getByRole('button',{name:'메일 검색',exact:true}).click();
+  const mailUI=page.getByRole('region',{name:'메일 검색 결과'});
+  await mailUI.getByRole('searchbox',{name:'메일 검색어'}).fill('납기');
+  await mailUI.getByRole('button',{name:'검색',exact:true}).click();
+  await mailUI.getByRole('button',{name:'납기 안내',exact:true}).click();
+  await mailUI.getByText('납기는 12월 9일입니다.',{exact:true}).waitFor();
+
+  const mcpToken=await (await owner.request.post(origin+'/api/mcp-tokens',{headers:originHeader,data:{name:'mail-test'}})).json();
+  const mailClient=new Client({name:'mail-fixture',version:'1.0.0'});
+  await mailClient.connect(new StreamableHTTPClientTransport(new URL(origin+'/api/mcp'),{
+    requestInit:{headers:{Authorization:'Bearer '+mcpToken.token}},
+  }));
+  try {
+    const list=async()=>((await mailClient.callTool({name:'list_mail_accounts'})).structuredContent as {connections:unknown[]}).connections;
+    assert.equal((await list()).length,0);
+    const toggle=page.getByRole('checkbox',{name:'내 Cibo Drive MCP 앱에서 메일 열람 허용'});
+    await toggle.click();
+    await toggle.and(page.locator(':enabled:checked')).waitFor();
+    assert.equal((await list()).length,1);
+    const hit=await mailClient.callTool({name:'search_mail',arguments:{connectionId:mailConnection.id,query:'납기'}});
+    assert.equal((hit.structuredContent as {totalMatches:number}).totalMatches,1);
+    const read=await mailClient.callTool({name:'read_mail',arguments:args});
+    assert.match((read.structuredContent as {text:string}).text,/납기는 12월 9일입니다/);
+    await toggle.click();
+    await toggle.and(page.locator(':enabled:not(:checked)')).waitFor();
+    assert.equal((await list()).length,0);
+    assert.equal((await mailClient.callTool({name:'read_mail',arguments:args})).isError,true);
+  } finally {await mailClient.close()}
+  await page.getByRole('button',{name:'연결 해제',exact:true}).click();
+  await page.getByRole('button',{name:'해제 확인',exact:true}).click();
+  await page.getByText('메일 연결을 해제했습니다.',{exact:true}).waitFor();
+  for(const stub of [mockConnect,mockClose,mockList,mockLock,mockSearch,mockHeaders,mockRead])stub.mock.restore();
+
   await page.getByRole('button',{name:'내 연결',exact:true}).click();
   await page.getByText('연결된 OneDrive가 없습니다.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'둘러보기',exact:true}).click();
