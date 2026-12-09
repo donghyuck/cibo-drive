@@ -14,3 +14,5 @@ __pycache__/
 /apps/web/public/downloads/cibo-drive-*.zip
 
 /apps/web/public/pdfjs/
+
+/apps/web/public/docx-reader/
