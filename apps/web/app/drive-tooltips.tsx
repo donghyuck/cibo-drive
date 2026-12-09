@@ -14,7 +14,7 @@ export function DriveTooltips({team}:{team:boolean}){
       tip?.remove();tip=null;active=null;
     }
     function target(node:EventTarget|null){
-      if(!(node instanceof Element))return null;
+      if(!(node instanceof Element) || node.closest('.keyword-explorer'))return null;
       const el=node.closest<HTMLElement>('button,summary,a[download],a[target="_blank"],[role="option"]');
       return el && (el.closest('.workspace-reader,.td-quick-preview') || team && el.closest('.workspace,.td-connection-popup'))?el:null;
     }

@@ -1339,12 +1339,38 @@ test(
     assert.equal(await chip.getAttribute('aria-pressed'),'true');
     await nestedHit.waitFor();
     await taxonomySearch.getByRole('status').filter({hasText:'표시된 파일 1개'}).waitFor();
+    await button(taxonomySearch,'목록 보기').click();
+    const keywordTable=taxonomySearch.getByRole('table',{name:'파일 목록'});
+    const keywordPick=taxonomySearch.getByRole('checkbox',{name:'개정.txt 선택',exact:true});
+    await keywordTable.waitFor();
+    assert.deepEqual(await keywordTable.locator('th[data-column]').evaluateAll(headers=>headers.map(h=>h.getAttribute('data-column'))),
+      ['name','date','size','format']);
+    await nestedHit.locator('.search-entry-location').getByText('팀 문서 공간 / 이관',{exact:true}).waitFor();
+    assert.equal(await nestedHit.locator('.file-keyword').count(),0);
+    await nestedHit.hover();
+    assert.equal(await keywordPick.evaluate(el=>getComputedStyle(el).borderRadius),'50%');
+    await keywordPick.check();
+    await button(taxonomySearch,'이름 정렬').click();
+    await button(taxonomySearch,'격자 보기').click();
+    assert.ok(await keywordPick.isChecked());
+    await button(taxonomySearch,'목록 보기').click();
+    await button(taxonomySearch,'외부 공유').waitFor();
+    await button(taxonomySearch,'개정.txt 작업').click();
+    await button(taxonomySearch,'상세정보').click();
+    const keywordInfo=taxonomySearch.getByRole('complementary',{name:'선택 세부 정보'});
+    await keywordInfo.getByRole('heading',{name:'개정.txt'}).waitFor();
+    await keywordInfo.scrollIntoViewIfNeeded();
+    await keywordInfo.getByRole('button',{name:'세부 정보 닫기'}).click();
+    await button(taxonomySearch,'목록 새로고침').click();
+    await nestedHit.waitFor();
+    assert.ok(await keywordPick.isChecked());
     const sharedNode = taxonomySearch.locator('.topic-map-node').filter({hasText:'같은 자료'});
     await sharedNode.hover();
     await sharedNode.getByRole('tooltip').filter({hasText:'함께 태깅된 문서 1개 보기'}).waitFor();
     await sharedNode.click();
     await taxonomySearch.getByRole('status').filter({hasText:' + 같은 자료'}).waitFor();
     assert.equal(await sharedNode.getAttribute('aria-pressed'),'true');
+    assert.equal(await keywordPick.isChecked(),false);
     await taxonomySearch.setViewportSize({width:390,height:844});
     const sharedList=taxonomySearch.locator('.topic-relation-list').getByRole('button',{name:/같은 자료/});
     await sharedList.waitFor();
@@ -1379,7 +1405,7 @@ test(
     await taxonomySearch.getByRole('textbox',{name:'핵심 키워드',exact:true}).fill(beforeCatalog.keywords[0]);
     await nestedHit.waitFor();
     assert.equal((await readThumbnailStyle()).height,'176px');
-    assert.ok(keywordCardLayout.height);
+    assert.deepEqual(keywordCardLayout,await readThumbnailStyle());
 
     for (const [width,view] of [[1400,'목록 보기'],[390,'목록 보기'],[390,'격자 보기']] as const) {
       await taxonomySearch.setViewportSize({width,height:844});
@@ -2735,12 +2761,26 @@ test(
     // A presentation whose file order differs from its visible slide order.
     const deck=execFileSync(fixturePython,['-c',`
 import io,sys,zipfile
+from PIL import Image
 buf=io.BytesIO()
+p='http://schemas.openxmlformats.org/presentationml/2006/main'
+r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+a='http://schemas.openxmlformats.org/drawingml/2006/main'
+rels='http://schemas.openxmlformats.org/package/2006/relationships'
 with zipfile.ZipFile(buf,'w') as z:
-    z.writestr('ppt/presentation.xml','<p:presentation xmlns:p="urn:p" xmlns:r="urn:r"><p:sldIdLst><p:sldId r:id="b"/><p:sldId r:id="a"/><p:sldId r:id="c"/></p:sldIdLst></p:presentation>')
-    z.writestr('ppt/_rels/presentation.xml.rels','<Relationships>'+''.join(f'<Relationship Id="{key}" Type="urn:r/slide" Target="slides/slide{i}.xml"/>' for i,key in enumerate('abc',1))+'</Relationships>')
+    z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>')
+    z.writestr('ppt/presentation.xml',f'<p:presentation xmlns:p="{p}" xmlns:r="{r}"><p:sldIdLst><p:sldId id="256" r:id="b"/><p:sldId id="257" r:id="a"/><p:sldId id="258" r:id="c"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>')
+    z.writestr('ppt/_rels/presentation.xml.rels',f'<Relationships xmlns="{rels}">'+''.join(f'<Relationship Id="{key}" Type="{r}/slide" Target="slides/slide{i}.xml"/>' for i,key in enumerate('abc',1))+'</Relationships>')
+    cover=io.BytesIO()
+    Image.new('RGB',(320,180),'#19345F').save(cover,'JPEG')
+    z.writestr('docProps/thumbnail.jpeg',cover.getvalue())
     for i,text in enumerate(['공유 결론','발표 개요','숨긴 본문'],1):
-        z.writestr(f'ppt/slides/slide{i}.xml',f'<sld show="{int(i!=3)}"><cSld><spTree><sp><txBody><p><r><t>{text}</t></r></p></txBody></sp></spTree></cSld></sld>')
+        z.writestr(f'ppt/slides/slide{i}.xml',f'''<p:sld xmlns:p="{p}" xmlns:a="{a}" show="{int(i!=3)}"><p:cSld>
+          <p:bg><p:bgPr><a:solidFill><a:srgbClr val="19345F"/></a:solidFill></p:bgPr></p:bg>
+          <p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="960000" y="1828800"/><a:ext cx="9144000" cy="2000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:rPr sz="4800" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>{text}</a:t></a:r></a:p></p:txBody>
+          </p:sp></p:spTree></p:cSld></p:sld>''')
 sys.stdout.buffer.write(buf.getvalue())
 `]);
     await rootPage.goto(origin);
@@ -2764,7 +2804,19 @@ sys.stdout.buffer.write(buf.getvalue())
     await button(rootPage,'목록 보기').click();
     while (await extractNext(db, async key =>
       (await s3.send(new GetObjectCommand({Bucket:bucket,Key:key}))).Body as Readable)) {}
+    while (await thumbnailNext(db, async key =>
+      (await s3.send(new GetObjectCommand({Bucket:bucket,Key:key}))).Body as Readable)) {}
+    await button(rootPage,'목록 새로고침').click();
+    await deckRow.locator('.file-table-thumb img').evaluate((img:HTMLImageElement)=>img.decode());
     await button(rootPage,deckName+' 미리보기').click();
+    const slideFrame=rootPage.frameLocator('iframe[title="PPTX 슬라이드"]');
+    await slideFrame.getByText('발표 개요',{exact:true}).first().waitFor({timeout:7000});
+    await button(rootPage,'다음 슬라이드').click();
+    await slideFrame.getByText('공유 결론',{exact:true}).first().waitFor({timeout:5000});
+    await rootPage.getByRole('group',{name:'슬라이드 이동'}).getByText('2 / 2').waitFor({timeout:5000});
+    assert.ok(await button(rootPage,'다음 슬라이드').isDisabled());
+    await button(rootPage,'문서 보기 방식').click();
+    await button(rootPage,'본문·출처').click();
     const slides=rootPage.locator('.source-sections article');
     await slides.first().waitFor();
     assert.deepEqual(await slides.locator('pre').allTextContents(),['발표 개요','공유 결론']);
