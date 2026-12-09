@@ -326,6 +326,15 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button',{name:'격자 보기',exact:true}).click();
   assert.equal(await page.locator('.personal-file-list[data-layout="grid"]').count(),1);
   await page.getByRole('button',{name:'목록 보기',exact:true}).click();
+  const pickerButton=page.getByRole('button',{name:'개인 드라이브 선택 · OneDrive · 문서',exact:true});
+  await pickerButton.click();
+  await page.getByRole('option',{name:/문서/}).click();
+  const scopes=page.getByRole('combobox',{name:'파일 검색 범위'});
+  assert.equal(await scopes.count(),0);
+  const scopeToggle=page.getByRole('button',{name:'검색 범위',exact:true});
+  await scopeToggle.click();await scopes.waitFor();await scopeToggle.click();
+  const nameButton=page.getByRole('button',{name:'budget-personal.txt',exact:true});
+  assert.equal(await nameButton.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
   const personalSearch = page.getByRole('searchbox',{name:'파일 이름 검색',exact:true});
   await personalSearch.fill('uploaded');
   assert.equal(await page.getByRole('button',{name:'budget-personal.txt',exact:true}).count(),0);
