@@ -1,3 +1,4 @@
+import { personalMail } from './personal-mail.js';
 import { teamShares } from './team-shares.js';
 import { compareDocuments } from './compare-documents.js';
 import { embeddingKeyAdmin } from './embedding-key.js';
@@ -186,6 +187,7 @@ export function driveRouter(settings: Settings) {
   });
   router.use('/oauth', oauthConsentRoutes(settings));
   router.use('/personal-drives', personal.router);
+  router.use('/personal-mail', personalMail(settings).router);
   router.use('/mcp-tokens', tokenRoutes(db));
   router.get('/me', async (_req, res) => {
     const user = res.locals.user;
