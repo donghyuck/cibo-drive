@@ -21,7 +21,7 @@ export const sha256 = (data: Buffer | string) =>
 export function fileName(raw: unknown) {
   const name = nameOf(raw);
   if (
-    !['.pdf', '.docx', '.txt', '.md', '.epub'].includes(
+    !['.pdf', '.docx', '.pptx', '.txt', '.md', '.epub'].includes(
       extname(name).toLowerCase(),
     )
   )

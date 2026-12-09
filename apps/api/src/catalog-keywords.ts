@@ -27,7 +27,7 @@ const stopWords = new Set((
   'before after only each both into through other than any out first next same well may need might part page chapter without although during whether ' +
   'but how because since make makes made take took get gets got say said says look looked give gives gave come came goes going see seen knows tell told quite really just ' +
   'translation translated translator author publisher edition copyright introduction preface afterword contents ' +
-  'epub pdf docx txt md ebook'
+  'epub pdf docx pptx txt md ebook'
 ).split(/\s+/u).map(normalizeKeyword));
 
 export function keywordTitle(filename: string) {

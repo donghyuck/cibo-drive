@@ -326,6 +326,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button',{name:'격자 보기',exact:true}).click();
   assert.equal(await page.locator('.personal-file-list[data-layout="grid"]').count(),1);
   const card=page.locator('.file-grid-card').filter({hasText:'budget-personal.txt'}).first();
+  await card.locator('.document-format-icon').getByText('TXT').waitFor();
   const artBox=await card.locator('.file-icon').boundingBox();
   const titleBox=await card.locator('.filename').boundingBox();
   const footerBox=await card.locator('.file-grid-footer').boundingBox();
@@ -380,8 +381,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await photo.click();
   const photoDialog=page.getByRole('dialog',{name:'budget-photo.png 미리보기'});
   await photoDialog.getByRole('img',{name:'budget-photo.png'}).waitFor();
-  const readerBounds=await photoDialog.boundingBox();
-  assert.equal(readerBounds?.width,page.viewportSize()?.width);
+  assert.equal(await photoDialog.evaluate(el=>el.clientWidth),page.viewportSize()?.width);
   await photoDialog.getByRole('button',{name:'미리보기 닫기'}).click();
   await page.route(url => url.pathname === '/api/personal-drives/' + id + '/preview' && url.searchParams.get('item') === 'second-file',
     async route => { await previewHold; await route.continue(); }, {times:1});

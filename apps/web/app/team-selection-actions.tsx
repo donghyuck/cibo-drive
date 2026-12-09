@@ -1,12 +1,13 @@
 import {downloadZip} from './download-zip';
 import {useState} from 'react';
-import {Download,Eye,FolderInput,Link,RefreshCw,X} from 'lucide-react';
+import {Download,Eye,FolderInput,Link,Share2,RefreshCw,X} from 'lucide-react';
 import {api,filePreviewUrl,post} from './drive-api';
 import type {Folder} from './file-browser';
 
 type Item=Folder['entries'][number];
 type Destination={id:string;path:string[]};
-export function TeamSelectionActions({items,writable,reprocess,clear,open,folderId,rootId,refresh,notify}:{
+export function TeamSelectionActions({items,share,writable,reprocess,clear,open,folderId,rootId,refresh,notify}:{
+  share:(item:Item)=>void;
   items:Item[];writable:boolean;reprocess?: (ids:string[])=>Promise<void>;clear:()=>void;
   open:(item:Item)=>void;folderId:string;rootId:string;refresh:()=>Promise<void>;notify:(message:string)=>void;
 }){
@@ -42,6 +43,7 @@ export function TeamSelectionActions({items,writable,reprocess,clear,open,folder
     <button disabled={busy} onClick={clear}><X size={15}/>{items.length}개 선택 해제</button>
     {single && <button onClick={()=>open(single)}><Eye size={15}/>{single.folder?'폴더 열기':'미리보기'}</button>}
     {files && <button disabled={busy} onClick={()=>void run(async()=>{await navigator.clipboard.writeText(items.map(i=>new URL(filePreviewUrl(i.id),location.origin).href).join('\n'));notify('링크를 복사했습니다.')})}><Link size={15}/>링크 복사</button>}
+    {files && single && writable && <button disabled={busy} onClick={()=>share(single)}><Share2 size={15}/>외부 공유</button>}
     {files && (single?<a href={'/api/files/'+single.id} download={single.name}><Download size={15}/>다운로드</a>:<button disabled={busy} onClick={()=>void run(()=>downloadZip(items.map(i=>({name:i.name,path:'files/'+encodeURIComponent(i.id)})),'팀 문서.zip'))}><Download size={15}/>ZIP 다운로드</button>)}
     {files && writable && sameRoot && <button disabled={busy} aria-expanded={!!places} onClick={()=>void run(destinations)}><FolderInput size={15}/>이동</button>}
     {files && reprocess && <button disabled={busy || items.length>30} onClick={()=>void run(()=>reprocess(items.map(i=>i.id)))}><RefreshCw size={15}/>문서 정보·키워드 재추출</button>}

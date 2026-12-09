@@ -183,7 +183,7 @@ export async function compareDocuments(
       FROM tree a JOIN object_storage os USING(storage_id) LEFT JOIN doc_artcl_txt t ON $15::boolean AND t.artcl_idntfr=a.artcl_idntfr
       WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
         AND a.s3_objt_key IS NOT NULL AND
-          (lower(a.artcl_nm) ~ '[.](pdf|epub)$' OR ($15::boolean AND lower(a.artcl_nm) ~ '[.](docx|md|txt)$'))
+          (lower(a.artcl_nm) ~ '[.](pdf|epub)$' OR ($15::boolean AND lower(a.artcl_nm) ~ '[.](docx|pptx|md|txt)$'))
         AND ($16::text[] IS NULL OR ${catalogType('a')}=ANY($16))
         AND ($17::text IS NULL OR lower(a.project_nm)=lower($17)
           OR ($24 AND a.project_nm IS NULL AND strpos(lower(concat_ws(' ',a.artcl_nm,t.src_sctn_list->0->>'text')),lower($17))>0))
@@ -584,7 +584,7 @@ export async function comparisonCovers(
     FROM tree a JOIN unnest($2::uuid[],$3::int[]) requested(id,rev)
       ON a.artcl_idntfr=requested.id AND a.cn_ver_no=requested.rev
     LEFT JOIN doc_artcl_txt t USING (artcl_idntfr)
-    WHERE a.s3_objt_key IS NOT NULL AND lower(a.artcl_nm) ~ '[.](pdf|epub|docx|md|txt)$'
+    WHERE a.s3_objt_key IS NOT NULL AND lower(a.artcl_nm) ~ '[.](pdf|epub|docx|pptx|md|txt)$'
       AND EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)`,
     [
       space,
@@ -619,8 +619,8 @@ export function compactComparison(result: Comparison, offset: number) {
     revision: book.revision,
     // Already-installed widgets may use the filename extension rather than format.
     name:
-      short(book.name.replace(/\.(pdf|epub|docx|md|txt)$/i, ''), 64) +
-      (book.name.match(/\.(pdf|epub|docx|md|txt)$/i)?.[0] ?? ''),
+      short(book.name.replace(/\.(pdf|epub|docx|pptx|md|txt)$/i, ''), 64) +
+      (book.name.match(/\.(pdf|epub|docx|pptx|md|txt)$/i)?.[0] ?? ''),
     title: short(book.title, 100),
     author: book.author ? short(book.author, 60) : null,
     format: book.name.split('.').at(-1)?.toUpperCase(),

@@ -1,7 +1,7 @@
 import {TeamDrivePicker} from './team-drive-picker';
 import {downloadZip} from './download-zip';
-import { LoadingImage } from './loading-image';
-import { ArrowLeft, ArrowUpRight, ChevronRight, Cloud, File, Folder, FolderPlus, Plus, SlidersHorizontal, ArrowDownAZ, ArrowUpZA, Search, RefreshCw, PanelRight, Eye, Trash2, X } from 'lucide-react';
+import { DocumentArt, DocumentIcon } from './document-art';
+import { ArrowLeft, ArrowUpRight, ChevronRight, Cloud, Folder, FolderPlus, Plus, SlidersHorizontal, ArrowDownAZ, ArrowUpZA, Search, RefreshCw, PanelRight, Eye, Trash2, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, apiResponse, filePreviewUrl, post, uploadFile } from './drive-api';
 import { useDriveLocale } from './drive-language';
@@ -560,7 +560,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
                 onClick={event=>openItem(entry,event.currentTarget)}>
                 <span className={entry.folder?'file-icon folder':'file-icon doc'}>
                   {entry.folder ? <span className="cover-glyph"><Folder size={74} aria-hidden /></span>
-                    : <PersonalThumbnail url={fileUrl(path,selectedId,entry.id,'thumbnail',true)} />}
+                    : <span className="personal-provider-icon personal-thumb"><DocumentArt name={entry.name} src={fileUrl(path,selectedId,entry.id,'thumbnail',true)}/></span>}
                 </span>
                 <strong className="filename">{entry.name}</strong>
                 <span className="kind">{entry.folder ? label('폴더','Folder') : [entry.name.split('.').at(-1)?.toUpperCase(),entry.size!=null && fileSize(entry.size)].filter(Boolean).join(' · ')}</span>
@@ -652,16 +652,6 @@ function fileUrl(path: string, root: string, item: string, operation: 'open' | '
   return '/api/' + path + '/' + operation + '?' + query;
 }
 
-function PersonalThumbnail({ url }: { url: string }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <span className="personal-provider-icon personal-thumb">
-      {failed ? <File size={21} aria-hidden />
-        : <LoadingImage src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />}
-    </span>
-  );
-}
-
 function PreviewDetailsPanel({onClose, children,title}: {title?:string;onClose: () => void; children: ReactNode}) {
   const {label} = useDriveLocale();
   const [closing, setClosing] = useState(false);
@@ -700,7 +690,7 @@ function PreviewMedia({src, alt, pdf = false, fallback}: {src:string;alt:string;
       <div className="personal-preview-skeleton" aria-hidden="true" />
       <progress aria-label={label('미리보기 불러오는 중','Loading preview')} />
     </div>}
-    {status === 'failed' ? <File size={28} aria-hidden /> : pdf
+    {status === 'failed' ? <DocumentIcon name={alt}/> : pdf
       ? <iframe title={label('PDF 미리보기','PDF preview')} src={src} onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} />
       : <img src={src} alt={alt} decoding="async" onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} />}
   </div>;
@@ -878,7 +868,7 @@ function StorageSearch() {
           return <section key={String(personal)}>
             <h2>{personal ? 'OneDrive' : label('팀 드라이브','Team drives')}</h2>
             <ul className="personal-list">{hits.map(hit=><li key={searchHitKey(hit)} className={selectedKey === searchHitKey(hit) ? 'personal-file-selected' : undefined}>
-              <span className="personal-provider-icon"><File size={19} aria-hidden /></span>
+              <span className="personal-provider-icon"><DocumentIcon name={hit.name}/></span>
               <div className="personal-item-copy">
                 <button className="personal-item-link" type="button" aria-pressed={selectedKey === searchHitKey(hit)}
                   onClick={event => { selection.current = event.currentTarget; setSelectedKey(searchHitKey(hit)); }}>{hit.name}</button>

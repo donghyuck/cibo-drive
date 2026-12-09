@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="same-origin" />
+    <meta name="robots" content="noindex,nofollow,noarchive" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'"
+    />
+    <title>공유 문서 · Cibo Drive</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          16px/1.65 system-ui,
+          sans-serif;
+        background: light-dark(#f4f6f9, #121316);
+        color: light-dark(#192236, #eceef4);
+      }
+      body {
+        max-width: 850px;
+        margin: auto;
+        padding: clamp(16px, 4vw, 48px);
+      }
+      header,
+      nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      h1 {
+        font-size: clamp(20px, 3vw, 30px);
+        overflow-wrap: anywhere;
+        line-height: 1.35;
+        margin: 24px 0 6px;
+      }
+      p {
+        font-size: 0.91rem;
+        color: light-dark(#525e71, #b6bfce);
+      }
+      article {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        padding: clamp(18px, 5vw, 50px);
+        background: light-dark(white, #202226);
+        border-radius: 14px;
+        line-height: 1.85;
+        margin: 24px 0;
+      }
+      button {
+        border: 0;
+        border-radius: 9px;
+        background: #87aaff;
+        color: #102452;
+        font: inherit;
+        font-weight: 600;
+        padding: 8px 16px;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.45;
+      }
+      [hidden] {
+        display: none;
+      }
+    </style>
+    <script defer src="/shared.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong>Cibo Drive</strong>
+      <form hidden method="post" action="/api/shared/download">
+        <input type="hidden" name="token" /><button>원본 다운로드</button>
+      </form>
+    </header>
+    <p id="status" role="status">공유 링크를 확인하고 있습니다.</p>
+    <main hidden>
+      <h1></h1>
+      <p id="description"></p>
+      <article></article>
+      <nav aria-label="본문 이동">
+        <button id="prev">이전 구간</button><button id="next">다음 구간</button>
+      </nav>
+    </main>
+  </body>
+</html>
