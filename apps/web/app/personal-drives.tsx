@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowUpRight, ChevronRight, Cloud, File, Folder, FolderPlus,
 import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, apiResponse, filePreviewUrl, post, uploadFile } from './drive-api';
 import { useDriveLocale } from './drive-language';
+import {PersonalRowMenu} from './personal-row-menu';
 import {PersonalFileChange} from './personal-file-change';
 import {PersonalDocumentPreview} from './personal-document-preview';
 import {FileTable,type FileSortKey,fileSize} from './file-table';
@@ -162,11 +163,13 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
 }) {
   const { label } = useDriveLocale();
   const [folder, setFolder] = useState<string>();
+  const [ancestors,setAncestors]=useState<DriveRoot[]>([]);
   const [rootId, setRootId] = useState<string|undefined>(initialRoot);
   const [adding, setAdding] = useState(false);
   const [filter,setFilter]=useState<'all'|'folder'|'file'>('all');
   const [sortKey,setSortKey]=useState<FileSortKey>('name');
   const [descending,setDescending]=useState(false);
+  const [sortedRecent,setSortedRecent]=useState(false);
   const [fileChange,setFileChange]=useState<'name'|'move'>();
   const [previewFile,setPreviewFile]=useState<Entry>();
   const [detailsOpen,setDetailsOpen]=useState(false);
@@ -231,29 +234,30 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
     return ()=>{clearTimeout(timer);controller.abort()};
   },[remoteKey,revision]);
   const entries = result?.entries ?? [];
-  const currentPath = root ? [root.name, ...(result && root.id !== result.current.id ? [result.current.name] : [])] : [];
+  const currentPath = root ? [root.name,...ancestors.map(item=>item.name)] : [];
   const shown = (remoteKey ? (remote?.key===remoteKey?remote.entries:[]) : tab === 'files' || selecting ? entries : recent.map<Entry>(item => ({
     ...item, folder:false, size:item.size??null, mimeType:null, createdAt:item.registered_at??null, modifiedAt:null, preview:item.personalPreview??null,
   }))).filter(item => item.name.normalize('NFC').toLocaleLowerCase().includes(query.trim().normalize('NFC').toLocaleLowerCase()))
     .filter(item=>selecting || filter==='all' || (filter==='folder')===item.folder)
     .sort((a,b)=>{
+      if(tab==='recent' && !sortedRecent)return 0;
       if(a.folder!==b.folder)return a.folder?-1:1;
       const delta=sortKey==='size'?(a.size??-1)-(b.size??-1):sortKey==='date'?(a.createdAt??'').localeCompare(b.createdAt??''):
         sortKey==='format'?extension(a).localeCompare(extension(b)) : 0;
       return (descending?-1:1)*(delta || a.name.localeCompare(b.name,'ko',{numeric:true}));
     });
   function extension(item:Entry){return item.folder?'폴더':item.name.split('.').at(-1)?.toUpperCase()??'파일'}
-  function sort(key:FileSortKey){setDescending(key===sortKey?!descending:key==='date'||key==='size');setSortKey(key)}
+  function sort(key:FileSortKey){setSortedRecent(true);setDescending(key===sortKey?!descending:key==='date'||key==='size');setSortKey(key)}
   const selected=shown.filter(item=>checked.has(item.id));
   function markOpen(entry:Entry){
     if(tab==='files' && selectedId && !entry.folder){
-      recordRecentDocument(recentScope,{id:entry.id,name:entry.name,path:currentPath,size:entry.size,registered_at:entry.createdAt,personalPreview:entry.preview});
+      recordRecentDocument(recentScope,{id:entry.id,name:entry.name,path:remoteKey && root?[root.name]:currentPath,size:entry.size,registered_at:entry.createdAt,personalPreview:entry.preview});
       setRecentRevision(n=>n+1);
     }
   }
-  function openItem(entry:Entry,button:HTMLButtonElement){
+  function openItem(entry:Entry,button?:HTMLButtonElement){
     if(entry.folder){changeFolder(entry.id);return}
-    lastRow.current=button;
+    if(button)lastRow.current=button;
     markOpen(entry);
     setSelectedFile(entry.id);
     if(entry.preview)setPreviewFile(entry);else setDetailsOpen(true);
@@ -275,6 +279,9 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   }
   function changeFolder(next?: string) {
     showFiles('files');
+    const index=ancestors.findIndex(i=>i.id===next);
+    const child=next && result?.entries.find(i=>i.id===next && i.folder);
+    setAncestors(!next || next===selectedId ? [] : index>=0 ? ancestors.slice(0,index+1) : child ? [...ancestors,{id:child.id,name:child.name}] : []);
     setFolder(next);
   }
   useEffect(() => {
@@ -334,10 +341,9 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
     }
     void upload(files[0], {folder:result.current.id, root:selectedId, label:['OneDrive', ...currentPath].join(' / ')});
   }
-  function openTrash() {
-    if(!canChooseItems || !selected.length || selected.some(item=>!item.trashVersion))return;
-    setTrashTargets(shown.flatMap(entry => entry.trashVersion && checked.has(entry.id)
-      ? [{id:entry.id,name:entry.name,version:entry.trashVersion,folder:entry.folder}] : []));
+  function openTrash(items=selected) {
+    if(!canChooseItems || !items.length || items.some(item=>!item.trashVersion))return;
+    setTrashTargets(items.map(entry=>({id:entry.id,name:entry.name,version:entry.trashVersion!,folder:entry.folder})));
     trashDialog.current?.showModal();
   }
   async function moveSelectedToTrash() {
@@ -395,6 +401,16 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
       setBusy(false);
     }
   }
+  function itemMenu(entry:Entry){
+    if(!selectedId || selecting)return null;
+    const edit=tab==='files' && !entry.folder && entry.trashVersion && permissions?.permissions?.canEditFiles;
+    function change(mode:'move'|'name'){setChecked(new Set([entry.id]));setFileChange(mode)}
+    return <PersonalRowMenu name={entry.name} folder={entry.folder} open={()=>openItem(entry)}
+      inspect={()=>{setSelectedFile(entry.id);setDetailsOpen(true)}}
+      original={entry.folder?undefined:fileUrl(path,selectedId,entry.id,'open')} download={entry.folder?undefined:fileUrl(path,selectedId,entry.id,'download')}
+      rename={edit?()=>change('name'):undefined} move={edit?()=>change('move'):undefined}
+      trash={canChooseItems&&entry.trashVersion?()=>openTrash([entry]):undefined}/>;
+  }
   const fileDrop = useFileDrop(Boolean(result && selectedId && canUploadFiles && !selecting && !busy && !loading && tab === 'files'), uploadSelected);
   const title = root && !selecting ? 'OneDrive · ' + root.name : label('OneDrive 폴더 선택','Select a OneDrive folder');
   return <DriveConnectionLayout
@@ -411,6 +427,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
         {result?.parentId ? <>
           <button type="button" disabled={busy || loading} onClick={() => changeFolder()}>{root.name}</button>
           <ChevronRight size={14} aria-hidden />
+          {ancestors.slice(0,-1).map(i=><span key={i.id}><button disabled={busy || loading} onClick={()=>changeFolder(i.id)}>{i.name}</button><ChevronRight size={14}/></span>)}
           <span aria-current="location">{result.current.name}</span>
         </> : <span aria-current="location">{label('내 파일','My files')}</span>}
       </nav>}
@@ -451,7 +468,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           <button disabled={busy} onClick={()=>setFileChange('move')}>이동</button>
         </>}
         {canChooseItems && selected.every(item=>item.trashVersion) && <>
-        <button type="button" disabled={busy || !checked.size} onClick={openTrash}>
+        <button type="button" disabled={busy || !checked.size} onClick={()=>openTrash()}>
           <Trash2 size={16} aria-hidden />{label(`선택한 ${checked.size}개 삭제`,`Delete ${checked.size} selected`)}
         </button>
         </>}{checked.size > 0 && <button type="button" disabled={busy} onClick={() => setChecked(new Set())}>{label('선택 해제','Clear selection')}</button>}
@@ -467,7 +484,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           <button aria-label="목록 새로고침" title="목록 새로고침" disabled={busy||loading} onClick={()=>{setChecked(new Set());setRevision(n=>n+1)}}><RefreshCw size={16}/></button>
           <select aria-label="정렬 기준" value={sortKey} onChange={e=>sort(e.target.value as FileSortKey)}>
             <option value="name">이름순</option><option value="date">등록일순</option><option value="size">크기순</option><option value="format">형식순</option>
-          </select><button aria-label="정렬 방향 전환" title="정렬 방향 전환" onClick={()=>setDescending(!descending)}>{descending?'↓':'↑'}</button>
+          </select><button aria-label="정렬 방향 전환" title="정렬 방향 전환" onClick={()=>{setSortedRecent(true);setDescending(!descending)}}>{descending?'↓':'↑'}</button>
           <FileLayoutSwitch className="personal-layout-switch"  layout={layout} onChange={next => {
             setLayout(next);
             try { localStorage.setItem('cibo.onedrive.layout', next); } catch {}
@@ -499,7 +516,9 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
       {busy && !uploadBusy && <p role="status">{label('OneDrive 요청을 처리하는 중…', 'Working with OneDrive…')}</p>}
       {fileChange && root && selected.length>0 && <PersonalFileChange mode={fileChange} items={selected} path={path} root={{...root,folder:true}}
         close={()=>setFileChange(undefined)} changed={ids=>{setChecked(prev=>new Set([...prev].filter(id=>!ids.includes(id))));setRevision(n=>n+1);ids.forEach(id=>forgetRecentDocument(recentScope,id));setRecentRevision(n=>n+1);notify({message:ids.length+'개 파일을 변경했습니다.'})}}/>}
-      {previewFile?.preview && selectedId && <PersonalDocumentPreview key={selectedId+previewFile.id} type={previewFile.preview} name={previewFile.name} url={fileUrl(path,selectedId,previewFile.id,'preview')} original={fileUrl(path,selectedId,previewFile.id,'open')} close={()=>{setPreviewFile(undefined);lastRow.current?.focus()}}/>}
+      {previewFile?.preview && selectedId && <PersonalDocumentPreview key={selectedId+previewFile.id} type={previewFile.preview} name={previewFile.name} url={fileUrl(path,selectedId,previewFile.id,'preview')} original={fileUrl(path,selectedId,previewFile.id,'open')} toggleInfo={()=>setDetailsOpen(!detailsOpen)}
+        information={detailsOpen?<PersonalFileDetails omitMedia entry={previewFile} root={selectedId} path={path} location={(remoteKey && root?[root.name]:currentPath).join(' / ')} onClose={()=>setDetailsOpen(false)}/>:undefined}
+        media={previewFile.preview!=='docx' && <PreviewMedia src={fileUrl(path,selectedId,previewFile.id,'preview')} alt={previewFile.name} pdf={previewFile.preview==='pdf'}/>} close={()=>{setPreviewFile(undefined);lastRow.current?.focus()}}/>}
       {(result || tab === 'recent') && <div className="personal-split" data-preview={detailsOpen}>
         <div className="personal-file-list" data-layout={selecting ? 'list' : layout} aria-busy={loading}>
           {!selecting && selectedId && layout==='list' && shown.length>0 ? <FileTable team writable={false} sortKey={sortKey} descending={descending} sort={sort}
@@ -508,7 +527,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
             selection={item=>checkbox(item)} selectAll={<input type="checkbox" aria-label="모두 선택" checked={!!selectable.length && selected.length===selectable.length}
               ref={el=>{if(el)el.indeterminate=selected.length>0&&selected.length<selectable.length}} onChange={e=>{setSelectedFile(undefined);setChecked(new Set(e.target.checked?selectable.map(i=>i.id):[]))}}/>}
             open={(item,body)=><button aria-label={item.name} onClick={e=>openItem(item,e.currentTarget)}>{body}</button>}
-            actions={item=><button className="icon" aria-label={item.name+' 상세정보'} title="상세정보" onClick={()=>{setSelectedFile(item.id);setDetailsOpen(true)}}><PanelRight size={16}/></button>}/>
+            actions={itemMenu}/>
           : <>{shown.map(entry => <div key={entry.id} className={canChooseItems ? 'personal-file-select-row with-checkbox' : 'personal-file-select-row'}>
             {!selecting && <div className="personal-file-checkbox catalog-selection-cell">{checkbox(entry)}</div>}
             <button type="button" className="personal-file-row"
@@ -525,13 +544,13 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
             </span>
             <small aria-hidden="true">{tab === 'recent' ? recent.find(item => item.id === entry.id)?.path.join(' / ')
               : entry.folder ? label('폴더','Folder') : entry.name.split('.').at(-1)?.toUpperCase()}</small>
-          </button></div>)}
+          </button>{!selecting && itemMenu(entry)}</div>)}
           </>}{!shown.length && !loading && (!remoteKey || remote?.key===remoteKey) && <p>{query ? label('불러온 항목에서 일치하는 파일이 없습니다.','No matches in the loaded items.')
             : tab === 'recent' ? label('최근 열어본 파일이 없습니다.','No recently opened files.')
             : label('이 폴더가 비어 있습니다.','This folder is empty.')}</p>}
         </div>
-        {detailsOpen && inspected && !inspected.folder && selectedId && <PersonalFileDetails key={selectedId + inspected.id} entry={inspected} path={path} root={selectedId}
-          location={tab === 'recent' ? recent.find(item => item.id === inspected.id)?.path.join(' / ') : currentPath.join(' / ')}
+        {!previewFile && detailsOpen && inspected && !inspected.folder && selectedId && <PersonalFileDetails key={selectedId + inspected.id} entry={inspected} path={path} root={selectedId}
+          location={tab === 'recent' ? recent.find(item => item.id === inspected.id)?.path.join(' / ') : (remoteKey && root?[root.name]:currentPath).join(' / ')}
           onClose={() => { setDetailsOpen(false);setSelectedFile(undefined); lastRow.current?.focus(); }} />}
         {detailsOpen && (!inspected || inspected.folder) && <PreviewDetailsPanel onClose={()=>setDetailsOpen(false)}>
           <h3>{inspected?.name || (selected.length?selected.length+'개 선택됨':'항목을 선택하세요.')}</h3>{inspected?.folder && <p>{currentPath.join(' / ')}</p>}
@@ -678,8 +697,8 @@ function PreviewMedia({src, alt, pdf = false, fallback}: {src:string;alt:string;
   </div>;
 }
 
-function PersonalFileDetails({ entry, path, root, onClose, location }: {
-  entry: Pick<Entry, 'id'|'name'|'preview'> & Partial<Pick<Entry, 'size'|'mimeType'|'createdAt'|'modifiedAt'>>;
+function PersonalFileDetails({ omitMedia=false, entry, path, root, onClose, location }: {
+  omitMedia?:boolean; entry: Pick<Entry, 'id'|'name'|'preview'> & Partial<Pick<Entry, 'size'|'mimeType'|'createdAt'|'modifiedAt'>>;
   path: string; root: string; onClose: () => void; location?: string;
 }) {
   const { label } = useDriveLocale();
@@ -689,8 +708,8 @@ function PersonalFileDetails({ entry, path, root, onClose, location }: {
   const fileType = entry.name.match(/\.([^.]+)$/)?.[1].toUpperCase() ?? entry.mimeType;
   return (
     <PreviewDetailsPanel onClose={onClose}>
-      <PreviewMedia key={preview} src={entry.preview==='pdf' || entry.preview==='image' ? preview : thumbnail} alt={entry.name}
-        pdf={entry.preview === 'pdf'} fallback={entry.preview === 'image' ? thumbnail : undefined} />
+      {!omitMedia && <PreviewMedia key={preview} src={entry.preview==='pdf' || entry.preview==='image' ? preview : thumbnail} alt={entry.name}
+        pdf={entry.preview === 'pdf'} fallback={entry.preview === 'image' ? thumbnail : undefined} />}
       <h3>{entry.name}</h3>
       <dl>
         {fileType && <><dt>{label('형식', 'Type')}</dt><dd>{fileType}</dd></>}

@@ -725,7 +725,10 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   });
 
   router.get('/:id/download', async (req,res)=>{
-    const {item,token,signal}=await openedFile(req,res);
+    const {item,token}=await openedFile(req,res);
+    const disconnected=new AbortController();
+    res.once('close',()=>disconnected.abort());
+    const signal=AbortSignal.any([disconnected.signal,AbortSignal.timeout(10*60*1000)]);
     const response=await graph.content(token,item.id,signal);
     res.attachment(item.name).set({'Content-Type':'application/octet-stream','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
     await pipeline(response.body!,res);

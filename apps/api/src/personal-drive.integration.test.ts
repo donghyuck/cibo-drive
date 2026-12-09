@@ -353,7 +353,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await photoDialog.getByRole('button',{name:'미리보기 닫기'}).click();
   await page.route(url => url.pathname === '/api/personal-drives/' + id + '/preview' && url.searchParams.get('item') === 'second-file',
     async route => { await previewHold; await route.continue(); }, {times:1});
-  await page.getByRole('button',{name:'budget-photo.png 상세정보'}).click();
+  await page.getByRole('button',{name:'budget-photo.png 작업'}).click();
+  await page.getByRole('button',{name:'상세정보',exact:true}).click();
   const details = page.getByRole('complementary', { name:'파일 정보' });
   try {
     await details.getByRole('progressbar',{name:'미리보기 불러오는 중'}).waitFor();

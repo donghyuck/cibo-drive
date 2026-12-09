@@ -311,3 +311,10 @@
 .personal-drive-page .personal-file-list[data-layout=grid] .personal-card-art{height:176px}
 .personal-drive-page .personal-connection-management{margin-top:16px}
 .personal-document-reader .preview-body>img,.personal-document-reader .preview-body>iframe{display:block;width:100%;height:100%;border:0;object-fit:contain}
+.pd-row-actions[popover]{position:fixed;inset:auto;margin:0;min-width:142px;padding:5px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink);box-shadow:0 8px 24px #0003}
+.pd-row-actions:popover-open{display:grid}
+.pd-row-actions :is(button,a){display:block;text-align:start;text-decoration:none;padding:6px 10px;border:0;border-radius:5px;color:inherit;background:transparent;font:inherit}
+.pd-row-actions :is(button,a):is(:hover,:focus-visible){background:var(--hover)}
+.personal-drive-page .personal-file-list[data-layout=grid] .personal-file-select-row>.item-menu{position:absolute;right:6px;bottom:6px}
+.personal-document-reader .preview-body>.personal-file-preview{width:100%;height:100%;max-height:none;position:relative;background:transparent}
+.personal-document-reader .preview-body>.personal-file-preview :is(img,iframe){display:block;max-height:none;width:100%;height:100%;object-fit:contain;border:0}
