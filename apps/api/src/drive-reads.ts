@@ -207,6 +207,7 @@ export async function searchFiles(
     [space, query, limit, offset, folderId ?? null, compact, ...(cards?[cards.model??null]:[]), ...(keyword?[keyword]:[]), ...(related?[related]:[])],
   );
   if (cards?.includeFolders) await addFolderCounts(db,space,rows);
+  for (const row of rows) if (row.note_match===null) delete row.note_match;
   return rows;
 }
 export async function keywordCounts(db: pg.Pool, space: number, folderId?: string, topicsOnly = false) {
