@@ -15,6 +15,7 @@ export function DocxReader({blob,controlsTarget,night,close}:{blob:Blob;controls
   const [textError,setTextError]=useState('');
   const [ready,setReady]=useState(false);
   const [zoom,setZoom]=useState<number|null>(null);
+  const [page,setPage]=useState({current:1,total:1});
   const [scale,setScale]=useState(1);
   const [edges,setEdges]=useState({first:true,last:true});
   const port=useRef<MessagePort|null>(null);
@@ -55,6 +56,7 @@ export function DocxReader({blob,controlsTarget,night,close}:{blob:Blob;controls
     const channel=new MessageChannel();
     port.current=channel.port1;
     channel.port1.onmessage=({data})=>{
+      if(data.type==='page')setPage({current:data.current,total:data.total});
       if(data.type==='ready')setReady(true);
       if(data.type==='scale' && Number.isFinite(data.scale))setScale(data.scale);
       if(data.type==='edges')setEdges({first:data.first,last:data.last});
@@ -69,6 +71,7 @@ export function DocxReader({blob,controlsTarget,night,close}:{blob:Blob;controls
         <button type="button" aria-pressed={!plain} disabled={!!error} onClick={()=>setPlain(false)}>문서 서식</button>
         <button type="button" aria-pressed={plain} onClick={()=>setPlain(true)}>본문만</button>
       </div>
+      {!plain && <div role="group" aria-label="문서 페이지"><button aria-label="이전 쪽" disabled={!ready || page.current<=1} onClick={()=>port.current?.postMessage({type:'page',delta:-1})}>‹</button><output>{page.current} / {page.total}쪽</output><button aria-label="다음 쪽" disabled={!ready || page.current>=page.total} onClick={()=>port.current?.postMessage({type:'page',delta:1})}>›</button></div>}
       {!plain && <div role="group" aria-label="문서 배율">
         <button type="button" title="축소" aria-label="DOCX 축소" disabled={!ready || scale<=.25} onClick={()=>setZoom(Math.max(.25,scale-.1))}>−</button>
         <output>{Math.round(scale*100)}%</output>

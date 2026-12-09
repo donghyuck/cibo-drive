@@ -336,7 +336,10 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const nameQuery = foldedName(question);
     const user = actor(res);
     const [registered, uploads] = await Promise.all([connections(user), recentPersonalUploadMatches(db, user.id, nameQuery)]);
-    const personal = registered.filter(entry => entry.root_id !== null);
+    const scopedConnection=req.query.connection===undefined?undefined:parse(connectionId,req.query.connection,'연결을 확인하세요.');
+    const scopedRoot=scopedConnection?itemId(req.query.root):undefined;
+    const personal = registered.filter(entry => entry.root_id !== null && (!scopedConnection || entry.id===scopedConnection));
+    if(scopedConnection && !personal.length)throw new HttpError(404,'연결을 찾을 수 없습니다.');
     const failures: { source: string; reason: string }[] = [];
     const streaming = req.query.stream === '1';
     const disconnected = new AbortController();
@@ -351,7 +354,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     };
     const streamedPersonal = new Set<string>();
     const reads = limitProviderReads(6);
-    const team = user.space_id
+    const team = !scopedConnection && user.space_id
       ? searchFiles(db, user.space_id, question, 20).then((hits) => hits.map((hit) => ({
           id: hit.id as string, name: hit.name as string, location: (hit.location as string[]) ?? [],
           href: '/api/files/' + hit.id, source: (hit.location as string[] | undefined)?.[0] ?? 'Cibo Drive',
@@ -359,7 +362,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       : Promise.resolve([]);
     const teamResults = team.then(results => { emit(results); return results; });
     const matches = await Promise.all(personal.map(async (entry) => {
-      const roots = selectedFolders(entry);
+      const roots = scopedRoot?[selectedRoot(entry,scopedRoot)]:selectedFolders(entry);
       const failureFor = (root: DriveRoot, partial: boolean) => failures.push({
         source: 'OneDrive · ' + root.name,
         reason: partial ? '일부 OneDrive 검색 결과만 확인했습니다.' : 'OneDrive를 검색하지 못했습니다. 연결 상태를 확인하세요.',
@@ -390,6 +393,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         const add = (item: OneDriveItem) => {
           const query = new URLSearchParams({ root: root.id, item: item.id });
           const hit = {
+            ...(scopedConnection?publicItem(item):{}),
             id: item.id, name: item.name, location: [root.name], source: 'OneDrive · ' + root.name,
             href: '/api/personal-drives/' + entry.id + '/open?' + query,
           };
@@ -608,7 +612,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const signal = AbortSignal.timeout(12000);
     const item = await scope(token.access, signal)(root.id, root.id);
     const writable = hasWriteScope(token) && await isOnPersonalDrive(token.access, item, signal);
-    res.set('Cache-Control', 'private, no-store').json({canRead:true, canCreateFiles:writable, canCreateFolders:writable, canTrashFiles:writable});
+    res.set('Cache-Control', 'private, no-store').json({canRead:true, canCreateFiles:writable, canCreateFolders:writable, canTrashFiles:writable,canEditFiles:writable});
   });
 
   router.post('/:id/folders', async (req, res) => {
@@ -695,6 +699,40 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     });
     await pipeline(response.body!, sizeLimit, res);
   }
+
+  router.post('/:id/file-change',async(req,res)=>{
+    const {item,token,rootId,signal}=await openedItem(req,res,true);
+    if(!item.file || !await isOnPersonalDrive(token,item,signal))throw new HttpError(403,'이 파일을 변경할 수 없습니다.');
+    const version=trashVersion(item);
+    if(!version || req.get('If-Match')!==version)throw new HttpError(409,'파일이 변경됐습니다. 다시 선택하세요.');
+    const change=parse(z.union([z.object({name:z.string()}).strict(),z.object({parent:providerId}).strict()]),req.body,'파일 이름 또는 대상 폴더를 확인하세요.');
+    let patch:{name:string}|{parentReference:{id:string}};
+    if('name' in change){
+      const name=nameOf(change.name);
+      if(/["*:<>?|]/.test(name)||name.endsWith('.'))throw new HttpError(400,'OneDrive에 사용할 수 있는 파일 이름을 입력하세요.');
+      patch={name};
+    }else{
+      const dest=await scope(token,signal)(rootId,change.parent);
+      if(!dest.folder || !await isOnPersonalDrive(token,dest,signal))throw new HttpError(403,'이 폴더로 이동할 수 없습니다.');
+      patch={parentReference:{id:dest.id}};
+    }
+    await transaction(db,async tx=>{
+      const current=await connection(actor(res),findId(req),tx);
+      selectedRoot(current,rootId);
+      await graph.changeFile(token,item.id,version,patch,signal);
+    });
+    res.sendStatus(204);
+  });
+
+  router.get('/:id/download', async (req,res)=>{
+    const {item,token}=await openedFile(req,res);
+    const disconnected=new AbortController();
+    res.once('close',()=>disconnected.abort());
+    const signal=AbortSignal.any([disconnected.signal,AbortSignal.timeout(10*60*1000)]);
+    const response=await graph.content(token,item.id,signal);
+    res.attachment(item.name).set({'Content-Type':'application/octet-stream','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
+    await pipeline(response.body!,res);
+  });
 
   router.get('/:id/thumbnail', async (req, res) => {
     const { item, token, signal } = await openedFile(req, res);

@@ -8,6 +8,7 @@ const fields = 'id,name,folder,file,remoteItem,eTag,cTag,webUrl,parentReference,
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 export const oneDrivePreviewLimit = 16 * 1024 ** 2;
 export function oneDrivePreviewType(mimeType: string | null) {
+  if (mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
   if (mimeType === 'application/pdf') return 'pdf';
   if (mimeType && imageTypes.has(mimeType)) return 'image';
   return null;
@@ -251,6 +252,12 @@ export function oneDrive(
     },
     content(token: string, id: string, signal: AbortSignal) {
       return fetchContent(nodePath(id) + '/content', token, signal);
+    },
+    async changeFile(token:string,id:string,version:string,change:{name:string}|{parentReference:{id:string}},signal:AbortSignal){
+      const data=await request(nodePath(id),token,signal,{method:'PATCH',
+        headers:{'Content-Type':'application/json','If-Match':version},
+        body:JSON.stringify(change)});
+      if(!data || data.id!==id)throw new HttpError(502,'OneDrive 변경 결과를 확인할 수 없습니다.');
     },
     async createFolder(token: string, parent: string, filename: unknown, signal: AbortSignal) {
       const name = nameOf(filename);

@@ -2609,6 +2609,11 @@ test(
     const formattedDoc=docxDialog.frameLocator('iframe[title="DOCX 문서 서식"]');
     await formattedDoc.getByRole('cell',{name:'점검 항목'}).waitFor();
     assert.equal(await docxDialog.getByRole('button',{name:'문서 서식',exact:true}).getAttribute('aria-pressed'),'true');
+    await docxDialog.getByText('1 / 2쪽',{exact:true}).waitFor();
+    await docxDialog.getByRole('button',{name:'다음 쪽',exact:true}).click();
+    await docxDialog.getByText('2 / 2쪽',{exact:true}).waitFor();
+    await docxDialog.getByRole('button',{name:'이전 쪽',exact:true}).click();
+    await docxDialog.getByText('1 / 2쪽',{exact:true}).waitFor();
     await docxDialog.getByRole('button',{name:'DOCX 확대'}).click();
     await docxDialog.getByRole('button',{name:'폭 맞춤'}).click();
     await docxDialog.getByRole('button',{name:'본문만',exact:true}).click();
