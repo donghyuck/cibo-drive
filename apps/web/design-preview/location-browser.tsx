@@ -8,9 +8,10 @@ import {Settings2} from 'lucide-react';
 import {designPreview} from './locations';
 import {useDriveLocale} from '../app/drive-language';
 
-export function DriveConnectionLayout({connection,permissions,children}:{
+export function DriveConnectionLayout({connection,permissions,management,children}:{
   connection?:Pick<StorageRoot,'id'|'name'|'provider'> & {personal?:boolean;agent?:boolean};
   permissions?:ReactNode;
+  management?:(close:()=>void)=>ReactNode;
   children:(trigger?:ReactNode)=>ReactNode;
 }) {
   const {label}=useDriveLocale();
@@ -47,6 +48,7 @@ export function DriveConnectionLayout({connection,permissions,children}:{
       </details>}
       {!connection.personal && <details open><summary>문서 관리</summary><p>Cibo Drive에서 파일 메타데이터와 검색 색인을 관리합니다.</p></details>}
       {show && permissions && <details open><summary>{label('권한','Permissions')}</summary>{permissions}</details>}
+      {show && management?.(close)}
       {connection.agent !== undefined && <details open><summary>에이전트 접근</summary><p>{connection.agent ? '읽기 허용' : '읽기 미허용'}</p></details>}
     </aside>}
   </div>;
