@@ -16,3 +16,4 @@ __pycache__/
 /apps/web/public/pdfjs/
 
 /apps/web/public/docx-reader/
+/apps/web/public/pptx-reader/

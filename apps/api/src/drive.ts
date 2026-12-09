@@ -611,7 +611,7 @@ export function driveRouter(settings: Settings) {
   router.get('/files/:id/preview', async (req, res) => {
     const file = await findFile(req.params.id, res.locals.user.space_id);
     const ext = extname(file.name).toLowerCase();
-    if (!['.pdf', '.md', '.txt', '.docx'].includes(ext))
+    if (!['.pdf', '.md', '.txt', '.docx', '.pptx'].includes(ext))
       throw new HttpError(415, '미리보기를 지원하지 않는 형식입니다.');
     const cached = await previews.acquire(objectIdentity(file.storage_id, file.object_key), () =>
       original(file),

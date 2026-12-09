@@ -140,6 +140,7 @@
 .workspace[data-team-documents] .folder-top .workspace-hero-backdrop{border-radius:inherit;overflow:hidden}
 .workspace[data-team-documents] .folder-top.workspace-hero .crumbs button{color:var(--ink)}
 .workspace[data-team-documents] .grid .file-grid-card .file-icon{height:176px}
+.workspace[data-team-documents] .grid .file-grid-card .slide-cover {object-fit:contain;object-position:center}
 
 /* Align the path and commands to the same working width as the file list. */
 .workspace[data-team-documents] .content>.folder-top.workspace-hero{
@@ -171,7 +172,7 @@
 .workspace[data-team-documents] .file-table-scroll{background:var(--td-panel);border-radius:12px;padding:0}
 .workspace[data-team-documents] .file-table .file-table-thumb svg.lucide-folder{fill:#efbc50;color:#b88529}
 .workspace[data-team-documents] .file-table [data-catalog-selected=true] .item-menu{opacity:1}
-.workspace[data-team-documents] .td-selection a{display:inline-flex;align-items:center;gap:5px;color:inherit;padding:5px 8px}
+.workspace[data-team-documents] .td-selection a{display:inline-flex;flex:none;white-space:nowrap;text-decoration:none;align-items:center;gap:5px;color:inherit;padding:5px 8px}
 @container team-documents (max-width:640px){.workspace[data-team-documents] .content>.folder-top.workspace-hero{min-height:106px}}
 
 .workspace[data-team-documents] .td-tile-pick input{opacity:0}

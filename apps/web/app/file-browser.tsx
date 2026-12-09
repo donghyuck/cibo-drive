@@ -181,7 +181,8 @@ export function FileBrowser({
   const keyword = keywordView ? explorerKeyword : driveKeyword;
   const selectTopic = (label:string)=>{setTopicPair(undefined);setExplorerKeyword(label);};
   const setKeyword = keywordView ? selectTopic : setDriveKeyword;
-  const teamView = mode==='files' && !personalPreview;
+  const teamFolder = mode==='files' && !personalPreview;
+  const teamView = teamFolder || keywordView;
   const uploadAllowed = writable && !roots.find(root=>root.id===trail[0]?.id)?.writesPaused;
   const [details,setDetails]=useState(false);
   const [inspectedId,setInspectedId]=useState<string>();
@@ -543,7 +544,7 @@ export function FileBrowser({
     Number(!!keywordFilter) + Number(!!catalogFilter) + Number(!!currentProject);
   const effectiveFilter = keywordView ? '전체' : filter;
   const showWorkspaceImage = !keywordView && !searchQuery && (!personalPreview || !current.parent_id);
-  const selectionKey = JSON.stringify([current.id,mode,filenameQuery,keywordFilter,relatedKey,searchScope,filter,catalogFilter,currentProject]);
+  const selectionKey = JSON.stringify([current.id,mode,filenameQuery,keywordFilter,relatedKey,scopedFolder,searchScope,filter,catalogFilter,currentProject]);
   useEffect(()=>{setFileInformation(null);setInspectedId(undefined);},[selectionKey,active,grid,desktopList]);
   useEffect(()=>{
     setSelecting(false);
@@ -554,7 +555,7 @@ export function FileBrowser({
       (keywordView || ((!catalogFilter || (!item.folder && matchesCatalog(item.document_type,catalogFilter))) &&
         (!currentProject || item.project===currentProject))))
     .sort((a, b) => {
-      if (searchQuery && sortKey==='name' && !descending) return 0;
+      if (searchQuery && !keywordView && sortKey==='name' && !descending) return 0;
       if (a.folder !== b.folder) return Number(b.folder) - Number(a.folder);
       let order = 0;
       if (sortKey === 'date') order = (a.registered_at ?? '').localeCompare(b.registered_at ?? '');
@@ -679,7 +680,7 @@ export function FileBrowser({
           setDragging(false);
       }}
     >
-      {active && <DriveTooltips team={mode==='files'}/>}
+      {active && <DriveTooltips team={mode==='files' || keywordView}/>}
       <div className="workspace-flow" inert={!!preview && active}>
       <div hidden={mode !== 'evidence'}>
         <EvidenceSearch key={previewScope} previewScope={previewScope} roots={roots} active={active && mode === 'evidence'} initialDocumentType={catalogFilter}
@@ -689,14 +690,14 @@ export function FileBrowser({
       <div className="content">
         {(!keywordView || current.parent_id) && <WorkspaceHero scene={showWorkspaceImage ? (personalPreview ? 'keywords' : 'drive') : undefined} className="folder-top"
           root={current.parent_id===null}>
-        {!teamView && !designPreview && mode === 'files' && roots.length > 1 && <label className="drive-root-picker">
+        {!teamFolder && !designPreview && mode === 'files' && roots.length > 1 && <label className="drive-root-picker">
           <span>{label('저장소','Storage')}</span>
           <select className="form-select" value={trail[0].id} disabled={busy}
             onChange={event => onSelectRoot(event.target.value)}>
             {roots.map(root => <option key={root.id} value={root.id}>{root.name}</option>)}
           </select>
         </label>}
-        <div className={teamView ? "team-path-and-guide" : "path-only"}>
+        <div className={teamFolder ? "team-path-and-guide" : "path-only"}>
         <nav className="crumbs" aria-label={label('폴더 경로','Folder path')}>
           <button
             className="path-shortcut"
@@ -731,10 +732,10 @@ export function FileBrowser({
           {trail.map((part, i) => (
             <span key={part.id}>
               {i > 0 && <ChevronRight size={14} />}{' '}
-              {teamView && i===0 && roots.some(root=>root.id===part.id) ? (
+              {teamFolder && i===0 && roots.some(root=>root.id===part.id) ? (
                 <TeamDrivePicker roots={roots} current={part.id} disabled={busy} choose={onSelectRoot}/>
               ) : i === trail.length - 1 ? (
-                teamView?<PathPicker name={part.name} ancestors={trail.slice(0,-1).reverse()} childrenFolders={folder.entries.filter(item=>item.folder)} navigate={navigate}/>:<span aria-current="page">{part.name}</span>
+                teamFolder?<PathPicker name={part.name} ancestors={trail.slice(0,-1).reverse()} childrenFolders={folder.entries.filter(item=>item.folder)} navigate={navigate}/>:<span aria-current="page">{part.name}</span>
               ) : (
                 <button
                   disabled={busy}
@@ -753,7 +754,7 @@ export function FileBrowser({
             </span>
           ))}
         </nav>
-        {teamView && firstQuestion}
+        {teamFolder && firstQuestion}
         </div>
         {!keywordView && <div className="cover">
           <div className="heading">
@@ -770,7 +771,7 @@ export function FileBrowser({
                 </p>
               </div>
             </div>
-            {teamView && <div className="td-head-tools">
+            {teamFolder && <div className="td-head-tools">
               <button type="button" onClick={()=>searchFolder?.(current.id)}><Search size={15}/>{label('지식검색','Knowledge search')}</button>
               {canClassify && <>
                 <button type="button" ref={moreActions.trigger} popoverTarget={moreActions.id} aria-expanded={moreActions.open} aria-controls={moreActions.id} aria-label="추가 작업" title="추가 작업" className="td-more-trigger"><Ellipsis size={18}/></button>
@@ -782,7 +783,7 @@ export function FileBrowser({
                 <button disabled={!uploadAllowed || busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');picker.current?.click();}}><Upload size={16}/>{label('파일 올리기','Upload files')}</button>
               </div></details>}
             </div>}
-            {teamView && connectionTrigger}
+            {teamFolder && connectionTrigger}
             <div className="actions drive-heading-actions">
               {writable && !keywordView && <>
                   {designPreview && <button onClick={()=>searchFolder?.(current.id)}>이 폴더에서 검색</button>}
@@ -810,7 +811,7 @@ export function FileBrowser({
                     }}
                   />
               </>}
-              {!teamView && connectionTrigger}
+              {!teamFolder && connectionTrigger}
             </div>
           </div>
         </div>}
@@ -827,16 +828,17 @@ export function FileBrowser({
           folderName={current.name} scope={topicScope} onScopeChange={scope=>{setTopicPair(undefined);setTopicScope(scope);}}
           selected={keywordFilter} paired={relatedKey} onSelect={selectTopic}
           onPair={label=>setTopicPair(label ? {scope:pairScope,label} : undefined)}/>}
-        {(!keywordView || searchQuery) && <div className={keywordView ? 'tools keyword-results-tools' : 'tools drive-controls workspace-action-bar'} data-filters-open={filtersOpen}>
-          {keywordView ? <div className="keyword-results-heading">
+        {(!keywordView || searchQuery) && <div className="tools drive-controls workspace-action-bar" data-filters-open={filtersOpen}>
+          {keywordView && <div className="keyword-results-heading">
             <h2 id="keyword-results-title">{label('관련 문서','Related documents')}</h2>
             <p role="status">{remote?.query===searchQuery && !remote.error
               ? label(`‘${shownTopic}’ · 표시된 파일 ${visible.length}개`,
                 `“${shownTopic}” · ${visible.length} ${visible.length===1 ? 'file' : 'files'} shown`)
               : shownTopic}</p>
-          </div> : teamView && chosen.length ? <div className="file-search-controls td-action-slot"><TeamSelectionActions share={setSharing} key={chosen.map(i=>i.id).join(',')} items={chosen} writable={writable} reprocess={canClassify && !requesting && !requested.length?enqueueCatalog:undefined}
+          </div>}
+          {teamView && chosen.length ? <div className="file-search-controls td-action-slot"><TeamSelectionActions share={setSharing} key={chosen.map(i=>i.id).join(',')} items={chosen} writable={writable} reprocess={canClassify && !requesting && !requested.length?enqueueCatalog:undefined}
             clear={()=>setSelected([])} open={item=>item.folder?navigate(item.id,item):openPreview(item)} folderId={current.id} rootId={trail[0].id}
-            refresh={()=>{setRevision(n=>n+1);return read(current.id).then(updated=>setFolder(previous=>previous.current.id===updated.current.id?updated:previous))}} notify={message=>notify({message})}/></div> : <div className="file-search-controls">
+            refresh={()=>{setRevision(n=>n+1);return read(current.id).then(updated=>setFolder(previous=>previous.current.id===updated.current.id?updated:previous))}} notify={message=>notify({message})}/></div> : !keywordView && <div className="file-search-controls">
             {teamView && itemTypeControls}
             <select className="form-select drive-search-scope" id={filterPanelId+'-scope'} aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
               <option value="folder">{label('현재 폴더와 하위 폴더','This folder and subfolders')}</option><option value="space">{label('팀 전체','Entire workspace')}</option>
@@ -877,9 +879,11 @@ export function FileBrowser({
             </div>}
           </div>}
           <div className="display">
-            {mode==='files' && <button type="button" aria-label="목록 새로고침" title="목록 새로고침" disabled={busy} onClick={()=>void perform(async()=>{
-              setFolder(await read(current.id));setRevision(n=>n+1);
-            })}><RefreshCw size={16} aria-hidden/></button>}
+            <button type="button" aria-label="목록 새로고침" title="목록 새로고침" disabled={busy} onClick={()=>void perform(async()=>{
+              if (keywordView) setRemote(undefined);
+              else setFolder(await read(current.id));
+              setRevision(n=>n+1);
+            })}><RefreshCw size={16} aria-hidden/></button>
             <div className="drive-sort-fields" id={keywordView ? undefined : filterPanelId+'-sort'}>
               <label className="file-sort-label">
                 <select className="form-select" aria-label={label('정렬 기준','Sort by')} value={sortKey} onChange={event => setSort(event.target.value as FileSortKey)}>
@@ -949,7 +953,7 @@ export function FileBrowser({
                       }
                     >
                       {item.folder ? (grid ? <span className="cover-glyph" aria-hidden="true"><FolderIcon/></span> : <FolderIcon/>)
-                        : <DocumentArt name={item.name} className="art-thumbnail"
+                        : <DocumentArt name={item.name} className={type==='PPTX' ? 'art-thumbnail slide-cover' : 'art-thumbnail'}
                             src={item.thumbnail?.image ? '/api/files/'+item.id+'/thumbnail' : undefined}/>}
                     </span>
                     <span className="filename">
@@ -1047,7 +1051,7 @@ export function FileBrowser({
             )}
           </div>
         )}</div>
-        {teamView && details && <TeamDocumentDetails selected={inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
+        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails selected={inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
       </div>
       </div>
       </div>

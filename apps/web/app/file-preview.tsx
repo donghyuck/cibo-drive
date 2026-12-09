@@ -13,10 +13,11 @@ import { api } from './drive-api';
 import { MarkdownReader } from './markdown-reader';
 
 const PdfReader = dynamic(() => import('./pdf-reader').then(mod=>mod.PdfReader),{ssr:false});
+const PptxReader = dynamic(() => import('./pptx-reader').then(mod=>mod.PptxReader),{ssr:false});
 const DocxReader = dynamic(() => import('./docx-reader').then(mod=>mod.DocxReader),{ssr:false});
 type Preview =
   | { kind: 'docx'; blob: Blob }
-  | { kind: 'pptx' }
+  | { kind: 'pptx'; blob: Blob }
   | { kind: 'epub' }
   | { kind: 'pdf' }
   | { kind: 'markdown' }
@@ -112,7 +113,6 @@ export function FilePreview({
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
-      if (ext === 'pptx') { setPreview({kind:'pptx'}); return; }
       if (ext === 'epub') {
         setPreview({ kind: 'epub' });
         return;
@@ -138,9 +138,9 @@ export function FilePreview({
         if (!signal.aborted) setPreview({ kind: 'pdf' });
         return;
       }
-      if(ext==='docx'){
+      if(ext==='docx' || ext==='pptx'){
         const blob=await response.blob();
-        if(!signal.aborted)setPreview({kind:'docx',blob});
+        if(!signal.aborted)setPreview({kind:ext,blob});
         return;
       }
       const text=await response.text();
@@ -175,7 +175,7 @@ export function FilePreview({
           </small>
           <h2 id="preview-title">{file.name}</h2>
         </div>
-        {(ext==='pdf' || ext==='docx') && <div className="pdf-header-tools" ref={setPdfTools}/>}
+        {(ext==='pdf' || ext==='docx' || ext==='pptx') && <div className="pdf-header-tools" ref={setPdfTools}/>}
         <div className="preview-actions">
           <button type="button" className="reader-mode-trigger" popoverTarget={modeId} aria-label="문서 보기 방식" title="문서 보기 방식" onClick={e=>{
               const rect=e.currentTarget.getBoundingClientRect();const menu=modeMenu.current;
@@ -191,9 +191,9 @@ export function FilePreview({
             else { setCatalog(false); setVersions(false); setSources(false); }
           }}
         >
-          {ext==='pptx'?'슬라이드 본문':'원본 보기'}
+          {ext==='pptx'?'슬라이드 보기':'원본 보기'}
         </button>
-        {ext !== 'epub' && ext !== 'pptx' && (
+        {ext !== 'epub' && (
           <button
             aria-pressed={!catalog && !versions && sources}
             onClick={() => {
@@ -292,7 +292,7 @@ export function FilePreview({
             writable={writable}
             onRestored={onRestored}
           />
-        ) : sources || preview?.kind === 'pptx' ? (
+        ) : sources ? (
           <DocumentSources slides={ext==='pptx'}
             source={source}
             fileId={file.id}
@@ -307,6 +307,9 @@ export function FilePreview({
           <ContentSkeleton layout="article" label="파일을 불러오는 중…"/>
         ) : preview.kind === 'error' ? (
           null
+        ) : preview.kind === 'pptx' ? (
+          <PptxReader blob={preview.blob} initialPage={source?.start} controlsTarget={pdfTools}
+            close={close} showText={()=>setSources(true)}/>
         ) : preview.kind === 'docx' ? (
           <DocxReader blob={preview.blob} controlsTarget={pdfTools} night={night} close={close}/>
         ) : preview.kind === 'epub' ? (

@@ -163,7 +163,7 @@ export async function thumbnailNext(
     if (!job) return false;
     let image: Buffer | null = null;
     const ext = extname(job.name).toLowerCase();
-    if (['.pdf', '.epub', '.docx'].includes(ext)) {
+    if (['.pdf', '.epub', '.docx', '.pptx'].includes(ext)) {
       try {
         const result = await parse<{ image?: string }>(
           await read(job.key, job.storage_id, client),

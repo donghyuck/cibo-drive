@@ -485,7 +485,7 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
   color: var(--keyword-foreground);
   font-size: .82rem;
 }
-.keyword-results-tools { gap: 10px 16px; }
+.keyword-results-heading:has(+ .td-action-slot) { grid-column: 1 / -1; }
 .keyword-results-heading { min-width: 0; }
 .keyword-results-heading h2 { margin: 0; font-size: 1.12rem; }
 .keyword-results-heading p { margin: .25rem 0 0; color: var(--muted); overflow-wrap: anywhere; }
@@ -494,7 +494,6 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
   .keyword-intro { gap: 10px; }
   .keyword-intro p { font-size: .88rem; }
   .keyword-intro-icon { width: 40px; height: 40px; }
-  .keyword-results-tools { align-items: flex-start; flex-direction: column; }
 }
 .keyword-cloud {
   display: flex;
