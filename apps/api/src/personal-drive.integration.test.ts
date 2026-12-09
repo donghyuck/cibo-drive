@@ -4,6 +4,8 @@ import { EventEmitter, once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import express from 'express';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import { chromium } from 'playwright-core';
 import { migrate } from './database.js';
@@ -47,6 +49,10 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     ['far-file', file('far-file', 'budget-far.txt', 'far-folder', '/drive/root:/'+encodeURIComponent('문서 Archive'))],
     ['wrong-ancestor', file('wrong-ancestor', 'budget-wrong-ancestor.txt', 'other', '/drive/root:/'+encodeURIComponent('문서'))],
   ]);
+  const docxType='application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const python=process.env.CIBO_EXTRACT_PYTHON || fileURLToPath(new URL('../extraction/.venv/bin/python',import.meta.url));
+  const docx=Buffer.from(JSON.parse(execFileSync(python,[fileURLToPath(new URL('../fixtures/work-documents.py',import.meta.url))],{encoding:'utf8'}))[1],'base64');
+  items.set('word-sample',{...file('word-sample','쪽 구분.docx','chosen'),file:{mimeType:docxType},size:docx.length});
   const trashed: string[] = [];
   const recycleBin = new Set<string>();
   let uploaded = false, attempts = 0, farFolderReads = 0, uploadAttempts = 0;
@@ -136,6 +142,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
       ] });
     }
     if (path.includes('/second/search(')) return Response.json({ value: [items.get('second-file')] });
+    if(path==='/v1.0/me/drive/items/word-sample/content')return new Response(docx,{headers:{'Content-Type':docxType}});
     if (path === '/v1.0/me/drive/items/second-file/content')
       return new Response(null, { status: 302, headers: { Location: 'https://my.microsoftpersonalcontent.com/preview' } });
     if (path.startsWith('/v1.0/me/drive/items/second-file/thumbnails/'))
@@ -267,6 +274,16 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   const opened = await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=inside', { maxRedirects:0 });
   assert.equal(opened.status(), 303);
   assert.equal(opened.headers().location,'https://onedrive.live.com/?id=inside');
+  await page.getByRole('button',{name:'쪽 구분.docx',exact:true}).click();
+  const wordDialog=page.getByRole('dialog',{name:'쪽 구분.docx 미리보기'});
+  await wordDialog.getByText('1 / 2쪽',{exact:true}).waitFor();
+  await wordDialog.getByRole('button',{name:'다음 쪽',exact:true}).click();
+  await wordDialog.getByText('2 / 2쪽',{exact:true}).waitFor();
+  await wordDialog.getByRole('button',{name:'미리보기 닫기',exact:true}).click();
+  const download=await owner.request.get(origin+'/api/personal-drives/'+id+'/download?root=chosen&item=word-sample');
+  assert.equal(download.status(),200);
+  assert.match(download.headers()['content-disposition'],/^attachment/);
+  assert.deepEqual(await download.body(),docx);
   const outside = await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=excluded', { maxRedirects:0 });
   assert.equal(outside.status(), 404);
 

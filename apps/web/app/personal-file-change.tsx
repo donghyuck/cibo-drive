@@ -5,7 +5,7 @@ type Item={id:string;name:string;trashVersion?:string|null};
 type Place={id:string;name:string;folder:boolean};
 type Listing={entries:Place[];cursor:string|null};
 
-export function PersonalFileChange({mode,items,path,root,close,changed}:{mode:'name'|'move';items:Item[];path:string;root:Place;close:()=>void;changed:(ids:string[])=>void}){
+export function PersonalFileChange({mode,items,path,root,close,changed}:{mode:'name'|'move';items:Item[];path:string;root:Place;close:()=>void;changed:(ids:string[],message?:string)=>void}){
   const dialog=useRef<HTMLDialogElement>(null);
   const [name,setName]=useState(items[0].name);
   const [trail,setTrail]=useState([root]);
@@ -33,7 +33,10 @@ export function PersonalFileChange({mode,items,path,root,close,changed}:{mode:'n
         done.push(item.id);
       }
       changed(done);close();
-    }catch(e){setError((done.length?done.length+'개 완료 · ':'')+(e as Error).message);if(done.length)changed(done)}
+    }catch(e){
+      const message=(e as Error).message;
+      if(done.length){changed(done,done.length+'개 완료 · '+message);close()}else setError(message);
+    }
     finally{setBusy(false)}
   }
   return <dialog ref={dialog} className="ux-dialog" aria-label={mode==='name'?'이름 변경':'파일 이동'} onCancel={e=>{e.preventDefault();if(!busy)close()}}>
