@@ -377,6 +377,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
     'list_mail_folders',
     'read_file_text',
     'read_mail',
+    'search_document_notes',
     'search_files',
     'search_mail',
     'search_passages',
@@ -428,6 +429,24 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const saved = await upload('회의록.md', data);
   assert.equal(saved.status, 201);
   const { id } = await saved.json();
+  const notePath='files/'+id+'/notes';
+  const noteRes=await post(notePath,member,{title:'책 소개',body:'미키 할러의 사건을 해리 보슈가 검토합니다.'});
+  assert.equal(noteRes.status,201);
+  const noteId=(await noteRes.json()).id;
+  const hitNotes=(await (await request('search?q='+encodeURIComponent('미키 할러 해리 보슈')+'&cards=1&folders=1',member)).json());
+  assert.equal(hitNotes.length,1);
+  assert.equal(hitNotes[0].note_match.id,noteId);
+  const cited=await readTool('search_document_notes',{fileId:id,query:'해리 보슈'});
+  assert.equal(cited.results[0].sourceType,'document_note');
+  assert.equal(cited.results[0].citationUrl,origin+'/notes?id='+noteId);
+  assert.equal((await request('notes/'+noteId,master)).status,403);
+  const sourceNote=await (await request('notes/'+noteId,member)).json();
+  assert.equal(sourceNote.title,'책 소개');
+  assert.equal((await request('notes/'+noteId,member,{method:'PATCH',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({title:'책 소개',body:'미키 할러와 해리 보슈',expectedUpdatedAt:sourceNote.updatedAt})})).status,204);
+  assert.equal((await request('notes/'+noteId,member,{method:'DELETE'})).status,204);
+  assert.deepEqual((await readTool('search_document_notes',{fileId:id})).results,[]);
+
   const extractOne = () =>
     extractNext(db, async (key) => {
       const object = await s3.send(

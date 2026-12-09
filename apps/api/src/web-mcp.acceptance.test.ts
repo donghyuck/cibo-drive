@@ -1339,6 +1339,17 @@ test(
     assert.equal(await chip.getAttribute('aria-pressed'),'true');
     await nestedHit.waitFor();
     await taxonomySearch.getByRole('status').filter({hasText:'표시된 파일 1개'}).waitFor();
+    await button(taxonomySearch,'개정.txt 작업').click();
+    await button(taxonomySearch,'상세정보').click();
+    const notesPanel=taxonomySearch.getByRole('region',{name:'문서 노트'});
+    await notesPanel.getByRole('button',{name:'노트 추가'}).click();
+    await notesPanel.getByLabel('제목',{exact:true}).fill('편집자 소개');
+    await notesPanel.getByLabel('본문',{exact:true}).fill('문서 노트 테스트 미키 할러 해리 보슈');
+    await notesPanel.getByRole('button',{name:'저장',exact:true}).click();
+    await notesPanel.getByText('편집자 소개',{exact:true}).click();
+    await notesPanel.getByText('문서 노트 테스트 미키 할러 해리 보슈',{exact:true}).waitFor();
+    await button(taxonomySearch,'세부 정보 닫기').click();
+
     await button(taxonomySearch,'목록 보기').click();
     const keywordTable=taxonomySearch.getByRole('table',{name:'파일 목록'});
     const keywordPick=taxonomySearch.getByRole('checkbox',{name:'개정.txt 선택',exact:true});
