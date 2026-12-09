@@ -51,6 +51,9 @@ def report_docx():
         archive.writestr("word/document.xml",
                          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
                          + "".join(f"<w:p><w:r><w:t>{escape(p)}</w:t></w:r></w:p>" for p in paras)
+                         + '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="4200"/></w:tblGrid><w:tr>'
+                         + '<w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>점검 항목</w:t></w:r></w:p></w:tc>'
+                         + '<w:tc><w:p><w:r><w:t>확인 결과</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
                          + "</w:body></w:document>")
     return out.getvalue()
 

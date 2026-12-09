@@ -13,7 +13,9 @@ import { api } from './drive-api';
 import { MarkdownReader } from './markdown-reader';
 
 const PdfReader = dynamic(() => import('./pdf-reader').then(mod=>mod.PdfReader),{ssr:false});
+const DocxReader = dynamic(() => import('./docx-reader').then(mod=>mod.DocxReader),{ssr:false});
 type Preview =
+  | { kind: 'docx'; blob: Blob }
   | { kind: 'epub' }
   | { kind: 'pdf' }
   | { kind: 'markdown' }
@@ -134,12 +136,12 @@ export function FilePreview({
         if (!signal.aborted) setPreview({ kind: 'pdf' });
         return;
       }
-      const text =
-        ext === 'docx'
-          ? await (
-              await import('./docx-text')
-            ).docxText(await response.blob(), signal)
-          : await response.text();
+      if(ext==='docx'){
+        const blob=await response.blob();
+        if(!signal.aborted)setPreview({kind:'docx',blob});
+        return;
+      }
+      const text=await response.text();
       if (!signal.aborted)
         setPreview({
           kind: 'text',
@@ -167,11 +169,11 @@ export function FilePreview({
           {ext==='pdf' && <FileText className="preview-pdf-icon" size={18} aria-hidden/>}
           <small>
             {ext?.toUpperCase()} ·{' '}
-            {source && !changedSource ? sourceLocation(source) : ext === 'docx' ? '본문 미리보기' : '미리보기'}
+            {source && !changedSource ? sourceLocation(source) : '미리보기'}
           </small>
           <h2 id="preview-title">{file.name}</h2>
         </div>
-        {ext==='pdf' && <div className="pdf-header-tools" ref={setPdfTools}/>}
+        {(ext==='pdf' || ext==='docx') && <div className="pdf-header-tools" ref={setPdfTools}/>}
         <div className="preview-actions">
           <button type="button" className="reader-mode-trigger" popoverTarget={modeId} aria-label="문서 보기 방식" title="문서 보기 방식" onClick={e=>{
               const rect=e.currentTarget.getBoundingClientRect();const menu=modeMenu.current;
@@ -215,9 +217,9 @@ export function FilePreview({
         </button>
       </div>
           <div className="reader-outline-host" ref={setOutlineTarget} />
-          {!catalog && !versions && !sources && preview && ['pdf','markdown','text'].includes(preview.kind) && <div className="preview-reading-prefs">
+          {!catalog && !versions && !sources && preview && ['pdf','markdown','text','docx'].includes(preview.kind) && <div className="preview-reading-prefs">
             <button type="button" aria-label="어두운 배경" title="읽기 배경 전환" aria-pressed={night} onClick={()=>setNight(!night)}>{night?<Sun size={17}/>:<Moon size={17}/>}</button>
-            {preview.kind!=='pdf' && <><button title="글자 작게" aria-label="글자 작게" disabled={fontSize<=14} onClick={()=>setFontSize(fontSize-2)}>가−</button><button title="글자 크게" aria-label="글자 크게" disabled={fontSize>=28} onClick={()=>setFontSize(fontSize+2)}>가+</button></>}
+            {preview.kind!=='pdf' && preview.kind!=='docx' && <><button title="글자 작게" aria-label="글자 작게" disabled={fontSize<=14} onClick={()=>setFontSize(fontSize-2)}>가−</button><button title="글자 크게" aria-label="글자 크게" disabled={fontSize>=28} onClick={()=>setFontSize(fontSize+2)}>가+</button></>}
           </div>}
           <div className="reader-info-action">
             <button ref={infoButton} type="button" className="icon" aria-label="파일 정보" title="파일 정보"
@@ -303,6 +305,8 @@ export function FilePreview({
           <ContentSkeleton layout="article" label="파일을 불러오는 중…"/>
         ) : preview.kind === 'error' ? (
           null
+        ) : preview.kind === 'docx' ? (
+          <DocxReader blob={preview.blob} controlsTarget={pdfTools} night={night} close={close}/>
         ) : preview.kind === 'epub' ? (
           <EpubReader
             singlePage

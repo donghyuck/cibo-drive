@@ -2604,6 +2604,18 @@ test(
       });
       await button(rootPage, sample.name + ' 미리보기').waitFor();
     }
+    await button(rootPage,workSamples[2].name+' 미리보기').click();
+    const docxDialog=rootPage.getByRole('dialog',{name:workSamples[2].name});
+    const formattedDoc=docxDialog.frameLocator('iframe[title="DOCX 문서 서식"]');
+    await formattedDoc.getByRole('cell',{name:'점검 항목'}).waitFor();
+    assert.equal(await docxDialog.getByRole('button',{name:'문서 서식',exact:true}).getAttribute('aria-pressed'),'true');
+    await docxDialog.getByRole('button',{name:'DOCX 확대'}).click();
+    await docxDialog.getByRole('button',{name:'폭 맞춤'}).click();
+    await docxDialog.getByRole('button',{name:'본문만',exact:true}).click();
+    await docxDialog.locator('pre').filter({hasText:workSamples[2].answer}).waitFor();
+    await docxDialog.getByRole('button',{name:'문서 서식',exact:true}).click();
+    await formattedDoc.getByRole('cell',{name:'확인 결과'}).waitFor();
+    await docxDialog.getByRole('button',{name:/돌아가기/}).click();
     await button(rootPage,'목록 보기').click();
     for (const sample of workSamples.slice(0,2))
       await rootPage.getByRole('checkbox',{name:sample.name+' 선택',exact:true}).check();
