@@ -16,6 +16,7 @@ const PdfReader = dynamic(() => import('./pdf-reader').then(mod=>mod.PdfReader),
 const DocxReader = dynamic(() => import('./docx-reader').then(mod=>mod.DocxReader),{ssr:false});
 type Preview =
   | { kind: 'docx'; blob: Blob }
+  | { kind: 'pptx' }
   | { kind: 'epub' }
   | { kind: 'pdf' }
   | { kind: 'markdown' }
@@ -111,6 +112,7 @@ export function FilePreview({
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
+      if (ext === 'pptx') { setPreview({kind:'pptx'}); return; }
       if (ext === 'epub') {
         setPreview({ kind: 'epub' });
         return;
@@ -189,9 +191,9 @@ export function FilePreview({
             else { setCatalog(false); setVersions(false); setSources(false); }
           }}
         >
-          원본 보기
+          {ext==='pptx'?'슬라이드 본문':'원본 보기'}
         </button>
-        {ext !== 'epub' && (
+        {ext !== 'epub' && ext !== 'pptx' && (
           <button
             aria-pressed={!catalog && !versions && sources}
             onClick={() => {
@@ -290,8 +292,8 @@ export function FilePreview({
             writable={writable}
             onRestored={onRestored}
           />
-        ) : sources ? (
-          <DocumentSources
+        ) : sources || preview?.kind === 'pptx' ? (
+          <DocumentSources slides={ext==='pptx'}
             source={source}
             fileId={file.id}
             writable={writable}

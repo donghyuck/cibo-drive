@@ -2732,6 +2732,69 @@ test(
     assert.equal((await db.query('SELECT 1 FROM doc_cmp_sctn WHERE artcl_idntfr=$1', [proposal])).rowCount, 0);
     const updated = await compare(workSamples[0], workSamples[0].question);
     assert.deepEqual(updated.book.evidence, []);
+    // A presentation whose file order differs from its visible slide order.
+    const deck=execFileSync(fixturePython,['-c',`
+import io,sys,zipfile
+buf=io.BytesIO()
+with zipfile.ZipFile(buf,'w') as z:
+    z.writestr('ppt/presentation.xml','<p:presentation xmlns:p="urn:p" xmlns:r="urn:r"><p:sldIdLst><p:sldId r:id="b"/><p:sldId r:id="a"/><p:sldId r:id="c"/></p:sldIdLst></p:presentation>')
+    z.writestr('ppt/_rels/presentation.xml.rels','<Relationships>'+''.join(f'<Relationship Id="{key}" Type="urn:r/slide" Target="slides/slide{i}.xml"/>' for i,key in enumerate('abc',1))+'</Relationships>')
+    for i,text in enumerate(['공유 결론','발표 개요','숨긴 본문'],1):
+        z.writestr(f'ppt/slides/slide{i}.xml',f'<sld show="{int(i!=3)}"><cSld><spTree><sp><txBody><p><r><t>{text}</t></r></p></txBody></sp></spTree></cSld></sld>')
+sys.stdout.buffer.write(buf.getvalue())
+`]);
+    await rootPage.goto(origin);
+    await openTeamDrive(rootPage);
+    await button(rootPage,'목록 보기').click();
+    const deckName='외부 공유 시험.pptx';
+    await rootPage.getByLabel('업로드할 파일',{exact:true}).setInputFiles({
+      name:deckName,mimeType:'application/vnd.openxmlformats-officedocument.presentationml.presentation',buffer:deck,
+    });
+    const deckRow=rootPage.getByRole('row').filter({hasText:deckName});
+    await deckRow.locator('.document-format-icon').getByText('PPTX').waitFor();
+    assert.equal(await deckRow.evaluate(row=>row.getBoundingClientRect().height),50);
+    await button(rootPage,'격자 보기').click();
+    const deckCard=rootPage.locator('.file-grid-card').filter({hasText:deckName});
+    await deckCard.locator('.document-format-icon').getByText('PPTX').waitFor();
+    await button(rootPage,deckName+' 작업').click();
+    await button(rootPage,'상세정보').click();
+    const inspector=rootPage.getByRole('complementary',{name:'선택 세부 정보'});
+    await inspector.locator('.document-format-icon').getByText('PPTX').waitFor();
+    await inspector.getByRole('button',{name:'세부 정보 닫기'}).click();
+    await button(rootPage,'목록 보기').click();
+    while (await extractNext(db, async key =>
+      (await s3.send(new GetObjectCommand({Bucket:bucket,Key:key}))).Body as Readable)) {}
+    await button(rootPage,deckName+' 미리보기').click();
+    const slides=rootPage.locator('.source-sections article');
+    await slides.first().waitFor();
+    assert.deepEqual(await slides.locator('pre').allTextContents(),['발표 개요','공유 결론']);
+    await rootPage.keyboard.press('Escape');
+    await button(rootPage,deckName+' 작업').click();
+    await button(rootPage,'외부 공유').click();
+    const shareDialog=rootPage.getByRole('dialog',{name:'외부 공유',exact:true});
+    await shareDialog.getByLabel('만료 시각').fill('14:30');
+    await shareDialog.getByRole('button',{name:'링크 만들기'}).click();
+    const address=shareDialog.getByLabel('외부 공유 주소');
+    const visitor=await browser.newPage();
+    visitor.setDefaultTimeout(8000);
+
+    await visitor.goto(await address.inputValue());
+    await visitor.getByText(/슬라이드 1.*발표 개요.*슬라이드 2.*공유 결론/s).waitFor();
+    assert.equal(await visitor.getByRole('button',{name:'원본 다운로드'}).count(),0);
+    await button(rootPage,'접근 이력 새로고침').click();
+    await shareDialog.getByText('접근 이력 · 최근 1건').click();
+    await shareDialog.getByText('열람 요청 · 허용').waitFor();
+    await button(rootPage,'공유 취소').click();
+    await shareDialog.getByText('공유를 취소했습니다.').waitFor();
+    await visitor.reload();
+    await visitor.getByText(/공유가 종료/).waitFor();
+    await shareDialog.getByLabel('원본 다운로드 허용').check();
+    await button(rootPage,'링크 만들기').click();
+    await visitor.goto(await address.inputValue());
+    const [downloadedDeck]=await Promise.all([visitor.waitForEvent('download'),button(visitor,'원본 다운로드').click()]);
+    assert.deepEqual(await readFile(await downloadedDeck.path()),deck);
+    await visitor.close();
+    await button(rootPage,'외부 공유 닫기').click();
     await rootPage.close();
   },
 );

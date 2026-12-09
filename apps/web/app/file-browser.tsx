@@ -4,7 +4,7 @@ import {PathPicker} from './path-picker';
 import {useAnchoredPopover} from './anchored-popover';
 import {TeamSelectionActions} from './team-selection-actions';
 import {DriveTooltips} from './drive-tooltips';
-import { LoadingImage } from './loading-image';
+import { DocumentArt } from './document-art';
 import {FileLayoutSwitch, CloseButton} from './workspace-buttons';
 import {UploadProgressButton,type UploadState} from './upload-progress-button';
 import { useDriveLocale } from './drive-language';
@@ -25,7 +25,6 @@ import {
   ArrowDownAZ,
   ArrowUpZA,
   ChevronRight,
-  FileText,
   Folder as FolderIcon,
   FolderPlus,
   Home,
@@ -35,6 +34,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { FileActions, type FileAction } from './file-actions';
+import { TeamShareDialog } from './team-share-dialog';
 import { EntryTools, type DriveItem } from './entry-tools';
 import { TrashPage } from './trash-page';
 import { MoveConfirmation, type MoveRequest } from './move-confirmation';
@@ -133,7 +133,7 @@ export function FileBrowser({
     else setQuestionReveal(0);
     try {if(id) sessionStorage.setItem(guideKey,id); else sessionStorage.removeItem(guideKey);} catch {}
   }
-  const uploadHint = `파일당 최대 ${folder.uploadLimitMiB} MiB · PDF, DOCX, TXT, MD, EPUB`;
+  const uploadHint = `파일당 최대 ${folder.uploadLimitMiB} MiB · PDF, DOCX, PPTX, TXT, MD, EPUB`;
   const [savedTrail, setTrail] = useState(() => [...(folderAncestors(initial) ?? []), initial.current]);
   function withRootName(part: Folder['current']) {
     const name = roots.find(root => root.id === part.id)?.folderName;
@@ -165,6 +165,7 @@ export function FileBrowser({
   const [searchScope,setSearchScope] = useState<'folder'|'space'>('folder');
   const [remote,setRemote] = useState<{query:string; items:Folder['entries']; error?:string}>();
   const [moveFrom, setMoveFrom] = useState<string | null>(null);
+  const [sharing,setSharing]=useState<Pick<DriveItem,'id'|'name'> | null>(null);
   const [context, setContext] = useState<{item:DriveItem;point:{x:number;y:number}}|null>(null);
   const [initialAction, setInitialAction] = useState<Exclude<FileAction,'open'|'question'>>();
   const [managed, setManaged] = useState<DriveItem | null>(null);
@@ -800,7 +801,7 @@ export function FileBrowser({
                     ref={picker}
                     type="file"
                     multiple
-                    accept=".pdf,.docx,.txt,.md,.epub"
+                    accept=".pdf,.docx,.pptx,.txt,.md,.epub"
                     aria-label={label('업로드할 파일','Files to upload')}
                     aria-describedby="upload-hint"
                     onChange={(e) => {
@@ -833,7 +834,7 @@ export function FileBrowser({
               ? label(`‘${shownTopic}’ · 표시된 파일 ${visible.length}개`,
                 `“${shownTopic}” · ${visible.length} ${visible.length===1 ? 'file' : 'files'} shown`)
               : shownTopic}</p>
-          </div> : teamView && chosen.length ? <div className="file-search-controls td-action-slot"><TeamSelectionActions key={chosen.map(i=>i.id).join(',')} items={chosen} writable={writable} reprocess={canClassify && !requesting && !requested.length?enqueueCatalog:undefined}
+          </div> : teamView && chosen.length ? <div className="file-search-controls td-action-slot"><TeamSelectionActions share={setSharing} key={chosen.map(i=>i.id).join(',')} items={chosen} writable={writable} reprocess={canClassify && !requesting && !requested.length?enqueueCatalog:undefined}
             clear={()=>setSelected([])} open={item=>item.folder?navigate(item.id,item):openPreview(item)} folderId={current.id} rootId={trail[0].id}
             refresh={()=>{setRevision(n=>n+1);return read(current.id).then(updated=>setFolder(previous=>previous.current.id===updated.current.id?updated:previous))}} notify={message=>notify({message})}/></div> : <div className="file-search-controls">
             {teamView && itemTypeControls}
@@ -947,36 +948,9 @@ export function FileBrowser({
                             : 'doc')
                       }
                     >
-                      {item.thumbnail?.image ? (
-                        <LoadingImage
-                          className="art-thumbnail"
-                          alt=""
-                          draggable={false}
-                          loading="lazy"
-                          onError={event=>{event.currentTarget.hidden=true;}}
-                          src={'/api/files/' + item.id + '/thumbnail'}
-                        />
-                      ) : item.folder ? (
-                        <FolderIcon />
-                      ) : (
-                        <FileText />
-                      )}
-                      {grid && !item.thumbnail?.image && (
-                        <span className="cover-glyph" aria-hidden="true">
-                          {item.folder ? (
-                            <FolderIcon />
-                          ) : item.thumbnail?.excerpt ? (
-                            <span className="excerpt-thumb">
-                              {item.thumbnail.excerpt}
-                            </span>
-                          ) : (
-                            <span className="sheet">
-                              <b>{type}</b>
-                              <i />
-                            </span>
-                          )}
-                        </span>
-                      )}
+                      {item.folder ? (grid ? <span className="cover-glyph" aria-hidden="true"><FolderIcon/></span> : <FolderIcon/>)
+                        : <DocumentArt name={item.name} className="art-thumbnail"
+                            src={item.thumbnail?.image ? '/api/files/'+item.id+'/thumbnail' : undefined}/>}
                     </span>
                     <span className="filename">
                       <span>{item.name}</span>
@@ -1099,7 +1073,8 @@ export function FileBrowser({
           }}
         />
       )}
-      {context && <FileActions copyLink={teamView?()=>{void navigator.clipboard.writeText(new URL(filePreviewUrl(context.item.id),location.origin).href).then(()=>notify({message:'링크를 복사했습니다.'})).catch(()=>setError('링크를 복사할 수 없습니다.'))}:undefined} details={teamView?()=>{setInspectedId(context.item.id);setDetails(true)}:undefined} item={context.item} point={context.point} writable={writable}
+      {teamView && writable && sharing && <TeamShareDialog key={sharing.id} file={sharing} close={()=>setSharing(null)}/>}
+      {context && <FileActions share={teamView && writable ? ()=>setSharing(context.item) : undefined} copyLink={teamView?()=>{void navigator.clipboard.writeText(new URL(filePreviewUrl(context.item.id),location.origin).href).then(()=>notify({message:'링크를 복사했습니다.'})).catch(()=>setError('링크를 복사할 수 없습니다.'))}:undefined} details={teamView?()=>{setInspectedId(context.item.id);setDetails(true)}:undefined} item={context.item} point={context.point} writable={writable}
         close={()=>setContext(null)} choose={action=>{
           const {item} = context;
           setContext(null);

@@ -125,11 +125,53 @@ def pypdf_locations(data):
                 yield "page", number, value, attribution
 
 
+def pptx_slides(data):
+    # Follow presentation order, never external targets, notes or hidden slides.
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        remaining = MAX_INPUT
+
+        def xml(path):
+            nonlocal remaining
+            info = archive.getinfo(path)
+            remaining -= info.file_size
+            if remaining < 0 or info.file_size > MAX_XML:
+                raise DocumentError("PPTX 본문 크기 제한을 초과했습니다.")
+            return ET.fromstring(archive.read(info), forbid_dtd=True)
+
+        presentation = xml("ppt/presentation.xml")
+        relationships = xml("ppt/_rels/presentation.xml.rels")
+        targets = {}
+        for rel in relationships:
+            if rel.get("TargetMode", "Internal") != "Internal" or not rel.get("Type", "").endswith("/slide"):
+                continue
+            target = rel.get("Target", "").removeprefix("/ppt/")
+            if re.fullmatch(r"slides/[^/\\]+[.]xml", target):
+                targets[rel.get("Id")] = "ppt/" + target
+        slides = presentation.find("{*}sldIdLst")
+        if slides is None or len(slides) > 8192:
+            raise DocumentError("PPTX 슬라이드 목록을 확인하세요.")
+        for number, item in enumerate(slides, 1):
+            rid = next((v for k, v in item.attrib.items() if k.endswith("}id")), None)
+            if not rid or rid not in targets:
+                raise DocumentError("PPTX 슬라이드 연결을 확인하세요.")
+            slide = xml(targets[rid])
+            if slide.get("show", "1").lower() in ("0", "false", "off"):
+                continue
+            lines = []
+            for para in slide.findall("./{*}cSld/{*}spTree//{*}p"):
+                line = "".join(node.text or "" for node in para.findall(".//{*}t"))
+                if line.strip():
+                    lines.append(line)
+            yield "page", number, "\n".join(lines)
+
+
 def locations(data, extension, use_pypdf=False):
     if extension == ".epub":
         yield from chapters(data)
     elif extension == ".pdf":
         yield from (pypdf_locations(data) if use_pypdf else pdfium_locations(data))
+    elif extension == ".pptx":
+        yield from pptx_slides(data)
     elif extension == ".docx":
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             info = archive.getinfo("word/document.xml")

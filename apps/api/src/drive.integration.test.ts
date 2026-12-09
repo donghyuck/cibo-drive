@@ -442,6 +442,31 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.deepEqual(firstText.segments, [
     { unit: 'line', start: 1, end: 1, text: '첫 문서' },
   ]);
+  const sharePath='files/'+id+'/shares';
+  const shareOptions={expiresAt:new Date(Date.now()+3600000).toISOString(),allowDownload:false};
+  assert.equal((await post(sharePath,member,{...shareOptions,expiresAt:new Date(0).toISOString()})).status,400);
+  assert.equal((await post(sharePath,master,shareOptions)).status,403);
+  const issueShare=async (allowDownload:boolean)=>{
+    const issued=await post(sharePath,member,{...shareOptions,allowDownload});
+    assert.equal(issued.status,201);
+    const link=await issued.json();
+    return {id:link.id,token:link.path.split('#')[1]};
+  };
+  const viewOnly=await issueShare(false);
+  const guestView=await post('shared/view','',{token:viewOnly.token});
+  assert.equal((await guestView.json()).text,'첫 문서');
+  assert.equal((await post('shared/download','',{token:viewOnly.token})).status,403);
+  const shares=await (await request(sharePath,member)).json();
+  assert.equal(JSON.stringify(shares).includes(viewOnly.token),false);
+  assert.deepEqual(shares[0].history.map((h:any)=>[h.action,h.allowed]),[['download',false],['view',true]]);
+  assert.equal((await request(sharePath+'/'+viewOnly.id,member,{method:'DELETE'})).status,204);
+  assert.equal((await post('shared/view','',{token:viewOnly.token})).status,404);
+  const downloadable=await issueShare(true);
+  assert.equal(await (await post('shared/download','',{token:downloadable.token})).text(),data);
+  await db.query("UPDATE team_file_share SET created_at=now()-interval '2 days',expires_at=now()-interval '1 day' WHERE id=$1",[downloadable.id]);
+  assert.equal((await post('shared/download','',{token:downloadable.token})).status,403);
+  assert.equal((await post('shared/view','',{token:downloadable.token})).status,404);
+  const membershipShare=await issueShare(true);
   const passages = async () =>
     (
       await db.query(
@@ -555,7 +580,12 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal((await request(download, master)).status, 403);
   await grant('pending', 'editor', true);
   assert.equal((await request(download, member)).status, 403);
+  await grant('active', 'editor', true);
+  assert.equal((await post('shared/view','',{token:membershipShare.token})).status,404);
   await grant('active', 'viewer', true);
+  assert.equal((await request(sharePath,member)).status,403);
+  assert.equal((await post(sharePath,member,shareOptions)).status,403);
+  assert.equal((await post('shared/view','',{token:membershipShare.token})).status,404);
   assert.equal((await post('folders', member, { name: '차단' })).status, 403);
   assert.equal((await upload('차단.txt', 'x')).status, 403);
   assert.equal(await (await request(download, member)).text(), data);
@@ -660,6 +690,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
     destinations.find((x: { id: string }) => x.id === root).file_count,
     1,
   );
+  const beforeTrash=await issueShare(true);
   assert.equal((await change(child, 'trash')).status, 204);
   assert.equal((await change(parent, 'trash')).status, 204);
   assert.equal((await request(textUrl, member)).status, 404);
@@ -699,6 +730,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   );
   assert.equal((await request('folder?id=' + child, member)).status, 404);
   assert.equal((await change(child, 'restore')).status, 204);
+  assert.equal((await post('shared/view','',{token:beforeTrash.token})).status,404);
   assert.deepEqual((await search('Report'))[0].location, [
     '팀 문서 공간',
     '복원된 팀',

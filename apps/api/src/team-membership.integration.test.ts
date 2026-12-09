@@ -329,6 +329,17 @@ test(
       await (await web(viewer, 'files/' + legacy.id)).text(),
       legacy.current,
     );
+    const sharePath='files/'+legacy.id+'/shares';
+    const shareSettings={expiresAt:new Date(Date.now()+3600000).toISOString(),allowDownload:true};
+    assert.equal((await web(editor,sharePath,shareSettings)).status,404);
+    assert.equal((await web(editor,sharePath)).status,404);
+    assert.equal((await web(viewer,sharePath,shareSettings)).status,403);
+    const shared=await (await web(owner,sharePath,shareSettings)).json();
+    const externalDownload=()=>fetch(origin+'/api/shared/download',{
+      method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({token:shared.path.split('#')[1]}),
+    });
+    assert.equal(await (await externalDownload()).text(),legacy.current);
     const versionPath = 'files/' + legacy.id + '/versions';
     const versions = (await (await web(viewer, versionPath)).json()).versions;
     assert.deepEqual(
@@ -425,6 +436,7 @@ test(
       ).status,
       200,
     );
+    assert.equal((await externalDownload()).status,403);
     assert.equal(
       await (await web(viewer, 'files/' + legacy.id)).text(),
       legacy.old,

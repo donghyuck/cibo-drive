@@ -33,12 +33,14 @@ export function sourceLocation(s: Section, language: DriveLanguage = 'ko') {
 export function DocumentSources({
   fileId,
   writable,
+  slides = false,
   openPage,
   source,
 }: {
   fileId: string;
   writable: boolean;
   source?: Citation;
+  slides?: boolean;
   openPage: (n: number) => void;
 }) {
   const [offset, setOffset] = useState(source?.segment ?? 0),
@@ -101,7 +103,7 @@ export function DocumentSources({
     <section className="source-sections" aria-label="출처별 본문">
       {result.segments.map((s, i) => (
         <article key={offset + i}>
-          {s.unit === 'page' ? (
+          {slides ? <strong>슬라이드 {s.start}</strong> : s.unit === 'page' ? (
             <button
               onClick={() => openPage(s.start)}
               aria-label={sourceLocation(s) + ' 원본 보기'}

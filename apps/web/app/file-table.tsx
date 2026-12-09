@@ -1,4 +1,4 @@
-import { LoadingImage } from './loading-image';
+import { DocumentArt } from './document-art';
 import {
   useEffect,
   useRef,
@@ -10,7 +10,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  FileText,
   Folder as FolderIcon,
 } from 'lucide-react';
 import { FileKeywords, useCatalogLabel } from './catalog-fields';
@@ -292,19 +291,7 @@ export function FileTable<Row extends Entry>({
                       data-folder={item.folder || undefined}
                     >
                       <span className="file-table-thumb" aria-hidden="true">
-                        {item.folder ? <FolderIcon /> : <FileText />}
-                        {!item.folder && cover && (
-                          <LoadingImage
-                            alt=""
-                            draggable={false}
-                            loading="lazy"
-                            decoding="async"
-                            src={cover}
-                            onError={(event) => {
-                              event.currentTarget.hidden = true;
-                            }}
-                          />
-                        )}
+                        {item.folder ? <FolderIcon /> : <DocumentArt name={item.name} src={cover}/>}
                       </span>
                       <span className="file-table-label">
                         <span className="file-table-title" title={item.name}>

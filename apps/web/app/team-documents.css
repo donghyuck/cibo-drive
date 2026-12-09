@@ -194,7 +194,7 @@
   box-sizing: border-box;
   padding-block: 0;
 }
-.workspace[data-team-documents] .file-table-entry > button { padding: 0; }
+.workspace[data-team-documents] .file-table-entry > button { padding: 0; vertical-align:middle; }
 .workspace[data-team-documents] .file-table .file-table-name { gap: 13px; }
 .workspace[data-team-documents] .file-table-name .file-table-thumb {
   flex: 0 0 42px;
@@ -399,3 +399,68 @@
   min-height:0;
   grid-template:minmax(0,1fr)/minmax(0,1fr);
 }
+
+.workspace dialog.team-share {
+  width:min(560px,94vw);
+  padding:20px;
+  overflow-wrap:anywhere;
+  font-size:.9rem;
+}
+.team-share :is(header,form,section>div,details>div) {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:10px;
+}
+.team-share header {margin-bottom:10px}
+.team-share form {margin:16px 0 8px}
+.team-share label {display:flex;align-items:center;gap:6px}
+.team-share :is(p,small,time) {color:var(--muted);line-height:1.55}
+.team-share small,.team-share [role=status] {display:block;margin-bottom:12px}
+.team-share section {border-top:1px solid var(--line);padding:14px 0}
+.team-share section>div>input {min-width:0;flex:1}
+.team-share details>div {padding-top:8px;font-size:.83rem}
+.team-share summary {cursor:pointer}
+.team-share input:not([type=checkbox]) {padding:7px;border-radius:7px;background:var(--field);color:var(--ink);border:1px solid var(--line)}
+
+.document-format-icon {
+  display:inline-grid;
+  position:relative;
+  place-items:center;
+  width:2.65em;
+  height:3.35em;
+  font-size:10px;
+  flex:none;
+  isolation:isolate;
+  filter:drop-shadow(0 1px 2px #0002);
+}
+.document-format-icon::before {
+  content:'';
+  position:absolute;
+  inset:0 0 0 .32em;
+  background:
+    linear-gradient(45deg,#bcc9da 50%,transparent 51%) top right / .84em .84em no-repeat,
+    linear-gradient(#adbbcc 0 0) .37em 1em / 1.2em .14em no-repeat,
+    linear-gradient(#c1cddd 0 0) .37em 1.36em / 1.6em .14em no-repeat,
+    linear-gradient(135deg,#fff,#e1e8f2);
+  clip-path:polygon(0 0,calc(100% - .84em) 0,100% .84em,100% 100%,0 100%);
+  border-radius:.2em;
+  z-index:-1;
+}
+.document-format-icon>span {
+  display:grid;
+  place-items:center;
+  position:absolute;
+  left:0;
+  bottom:.5em;
+  background:currentColor;
+  border-radius:.22em;
+  box-shadow:0 1px 2px #0002;
+  font:bold .82em/1.55 system-ui,sans-serif;
+  min-width:2.8em;
+  padding:0 .22em;
+  letter-spacing:-.035em;
+  -webkit-text-fill-color:white;
+}
+:is(.td-art-tile,.file-grid-card,.personal-file-preview) .document-format-icon {font-size:25px}

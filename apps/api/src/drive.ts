@@ -1,3 +1,4 @@
+import { teamShares } from './team-shares.js';
 import { compareDocuments } from './compare-documents.js';
 import { embeddingKeyAdmin } from './embedding-key.js';
 import { storageAdmin, storageRoots } from './storage-admin.js';
@@ -113,6 +114,8 @@ export function driveRouter(settings: Settings) {
     next();
   });
   router.use(express.json({ limit: '16kb' }));
+  const shares = teamShares(db,original);
+  router.use('/shared', shares.guest);
   router.get('/config', (_req, res) => res.json({ clientId }));
   router.post('/login', async (req, res) => {
     if (!clientId) throw new HttpError(503, 'Google 로그인 설정이 필요합니다.');
@@ -442,6 +445,7 @@ export function driveRouter(settings: Settings) {
       throw new HttpError(403, '문서 공간 권한이 필요합니다.');
     next();
   });
+  router.use(shares.manage);
   router.use(entryRoutes(db,settings.embeddings?.model));
   router.get('/folder', async (req, res) => {
     const space = res.locals.user.space_id;
