@@ -326,3 +326,5 @@
 .personal-drive-page .personal-file-details header button{flex:none;border:0;border-radius:50%;width:28px;height:28px;min-height:28px;padding:0}
 .personal-drive-page .personal-file-details .personal-file-preview{height:176px;max-height:176px}
 .personal-drive-page .personal-file-details .personal-file-preview img{height:100%;width:100%;object-fit:contain}
+/* The personal toolbar uses one fewer grid row than the team toolbar. */
+.personal-drive-page[data-team-documents] .content>.drive-controls{margin-block-end:10px}
