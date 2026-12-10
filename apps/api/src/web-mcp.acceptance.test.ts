@@ -1155,6 +1155,7 @@ test(
     await recentRow.waitFor();
     assert.equal(await recentRow.getByRole('link').getAttribute('href'),'/?file='+id);
     assert.match(await recentRow.innerText(),/TXT/);
+    await recentRow.locator('.document-format-icon').getByText('TXT',{exact:true}).waitFor();
     assert.ok((await recentRow.innerText()).includes(destination));
     assert.equal(Math.round((await recentRow.boundingBox())!.height),50);
     await recentHome.close();
