@@ -197,7 +197,7 @@ function userServer(
       inputSchema:mailAccount,annotations:readOnly,
     },args=>tool(()=>mail.folders(mailOwner,args,true)));
     server.registerTool('search_mail',{
-      description:'Search a personal Naver or Bizbee mailbox by literal text, sender or date. Use list_mail_accounts to select the provider. Results are headers only. Retain connectionId, folder, uid and uidValidity to read matching messages.',
+      description:'Search a personal Naver or Bizbee mailbox by literal text, sender or date. Use list_mail_accounts to select the provider. Results are headers only. Retain connectionId, folder, uid and uidValidity to read matching messages. Also pass the result messageRef when uidValidity is 0.',
       inputSchema:mailSearch,annotations:readOnly,
     },args=>tool(()=>mail.search(mailOwner,args,true)));
     server.registerTool('read_mail',{
