@@ -1368,8 +1368,43 @@ test(
     await nestedHit.locator('.search-entry-location').getByText('팀 문서 공간 / 이관',{exact:true}).waitFor();
     await taxonomySearch.unroute(searchRoute);
     await filenameSearch.fill('');
-    await taxonomySearch.getByRole('button',{name:/^이관/}).first().click();
-    await taxonomySearch.getByRole('heading',{name:'이관',exact:true}).waitFor();
+    await taxonomySearch.setViewportSize({width:420,height:800});
+    const childFolder = taxonomySearch.getByRole('button',{name:/^이관/}).first();
+    const childTitle = taxonomySearch.getByRole('heading',{name:'이관',exact:true});
+    const path = taxonomySearch.getByRole('navigation',{name:'폴더 경로'});
+    const childPath = path.getByRole('button',{name:'이관 경로 메뉴',exact:true});
+    const folderLoading = taxonomySearch.getByRole('status',{name:'폴더를 불러오는 중…'});
+    const folderUrl = (url:URL) => url.pathname==='/api/folder' && url.searchParams.get('id')===container;
+    for (const fails of [true,false]) {
+      let releaseFolder!:()=>void;
+      const folderWaiting=new Promise<void>(resolve=>{releaseFolder=resolve;});
+      await taxonomySearch.route(folderUrl,async route=>{
+        await folderWaiting;
+        if (fails) await route.fulfill({status:503,json:{error:'폴더 로딩 시험 오류'}});
+        else await route.continue();
+      });
+      try {
+        await childFolder.click();
+        await folderLoading.waitFor();
+        await childTitle.waitFor();
+        assert.equal(await childPath.getAttribute('aria-current'),'page');
+        assert.equal(await childPath.isEnabled(),false);
+        assert.equal(await taxonomySearch.locator('.folder-heading p').isVisible(),false);
+        assert.equal(await nestedHit.isVisible(),false);
+      } finally {releaseFolder();}
+      await folderLoading.waitFor({state:'hidden'});
+      await taxonomySearch.unroute(folderUrl);
+      if (fails) {
+        await taxonomySearch.getByRole('alert').filter({hasText:'폴더 로딩 시험 오류'}).waitFor();
+        assert.equal(await childTitle.isVisible(),false);
+        await childFolder.waitFor();
+        assert.equal(await childFolder.isEnabled(),true);
+      } else {
+        await nestedHit.waitFor();
+        assert.equal(await childPath.isEnabled(),true);
+      }
+    }
+    await taxonomySearch.setViewportSize({width:1400,height:900});
     await button(taxonomySearch,'키워드 검색').click();
     const explorer = taxonomySearch.getByRole('region',{name:'키워드 검색'});
     const chip = explorer.getByRole('button').filter({hasText:beforeCatalog.keywords[0]}).first();
