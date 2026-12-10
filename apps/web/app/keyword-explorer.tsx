@@ -64,6 +64,17 @@ export function KeywordExplorer({teamScope,folderId, folderName, scope, onScopeC
           event.preventDefault();
           if (term) apply(matches.find(item=>item.key===term)?.label ?? query.trim());
         }}>
+        <div className="keyword-field">
+          <label htmlFor="keyword-topic-query">{label('키워드','Keyword')}</label>
+          <div className="keyword-input-group">
+            <div className="keyword-input"><Search size={17} aria-hidden="true" />
+              <input ref={field} id="keyword-topic-query" type="search" maxLength={48}
+                placeholder={label('키워드 입력','Enter a keyword')}
+                value={query} onChange={event=>setQuery(event.currentTarget.value)} />
+            </div>
+            <button type="submit" className="primary" disabled={!term}>{label('검색','Search')}</button>
+          </div>
+        </div>
         {teamScope ? <label className="keyword-scope">
           <span>검색 범위</span>
           <select className="form-select" value={teamScope.selected} onChange={event=>{teamScope.onChange(event.target.value);setShowAll(false);}}>
@@ -81,17 +92,6 @@ export function KeywordExplorer({teamScope,folderId, folderName, scope, onScopeC
           </select>
           {scope==='folder' && <small title={folderName}>{folderName}</small>}
         </label>}
-        <div className="keyword-field">
-          <label htmlFor="keyword-topic-query">{label('키워드','Keyword')}</label>
-          <div className="keyword-input-group">
-            <div className="keyword-input"><Search size={17} aria-hidden="true" />
-              <input ref={field} id="keyword-topic-query" type="search" maxLength={48}
-                placeholder={label('키워드 입력','Enter a keyword')}
-                value={query} onChange={event=>setQuery(event.currentTarget.value)} />
-            </div>
-            <button type="submit" className="primary" disabled={!term}>{label('검색','Search')}</button>
-          </div>
-        </div>
       </form>
       <div className="keyword-suggestions">
         <header>

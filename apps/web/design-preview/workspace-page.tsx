@@ -17,7 +17,8 @@ export function WorkspacePage({driveList=false,title, scene, breadcrumb, action,
       {children}
     </div></div>
   </section>;
-  return <section className="ux-home workspace-page" aria-label={title} {...dragHandlers}>
+  return <section className="ux-home workspace-page" aria-label={title}
+    data-compact-banner={scene === 'driveHome' || scene === 'plugins' ? true : undefined} {...dragHandlers}>
     <WorkspaceHero scene={scene} className="ux-banner workspace-page-banner">
       <div className="workspace-page-title">{breadcrumb}<h1>{title}</h1></div>
       {action}

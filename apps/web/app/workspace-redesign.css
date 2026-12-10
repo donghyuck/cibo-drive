@@ -429,7 +429,7 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
 }
 .keyword-controls {
   display: grid;
-  grid-template-columns: minmax(10rem, max-content) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, max-content);
   align-items: start;
   gap: 12px;
   padding: clamp(12px, 2vw, 20px);
@@ -919,7 +919,7 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
   position: relative;
   z-index: 1;
   width: min(calc(100% - 2 * var(--content-gutter)),calc(var(--evidence-width) + 28px));
-  margin-block-start: calc(-1 * clamp(56px,7vw,86px));
+  margin-block-start: calc(-1 * var(--search-entry-overlap, 38px));
   padding: clamp(16px,3vw,28px);
   border: 1px solid var(--line);
   border-radius: 24px;
@@ -927,11 +927,11 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
   box-shadow: 0 12px 28px rgb(0 0 0 / .10);
 }
 .workspace .evidence-workspace[data-started="true"] .workspace-hero {
-  min-height: clamp(118px,12vw,154px);
-  padding-block-end: calc(var(--hero-overlap) + 10px);
+  min-height: clamp(88px,9vw,120px);
+  padding-block-end: calc(var(--hero-overlap) + 4px);
 }
 .workspace .evidence-workspace[data-started="false"] .workspace-hero {
-  min-height: clamp(175px,21vw,288px);
+  min-height: var(--search-entry-height, 124px);
 }
 .evidence-welcome {
   display: grid;
@@ -956,10 +956,8 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
 .evidence-source-group > small { color: var(--muted); }
 @media (max-width: 760px) {
   .workspace .evidence-workspace .workspace-hero { min-height: 108px; }
-  .workspace .evidence-workspace[data-started="true"] .workspace-hero { min-height: 92px; }
-  .workspace .evidence-workspace[data-started="false"] .workspace-hero { min-height: 150px; }
+  .workspace .evidence-workspace[data-started="true"] .workspace-hero { min-height: 80px; }
   .workspace .evidence-workspace[data-started="false"] .evidence-composer {
-    margin-block-start: -50px;
     padding: 14px;
     border-radius: 20px;
   }
@@ -1316,6 +1314,10 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
   min-height:clamp(168px,16vw,224px);
   padding:20px var(--page-inline) calc(var(--page-overlap) + 18px);
 }
+.design-preview-main .workspace-page[data-compact-banner]>.workspace-page-banner {
+  min-height:clamp(92px,10vw,132px);
+  padding-block:14px calc(var(--page-overlap) + 10px);
+}
 .design-preview-main .workspace-page>.workspace-page-body {
   position:relative;z-index:1;
   width:calc(100% - 2 * var(--page-inline));
@@ -1529,39 +1531,44 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
 @keyframes cibo-panel-enter {from {opacity:0;transform:translateX(8px)}to {opacity:1;transform:translateX(0)}}
 @keyframes cibo-items-enter {from {opacity:.65;transform:translateY(3px)}to {opacity:1;transform:translateY(0)}}
 
-/* Keyword search shares the knowledge search entry layout. */
-.design-preview-main .keyword-explorer[data-search-style=knowledge] {--welcome-avatar-size:80px}
+/* Keep the first search controls near the top while leaving room for the artwork. */
+.design-preview-main :is(.keyword-explorer[data-search-style=knowledge],.evidence-workspace) {
+  --search-entry-height:clamp(110px,10vw,140px);
+  --search-entry-overlap:38px;
+}
 .design-preview-main .keyword-explorer[data-search-style=knowledge] .keyword-intro {
-  min-height:clamp(175px,21vw,288px);
+  min-height:var(--search-entry-height);
 }
 .design-preview-main .keyword-explorer[data-search-style=knowledge] .workspace-hero-backdrop::after {
   background:linear-gradient(to bottom,transparent 60%,var(--canvas));
 }
 .design-preview-main .keyword-explorer[data-search-style=knowledge] .keyword-discovery {
   width:min(100%,var(--preview-content-width));margin-inline:auto;
-  margin-block-start:calc(-1 * clamp(56px,7vw,86px));
-  padding:calc(var(--welcome-avatar-size)/2 + 14px) clamp(14px,3vw,28px) 18px;
+  margin-block-start:calc(-1 * var(--search-entry-overlap));
+  padding:14px clamp(14px,3vw,28px) 18px;
   border-radius:24px;background:var(--surface);box-shadow:0 12px 28px rgb(0 0 0 / .10);
 }
+.keyword-welcome {margin-bottom:4px}
 .keyword-welcome h1 {margin:0;font-size:clamp(1.2rem,2.4vw,1.62rem);font-weight:620}
+.design-preview-main .keyword-discovery .keyword-controls {padding-block-start:8px}
 @media(max-width:760px) {
-  .design-preview-main .keyword-explorer[data-search-style=knowledge] {--welcome-avatar-size:64px}
-  .design-preview-main .keyword-explorer[data-search-style=knowledge] .keyword-intro {min-height:150px}
-  .design-preview-main .keyword-explorer[data-search-style=knowledge] .keyword-discovery {margin-block-start:-50px;border-radius:20px}
+  .design-preview-main :is(.keyword-explorer[data-search-style=knowledge],.evidence-workspace) {
+    --search-entry-overlap:30px;
+  }
+  .design-preview-main .keyword-explorer[data-search-style=knowledge] .keyword-discovery {border-radius:20px}
 }
 
-.design-preview-main .evidence-workspace[data-started=false] .evidence-composer,
-.design-preview-main .keyword-explorer[data-search-style=knowledge] .keyword-discovery {padding-block-start:24px}
+.design-preview-main .evidence-workspace[data-started=false] .evidence-composer {padding-block-start:14px}
 .design-preview-main .evidence-welcome .search-character {
   position:absolute;inset-inline-end:clamp(14px,12%,144px);inset-block-start:0;
   --character-overlap:25px;
   transform:translateY(calc(-100% + var(--character-overlap)));pointer-events:none;
-  width:auto;height:clamp(116px,15vw,194px);object-fit:contain;
+  width:auto;height:clamp(82px,9vw,112px);object-fit:contain;
   border:0;border-radius:0;background:transparent;
   mask-image:linear-gradient(to bottom,#000 90%,transparent);
 }
 @media(max-width:760px) {
-  .design-preview-main .evidence-welcome .search-character {height:106px;inset-inline-end:12%;--character-overlap:17px}
+  .design-preview-main .evidence-welcome .search-character {height:78px;inset-inline-end:12%;--character-overlap:17px}
 }
 @media(hover:hover) and (pointer:fine) {
   .design-preview-main .evidence-welcome .search-character {pointer-events:auto}
