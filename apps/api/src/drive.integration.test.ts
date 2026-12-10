@@ -89,6 +89,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
         model: 'fixture@2',
         embed: async (texts: string[]) => { embedCalls++; return texts.map((text) => [text.length, 1]); },
       };
+  let memberPicture: string | undefined = 'https://untrusted.example/avatar.jpg';
   const settings: Settings = {
     embeddings: provider,
     db,
@@ -100,7 +101,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
     verify: async (credential) => {
       if (!['master', 'member'].includes(credential)) throw new Error();
       return { subject: credential, email: credential + '@example.com',
-        picture: credential === 'member' ? 'https://untrusted.example/avatar.jpg' : undefined };
+        picture: credential === 'member' ? memberPicture : undefined };
     },
   };
   app.use('/api/bootstrap', driveRouter({ ...settings, masterSubject: '' }));
@@ -439,10 +440,46 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(hitNotes[0].note_count,1);
   const cited=await readTool('search_document_notes',{fileId:id,query:'해리 보슈'});
   assert.equal(cited.results[0].sourceType,'document_note');
+  assert.equal('authorPicture' in cited.results[0],false);
   assert.equal(cited.results[0].citationUrl,origin+'/notes?id='+noteId);
   assert.equal((await request('notes/'+noteId,master)).status,403);
   const sourceNote=await (await request('notes/'+noteId,member)).json();
   assert.equal(sourceNote.title,'책 소개');
+  assert.equal(sourceNote.authorPicture,null);
+  const verifiedPicture='https://lh3.googleusercontent.com/fixture-note-avatar';
+  memberPicture=verifiedPicture;
+  const refreshedSession=await login('member');
+  assert.equal((await post('logout',refreshedSession,{})).status,204);
+  const avatarPath='notes/'+noteId+'/author-avatar';
+  assert.equal((await (await request('notes/'+noteId,member)).json()).authorPicture,'/api/'+avatarPath);
+  assert.equal((await (await request(notePath,member)).json())[0].authorPicture,'/api/'+avatarPath);
+  const realFetch=globalThis.fetch;
+  let avatarFetches=0;
+  const avatarBytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ0YAAAAASUVORK5CYII=','base64');
+  const avatarFetch=t.mock.method(globalThis,'fetch',async (url:RequestInfo|URL,init?:RequestInit)=>{
+    if(url!==verifiedPicture)return realFetch(url,init);
+    avatarFetches++;
+    assert.equal(init?.redirect,'error');
+    return new Response(avatarBytes,{headers:{'Content-Type':'image/png'}});
+  });
+  try {
+    assert.equal((await request(avatarPath)).status,401);
+    for(const response of await Promise.all([request(avatarPath,member),request(avatarPath,member)])){
+      assert.equal(response.status,200);
+      assert.equal(response.headers.get('content-type'),'image/png');
+      assert.equal(response.headers.get('cache-control'),'private, no-store');
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()),avatarBytes);
+    }
+    assert.equal((await request(avatarPath,member)).status,200);
+    assert.equal((await request(avatarPath,master)).status,403);
+    assert.equal(avatarFetches,1);
+  } finally {
+    avatarFetch.mock.restore();
+  }
+  memberPicture=undefined;
+  await login('member');
+  assert.equal((await (await request('notes/'+noteId,member)).json()).authorPicture,null);
+  assert.equal((await request(avatarPath,member)).status,404);
   assert.equal((await request('notes/'+noteId,member,{method:'PATCH',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({title:'책 소개',body:'미키 할러와 해리 보슈',expectedUpdatedAt:sourceNote.updatedAt})})).status,204);
   assert.equal((await request('notes/'+noteId,member,{method:'DELETE'})).status,204);

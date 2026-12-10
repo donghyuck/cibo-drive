@@ -1,4 +1,5 @@
 import { documentNotes } from './document-notes.js';
+import { googleProfilePicture } from './google-profile-image.js';
 import { personalMail } from './personal-mail.js';
 import { teamShares } from './team-shares.js';
 import { compareDocuments } from './compare-documents.js';
@@ -75,14 +76,6 @@ export function googleVerifier(clientId: string) {
   };
 }
 
-function profilePicture(value?: string) {
-  if (!value || value.length > 2048 || !URL.canParse(value)) return null;
-  const url = new URL(value);
-  if (url.protocol !== 'https:' || url.username || url.password || url.port ||
-      !url.hostname.endsWith('.googleusercontent.com')) return null;
-  return url.href;
-}
-
 const cookieName = 'cibo_session';
 function digest(req: Request) {
   const token =
@@ -127,12 +120,13 @@ export function driveRouter(settings: Settings) {
       throw new HttpError(401, 'Google 인증에 실패했습니다.');
     });
     const master = Boolean(masterSubject) && identity.subject === masterSubject;
+    const picture = googleProfilePicture(identity.picture);
     const token = randomBytes(32).toString('hex');
     await transaction(db, async (client) => {
       const account = await client.query(
-        `INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd)
-        VALUES ('https://accounts.google.com',$1,$2,$3,$4) ON CONFLICT(oidc_issuer,oidc_subject)
-        DO UPDATE SET user_eml_addr=excluded.user_eml_addr,
+        `INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd,prfl_img_url)
+        VALUES ('https://accounts.google.com',$1,$2,$3,$4,$6) ON CONFLICT(oidc_issuer,oidc_subject)
+        DO UPDATE SET user_eml_addr=excluded.user_eml_addr,prfl_img_url=excluded.prfl_img_url,
           acnt_stts_cd=CASE WHEN $5 THEN 'active' ELSE user_acnt.acnt_stts_cd END,
           role_cd=CASE WHEN $5 THEN 'admin' ELSE user_acnt.role_cd END RETURNING acnt_idntfr AS id`,
         [
@@ -141,13 +135,14 @@ export function driveRouter(settings: Settings) {
           master ? 'active' : 'pending',
           master ? 'admin' : 'viewer',
           master,
+          picture,
         ],
       );
       await client.query(
         `INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,prfl_img_url,active_space_idntfr)
          VALUES ($1,$2,now()+interval '8 hours',$3,
            (SELECT doc_space_idntfr FROM doc_space_acs_authrt WHERE acnt_idntfr=$2 AND default_yn))`,
-        [hash(token), account.rows[0].id, profilePicture(identity.picture)],
+        [hash(token), account.rows[0].id, picture],
       );
     });
     res
