@@ -1,4 +1,4 @@
-type SkeletonLayout = 'list' | 'grid' | 'article' | 'session' | 'keywords' |
+type SkeletonLayout = 'list' | 'grid' | 'article' | 'keywords' |
   'plugins' | 'settings' | 'indexing' | 'evidence' | 'inspector' | 'document' | 'slides';
 
 function Lines({count=2}: {count?:number}) {
@@ -9,10 +9,6 @@ function SkeletonItem({layout}: {layout:SkeletonLayout}) {
   switch(layout) {
     case 'keywords':
       return <div className="skeleton-item skeleton-chip"/>;
-    case 'session':
-      return <div className="skeleton-item skeleton-session">
-        <span className="skeleton-thumbnail"/><Lines/><span className="skeleton-action"/>
-      </div>;
     case 'plugins':
       return <div className="skeleton-item skeleton-plugin">
         <span className="skeleton-thumbnail"/><Lines/><span className="skeleton-action"/>
@@ -45,7 +41,7 @@ function SkeletonItem({layout}: {layout:SkeletonLayout}) {
 }
 
 const defaultCounts: Partial<Record<SkeletonLayout,number>>={
-  session:1,inspector:1,document:1,slides:1,article:2,evidence:2,plugins:2,keywords:6,
+  inspector:1,document:1,slides:1,article:2,evidence:2,plugins:2,keywords:6,
 };
 
 export function ContentSkeleton({layout='list',label,count}: {layout?:SkeletonLayout;label:string;count?:number}) {

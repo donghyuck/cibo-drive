@@ -197,7 +197,40 @@ test(
     assert.equal(await accountImage.getAttribute('referrerpolicy'),'no-referrer');
     assert.equal((await (await landing.request.get(origin+'/api/me')).json()).picture,avatar);
     await signInContext.route(avatar, route => route.abort());
-    await landing.reload();
+    const homeViewport=landing.viewportSize()!;
+    const accountUrl=origin+'/api/admin/accounts';
+    let startupAccountReads=0;
+    await landing.route(accountUrl,route=>{
+      startupAccountReads++;
+      return route.continue();
+    });
+    try {
+      for (const width of [1440,420]) {
+        await landing.setViewportSize({width,height:900});
+        const sessionPending=Promise.withResolvers<void>();
+        const startupSessionUrl=origin+'/api/me';
+        await landing.route(startupSessionUrl,async route=>{
+          await sessionPending.promise;
+          await route.continue();
+        });
+        const startup=landing.getByRole('region',{name:'Cibo Drive 시작'});
+        try {
+          await landing.reload({waitUntil:'domcontentloaded'});
+          const status=startup.getByRole('status').filter({hasText:'세션을 확인하는 중…'});
+          await status.waitFor();
+          assert.equal(await status.evaluate(el=>getComputedStyle(el).animationDelay),'0.24s');
+          assert.equal(await startup.locator('.content-skeleton').count(),0);
+          assert.equal(await landing.locator('.drive-masthead,.drive-landing').count(),0);
+        } finally {sessionPending.resolve();}
+        await landing.locator('.ux-findbar input').waitFor();
+        await startup.waitFor({state:'hidden'});
+        await landing.unroute(startupSessionUrl);
+      }
+      assert.equal(startupAccountReads,0);
+    } finally {
+      await landing.unroute(accountUrl);
+      await landing.setViewportSize(homeViewport);
+    }
     await landing.locator('.drive-shell[data-appearance=day]').waitFor();
     assert.equal(await landing.locator('.drive-shell').evaluate(el=>getComputedStyle(el).getPropertyValue('--accent').trim()),'#26697a');
     await landing.locator('.desktop-rail .avatar').getByText('O',{exact:true}).waitFor();
@@ -2517,6 +2550,7 @@ test(
     await reading.locator('mark').getByText(quote,{exact:true}).waitFor();
     const initialHtml = await (await standalone.request.get(readingUrl.href)).text();
     assert.match(initialHtml,/class="session-landing"/);
+    assert.doesNotMatch(initialHtml,/data-layout="session"|class="drive-masthead"/);
     assert.doesNotMatch(initialHtml,/class="drive-landing"/);
     const sessionGate = Promise.withResolvers<void>();
     const sessionPath = origin + '/api/me';
@@ -2527,12 +2561,13 @@ test(
     try {
       await standalone.reload({waitUntil:'domcontentloaded'});
       const loading = standalone.getByRole('region',{name:'Cibo Drive 시작'})
-        .getByRole('status',{name:'전용 뷰어를 여는 중…'});
-      const skeleton = loading.locator('.content-skeleton-layout');
-      await skeleton.waitFor();
-      assert.equal(await skeleton.getAttribute('aria-hidden'),'true');
+        .getByRole('status').filter({hasText:'전용 뷰어를 여는 중…'});
+      const indicator = loading.locator('.loading-spinner');
+      await indicator.waitFor();
+      assert.equal(await indicator.getAttribute('aria-hidden'),'true');
+      assert.equal(await standalone.locator('.session-landing .content-skeleton').count(),0);
       await standalone.emulateMedia({reducedMotion:'reduce'});
-      assert.equal(await skeleton.evaluate(el=>getComputedStyle(el).animationName),'none');
+      assert.equal(await indicator.evaluate(el=>getComputedStyle(el).animationName),'none');
       await standalone.emulateMedia({reducedMotion:'no-preference'});
       assert.equal(await standalone.getByRole('button',{name:'로그인',exact:true}).count(),0);
     } finally {
