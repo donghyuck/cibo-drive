@@ -1,19 +1,34 @@
 'use client';
 
 import {useEffect,useState} from 'react';
+import {UserRound} from 'lucide-react';
 import {api,post} from './drive-api';
 
 export type DocumentNote={
   id:string;fileId:string;fileName:string;authorId:string|null;author:string|null;
-  title:string;body:string;sourceUrl:string|null;updatedAt:string;
+  title:string;body:string;sourceUrl:string|null;createdAt:string;updatedAt:string;
 };
 export const noteHref=(id:string)=>'/notes?'+new URLSearchParams({id});
 
+const noteCreationDate=new Intl.DateTimeFormat('ko-KR',{dateStyle:'medium',timeZone:'Asia/Seoul'});
+
 export function NoteContent({note}:{note:DocumentNote}) {
+  const author=note.author?.trim();
+  const authorLabel=author?.includes('@') && !author.startsWith('@') ? '@'+author.split('@')[0] : author;
+  const createdAt=note.createdAt ? new Date(note.createdAt) : undefined;
   return <>
-    <small>{note.author ?? '작성자 정보 없음'} · {new Date(note.updatedAt).toLocaleString('ko-KR')}</small>
     <p className="document-note-body">{note.body}</p>
     {note.sourceUrl && <a href={note.sourceUrl} target="_blank" rel="noreferrer">출처 열기</a>}
+    <div className="document-note-meta">
+      <span className="document-note-author" title={author}>
+        <span className="document-note-avatar" aria-hidden="true">
+          {author ? Array.from(author.replace(/^@/,''))[0]?.toLocaleUpperCase() : <UserRound size={14}/>}
+        </span>
+        <span className="document-note-author-name">{authorLabel || '작성자 정보 없음'}</span>
+      </span>
+      {createdAt && Number.isFinite(createdAt.getTime()) &&
+        <time dateTime={note.createdAt} aria-label={`생성일 ${noteCreationDate.format(createdAt)}`}>{noteCreationDate.format(createdAt)}</time>}
+    </div>
   </>;
 }
 

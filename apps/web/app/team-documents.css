@@ -495,6 +495,20 @@
 .document-notes details { padding-block:9px;border-top:1px solid var(--line) }
 .document-notes summary { cursor:pointer;font-weight:600 }
 .document-note-body { white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65 }
+.document-note-meta {
+  display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;
+  margin-block:14px 10px;color:var(--muted);font-size:.78rem;
+}
+.document-note-author {
+  display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:100%;
+  color:var(--ink);font-weight:600;
+}
+.document-note-author-name { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.document-note-avatar {
+  display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%;
+  background:var(--active);border:1px solid var(--line);color:var(--ink);font-weight:600;
+}
+.document-note-meta time { white-space:nowrap }
 .document-note-page { max-width:780px;margin:30px auto;padding:20px }
 .note-search-match { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 
