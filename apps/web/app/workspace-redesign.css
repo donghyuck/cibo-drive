@@ -1038,9 +1038,10 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
 .rail .storage-nav-list,.rail .storage-nav-list li {list-style:none}
 .rail .storage-nav-list li {display:block}
 .rail .storage-nav-list li::marker,.rail .storage-nav-group summary::marker {content:""}
-.onedrive-logo {display:inline-grid;place-items:center;width:28px;height:24px;color:#2998ed}
+.onedrive-logo,.mail-provider-logo {display:inline-grid;place-items:center;width:28px;height:24px}
+.onedrive-logo {color:#2998ed}
 .onedrive-logo>* {grid-area:1/1}
-.onedrive-logo img {object-fit:contain}
+.onedrive-logo img,.mail-provider-logo img {object-fit:contain}
 .onedrive-logo[data-loaded=true]>svg {visibility:hidden}
 .personal-storage-empty>.onedrive-logo {float:inline-end;margin-inline-start:6px}
 

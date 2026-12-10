@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Mail } from 'lucide-react';
+
 import { api, post } from './drive-api';
 
 type Connection = {
@@ -10,6 +10,14 @@ type Connection = {
 };
 const names = { naver: '네이버 메일', bizbee: 'Bizbee 메일' };
 const base = 'personal-mail';
+
+function MailProviderLogo({ provider }: { provider: Connection['provider'] }) {
+  return (
+    <span className="mail-provider-logo" aria-hidden="true">
+      <img alt="" src={'/providers/' + provider + '-mail.png'} width={24} height={24} />
+    </span>
+  );
+}
 
 export function PersonalMail({
   tab,
@@ -61,7 +69,7 @@ export function PersonalMail({
         catalog &&
         (Object.keys(names) as Array<keyof typeof names>).map((id) => (
           <article className="plugin-card" key={id}>
-            <Mail aria-hidden="true" />
+            <MailProviderLogo provider={id} />
             <div>
               <strong>{names[id]}</strong>
               <p>계정을 연결하고 MCP에서 받은 메일을 읽을 수 있도록 설정합니다.</p>
@@ -124,7 +132,7 @@ export function PersonalMail({
       {tab === 'connected' &&
         catalog?.connections.map((connection) => (
           <article className="plugin-card" key={connection.id}>
-            <Mail aria-hidden="true" />
+            <MailProviderLogo provider={connection.provider} />
             <div>
               <strong>{names[connection.provider]}</strong>
               <p>{connection.address}</p>

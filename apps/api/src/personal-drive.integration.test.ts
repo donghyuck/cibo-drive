@@ -287,6 +287,11 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   });
   const mailUrl=origin+'/api/personal-mail';
   const originHeader={Origin:origin};
+  for (const logo of ['/providers/naver-mail.png','/providers/bizbee-mail.png']) {
+    assert.equal(await page.locator('img[src="'+logo+'"]').evaluate(async (image:HTMLImageElement)=>{
+      await image.decode();return image.naturalWidth;
+    }),32);
+  }
   await page.getByRole('button',{name:'네이버 메일 연결',exact:true}).click();
   await page.getByLabel('메일 주소',{exact:true}).fill('sample@naver.com');
   await page.getByLabel('애플리케이션 비밀번호',{exact:true}).fill('fixture-not-a-secret');
