@@ -17,7 +17,7 @@ export function NoteContent({note}:{note:DocumentNote}) {
   </>;
 }
 
-export function DocumentNotes({fileId,accountId,writable,admin}:{fileId:string;accountId:string;writable:boolean;admin:boolean}) {
+export function DocumentNotes({fileId,accountId,writable,admin,onChanged}:{fileId:string;accountId:string;writable:boolean;admin:boolean;onChanged:(count:number)=>void}) {
   const [notes,setNotes]=useState<DocumentNote[]>();
   const [form,setForm]=useState<{note?:DocumentNote}>();
   const [removing,setRemoving]=useState('');
@@ -32,7 +32,12 @@ export function DocumentNotes({fileId,accountId,writable,admin}:{fileId:string;a
   async function mutate(action:()=>Promise<unknown>) {
     setBusy(true);
     setError('');
-    try {await action();setForm(undefined);setRemoving('');setNotes(await api(path))}
+    try {
+      await action();
+      setForm(undefined);setRemoving('');
+      const updated:DocumentNote[]=await api(path);
+      setNotes(updated);onChanged(updated.length);
+    }
     catch(err){setError((err as Error).message)}
     finally{setBusy(false)}
   }
@@ -52,8 +57,9 @@ export function DocumentNotes({fileId,accountId,writable,admin}:{fileId:string;a
       <button disabled={busy}>저장</button>
       <button type="button" disabled={busy} onClick={()=>setForm(undefined)}>취소</button>
     </form>}
+    {!notes && !error && <p role="status">문서 노트를 불러오는 중…</p>}
     {notes?.length===0 && !form && <p>아직 노트가 없습니다.</p>}
-    {notes?.map(note=><details key={note.id}>
+    {notes?.map(note=><details key={note.id} open={notes.length===1 || undefined}>
       <summary>{note.title}</summary>
       <NoteContent note={note}/>
       <footer>

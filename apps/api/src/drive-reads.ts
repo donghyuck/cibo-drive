@@ -51,7 +51,8 @@ export async function folder(db: pg.Pool | pg.PoolClient, id: unknown, space: nu
 }
 
 function cardFields(row: 'doc_artcl'|'tree',model: '$5'|'$7') {
-  return `,(SELECT jsonb_build_object('image',t.thmb_img IS NOT NULL,'excerpt',t.thmb_cn,'pending',NOT t.thmb_prcs_yn)
+  return `,(SELECT count(*)::integer FROM document_note d WHERE d.file_id=${row}.artcl_idntfr) AS note_count,
+    (SELECT jsonb_build_object('image',t.thmb_img IS NOT NULL,'excerpt',t.thmb_cn,'pending',NOT t.thmb_prcs_yn)
     FROM doc_artcl_txt t WHERE t.artcl_idntfr=${row}.artcl_idntfr) AS thumbnail,
     CASE WHEN s3_objt_key IS NOT NULL THEN coalesce(manual_doc_type,
       (SELECT ${catalogType(row)} FROM doc_artcl_txt t WHERE t.artcl_idntfr=${row}.artcl_idntfr),
@@ -145,6 +146,7 @@ export async function listFolder(
     cards ? [current.id,space,limit,offset,model??null] : [current.id,space,limit,offset],
   );
   await addFolderCounts(db,space,entries);
+  for (const row of entries) if (row.note_count===0) delete row.note_count;
   return { current, entries };
 }
 export function noteMatch(note: string, parameter: string) {
@@ -207,7 +209,10 @@ export async function searchFiles(
     [space, query, limit, offset, folderId ?? null, compact, ...(cards?[cards.model??null]:[]), ...(keyword?[keyword]:[]), ...(related?[related]:[])],
   );
   if (cards?.includeFolders) await addFolderCounts(db,space,rows);
-  for (const row of rows) if (row.note_match===null) delete row.note_match;
+  for (const row of rows) {
+    if (row.note_match===null) delete row.note_match;
+    if (row.note_count===0) delete row.note_count;
+  }
   return rows;
 }
 export async function keywordCounts(db: pg.Pool, space: number, folderId?: string, topicsOnly = false) {
