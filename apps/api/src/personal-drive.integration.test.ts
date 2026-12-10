@@ -258,16 +258,22 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   const mockConnect=t.mock.method(ImapFlow.prototype,'connect',async()=>{});
   const mockClose=t.mock.method(ImapFlow.prototype,'close',()=>{});
   const mockList=t.mock.method(ImapFlow.prototype,'list',async()=>[{path:'INBOX',flags:new Set()}]);
+  let mailUidValidity=12n;
   const mockLock=t.mock.method(ImapFlow.prototype,'getMailboxLock',async function(this:ImapFlow,folder:string,opts:{readOnly:boolean}){
     assert.equal(folder,'INBOX');assert.equal(opts.readOnly,true);
-    Object.assign(this,{mailbox:{uidValidity:12n}});
+    Object.assign(this,{mailbox:{uidValidity:mailUidValidity}});
     return {release(){}};
   });
   const mockSearch=t.mock.method(ImapFlow.prototype,'search',async(criteria)=>{assert.equal(criteria.text,'납기');return [7]});
-  const envelope={subject:'납기 안내',from:[{address:'notice@example.test'}],date:new Date('2026-12-04')};
+  const envelope={messageId:'<fixture-mail@example.test>',subject:'납기 안내',from:[{address:'notice@example.test'}],date:new Date('2026-12-04')};
   const rawMail=Buffer.from('Content-Type: text/plain; charset=utf-8\r\n\r\n납기는 12월 9일입니다.');
   const mockHeaders=t.mock.method(ImapFlow.prototype,'fetchAll',async()=>[{uid:7,envelope}]);
-  const mockRead=t.mock.method(ImapFlow.prototype,'fetchOne',async(_uid,query)=>query.source?{source:rawMail}:{size:rawMail.length,envelope});
+  let actualEnvelope=envelope;
+  const mockRead=t.mock.method(ImapFlow.prototype,'fetchOne',async(_uid,query)=>{
+    if (!query.source) return {size:rawMail.length,envelope:actualEnvelope};
+    assert.equal(query.source,true);
+    return {source:rawMail,envelope:actualEnvelope};
+  });
   const mailUrl=origin+'/api/personal-mail';
   const originHeader={Origin:origin};
   await page.getByRole('button',{name:'네이버 메일 연결',exact:true}).click();
@@ -305,6 +311,21 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     assert.equal((hit.structuredContent as {totalMatches:number}).totalMatches,1);
     const read=await mailClient.callTool({name:'read_mail',arguments:args});
     assert.match((read.structuredContent as {text:string}).text,/납기는 12월 9일입니다/);
+    mailUidValidity=0n;
+    const naverHit=await mailClient.callTool({name:'search_mail',arguments:{connectionId:mailConnection.id,query:'납기'}});
+    const naverResult=naverHit.structuredContent as {uidValidity:string;messages:{messageRef:string}[]};
+    assert.equal(naverResult.uidValidity,'0');
+    const readZero={...args,uidValidity:'0',messageRef:naverResult.messages[0].messageRef};
+    assert.equal((await mailClient.callTool({name:'read_mail',arguments:{...args,uidValidity:'0'}})).isError,true);
+    const naverRead=await mailClient.callTool({name:'read_mail',arguments:readZero});
+    assert.match((naverRead.structuredContent as {text:string}).text,/납기는 12월 9일입니다/);
+    actualEnvelope={...envelope,messageId:'<reused-uid@example.test>'};
+    assert.equal((await mailClient.callTool({name:'read_mail',arguments:readZero})).isError,true);
+    actualEnvelope=envelope;
+    await mailUI.getByRole('button',{name:'검색',exact:true}).click();
+    await mailUI.getByRole('button',{name:'납기 안내',exact:true}).click();
+    await mailUI.getByText('납기는 12월 9일입니다.',{exact:true}).waitFor();
+    mailUidValidity=12n;
     await toggle.click();
     await toggle.and(page.locator(':enabled:not(:checked)')).waitFor();
     assert.equal((await list()).length,0);

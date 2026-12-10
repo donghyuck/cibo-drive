@@ -1,6 +1,6 @@
 import express from 'express';
-import { randomUUID } from 'node:crypto';
-import { ImapFlow, type SearchObject } from 'imapflow';
+import { createHash, randomUUID } from 'node:crypto';
+import { ImapFlow, type SearchObject, type FetchMessageObject } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { z } from 'zod';
 import type { Settings } from './drive.js';
@@ -32,7 +32,12 @@ export const mailSearch = mailAccount.extend({
 export const mailRead = mailAccount.extend({
   folder,
   uid: z.number().int().min(1).max(0xffffffff),
-  uidValidity: z.string().regex(/^[1-9][0-9]{0,13}$/),
+  uidValidity: z.string().regex(/^(?:0|[1-9][0-9]{0,13})$/),
+  messageRef: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional()
+    .describe('When uidValidity is 0, pass the exact messageRef from this search result.'),
 });
 const register = z
   .object({
@@ -58,6 +63,23 @@ const context = (row: Pick<Connection, 'account_id' | 'id' | 'provider' | 'addre
 const publicFields = 'id, provider, address, mcp_enabled AS "mcpEnabled"';
 const maxBytes = 5 * 1024 * 1024;
 
+// Some providers return zero instead of a usable mailbox epoch. Bind reads to
+// the envelope returned by the search as an additional check against UID reuse.
+function messageRef(envelope: FetchMessageObject['envelope']) {
+  if (!envelope?.messageId) return undefined;
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        envelope.messageId,
+        envelope.date,
+        envelope.subject,
+        envelope.from,
+        envelope.to,
+      ]),
+    )
+    .digest('hex');
+}
+
 function validate<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new HttpError(400, '메일 연결 또는 검색 조건을 확인하세요.');
@@ -80,6 +102,7 @@ export function personalMail(settings: Settings) {
       secure: true,
       auth: { user: row.address, pass: password },
       logger: false,
+      maxLiteralSize: maxBytes,
       disableAutoIdle: true,
       connectionTimeout: 8000,
       greetingTimeout: 8000,
@@ -180,6 +203,7 @@ export function personalMail(settings: Settings) {
           .sort((a, b) => b.uid - a.uid)
           .map(({ uid, envelope }) => ({
             uid,
+            ...(uidValidity === '0' && { messageRef: messageRef(envelope) }),
             subject: (envelope?.subject ?? '').slice(0, 500),
             from:
               envelope?.from
@@ -196,20 +220,28 @@ export function personalMail(settings: Settings) {
         throw new HttpError(409, '메일함 식별자가 바뀌었습니다. 다시 검색하세요.');
       const row = await client.fetchOne(args.uid, { size: true, envelope: true }, { uid: true });
       if (!row || row.size == null) throw new HttpError(404, '메일을 찾을 수 없습니다.');
+      if (uidValidity === '0' && (!args.messageRef || messageRef(row.envelope) !== args.messageRef))
+        throw new HttpError(
+          409,
+          '메일 식별 정보를 다시 확인할 수 없습니다. 검색 결과의 messageRef로 다시 조회하세요.',
+        );
       if (row.size > maxBytes)
         throw new HttpError(413, '5 MiB를 넘는 메일은 웹메일에서 확인하세요.');
       const content = await client.fetchOne(
         args.uid,
-        { source: { start: 0, maxLength: maxBytes + 1 } },
+        { source: true, ...(uidValidity === '0' && { envelope: true }) },
         { uid: true },
       );
       if (!content || !content.source) throw new HttpError(404, '메일을 찾을 수 없습니다.');
+      if (uidValidity === '0' && messageRef(content.envelope) !== args.messageRef)
+        throw new HttpError(409, '메일이 변경됐습니다. 다시 검색하세요.');
       if (content.source.length > maxBytes)
         throw new HttpError(413, '5 MiB를 넘는 메일은 웹메일에서 확인하세요.');
+      if (!content.source.length) throw new HttpError(502, '메일 서버가 빈 원본을 반환했습니다.');
       const parsed = await simpleParser(content.source, {
         skipImageLinks: true,
         skipTextToHtml: true,
-        maxHtmlLengthToParse: 512000,
+        maxHtmlLengthToParse: maxBytes,
       });
       const text = parsed.text ?? '';
       return {

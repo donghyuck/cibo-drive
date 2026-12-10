@@ -8,7 +8,7 @@ type Connection = {
   address: string;
   mcpEnabled: boolean;
 };
-type Header = { uid: number; subject: string; from: string[]; date: string | null };
+type Header = { uid: number; messageRef?:string; subject: string; from: string[]; date: string | null };
 type Results = {
   connectionId: string;
   folder: string;
@@ -314,6 +314,7 @@ export function PersonalMail({
                                 connectionId: results.connectionId,
                                 folder: results.folder,
                                 uidValidity: results.uidValidity,
+                                messageRef: header.messageRef,
                                 uid: header.uid,
                               }),
                             );
