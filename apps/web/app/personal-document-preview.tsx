@@ -25,7 +25,7 @@ export function PersonalDocumentPreview({name,type,url,original,media,informatio
       <div className="preview-actions"><button aria-label="파일 정보" aria-expanded={!!information} onClick={toggleInfo}><Info size={17}/></button><a href={original} target="_blank" rel="noreferrer" aria-label="OneDrive에서 원문 열기" title="OneDrive에서 원문 열기"><ExternalLink size={17}/></a>
         <button aria-label="미리보기 닫기" onClick={close}><X size={17}/></button></div></header>
     <div className="preview-split"><div className="preview-body">
-      {error?<p role="alert">{error}</p>:type==='docx'?(blob?<DocxReader blob={blob} controlsTarget={tools} night={false} close={close}/>:<ContentSkeleton layout="article" label="문서를 불러오는 중…"/>):
+      {error?<p role="alert">{error}</p>:type==='docx'?(blob?<DocxReader blob={blob} controlsTarget={tools} night={false} close={close}/>:<ContentSkeleton layout="document" label="문서를 불러오는 중…"/>):
         media}
     </div>{information && <div className="preview-details-rail">{information}</div>}</div>
   </dialog>;

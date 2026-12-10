@@ -30,7 +30,7 @@ export function FileInformation({file}: {file: FileReference}) {
   },[file.id]);
 
   if (error) return <p role="alert">{error}</p>;
-  if (!info) return <ContentSkeleton layout="article" label={label('파일 정보를 불러오는 중…','Loading file information…')} />;
+  if (!info) return <ContentSkeleton layout="inspector" label={label('파일 정보를 불러오는 중…','Loading file information…')} />;
   return <dl className="file-information-fields">
     <dt>{label('파일 형식','File type')}</dt><dd>{file.name.split('.').pop()?.toUpperCase()}</dd>
     <dt>{label('위치','Location')}</dt><dd>{info.location.join(' / ')}</dd>

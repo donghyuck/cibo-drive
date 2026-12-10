@@ -1,3 +1,5 @@
+import { ContentSkeleton } from './content-skeleton';
+import { SettingSwitch } from './setting-switch';
 import { useEffect, useState } from 'react';
 import { api, post } from './drive-api';
 
@@ -124,6 +126,7 @@ export function BackupSettings() {
         백업이 설정되어 있으면 전용 백업 버킷에도 저장합니다.
       </p>
       {message && <p role="status">{message}</p>}
+      {!policy && !message && <ContentSkeleton layout="settings" count={3} label="백업 일정을 불러오는 중…"/>}
       {policy && (
         <>
           <BackupCapacity disk={archives?.disk} />
@@ -134,16 +137,14 @@ export function BackupSettings() {
               void send(false);
             }}
           >
-            <label>
-              <input
-                type="checkbox"
-                checked={policy.enabled}
+            <SettingSwitch
+              label="자동 백업 사용"
+              description="설정한 일정에 따라 서버 백업을 자동으로 실행합니다."
+              checked={policy.enabled}
                 onChange={(e) =>
                   setPolicy({ ...policy, enabled: e.target.checked })
                 }
-              />{' '}
-              자동 백업 사용
-            </label>
+            />
             <label>
               주기{' '}
               <select

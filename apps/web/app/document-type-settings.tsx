@@ -1,3 +1,4 @@
+import { SettingSwitch } from './setting-switch';
 import {EditButton} from './workspace-buttons';
 import { useContext, useRef, useState } from 'react';
 import { CatalogTypes } from './catalog-fields';
@@ -57,7 +58,8 @@ export function DocumentTypeSettings({onSaved}: {onSaved: (types: React.ContextT
         <label>분류 단어 (한 줄에 하나, 최대 30개)
           <textarea rows={5} value={form.terms} onChange={event=>setForm({...form,terms:event.target.value})}/>
         </label>
-        <label className="catalog-toggle"><input type="checkbox" checked={form.active} onChange={event=>setForm({...form,active:event.target.checked})}/>자동 분류에 사용</label>
+        <SettingSwitch label="자동 분류에 사용" description="새 파일이나 재처리하는 파일의 자동 분류 후보에 이 자료 유형을 포함합니다."
+          checked={form.active} onChange={event=>setForm({...form,active:event.target.checked})}/>
       </>}
       <footer>
         <button type="button" disabled={busy} onClick={()=>dialog.current?.close()}>취소</button>

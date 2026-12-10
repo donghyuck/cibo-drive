@@ -206,7 +206,7 @@ export function EvidenceSearch({
           <details key={index} open={index === turns.length - 1}
             ref={index === turns.length - 1 ? newest : undefined} className="evidence-turn">
             <summary><h3>{turn.question}</h3></summary>
-            {turn.state === 'pending' && <ContentSkeleton layout="article" label={label('관련 문단을 찾고 있습니다…','Finding relevant passages…')} />}
+            {turn.state === 'pending' && <ContentSkeleton layout="evidence" label={label('관련 문단을 찾고 있습니다…','Finding relevant passages…')} />}
             {turn.state === 'failed' && <p role="alert">{turn.message}</p>}
             {turn.state === 'cancelled' && <p role="status">{label('검색을 중단했습니다.','Search stopped.')}</p>}
             {turn.state==='federated' && <FederatedSources question={turn.question} batches={turn.batches} open={open} busy={busy}/>}
@@ -308,7 +308,7 @@ function FederatedSources({question,batches,open,busy}: {question:string;batches
     <div className="evidence-federated" data-multiple={batches.length>1}>
       {batches.map(batch=><section key={batch.name}>
         <h4>{batch.name}</h4>
-        {batch.state==='pending' ? <div className="evidence-pending-card"><ContentSkeleton layout="article" count={1} label={batch.name+' 확인 중'}/></div> :
+        {batch.state==='pending' ? <div className="evidence-pending-card"><ContentSkeleton layout="evidence" count={1} label={batch.name+' 확인 중'}/></div> :
           batch.state==='failed' ? <div className="evidence-source-error">
             <span role="status">{batch.name} 응답 실패</span>
             <button type="button" disabled={busy} onClick={batch.retry}>다시 시도</button>

@@ -1,3 +1,4 @@
+import { SettingSwitch } from './setting-switch';
 import { useEffect, useRef, useState } from 'react';
 import { Copy, RefreshCw, X } from 'lucide-react';
 import { api, post } from './drive-api';
@@ -125,14 +126,10 @@ export function TeamShareDialog({
         <label>
           만료 시각 <input required type="time" value={time} onChange={(e) => setTime(e.target.value)} />
         </label>
-        <label>
-          <input
-            type="checkbox"
+        <SettingSwitch label="원본 다운로드 허용" description="공유 링크를 가진 사람이 원본 파일을 내려받을 수 있습니다."
             checked={download}
             onChange={(e) => setDownload(e.target.checked)}
-          />{' '}
-          원본 다운로드 허용
-        </label>
+        />
         <button className="primary" disabled={busy}>
           링크 만들기
         </button>
