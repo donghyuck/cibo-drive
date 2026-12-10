@@ -6,6 +6,7 @@ import { DriveLocale, LanguageSettings, useDriveLanguage } from './drive-languag
 import { OperationNoticeContext, OperationToast, type OperationNotice } from './operation-toast';
 import { EditButton } from './workspace-buttons';
 import { ContentSkeleton } from './content-skeleton';
+import { LoadingStatus } from './loading-status';
 import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './drive-theme';
 import { ArrowUpRight, X } from 'lucide-react';
 import { CatalogTypes, type CatalogTypeDefinition } from './catalog-fields';
@@ -293,7 +294,7 @@ export default function Drive() {
   const [sessionChecked, setSessionChecked] = useState(false);
   const [uploadLimit, setUploadLimit] = useState<number>();
   const login = useRef<HTMLDivElement>(null);
-  async function refresh() {
+  async function refresh(refreshAccounts = false) {
     const request = ++navigationRequest.current;
     const me: Account = await api('me');
     if (request !== navigationRequest.current) return;
@@ -318,11 +319,10 @@ export default function Drive() {
     setRoots(current?.roots ?? []);
     setFolder(previous => current ? (previous ?? current) : null);
     setBrowsedRoot(previous => current ? (previous ?? current.current.id) : undefined);
-    setAccounts(
-      me.status === 'active' && (me.service_role ?? me.role) === 'admin'
-        ? await api('admin/accounts')
-        : [],
-    );
+    if (refreshAccounts && me.status === 'active' && (me.service_role ?? me.role) === 'admin') {
+      const updatedAccounts = await api('admin/accounts');
+      if (request === navigationRequest.current) setAccounts(updatedAccounts);
+    }
   }
   async function act(fn: () => Promise<void>) {
     setMessage('');
@@ -386,7 +386,7 @@ export default function Drive() {
     <DriveTheme.Provider value={theme}>
     <CatalogTypes.Provider value={canSearch || canManage ? catalogTypes : []}>
     <div data-appearance={theme.appearance} style={theme.style} className={(!sessionChecked || (user && readingQuery) ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell') + ' design-preview-shell'}>
-      {(!user || readingQuery) && <header className="drive-masthead">
+      {sessionChecked && (!user || readingQuery) && <header className="drive-masthead">
         <span className="product-wordmark"><LoadingImage src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
         {sessionChecked && !user && <ThemeSwitch />}
       </header>}
@@ -421,11 +421,11 @@ export default function Drive() {
       <main className="design-preview-main">
         {sessionChecked && !readingQuery && canManage && user &&
           <BackupAlert key={user.id} accountId={user.id} onOpen={() => setSettings('backup')} />}
-        {process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
+        {sessionChecked && process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
           <p role="note" style={{margin:'8px 16px'}}>디자인 프리뷰 · 샘플 워크스페이스</p>}
         {message && <p role="alert">{message}</p>}
         {!sessionChecked && <section className="session-landing" aria-label="Cibo Drive 시작">
-          <ContentSkeleton layout="session" label={readingQuery ? label('전용 뷰어를 여는 중…','Opening document reader…') : label('세션을 확인하는 중…','Checking session…')} />
+          <LoadingStatus>{readingQuery ? label('전용 뷰어를 여는 중…','Opening document reader…') : label('세션을 확인하는 중…','Checking session…')}</LoadingStatus>
         </section>}
         {sessionChecked && !user && (
           <section className="drive-landing">
@@ -536,7 +536,7 @@ export default function Drive() {
                     <tbody>{accounts.map(account => <AccountForm key={account.id} account={account} save={async next => {
                       await post('admin/accounts/'+next.id,{status:next.status,role:next.role,access:!!next.space_id,
                         purge:next.role !== 'admin' && !!next.purge});
-                      await refresh();
+                      await refresh(true);
                     }} />)}</tbody>
                   </table>
                 </div> : <p>{label('등록된 사용자가 없습니다.','No registered users.')}</p>}
