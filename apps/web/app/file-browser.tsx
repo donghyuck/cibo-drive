@@ -247,7 +247,10 @@ export function FileBrowser({
   }, [uploadState]);
   const [uploadPercent,setUploadPercent]=useState<number>();
   const [busy, setBusy] = useState(false);
-  const [folderLoading,setFolderLoading] = useState(false);
+  const [pendingTrail,setPendingTrail] = useState<Folder['current'][] | null>(null);
+  const folderLoading = pendingTrail !== null;
+  const shownTrail = pendingTrail?.map(withRootName) ?? trail;
+  const shownFolder = shownTrail.at(-1)!;
   const [error, setError] = useState('');
   const [progress,setProgress] = useState('');
   const notify = useContext(OperationNoticeContext);
@@ -424,15 +427,16 @@ export function FileBrowser({
     timer = setTimeout(check,2000);
     return ()=>{controller.abort(); clearTimeout(timer);};
   },[requested,canClassify,folder.current.id]);
-  function navigate(id: string, result?: Pick<Folder['entries'][number],'location'|'ancestor_ids'>) {
+  function navigate(id: string, result?: FolderPath & {name:string}) {
     void perform(async () => {
-      setFolderLoading(true);
+      const knownIndex = savedTrail.findIndex(part=>part.id===id);
+      const ancestors = knownIndex >= 0 ? savedTrail.slice(0,knownIndex) : folderAncestors(result) ?? savedTrail;
+      const destination = knownIndex >= 0 ? savedTrail[knownIndex] : result ?? folder.entries.find(item=>item.id===id && item.folder);
+      setPendingTrail(destination ? [...ancestors,{id,name:destination.name,parent_id:ancestors.at(-1)?.id ?? null}] : savedTrail);
       try {
         const next = await read(id);
-        const index = trail.findIndex(item=>item.id===id);
-        const ancestors = folderAncestors(result) ?? trail;
         setFolder(next);
-        const nextTrail = index < 0 ? [...ancestors, next.current] : trail.slice(0, index + 1);
+        const nextTrail = [...(folderAncestors(next) ?? ancestors),next.current];
         setTrail(nextTrail);
         onRootChange(nextTrail[0].id);
         setQuery('');
@@ -440,7 +444,7 @@ export function FileBrowser({
         setProjectFilter('');
         setFilter('전체');
       } finally {
-        setFolderLoading(false);
+        setPendingTrail(null);
       }
     });
   }
@@ -547,7 +551,7 @@ export function FileBrowser({
   const appliedFilterCount = Number(searchScope==='space') + Number(filter!=='전체') +
     Number(!!keywordFilter) + Number(!!catalogFilter) + Number(!!currentProject);
   const effectiveFilter = keywordView ? '전체' : filter;
-  const showWorkspaceImage = !keywordView && !searchQuery && (!personalPreview || !current.parent_id);
+  const showWorkspaceImage = !keywordView && (folderLoading || !searchQuery) && (!personalPreview || !shownFolder.parent_id);
   const selectionKey = JSON.stringify([current.id,mode,filenameQuery,keywordFilter,relatedKey,scopedFolder,searchScope,filter,catalogFilter,currentProject]);
   useEffect(()=>{setFileInformation(null);setInspectedId(undefined);setDetailsTab('info');},[selectionKey,active,grid,desktopList]);
   useEffect(()=>{
@@ -670,7 +674,7 @@ export function FileBrowser({
       </span>
     ) : null;
   }
-  const firstQuestion = !keywordView && (questionFile || current.id===initial.current.id) &&
+  const firstQuestion = !keywordView && (questionFile || shownFolder.id===initial.current.id) &&
     <FirstQuestion key={questionFile} fileId={questionFile} reveal={questionReveal} clear={()=>showQuestion('')}/>;
   const itemTypeControls = (<div className="filters" role="group" aria-label={label('항목 종류','Item type')}>
               {([['전체','All'],['폴더','Folders'],['파일','Files']] as const).map(([f,english]) => (
@@ -712,8 +716,8 @@ export function FileBrowser({
       </div>
       <div hidden={mode !== 'files' && !keywordView}>
       <div className="content">
-        {(!keywordView || current.parent_id) && <WorkspaceHero scene={showWorkspaceImage ? (personalPreview ? 'keywords' : 'drive') : undefined} className="folder-top"
-          root={current.parent_id===null}>
+        {(!keywordView || shownFolder.parent_id) && <WorkspaceHero scene={showWorkspaceImage ? (personalPreview ? 'keywords' : 'drive') : undefined} className="folder-top"
+          root={shownFolder.parent_id===null}>
         {!teamFolder && !designPreview && mode === 'files' && roots.length > 1 && <label className="drive-root-picker">
           <span>{label('저장소','Storage')}</span>
           <select className="form-select" value={trail[0].id} disabled={busy}
@@ -753,20 +757,21 @@ export function FileBrowser({
           <span className="crumb-divider" aria-hidden="true">
             {designPreview ? null : "/"}
           </span>
-          {trail.map((part, i) => (
+          {shownTrail.map((part, i) => (
             <span key={part.id}>
               {i > 0 && <ChevronRight size={14} />}{' '}
               {teamFolder && i===0 && roots.some(root=>root.id===part.id) ? (
                 <TeamDrivePicker roots={roots} current={part.id} disabled={busy} choose={onSelectRoot}/>
-              ) : i === trail.length - 1 ? (
-                teamFolder?<PathPicker name={part.name} ancestors={trail.slice(0,-1).reverse()} childrenFolders={folder.entries.filter(item=>item.folder)} navigate={navigate}/>:<span aria-current="page">{part.name}</span>
+              ) : i === shownTrail.length - 1 ? (
+                teamFolder?<PathPicker name={part.name} ancestors={shownTrail.slice(0,-1).reverse()}
+                  childrenFolders={folderLoading?[]:folder.entries.filter(item=>item.folder)} navigate={navigate} disabled={folderLoading}/>:<span aria-current="page">{part.name}</span>
               ) : (
                 <button
                   disabled={busy}
                   onClick={() => navigate(part.id)}
                   {...dropTarget(
                     part.id,
-                    trail
+                    shownTrail
                       .slice(0, i + 1)
                       .map((t) => t.name)
                       .join(' / '),
@@ -787,8 +792,8 @@ export function FileBrowser({
                 <FolderIcon aria-hidden="true" />
               </span>
               <div>
-                <h1 ref={folderHeading} tabIndex={-1}>{current.name}</h1>
-                <p>
+                <h1 ref={folderHeading} tabIndex={-1}>{shownFolder.name}</h1>
+                <p aria-hidden={folderLoading || undefined} style={folderLoading ? {visibility:'hidden'} : undefined}>
                   {label('폴더','Folders')} {folder.entries.filter((i) => i.folder).length}
                   {label('개','')} <span>·</span> {label('파일','Files')}{' '}
                   {folder.entries.filter((i) => !i.folder).length}{label('개','')}
@@ -796,14 +801,14 @@ export function FileBrowser({
               </div>
             </div>
             {teamFolder && <div className="td-head-tools">
-              <button type="button" onClick={()=>searchFolder?.(current.id)}><Search size={15}/>{label('지식검색','Knowledge search')}</button>
+              <button type="button" disabled={folderLoading} onClick={()=>searchFolder?.(current.id)}><Search size={15}/>{label('지식검색','Knowledge search')}</button>
               {canClassify && <>
                 <button type="button" ref={moreActions.trigger} popoverTarget={moreActions.id} aria-expanded={moreActions.open} aria-controls={moreActions.id} aria-label="추가 작업" title="추가 작업" className="td-more-trigger"><Ellipsis size={18}/></button>
                 <div ref={moreActions.panel} id={moreActions.id} popover="auto" role="group" aria-label="추가 작업 메뉴" className="td-more-menu" onToggle={e=>moreActions.setOpen(e.newState==='open')}>
                   <button type="button" disabled={requesting || requested.length>0} onClick={()=>{moreActions.close();setShowBatch(true)}}>형식별 서지 재처리</button>
                 </div></>}
               {writable && <details className="td-create"><summary>＋ {label('만들기 또는 업로드','Create or upload')}</summary><div>
-                <button onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setName('');setError('');dialog.current?.showModal();}}><FolderPlus size={16}/>{label('새 폴더','New folder')}</button>
+                <button disabled={folderLoading} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setName('');setError('');dialog.current?.showModal();}}><FolderPlus size={16}/>{label('새 폴더','New folder')}</button>
                 <button disabled={!uploadAllowed || busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');picker.current?.click();}}><Upload size={16}/>{label('파일 올리기','Upload files')}</button>
               </div></details>}
             </div>}
@@ -860,7 +865,7 @@ export function FileBrowser({
                 `“${shownTopic}” · ${visible.length} ${visible.length===1 ? 'file' : 'files'} shown`)
               : shownTopic}</p>
           </div>}
-          {teamView && chosen.length ? <div className="file-search-controls td-action-slot"><TeamSelectionActions share={setSharing} key={chosen.map(i=>i.id).join(',')} items={chosen} writable={writable} reprocess={canClassify && !requesting && !requested.length?enqueueCatalog:undefined}
+          {teamView && !folderLoading && chosen.length ? <div className="file-search-controls td-action-slot"><TeamSelectionActions share={setSharing} key={chosen.map(i=>i.id).join(',')} items={chosen} writable={writable} reprocess={canClassify && !requesting && !requested.length?enqueueCatalog:undefined}
             clear={()=>setSelected([])} open={item=>item.folder?navigate(item.id,item):openPreview(item)} folderId={current.id} rootId={trail[0].id}
             refresh={()=>{setRevision(n=>n+1);return read(current.id).then(updated=>setFolder(previous=>previous.current.id===updated.current.id?updated:previous))}} notify={message=>notify({message})}/></div> : !keywordView && <div className="file-search-controls">
             {teamView && itemTypeControls}
@@ -932,8 +937,8 @@ export function FileBrowser({
               <UploadProgressButton state={uploadState === 'failed' ? 'idle' : uploadState} disabled={busy} title={uploadHint}
                 onClick={()=>picker.current?.click()}/>}
           </div>
-          {designPreview && !keywordView && <div className="sticky-drive-path" title={trail.map(part=>part.name).join(' / ')}>
-            {trail.map(part=>part.name).join(' / ')}
+          {designPreview && !keywordView && <div className="sticky-drive-path" title={shownTrail.map(part=>part.name).join(' / ')}>
+            {shownTrail.map(part=>part.name).join(' / ')}
           </div>}
         </div>}
         {error && <p role="alert">{error}</p>}
@@ -1076,7 +1081,7 @@ export function FileBrowser({
             )}
           </div>
         )}</div>
-        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails tab={detailsTab} setTab={setDetailsTab} noteCount={noteCount} onNotesChanged={updateNoteCount} accountId={accountId} writable={writable} admin={canClassify} selected={inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
+        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails tab={detailsTab} setTab={setDetailsTab} noteCount={noteCount} onNotesChanged={updateNoteCount} accountId={accountId} writable={writable} admin={canClassify} selected={folderLoading?[]:inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={shownTrail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
       </div>
       </div>
       </div>
