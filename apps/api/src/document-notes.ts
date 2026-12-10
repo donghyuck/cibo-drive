@@ -3,10 +3,13 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { tree, noteMatch } from './drive-reads.js';
 import { HttpError } from './drive-db.js';
+import { cachedGoogleProfileImage } from './google-profile-image.js';
 
 const noteFields = `d.id,d.file_id AS "fileId",f.artcl_nm AS "fileName",f.path[1:cardinality(f.path)-1] AS path,
   d.author_id AS "authorId",u.user_eml_addr AS author,d.title,d.body,d.source_url AS "sourceUrl",
   d.created_at AS "createdAt",d.updated_at AS "updatedAt"`;
+const webNoteFields = `${noteFields},CASE WHEN u.prfl_img_url IS NOT NULL
+  THEN '/api/notes/' || d.id || '/author-avatar' END AS "authorPicture"`;
 const noteRows = `FROM tree f JOIN document_note d ON d.file_id=f.artcl_idntfr
   LEFT JOIN user_acnt u ON u.acnt_idntfr=d.author_id WHERE f.s3_objt_key IS NOT NULL`;
 const inputSchema = z.object({
@@ -26,13 +29,22 @@ export function documentNotes(db:pg.Pool) {
   const router=express.Router();
   router.get('/files/:fileId/notes',async (req,res)=>{
     const {space_id}=res.locals.user;
-    const {rows}=await db.query(tree+` SELECT ${noteFields} ${noteRows} AND d.file_id=$2 ORDER BY d.updated_at DESC,d.id`,[space_id,req.params.fileId]);
+    const {rows}=await db.query(tree+` SELECT ${webNoteFields} ${noteRows} AND d.file_id=$2 ORDER BY d.updated_at DESC,d.id`,[space_id,req.params.fileId]);
     res.json(rows);
   });
   router.get('/notes/:id',async (req,res)=>{
-    const {rows:[row]}=await db.query(tree+` SELECT ${noteFields} ${noteRows} AND d.id=$2`,[res.locals.user.space_id,req.params.id]);
+    const {rows:[row]}=await db.query(tree+` SELECT ${webNoteFields} ${noteRows} AND d.id=$2`,[res.locals.user.space_id,req.params.id]);
     if(!row)throw new HttpError(404,'노트를 찾을 수 없습니다.');
     res.json(row);
+  });
+  router.get('/notes/:id/author-avatar',async (req,res)=>{
+    const id=z.uuid().safeParse(req.params.id);
+    if(!id.success)throw new HttpError(404,'작성자 사진이 없습니다.');
+    const {rows:[row]}=await db.query(tree+` SELECT u.prfl_img_url AS picture ${noteRows} AND d.id=$2`,
+      [res.locals.user.space_id,id.data]);
+    const image=row && await cachedGoogleProfileImage(row.picture);
+    if(!image)throw new HttpError(404,'작성자 사진이 없습니다.');
+    res.set('X-Content-Type-Options','nosniff').type(image.contentType).send(image.bytes);
   });
   router.post('/files/:fileId/notes',async (req,res)=>{
     const parsed=inputSchema.safeParse(req.body);

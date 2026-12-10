@@ -3,9 +3,10 @@
 import {useEffect,useState} from 'react';
 import {UserRound} from 'lucide-react';
 import {api,post} from './drive-api';
+import {LoadingImage} from './loading-image';
 
 export type DocumentNote={
-  id:string;fileId:string;fileName:string;authorId:string|null;author:string|null;
+  id:string;fileId:string;fileName:string;authorId:string|null;author:string|null;authorPicture?:string|null;
   title:string;body:string;sourceUrl:string|null;createdAt:string;updatedAt:string;
 };
 export const noteHref=(id:string)=>'/notes?'+new URLSearchParams({id});
@@ -22,7 +23,11 @@ export function NoteContent({note}:{note:DocumentNote}) {
     <div className="document-note-meta">
       <span className="document-note-author" title={author}>
         <span className="document-note-avatar" aria-hidden="true">
-          {author ? Array.from(author.replace(/^@/,''))[0]?.toLocaleUpperCase() : <UserRound size={14}/>}
+          <span className="document-note-avatar-fallback">
+            {author ? Array.from(author.replace(/^@/,''))[0]?.toLocaleUpperCase() : <UserRound size={14}/>}
+          </span>
+          {note.authorPicture && <LoadingImage src={note.authorPicture} alt="" width={26} height={26}
+            loading="lazy" referrerPolicy="no-referrer"/>}
         </span>
         <span className="document-note-author-name">{authorLabel || '작성자 정보 없음'}</span>
       </span>
