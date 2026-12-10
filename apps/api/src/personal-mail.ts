@@ -1,8 +1,10 @@
 import express from 'express';
 import { createHash, randomUUID } from 'node:crypto';
 import { ImapFlow, type SearchObject, type FetchMessageObject } from 'imapflow';
+import { convert } from 'html-to-text';
 import { simpleParser } from 'mailparser';
 import { z } from 'zod';
+import { buffer } from 'node:stream/consumers';
 import type { Settings } from './drive.js';
 import { HttpError } from './drive-db.js';
 import { openSecret, sealSecret } from '../../../scripts/recovery/storage.mjs';
@@ -62,6 +64,87 @@ const context = (row: Pick<Connection, 'account_id' | 'id' | 'provider' | 'addre
   JSON.stringify(['personal-mail', row.account_id, row.id, row.provider, row.address]);
 const publicFields = 'id, provider, address, mcp_enabled AS "mcpEnabled"';
 const maxBytes = 5 * 1024 * 1024;
+const maxBodyBytes = 512 * 1024;
+type MimePart = NonNullable<FetchMessageObject['bodyStructure']>;
+
+function mimeParts(node: MimePart): { body: MimePart[]; attachments: string[] } {
+  const name = node.dispositionParameters?.filename || node.parameters?.name;
+  if (node.disposition === 'attachment' || name)
+    return { body: [], attachments: [(name ?? '첨부 파일').slice(0, 255)] };
+  if (node.type === 'text/plain' || node.type === 'text/html')
+    return { body: node.part ? [node] : [], attachments: [] };
+  const parts = (node.type.startsWith('multipart/') ? (node.childNodes ?? []) : []).map(mimeParts);
+  const body =
+    node.type === 'multipart/related' ? (parts[0]?.body ?? []) : parts.flatMap((part) => part.body);
+  return { body, attachments: parts.flatMap((part) => part.attachments).slice(0, 50) };
+}
+
+function htmlText(html: string) {
+  return convert(html, {
+    wordwrap: false,
+    limits: { maxInputLength: maxBytes, maxDepth: 100 },
+    selectors: [
+      { selector: 'img', format: 'skip' },
+      { selector: 'script', format: 'skip' },
+      { selector: 'style', format: 'skip' },
+    ],
+  }).trim();
+}
+
+async function readBody(
+  client: ImapFlow,
+  row: FetchMessageObject,
+  uid: number,
+  expectedRef?: string,
+) {
+  const parts = row.bodyStructure && mimeParts(row.bodyStructure);
+  const part = parts?.body.find((item) => item.type === 'text/plain') ?? parts?.body[0];
+  if (part?.part) {
+    const download = await client.download(uid, part.part, {
+      uid: true,
+      maxBytes: maxBodyBytes + 1,
+    });
+    if (!download.content) throw new HttpError(404, '메일 본문을 찾을 수 없습니다.');
+    const bytes = await buffer(download.content);
+    if (expectedRef) {
+      const current = await client.fetchOne(uid, { envelope: true }, { uid: true });
+      if (!current || messageRef(current.envelope) !== expectedRef)
+        throw new HttpError(409, '메일이 변경됐습니다. 다시 검색하세요.');
+    }
+    const body = bytes.subarray(0, maxBodyBytes).toString('utf8');
+    return {
+      text: part.type === 'text/html' ? htmlText(body) : body,
+      limited: bytes.length > maxBodyBytes,
+      attachments: parts?.attachments ?? [],
+    };
+  }
+
+  if (row.size == null || row.size > maxBytes)
+    throw new HttpError(413, '5 MiB를 넘고 본문을 분리할 수 없는 메일은 웹메일에서 확인하세요.');
+  const content = await client.fetchOne(
+    uid,
+    { source: true, ...(expectedRef && { envelope: true }) },
+    { uid: true },
+  );
+  if (!content || !content.source) throw new HttpError(404, '메일을 찾을 수 없습니다.');
+  if (expectedRef && messageRef(content.envelope) !== expectedRef)
+    throw new HttpError(409, '메일이 변경됐습니다. 다시 검색하세요.');
+  if (content.source.length > maxBytes)
+    throw new HttpError(413, '5 MiB를 넘는 메일은 웹메일에서 확인하세요.');
+  if (!content.source.length) throw new HttpError(502, '메일 서버가 빈 원본을 반환했습니다.');
+  const parsed = await simpleParser(content.source, {
+    skipImageLinks: true,
+    skipTextToHtml: true,
+    maxHtmlLengthToParse: maxBytes,
+  });
+  return {
+    text: parsed.text?.trim() ? parsed.text : parsed.html ? htmlText(parsed.html) : '',
+    limited: false,
+    attachments: parsed.attachments
+      .slice(0, 50)
+      .map((item) => (item.filename ?? '첨부 파일').slice(0, 255)),
+  };
+}
 
 // Some providers return zero instead of a usable mailbox epoch. Bind reads to
 // the envelope returned by the search as an additional check against UID reuse.
@@ -218,32 +301,23 @@ export function personalMail(settings: Settings) {
     mailbox(owner, args, mcp, async (client, uidValidity) => {
       if (uidValidity !== args.uidValidity)
         throw new HttpError(409, '메일함 식별자가 바뀌었습니다. 다시 검색하세요.');
-      const row = await client.fetchOne(args.uid, { size: true, envelope: true }, { uid: true });
+      const row = await client.fetchOne(
+        args.uid,
+        { size: true, envelope: true, bodyStructure: true },
+        { uid: true },
+      );
       if (!row || row.size == null) throw new HttpError(404, '메일을 찾을 수 없습니다.');
       if (uidValidity === '0' && (!args.messageRef || messageRef(row.envelope) !== args.messageRef))
         throw new HttpError(
           409,
           '메일 식별 정보를 다시 확인할 수 없습니다. 검색 결과의 messageRef로 다시 조회하세요.',
         );
-      if (row.size > maxBytes)
-        throw new HttpError(413, '5 MiB를 넘는 메일은 웹메일에서 확인하세요.');
-      const content = await client.fetchOne(
+      const { text, limited, attachments } = await readBody(
+        client,
+        row,
         args.uid,
-        { source: true, ...(uidValidity === '0' && { envelope: true }) },
-        { uid: true },
+        uidValidity === '0' ? args.messageRef : undefined,
       );
-      if (!content || !content.source) throw new HttpError(404, '메일을 찾을 수 없습니다.');
-      if (uidValidity === '0' && messageRef(content.envelope) !== args.messageRef)
-        throw new HttpError(409, '메일이 변경됐습니다. 다시 검색하세요.');
-      if (content.source.length > maxBytes)
-        throw new HttpError(413, '5 MiB를 넘는 메일은 웹메일에서 확인하세요.');
-      if (!content.source.length) throw new HttpError(502, '메일 서버가 빈 원본을 반환했습니다.');
-      const parsed = await simpleParser(content.source, {
-        skipImageLinks: true,
-        skipTextToHtml: true,
-        maxHtmlLengthToParse: maxBytes,
-      });
-      const text = parsed.text ?? '';
       return {
         connectionId: args.connectionId,
         folder: args.folder,
@@ -257,10 +331,8 @@ export function personalMail(settings: Settings) {
             .filter(Boolean) ?? [],
         date: row.envelope?.date ?? null,
         text: text.slice(0, 30000),
-        truncated: text.length > 30000,
-        attachments: parsed.attachments
-          .slice(0, 50)
-          .map((a) => (a.filename ?? '첨부 파일').slice(0, 255)),
+        truncated: limited || text.length > 30000,
+        attachments,
       };
     });
 

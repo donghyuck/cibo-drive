@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { ImapFlow } from 'imapflow';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -266,13 +267,23 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   });
   const mockSearch=t.mock.method(ImapFlow.prototype,'search',async(criteria)=>{assert.equal(criteria.text,'납기');return [7]});
   const envelope={messageId:'<fixture-mail@example.test>',subject:'납기 안내',from:[{address:'notice@example.test'}],date:new Date('2026-12-04')};
-  const rawMail=Buffer.from('Content-Type: text/plain; charset=utf-8\r\n\r\n납기는 12월 9일입니다.');
+  let rawMail=Buffer.from('Content-Type: text/plain; charset=utf-8\r\n\r\n납기는 12월 9일입니다.');
   const mockHeaders=t.mock.method(ImapFlow.prototype,'fetchAll',async()=>[{uid:7,envelope}]);
   let actualEnvelope=envelope;
+  let withAttachment=false;
   const mockRead=t.mock.method(ImapFlow.prototype,'fetchOne',async(_uid,query)=>{
-    if (!query.source) return {size:rawMail.length,envelope:actualEnvelope};
+    if (!query.source) return {size:withAttachment?10*1024*1024:rawMail.length,envelope:actualEnvelope,
+      bodyStructure:withAttachment?{type:'multipart/mixed',childNodes:[
+        {type:'text/html',part:'1'},
+        {type:'text/plain',part:'2',disposition:'attachment',dispositionParameters:{filename:'내역.txt'}},
+      ]}:undefined};
+    assert.equal(withAttachment,false);
     assert.equal(query.source,true);
     return {source:rawMail,envelope:actualEnvelope};
+  });
+  const mockBodyDownload=t.mock.method(ImapFlow.prototype,'download',async(uid,part,options)=>{
+    assert.equal(uid,7);assert.equal(part,'1');assert.equal(options.uid,true);
+    return {content:Readable.from([Buffer.from('<p>첨부가 큰 메일의 본문</p>')])};
   });
   const mailUrl=origin+'/api/personal-mail';
   const originHeader={Origin:origin};
@@ -288,12 +299,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   const args={connectionId:mailConnection.id,folder:'INBOX',uid:7,uidValidity:'12'};
   assert.equal((await other.request.post(mailUrl+'/read',{headers:originHeader,data:args})).status(),404);
   assert.equal((await owner.request.post(mailUrl+'/read',{headers:originHeader,data:{...args,uidValidity:'11'}})).status(),409);
-  await page.getByRole('button',{name:'메일 검색',exact:true}).click();
-  const mailUI=page.getByRole('region',{name:'메일 검색 결과'});
-  await mailUI.getByRole('searchbox',{name:'메일 검색어'}).fill('납기');
-  await mailUI.getByRole('button',{name:'검색',exact:true}).click();
-  await mailUI.getByRole('button',{name:'납기 안내',exact:true}).click();
-  await mailUI.getByText('납기는 12월 9일입니다.',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'메일 검색',exact:true}).count(),0);
 
   const mcpToken=await (await owner.request.post(origin+'/api/mcp-tokens',{headers:originHeader,data:{name:'mail-test'}})).json();
   const mailClient=new Client({name:'mail-fixture',version:'1.0.0'});
@@ -322,9 +328,15 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     actualEnvelope={...envelope,messageId:'<reused-uid@example.test>'};
     assert.equal((await mailClient.callTool({name:'read_mail',arguments:readZero})).isError,true);
     actualEnvelope=envelope;
-    await mailUI.getByRole('button',{name:'검색',exact:true}).click();
-    await mailUI.getByRole('button',{name:'납기 안내',exact:true}).click();
-    await mailUI.getByText('납기는 12월 9일입니다.',{exact:true}).waitFor();
+    rawMail=Buffer.from('Content-Type: multipart/mixed; boundary="fixture"\r\n\r\n--fixture\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>HTML 회의 안내</p>\r\n--fixture--\r\n');
+    const fallback=await mailClient.callTool({name:'read_mail',arguments:readZero});
+    assert.match((fallback.structuredContent as {text:string}).text,/HTML 회의 안내/);
+    withAttachment=true;
+    const large=await mailClient.callTool({name:'read_mail',arguments:readZero});
+    assert.equal(large.isError,undefined);
+    assert.match((large.structuredContent as {text:string}).text,/첨부가 큰 메일의 본문/);
+    assert.deepEqual((large.structuredContent as {attachments:string[]}).attachments,['내역.txt']);
+    withAttachment=false;
     mailUidValidity=12n;
     await toggle.click();
     await toggle.and(page.locator(':enabled:not(:checked)')).waitFor();
@@ -334,7 +346,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button',{name:'연결 해제',exact:true}).click();
   await page.getByRole('button',{name:'해제 확인',exact:true}).click();
   await page.getByText('메일 연결을 해제했습니다.',{exact:true}).waitFor();
-  for(const stub of [mockConnect,mockClose,mockList,mockLock,mockSearch,mockHeaders,mockRead])stub.mock.restore();
+  for(const stub of [mockConnect,mockClose,mockList,mockLock,mockSearch,mockHeaders,mockRead,mockBodyDownload])stub.mock.restore();
 
   await page.getByRole('button',{name:'내 연결',exact:true}).click();
   await page.getByText('연결된 OneDrive가 없습니다.',{exact:true}).waitFor();
