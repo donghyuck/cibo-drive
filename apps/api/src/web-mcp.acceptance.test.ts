@@ -1039,7 +1039,7 @@ test(
       .click();
     const evidenceSkeleton=evidencePage.getByRole('status',{name:'관련 문단을 찾고 있습니다…'});
     try {
-      await evidenceSkeleton.locator('.skeleton-source').waitFor();
+      await evidenceSkeleton.locator('.skeleton-source').first().waitFor();
       assert.equal(await evidenceSkeleton.getAttribute('data-layout'),'evidence');
     } finally {releaseEvidence();}
     await evidenceSkeleton.waitFor({state:'hidden'});
