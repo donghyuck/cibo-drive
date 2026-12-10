@@ -1,8 +1,7 @@
 import {useEffect,useState} from 'react';
-import {FileText} from 'lucide-react';
 import {api,filePreviewUrl} from './drive-api';
 import {fileSize} from './file-table';
-import {LoadingImage} from './loading-image';
+import {DocumentArt} from './document-art';
 import type {RecentDocument} from './recent-documents';
 import {sourceUrl} from '../design-preview/locations';
 
@@ -24,9 +23,10 @@ function RecentRow({item,preview,onOpen}:{item:RecentDocument;preview:boolean;on
   const path=(info?.location ?? item.path).join(' / ');
   const format=name.includes('.')?name.split('.').pop()?.toUpperCase():'—';
   const body=<span className="file-table-name">
-    <span className="file-table-thumb" aria-hidden="true"><FileText/>
-      {!missing && !preview && item.hasThumbnail!==false && <LoadingImage alt="" loading="lazy" decoding="async"
-        src={'/api/files/'+encodeURIComponent(item.id)+'/thumbnail'} onError={e=>{e.currentTarget.hidden=true}}/>}
+    <span className="file-table-thumb" aria-hidden="true">
+      <DocumentArt name={name} src={!missing && !preview && item.hasThumbnail!==false
+        ? '/api/files/'+encodeURIComponent(item.id)+'/thumbnail'
+        : undefined}/>
     </span>
     <span className="file-table-label"><span className="file-table-title">{name}</span>
       <small>{missing?'접근할 수 없는 문서':path}</small>
