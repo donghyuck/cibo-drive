@@ -146,6 +146,7 @@ export async function listFolder(
     cards ? [current.id,space,limit,offset,model??null] : [current.id,space,limit,offset],
   );
   await addFolderCounts(db,space,entries);
+  for (const row of entries) if (row.note_count===0) delete row.note_count;
   return { current, entries };
 }
 export function noteMatch(note: string, parameter: string) {
@@ -208,7 +209,10 @@ export async function searchFiles(
     [space, query, limit, offset, folderId ?? null, compact, ...(cards?[cards.model??null]:[]), ...(keyword?[keyword]:[]), ...(related?[related]:[])],
   );
   if (cards?.includeFolders) await addFolderCounts(db,space,rows);
-  for (const row of rows) if (row.note_match===null) delete row.note_match;
+  for (const row of rows) {
+    if (row.note_match===null) delete row.note_match;
+    if (row.note_count===0) delete row.note_count;
+  }
   return rows;
 }
 export async function keywordCounts(db: pg.Pool, space: number, folderId?: string, topicsOnly = false) {

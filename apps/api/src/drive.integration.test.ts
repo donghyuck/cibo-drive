@@ -436,6 +436,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const hitNotes=(await (await request('search?q='+encodeURIComponent('미키 할러 해리 보슈')+'&cards=1&folders=1',member)).json());
   assert.equal(hitNotes.length,1);
   assert.equal(hitNotes[0].note_match.id,noteId);
+  assert.equal(hitNotes[0].note_count,1);
   const cited=await readTool('search_document_notes',{fileId:id,query:'해리 보슈'});
   assert.equal(cited.results[0].sourceType,'document_note');
   assert.equal(cited.results[0].citationUrl,origin+'/notes?id='+noteId);
