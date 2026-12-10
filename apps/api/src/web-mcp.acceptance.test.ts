@@ -1258,6 +1258,7 @@ test(
     const heroImages = new Set<string>();
     for (const [name,scene] of [
       ['드라이브','driveHome'], ['키워드 검색','keywordArchive'], ['휴지통','trash'], ['지식 검색','netConnect'],
+      ['플러그인','plugins'],
     ]) {
       await button(taxonomySearch,name).click();
       const art = taxonomySearch.locator(`.workspace-hero-backdrop[data-scene="${scene}"] img`);
@@ -1294,16 +1295,25 @@ test(
           const adjacent = element.nextElementSibling as HTMLElement;
           const panel = adjacent.hidden ? adjacent.nextElementSibling! : adjacent;
           const banner = element.getBoundingClientRect();
-          return {overlap:banner.bottom-panel.getBoundingClientRect().top,
+          return {overlap:banner.bottom-panel.getBoundingClientRect().top,height:banner.height,
             fits:element.scrollWidth<=element.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth};
         });
         assert.ok(layout.fits);
-        const expected = scene==='netConnect' || scene==='keywordArchive' ? (width===1400 ? 86 : 50) : overlap;
+        const searchEntry = scene==='netConnect' || scene==='keywordArchive';
+        const expected = searchEntry ? (width===1400 ? 38 : 30) : overlap;
         assert.ok(Math.abs(layout.overlap-expected)<(scene==='driveHome' ? 6 : 1),`${scene} at ${width}px: ${layout.overlap}px`);
+        if (searchEntry || scene==='driveHome' || scene==='plugins')
+          assert.ok(layout.height<=(width===1400 ? 140 : 110),`${scene} banner at ${width}px: ${layout.height}px`);
+        if (scene==='keywordArchive') {
+          const gap = await taxonomySearch.locator('.keyword-discovery').evaluate(panel=>
+            panel.querySelector('#keyword-topic-query')!.getBoundingClientRect().top -
+            panel.querySelector('h1')!.getBoundingClientRect().bottom);
+          assert.ok(gap>=0 && gap<=60,`Keyword search gap at ${width}px: ${gap}px`);
+        }
       }
       await taxonomySearch.setViewportSize({width:1400,height:900});
     }
-    assert.equal(heroImages.size,4);
+    assert.equal(heroImages.size,5);
     await button(taxonomySearch,'드라이브').click();
     await openTeamDrive(taxonomySearch);
     const filenameSearch = taxonomySearch.getByRole('searchbox',{name:'파일명 검색'});
