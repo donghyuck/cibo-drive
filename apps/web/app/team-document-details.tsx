@@ -1,5 +1,6 @@
+import {useEffect,useId,useRef} from 'react';
 import {DocumentNotes} from './document-notes';
-import {X} from 'lucide-react';
+import {FileText,NotebookPen,X} from 'lucide-react';
 import type {Folder as DriveFolder} from './file-browser';
 import {TeamThumbnail} from './team-thumbnail';
 import {FileInformation} from './file-information';
@@ -8,18 +9,58 @@ import {fileSize, fileType} from './file-table';
 import {useDriveLocale} from './drive-language';
 
 type Item = DriveFolder['entries'][number];
-export function TeamDocumentDetails({selected,location,close,accountId,writable,admin,panelId='team-document-details'}:{
+export function TeamDocumentDetails({selected,location,close,accountId,writable,admin,tab,setTab,noteCount,onNotesChanged,panelId='team-document-details'}:{
   accountId:string;writable:boolean;admin:boolean;
+  tab:'info'|'notes';setTab:(tab:'info'|'notes')=>void;
+  noteCount:(item:Item)=>number;onNotesChanged:(id:string,count:number)=>void;
   selected:Item[];location:string;close:()=>void;panelId?:string;
 }){
   const {label}=useDriveLocale();
   const focus=selected.length===1?selected[0]:undefined;
+  const panel=useRef<HTMLElement>(null);
+  const tabId=useId();
+  const tabs=[
+    {id:'info',name:label('파일 정보','File information'),icon:FileText},
+    {id:'notes',name:label('문서 노트','Document notes'),icon:NotebookPen},
+  ] as const;
+  const fileSelected=Boolean(focus && !focus.folder);
+  useEffect(()=>{
+    if(!panel.current)return;
+    panel.current.scrollTop=0;
+    if(tab==='notes' && matchMedia('(max-width: 800px)').matches)
+      panel.current.scrollIntoView({block:'nearest'});
+  },[tab,focus?.id]);
   const count=(item:Item)=>item.folder ? item.file_count==null?'—':label(item.file_count+'개 파일',item.file_count+' files') : fileSize(item.size);
   const date=(item:Item)=>item.registered_at?new Date(item.registered_at).toLocaleDateString('ko-KR'):'—';
-  return <aside id={panelId} className="td-inspector" aria-label={label('선택 세부 정보','Selection details')}>
+  return <aside ref={panel} id={panelId} className="td-inspector" aria-label={label('선택 세부 정보','Selection details')}>
       <button type="button" className="td-inspector-close" aria-label={label('세부 정보 닫기','Close details')} onClick={close}><X size={16}/></button>
-      {focus && <><h2 className="td-inspector-name">{focus.name}</h2><div className="td-inspector-art" data-folder={focus.folder || undefined}><TeamThumbnail key={focus.id} item={focus} tile/></div></>}
+      {focus && <h2 className="td-inspector-name">{focus.name}</h2>}
+      {fileSelected && <div className="td-inspector-views" role="tablist" aria-label={label('파일 세부 정보 보기','File details view')}
+        onKeyDown={event=>{
+          if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+          event.preventDefault();
+          const next=event.key==='Home'?'info':event.key==='End'?'notes':tab==='info'?'notes':'info';
+          setTab(next);
+          document.getElementById(tabId+'-'+next)?.focus({preventScroll:true});
+        }}>
+        {tabs.map(({id,name,icon:Icon})=><button key={id} id={tabId+'-'+id} type="button" role="tab"
+          aria-selected={tab===id} aria-controls={tabId+'-panel'} tabIndex={tab===id?0:-1} onClick={()=>setTab(id)}>
+          <Icon size={15} aria-hidden="true"/><span>{name}</span>
+          {id==='notes' && focus && noteCount(focus)>0 && <span className="td-inspector-note-count">{noteCount(focus)}</span>}
+        </button>)}
+      </div>}
       {selected.length>1 && <p className="td-inspector-status">{label(selected.length+'개 항목 선택됨',selected.length+' items selected')}</p>}
-      {focus?<>{focus.folder?<dl><dt>{label('위치','Location')}</dt><dd>{focus.location?.join(" / ") || location}</dd><dt>{label('유형','Type')}</dt><dd>{fileType(focus)}</dd><dt>{label('등록일','Date added')}</dt><dd>{date(focus)}</dd><dt>{label('크기','Size')}</dt><dd>{count(focus)}</dd></dl>:<div key={focus.id}><FileInformation file={focus}/><DocumentCatalog fileId={focus.id} canClassify={false} compact/><DocumentNotes fileId={focus.id} accountId={accountId} writable={writable} admin={admin}/></div>}</>:
-      !selected.length && <p className="td-inspector-status">{label('목록에서 항목을 선택하세요.','Select an item in the list.')}</p>}</aside>;
+      {focus ? <div id={fileSelected?tabId+'-panel':undefined} role={fileSelected?'tabpanel':undefined}
+        aria-labelledby={fileSelected?tabId+'-'+tab:undefined} tabIndex={fileSelected?0:undefined}>
+        {!focus.folder && tab==='notes'
+        ? <DocumentNotes key={focus.id} fileId={focus.id} accountId={accountId} writable={writable} admin={admin}
+            onChanged={count=>onNotesChanged(focus.id,count)}/>
+        : <>
+          <div className="td-inspector-art" data-folder={focus.folder || undefined}><TeamThumbnail key={focus.id} item={focus} tile/></div>
+          {focus.folder
+            ? <dl><dt>{label('위치','Location')}</dt><dd>{focus.location?.join(' / ') || location}</dd><dt>{label('유형','Type')}</dt><dd>{fileType(focus)}</dd><dt>{label('등록일','Date added')}</dt><dd>{date(focus)}</dd><dt>{label('크기','Size')}</dt><dd>{count(focus)}</dd></dl>
+            : <div key={focus.id}><FileInformation file={focus}/><DocumentCatalog fileId={focus.id} canClassify={false} compact/></div>}
+        </>
+        }</div> : !selected.length && <p className="td-inspector-status">{label('목록에서 항목을 선택하세요.','Select an item in the list.')}</p>}
+    </aside>;
 }

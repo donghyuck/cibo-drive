@@ -58,7 +58,7 @@ export function FileTable<Row extends Entry>({
   sortKey,
   descending,
   writable,
-  selection, team=false, selectAll, thumbnailSrc,
+  selection, team=false, selectAll, thumbnailSrc, noteAction,
   sort,
   rowProps,
   open,
@@ -69,6 +69,7 @@ export function FileTable<Row extends Entry>({
   descending: boolean;
   writable: boolean;
   thumbnailSrc?:(item:Row)=>string|undefined;
+  noteAction?:(item: Row)=>ReactNode;
   team?:boolean; selectAll?:ReactNode;
   selection?: (item: Row) => ReactNode;
   sort: (key: FileSortKey) => void;
@@ -284,6 +285,7 @@ export function FileTable<Row extends Entry>({
               <tr key={item.id} {...rowProps(item)}>
                 {selection && <td className="catalog-selection-cell">{selection(item)}</td>}
                 <td className="file-table-entry">
+                  <div className="file-table-entry-content">
                   {open(
                     item,
                     <span
@@ -315,6 +317,8 @@ export function FileTable<Row extends Entry>({
                       )}
                     </span>,
                   )}
+                  {noteAction?.(item)}
+                  </div>
                 </td>
                 {visibleColumns.slice(1).map(({key})=>{
                   switch(key){

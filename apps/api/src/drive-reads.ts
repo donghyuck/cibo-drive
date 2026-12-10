@@ -51,7 +51,8 @@ export async function folder(db: pg.Pool | pg.PoolClient, id: unknown, space: nu
 }
 
 function cardFields(row: 'doc_artcl'|'tree',model: '$5'|'$7') {
-  return `,(SELECT jsonb_build_object('image',t.thmb_img IS NOT NULL,'excerpt',t.thmb_cn,'pending',NOT t.thmb_prcs_yn)
+  return `,(SELECT count(*)::integer FROM document_note d WHERE d.file_id=${row}.artcl_idntfr) AS note_count,
+    (SELECT jsonb_build_object('image',t.thmb_img IS NOT NULL,'excerpt',t.thmb_cn,'pending',NOT t.thmb_prcs_yn)
     FROM doc_artcl_txt t WHERE t.artcl_idntfr=${row}.artcl_idntfr) AS thumbnail,
     CASE WHEN s3_objt_key IS NOT NULL THEN coalesce(manual_doc_type,
       (SELECT ${catalogType(row)} FROM doc_artcl_txt t WHERE t.artcl_idntfr=${row}.artcl_idntfr),

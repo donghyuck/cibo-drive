@@ -1341,14 +1341,26 @@ test(
     await taxonomySearch.getByRole('status').filter({hasText:'표시된 파일 1개'}).waitFor();
     await button(taxonomySearch,'개정.txt 작업').click();
     await button(taxonomySearch,'상세정보').click();
+    await taxonomySearch.getByRole('tab',{name:'문서 노트',exact:true}).click();
     const notesPanel=taxonomySearch.getByRole('region',{name:'문서 노트'});
     await notesPanel.getByRole('button',{name:'노트 추가'}).click();
     await notesPanel.getByLabel('제목',{exact:true}).fill('편집자 소개');
     await notesPanel.getByLabel('본문',{exact:true}).fill('문서 노트 테스트 미키 할러 해리 보슈');
     await notesPanel.getByRole('button',{name:'저장',exact:true}).click();
-    await notesPanel.getByText('편집자 소개',{exact:true}).click();
+    const noteIcon=button(taxonomySearch,'개정.txt 문서 노트 1개 열기');
+    await noteIcon.waitFor();
+    assert.equal(await noteIcon.innerText(),'');
+
     await notesPanel.getByText('문서 노트 테스트 미키 할러 해리 보슈',{exact:true}).waitFor();
     await button(taxonomySearch,'세부 정보 닫기').click();
+    await noteIcon.click();
+    const noteTab=taxonomySearch.getByRole('tab',{name:'문서 노트 1',exact:true});
+    assert.equal(await noteTab.getAttribute('aria-selected'),'true');
+    await notesPanel.getByText('문서 노트 테스트 미키 할러 해리 보슈',{exact:true}).waitFor();
+    await noteTab.press('ArrowLeft');
+    assert.equal(await taxonomySearch.getByRole('tab',{name:'파일 정보',exact:true}).getAttribute('aria-selected'),'true');
+    await button(taxonomySearch,'세부 정보 닫기').click();
+
 
     await button(taxonomySearch,'목록 보기').click();
     const keywordTable=taxonomySearch.getByRole('table',{name:'파일 목록'});

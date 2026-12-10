@@ -1,3 +1,4 @@
+import { NotebookText } from 'lucide-react';
 import {TeamDocumentDetails} from './team-document-details';
 import {TeamDrivePicker} from './team-drive-picker';
 import {PathPicker} from './path-picker';
@@ -68,6 +69,7 @@ export type Folder = FolderPath & {
     folder: boolean;
     file_count?: number;
     document_type?:CatalogType;
+    note_count?:number;
     note_match?: {id:string;title:string;snippet:string}|null;
     keywords?: string[] | null;
     project?:string|null;
@@ -186,6 +188,7 @@ export function FileBrowser({
   const teamView = teamFolder || keywordView;
   const uploadAllowed = writable && !roots.find(root=>root.id===trail[0]?.id)?.writesPaused;
   const [details,setDetails]=useState(false);
+  const [detailsTab,setDetailsTab]=useState<'info'|'notes'>('info');
   const [inspectedId,setInspectedId]=useState<string>();
   const moreActions=useAnchoredPopover('end');
   const [selecting,setSelecting] = useState(false);
@@ -546,7 +549,7 @@ export function FileBrowser({
   const effectiveFilter = keywordView ? '전체' : filter;
   const showWorkspaceImage = !keywordView && !searchQuery && (!personalPreview || !current.parent_id);
   const selectionKey = JSON.stringify([current.id,mode,filenameQuery,keywordFilter,relatedKey,scopedFolder,searchScope,filter,catalogFilter,currentProject]);
-  useEffect(()=>{setFileInformation(null);setInspectedId(undefined);},[selectionKey,active,grid,desktopList]);
+  useEffect(()=>{setFileInformation(null);setInspectedId(undefined);setDetailsTab('info');},[selectionKey,active,grid,desktopList]);
   useEffect(()=>{
     setSelecting(false);
     setSelected([]);
@@ -567,6 +570,26 @@ export function FileBrowser({
       return (descending ? -1 : 1) * (order || a.name.localeCompare(b.name, 'ko', {numeric:true}));
     });
   const chosen=visible.filter(item=>selected.includes(item.id));
+  function noteCount(item:Folder['entries'][number]) {
+    return item.note_count ?? 0;
+  }
+  function updateNoteCount(id:string,count:number) {
+    const update=(entries:Folder['entries'])=>entries.map(item=>item.id===id?{...item,note_count:count}:item);
+    setFolder(previous=>({...previous,entries:update(previous.entries)}));
+    setRemote(previous=>previous && {...previous,items:update(previous.items)});
+    if(searchQuery)setRevision(previous=>previous+1);
+  }
+  function inspect(item:DriveItem,tab:'info'|'notes'='info') {
+    setInspectedId(item.id);
+    setDetailsTab(tab);
+    setDetails(true);
+  }
+  function noteAction(item:Folder['entries'][number]) {
+    const count=noteCount(item);
+    return teamView && !item.folder && count>0 ? <button type="button" className="file-note-button"
+      aria-label={item.name+' 문서 노트 '+count+'개 열기'} title={'문서 노트 '+count+'개'}
+      onClick={()=>inspect(item,'notes')}><NotebookText size={18} strokeWidth={1.75} aria-hidden/></button> : null;
+  }
   function rowBindings(item: Folder['entries'][number]): HTMLAttributes<HTMLElement> {
     return {
       ...{ 'data-selected': context?.item.id === item.id || undefined,
@@ -904,7 +927,7 @@ export function FileBrowser({
               </button>
             </div>
             <FileLayoutSwitch className="switch" layout={grid ? 'grid' : 'list'} onChange={layout => chooseView(layout === 'grid')} />
-            {teamView && <button type="button" className="td-details-toggle" aria-expanded={details} onClick={()=>{setInspectedId(undefined);setDetails(!details)}}><PanelRight size={16}/>{label('세부 정보','Details')}</button>}
+            {teamView && <button type="button" className="td-details-toggle" aria-expanded={details} onClick={()=>{setInspectedId(undefined);setDetailsTab('info');setDetails(!details)}}><PanelRight size={16}/>{label('세부 정보','Details')}</button>}
             {!keywordView && writable && (!teamView || uploadState==='pending') &&
               <UploadProgressButton state={uploadState === 'failed' ? 'idle' : uploadState} disabled={busy} title={uploadHint}
                 onClick={()=>picker.current?.click()}/>}
@@ -928,7 +951,7 @@ export function FileBrowser({
           : keywordView && !searchQuery ? null
            : visible.length > 0 ? !grid && desktopList ? (
           <FileTable rows={visible} sortKey={sortKey} descending={descending} writable={writable}
-            team={teamView} selectAll={teamView?<input type="checkbox" aria-label="모두 선택" checked={!!visible.length && chosen.length===visible.length} ref={node=>{if(node)node.indeterminate=chosen.length>0 && chosen.length<visible.length}} onChange={e=>{setInspectedId(undefined);setSelected(e.target.checked?visible.map(i=>i.id):[])}}/>:undefined} selection={teamView || selecting ? selectionControl : undefined} sort={setSort} rowProps={rowBindings} open={entryButton} actions={entryActions} />
+            team={teamView} selectAll={teamView?<input type="checkbox" aria-label="모두 선택" checked={!!visible.length && chosen.length===visible.length} ref={node=>{if(node)node.indeterminate=chosen.length>0 && chosen.length<visible.length}} onChange={e=>{setInspectedId(undefined);setSelected(e.target.checked?visible.map(i=>i.id):[])}}/>:undefined} selection={teamView || selecting ? selectionControl : undefined} sort={setSort} rowProps={rowBindings} open={entryButton} noteAction={noteAction} actions={entryActions} />
         ) : (
           <>
             <div className={'list-head' + (grid ? ' hide' : '')}>
@@ -1015,7 +1038,7 @@ export function FileBrowser({
                   {entryButton(item,inside)}
                   <footer className="file-grid-footer">
                     <span>{item.registered_at ? '등록 '+new Date(item.registered_at).toLocaleDateString('ko-KR') : item.folder ? '폴더' : '등록일 없음'}</span>
-                    {entryActions(item)}
+                    {noteAction(item)}{entryActions(item)}
                   </footer>
                 </li>;
                 return (
@@ -1026,7 +1049,7 @@ export function FileBrowser({
                   >
                     {(teamView || selecting) && <span className="catalog-selection-cell">{selectionControl(item)}</span>}
                     {entryButton(item, inside)}
-                    {entryActions(item)}
+                    {noteAction(item)}{entryActions(item)}
                   </li>
                 );
               })}
@@ -1053,7 +1076,7 @@ export function FileBrowser({
             )}
           </div>
         )}</div>
-        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails accountId={accountId} writable={writable} admin={canClassify} selected={inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
+        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails tab={detailsTab} setTab={setDetailsTab} noteCount={noteCount} onNotesChanged={updateNoteCount} accountId={accountId} writable={writable} admin={canClassify} selected={inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
       </div>
       </div>
       </div>
@@ -1080,7 +1103,7 @@ export function FileBrowser({
         />
       )}
       {teamView && writable && sharing && <TeamShareDialog key={sharing.id} file={sharing} close={()=>setSharing(null)}/>}
-      {context && <FileActions share={teamView && writable ? ()=>setSharing(context.item) : undefined} copyLink={teamView?()=>{void navigator.clipboard.writeText(new URL(filePreviewUrl(context.item.id),location.origin).href).then(()=>notify({message:'링크를 복사했습니다.'})).catch(()=>setError('링크를 복사할 수 없습니다.'))}:undefined} details={teamView?()=>{setInspectedId(context.item.id);setDetails(true)}:undefined} item={context.item} point={context.point} writable={writable}
+      {context && <FileActions share={teamView && writable ? ()=>setSharing(context.item) : undefined} copyLink={teamView?()=>{void navigator.clipboard.writeText(new URL(filePreviewUrl(context.item.id),location.origin).href).then(()=>notify({message:'링크를 복사했습니다.'})).catch(()=>setError('링크를 복사할 수 없습니다.'))}:undefined} details={teamView?()=>inspect(context.item):undefined} item={context.item} point={context.point} writable={writable}
         close={()=>setContext(null)} choose={action=>{
           const {item} = context;
           setContext(null);
@@ -1134,7 +1157,7 @@ export function FileBrowser({
           key={preview.id}
           file={preview}
           accountId={accountId}
-          detailsPane={teamView?{open:details,toggle:setDetails,content:visible.some(f=>f.id===preview.id)?<TeamDocumentDetails accountId={accountId} writable={writable} admin={canClassify} panelId="preview-document-details" selected={visible.filter(f=>f.id===preview.id)} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>:undefined}:{open:previewDetails,toggle:setPreviewDetails}}
+          detailsPane={teamView?{open:details,toggle:setDetails,content:visible.some(f=>f.id===preview.id)?<TeamDocumentDetails tab={detailsTab} setTab={setDetailsTab} noteCount={noteCount} onNotesChanged={updateNoteCount} accountId={accountId} writable={writable} admin={canClassify} panelId="preview-document-details" selected={visible.filter(f=>f.id===preview.id)} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>:undefined}:{open:previewDetails,toggle:setPreviewDetails}}
           returnToSearch={mode==='evidence'}
           source={preview.source}
           writable={writable}
