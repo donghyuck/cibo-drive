@@ -277,7 +277,21 @@ test(
     await reportBackup('failed',new Date(backupBaseline + 180_000).toISOString());
     await backupToast.getByRole('button',{name:'백업 및 복구',exact:true}).click();
     await backupToast.waitFor({state:'hidden'});
-    const autoBackup = owner.getByLabel('자동 백업 사용');
+    const autoBackup = owner.getByRole('switch',{name:'자동 백업 사용'});
+    await autoBackup.waitFor();
+    const originalViewport = owner.viewportSize();
+    await owner.setViewportSize({width:420,height:800});
+    const switchLayout = await autoBackup.evaluate(input=>{
+      const row=input.closest('.setting-switch-row')!;
+      const description=row.querySelector('small')!;
+      return {
+        end:Math.abs(row.getBoundingClientRect().right-input.getBoundingClientRect().right),
+        separated:description.getBoundingClientRect().right<input.getBoundingClientRect().left,
+        described:input.getAttribute('aria-describedby')===description.id,
+      };
+    });
+    assert.ok(switchLayout.end<=1 && switchLayout.separated && switchLayout.described);
+    if (originalViewport) await owner.setViewportSize(originalViewport);
     await autoBackup.check();
     await owner.getByLabel('주기', { exact: true }).selectOption('weekly');
     await owner.getByLabel('요일', { exact: true }).selectOption('3');
@@ -1010,12 +1024,26 @@ test(
       await keywordToggle.click();
     }
     await editor.setViewportSize({width:1400,height:900});
+    let releaseEvidence!:()=>void;
+    const evidenceWaiting = new Promise<void>(resolve=>{releaseEvidence=resolve;});
+    const evidenceUrl=origin+'/api/search/passages';
+    await editor.route(evidenceUrl,async route=>{
+      await evidenceWaiting;
+      await route.continue();
+    });
     await evidencePage
       .getByLabel('내 문서에 질문하기')
       .fill(question.question);
     await evidencePage
       .getByRole('button', { name: '검색', exact: true })
       .click();
+    const evidenceSkeleton=evidencePage.getByRole('status',{name:'관련 문단을 찾고 있습니다…'});
+    try {
+      await evidenceSkeleton.locator('.skeleton-source').waitFor();
+      assert.equal(await evidenceSkeleton.getAttribute('data-layout'),'evidence');
+    } finally {releaseEvidence();}
+    await evidenceSkeleton.waitFor({state:'hidden'});
+    await editor.unroute(evidenceUrl);
     await evidencePage
       .getByRole('button', { name: new RegExp(existing) })
       .click();

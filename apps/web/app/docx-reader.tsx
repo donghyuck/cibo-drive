@@ -82,7 +82,7 @@ export function DocxReader({blob,controlsTarget,night,close}:{blob:Blob;controls
     {!plain && ready && !(edges.first && edges.last) && <ContentEdges {...edges} turn={delta=>port.current?.postMessage({type:'turn',delta})}/>}
     {!error && formatted && <iframe className="docx-frame" hidden={plain || !ready} sandbox="allow-scripts"
       title="DOCX 문서 서식" src="/docx-reader/reader.html" onLoad={e=>start(e.currentTarget)}/>}
-    {!plain && !ready && <ContentSkeleton layout="article" label="문서 서식을 불러오는 중…"/>}
+    {!plain && !ready && <ContentSkeleton layout="document" label="문서 서식을 불러오는 중…"/>}
     {plain && <>
       {error && <p role="status">{error}</p>}
       {textError ? <p role="alert">{textError}</p> : !textLoaded ? <ContentSkeleton layout="article" label="본문을 읽는 중…"/> : <>

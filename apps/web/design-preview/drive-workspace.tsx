@@ -1,3 +1,4 @@
+import { SettingSwitch } from '../app/setting-switch';
 import {OperationNoticeContext} from '../app/operation-toast';
 import {runUploadDemo,waitForPreview} from './upload-demo';
 import {UploadProgressButton} from '../app/upload-progress-button';
@@ -181,10 +182,8 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
       <button type="button" disabled={uploading || Boolean(error)} aria-pressed={destination===row.id} onClick={()=>setDestination(row.id)}>{group.personal?<Cloud/>:<Database/>}{row.name}{destination===row.id&&<Check/>}</button>
     </div>)}</section>)}
     {designPreview && <><p>프리뷰에서는 파일 이름과 크기만 이 브라우저에 기록합니다.</p>
-    <label className="preview-upload-demo-toggle">
-      <input type="checkbox" disabled={uploading} checked={slowDemo} onChange={event=>setSlowDemo(event.target.checked)}/>
-      느린 업로드 데모
-    </label></>}
+    <SettingSwitch label="느린 업로드 데모" description="샘플 업로드의 진행 표시를 천천히 재생합니다."
+      disabled={uploading} checked={slowDemo} onChange={event=>setSlowDemo(event.target.checked)}/></>}
     {designPreview && uploadProgress !== undefined && <div className="preview-upload-meter">
       <p role="status">{uploadProgress === 100 ? '업로드 완료' : '업로드 진행 중'} · {uploadProgress}%</p>
       <progress aria-label="샘플 업로드 진행률" value={uploadProgress} max={100}/>
@@ -234,7 +233,8 @@ export function LocationSettings({personal,changed}:{personal:boolean;changed:()
     <section className="operation-block"><header><h3>등록된 저장소</h3></header>
       {registered.length ? <ul className="operation-list">{registered.map(row=><li key={row.id} className="ux-setting-row">
         <StorageProviderIcon provider={row.provider}/><div><strong>{row.name}</strong><small>{storageProvider(row.provider).name}</small><StorageUsage capacity={sampleStorageCapacity[row.id]} scope="Cibo 관리 파일 · 샘플"/></div>
-        <label><input type="checkbox" checked={row.agent} onChange={event=>update(items.map(item=>item.id===row.id?{...item,agent:event.target.checked}:item))}/> 에이전트 읽기 허용</label>
+        <SettingSwitch className="storage-agent-switch" label="에이전트 읽기 허용" description="샘플 에이전트가 이 저장소를 검색할 수 있습니다."
+          checked={row.agent} onChange={event=>update(items.map(item=>item.id===row.id?{...item,agent:event.target.checked}:item))}/>
       </li>)}</ul> : <p>등록된 저장소가 없습니다.</p>}
     </section></section>;
 }

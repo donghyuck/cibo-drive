@@ -90,7 +90,7 @@ export function PersonalDriveWorkspace({ mode, accountId, onMode, notice, initia
     </p>}
     {error && <p role="alert">{error}</p>}
     <header><h2>{pluginTab === 'browse' ? label('개인 저장소','Personal storage') : label('연결된 저장소','Connected storage')}</h2></header>
-    {!catalog && !error && <ContentSkeleton label={label('연결 목록을 불러오는 중…','Loading connections…')} />}
+    {!catalog && !error && <ContentSkeleton layout="plugins" label={label('연결 목록을 불러오는 중…','Loading connections…')} />}
     {catalog && (pluginTab === 'browse' ? catalog.providers.map(provider => <article key={provider.id} className="plugin-card">
       <OneDriveLogo />
       <div><strong>Microsoft OneDrive</strong><p>{label('개인 Microsoft 계정의 OneDrive를 연결해 폴더를 탐색합니다.', 'Connect your personal Microsoft account to browse OneDrive folders.')}</p></div>
@@ -536,7 +536,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
       {error && <p role="alert">{error}</p>}
       {remoteKey && (remote?.key!==remoteKey?<p role="status">OneDrive 검색 중…</p>:remote.warning && <p role="alert">{remote.warning}</p>)}
       {uploadWarning && <p role="status">{uploadWarning}</p>}
-      {loading && <ContentSkeleton label={label('폴더를 불러오는 중…', 'Loading folder…')}/>}
+      {loading && <ContentSkeleton layout={layout} label={label('폴더를 불러오는 중…', 'Loading folder…')}/>}
       <UploadFeedback failure={uploadFailure} progress={uploadProgress} busy={uploadBusy}
         retry={()=>{if(uploadFailure) void upload(uploadFailure.file, uploadFailure.destination);}}
         dismiss={()=>setUploadFailure(null)} />

@@ -1,3 +1,5 @@
+import { ContentSkeleton } from './content-skeleton';
+import { SettingSwitch } from './setting-switch';
 import { useEffect, useState } from 'react';
 
 import { api, post } from './drive-api';
@@ -64,7 +66,7 @@ export function PersonalMail({
         {busy ? '메일 요청을 처리하는 중…' : notice}
       </p>
       {error && <p role="alert">{error}</p>}
-      {!catalog && !error && <p role="status">메일 연결을 불러오는 중…</p>}
+      {!catalog && !error && <ContentSkeleton layout="plugins" label="메일 연결을 불러오는 중…"/>}
       {tab === 'browse' &&
         catalog &&
         (Object.keys(names) as Array<keyof typeof names>).map((id) => (
@@ -136,10 +138,10 @@ export function PersonalMail({
             <div>
               <strong>{names[connection.provider]}</strong>
               <p>{connection.address}</p>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={connection.mcpEnabled}
+            </div>
+            <SettingSwitch className="plugin-agent" label="내 Cibo Drive MCP 앱에서 메일 열람 허용"
+              description="Cibo Drive 플러그인에서 이 계정의 메일을 검색하고 읽을 수 있습니다."
+              checked={connection.mcpEnabled}
                   disabled={busy}
                   onChange={(e) => {
                     const enabled = e.target.checked;
@@ -165,10 +167,7 @@ export function PersonalMail({
                       );
                     });
                   }}
-                />{' '}
-                내 Cibo Drive MCP 앱에서 메일 열람 허용
-              </label>
-            </div>
+            />
             <div className="plugin-actions">
               {confirmDisconnect === connection.id ? (
                 <>

@@ -174,7 +174,7 @@ export function StorageSettings({
           {error}
         </p>
       )}
-      {loading && <ContentSkeleton label={label('저장소를 불러오는 중…', 'Loading storage…')}/>}
+      {loading && <ContentSkeleton layout="settings" label={label('저장소를 불러오는 중…', 'Loading storage…')}/>}
       {!loading && !stores.length && !error && (
         <p className="storage-empty">
           {label('등록된 저장소가 없습니다.', 'No storage connections yet.')}

@@ -1,3 +1,4 @@
+import { SettingSwitch } from '../app/setting-switch';
 import {StorageUsage} from '../app/storage-usage';
 import {sampleStorageCapacity} from './storage-capacity';
 import {WorkspacePage} from './workspace-page';
@@ -35,7 +36,8 @@ export function StoragePlugins({onOpen,onChange}:{onOpen:(id:string)=>void;onCha
       <div className="plugin-actions"><button onClick={()=>onOpen(item.id)}>열기</button>
         {disconnect===item.id ? <><button onClick={()=>{update(items.filter(row=>row.id!==item.id));setDisconnect(undefined);}}>해제 확인</button><button onClick={()=>setDisconnect(undefined)}>취소</button></> :
          <button onClick={()=>setDisconnect(item.id)}>연결 해제</button>}</div>
-      <label className="plugin-agent"><input type="checkbox" checked={item.agent} onChange={e=>update(items.map(row=>row.id===item.id?{...row,agent:e.target.checked}:row))}/> 에이전트 읽기 허용</label>
+      <SettingSwitch className="plugin-agent" label="에이전트 읽기 허용" description="샘플 에이전트가 이 OneDrive 연결을 검색할 수 있습니다."
+        checked={item.agent} onChange={e=>update(items.map(row=>row.id===item.id?{...row,agent:e.target.checked}:row))}/>
     </article>) : <p>연결된 OneDrive가 없습니다.</p>}
   </WorkspacePage>;
 }

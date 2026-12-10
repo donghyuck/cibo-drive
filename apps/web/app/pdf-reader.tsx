@@ -371,7 +371,7 @@ export function PdfReader({
       {previewSize && maxPage>1 && <ContentEdges first={page<=1} last={page>=maxPage} turn={delta=>go(page+delta)}/>}
       <div ref={viewport} className="pdf-scroll">
         {error && <p role="alert">{error}</p>}
-        {!painted && !error && <ContentSkeleton layout="article" label="PDF 페이지를 불러오는 중…"/>}
+        {!painted && !error && <ContentSkeleton layout="document" label="PDF 페이지를 불러오는 중…"/>}
         <div
           className="pdf-sheet"
           style={

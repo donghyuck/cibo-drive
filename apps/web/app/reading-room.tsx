@@ -88,7 +88,7 @@ export function ReadingRoom({
     return () => controller.abort();
   }, [query]);
   if (error) return <p role="alert">{error}</p>;
-  if (!file) return <ContentSkeleton layout="article" label="문서를 여는 중…"/>;
+  if (!file) return <ContentSkeleton layout="document" label="문서를 여는 중…"/>;
   const path = '/api/files/' + file.id;
   const previewUrl = path + (process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' ? '/preview.md' : '/preview');
   const epub = file.name.toLowerCase().endsWith('.epub');

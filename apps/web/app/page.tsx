@@ -1,5 +1,6 @@
 'use client';
 
+import { SettingSwitch } from './setting-switch';
 import { LoadingImage } from './loading-image';
 import { DriveLocale, LanguageSettings, useDriveLanguage } from './drive-language';
 import { OperationNoticeContext, OperationToast, type OperationNotice } from './operation-toast';
@@ -134,17 +135,14 @@ function AccountForm({
           <option value="admin">관리자</option>
         </select>
       </label>
-      <label>
-        <input
-          type="checkbox"
+      <SettingSwitch label="공간 접근" description="이 계정에 기본 팀 문서 공간 접근을 허용합니다."
           checked={!!a.space_id}
           onChange={(e) => set({ ...a, space_id: e.target.checked ? 1 : null })}
-        />{' '}
-        공간 접근
-      </label>
-      <label><input type="checkbox" disabled={!a.space_id || a.role === 'admin'}
+      />
+      <SettingSwitch label="휴지통 비우기 권한" description="휴지통에서 파일과 폴더를 영구 삭제할 수 있습니다."
+        disabled={!a.space_id || a.role === 'admin'}
         checked={!!a.space_id && (a.role === 'admin' || !!a.purge)}
-        onChange={e=>set({...a,purge:e.target.checked})}/> 휴지통 비우기 권한</label>
+        onChange={e=>set({...a,purge:e.target.checked})}/>
             </fieldset>
             <footer>
               <button type="button" disabled={busy} onClick={()=>dialog.current?.close()}>취소</button>

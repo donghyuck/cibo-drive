@@ -84,7 +84,7 @@ export function PptxReader({
         style={{ visibility: page ? 'visible' : 'hidden' }}
         onLoad={(event) => start(event.currentTarget)}
       />
-      {!page && <ContentSkeleton layout="article" label="슬라이드를 불러오는 중…" />}
+      {!page && <ContentSkeleton layout="slides" label="슬라이드를 불러오는 중…" />}
     </>
   );
 }

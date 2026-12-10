@@ -314,7 +314,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   try {
     const list=async()=>((await mailClient.callTool({name:'list_mail_accounts'})).structuredContent as {connections:unknown[]}).connections;
     assert.equal((await list()).length,0);
-    const toggle=page.getByRole('checkbox',{name:'내 Cibo Drive MCP 앱에서 메일 열람 허용'});
+    const toggle=page.getByRole('switch',{name:'내 Cibo Drive MCP 앱에서 메일 열람 허용'});
     await toggle.click();
     await toggle.and(page.locator(':enabled:checked')).waitFor();
     assert.equal((await list()).length,1);
