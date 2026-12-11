@@ -374,7 +374,7 @@ export function PdfReader({
         {!painted && !error && <LoadingStatus preview>PDF 페이지를 불러오는 중…</LoadingStatus>}
         <div
           className="pdf-sheet"
-          hidden={!painted}
+          data-painted={painted}
           style={
             size &&
             ({ width: size.width, height: size.height } as CSSProperties)
