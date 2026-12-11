@@ -82,7 +82,7 @@ export async function restoreSnapshot(dir, m, db, url, resolveStorage) {
     ).rows[0].n,
     '0',
   );
-  for (const table of ['personal_drive_connection', 'personal_drive_oauth']) {
+  for (const table of ['personal_drive_connection', 'personal_drive_oauth', 'personal_svn_connection']) {
     if ((await db.query('SELECT to_regclass($1) AS id', ['public.' + table])).rows[0].id)
       assert.equal((await db.query('SELECT count(*)::int AS n FROM public.' + table)).rows[0].n, 0);
   }

@@ -127,3 +127,23 @@
   inset: 0 0 auto;
   visibility: hidden;
 }
+
+.workspace dialog.workspace-reader:has(.preview-body .preview-loading-status) {
+  border-color: transparent;
+  box-shadow: none;
+}
+.workspace .workspace-reader .preview-body:has(.preview-loading-status),
+.workspace .workspace-reader .book-sheet:has(> .preview-loading-status) {
+  background: transparent;
+  box-shadow: none;
+}
+.workspace .workspace-reader .book-sheet:has(> .preview-loading-status)::before {
+  content: none;
+}
+.workspace .workspace-reader .preview-body .preview-loading-status {
+  background: transparent;
+  color: #fff;
+}
+.workspace-reader .preview-loading-status .loading-spinner {
+  color: inherit;
+}

@@ -1,4 +1,5 @@
 import { PersonalMail } from './personal-mail';
+import { PersonalSvn } from './personal-svn';
 import {TeamDrivePicker} from './team-drive-picker';
 import {downloadZip} from './download-zip';
 import { DocumentArt, DocumentIcon } from './document-art';
@@ -122,6 +123,7 @@ export function PersonalDriveWorkspace({ mode, accountId, onMode, notice, initia
         </> : <button type="button" disabled={busy} onClick={() => setDisconnect(entry.id)}>{label('연결 해제','Disconnect')}</button>}
       </div>
     </article>) : <p>{label('연결된 OneDrive가 없습니다.','No OneDrive accounts connected.')}</p>)}
+    <PersonalSvn tab={pluginTab} onConnected={()=>setPluginTab('connected')}/>
     <PersonalMail tab={pluginTab} onConnected={()=>setPluginTab('connected')}/>
   </WorkspacePage>;
 

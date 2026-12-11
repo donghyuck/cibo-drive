@@ -40,6 +40,7 @@ services:
       <<: *object-storage
       NODE_ENV: production
       NODE_OPTIONS: --max-old-space-size=112
+      CIBO_SVN_ALLOWED_ROOTS: ${CIBO_SVN_ALLOWED_ROOTS:-}
       CIBO_INLINE_EXTRACTION: "false"
       CIBO_EMBED_MODEL: ${CIBO_EMBED_MODEL:-}
       CIBO_EMBED_URL: ${CIBO_EMBED_URL:-}
