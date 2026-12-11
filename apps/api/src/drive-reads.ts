@@ -38,6 +38,24 @@ export async function fileInfo(db: pg.Pool, space: number, id: string, model?: s
   return info;
 }
 
+export async function recentFileStates(db: pg.Pool, space: number, ids: string[]) {
+  const {rows} = await db.query(tree+`
+    SELECT requested.id,
+      CASE WHEN f.artcl_idntfr IS NOT NULL THEN 'available'
+           WHEN deleted.artcl_idntfr IS NOT NULL THEN 'deleted'
+           ELSE 'unavailable' END AS status,
+      f.artcl_nm AS name,f.file_sz::float8 AS size,f.reg_dt AS registered_at,
+      f.up_artcl_idntfr AS parent_id,f.path[1:cardinality(f.path)-1] AS location,
+      f.ids[1:cardinality(f.ids)-1] AS ancestor_ids,t.thmb_img IS NOT NULL AS "hasThumbnail"
+    FROM unnest($2::uuid[]) AS requested(id)
+    LEFT JOIN tree f ON f.artcl_idntfr=requested.id AND f.s3_objt_key IS NOT NULL
+    LEFT JOIN doc_artcl deleted ON deleted.artcl_idntfr=requested.id
+      AND deleted.doc_space_idntfr=$1 AND deleted.s3_objt_key IS NOT NULL
+      AND deleted.del_grp_idntfr IS NOT NULL AND ${storageOwnedBy('deleted.storage_id','$1')}
+    LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.artcl_idntfr`,[space,ids]);
+  return rows.map(row=>row.status==='available'?row:{id:row.id,status:row.status});
+}
+
 export async function folder(db: pg.Pool | pg.PoolClient, id: unknown, space: number, includeStorage = false) {
   const { rows } = await db.query(
     `SELECT artcl_idntfr AS id,artcl_nm AS name,up_artcl_idntfr AS parent_id${includeStorage ? ",storage_id" : ""} FROM doc_artcl WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NULL

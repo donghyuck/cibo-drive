@@ -20,6 +20,8 @@ import { McpConnections } from './mcp-connections';
 import { Sidebar, type WorkspaceView } from './sidebar';
 import { WorkspaceSettings, type SettingsPanel } from './workspace-settings';
 import { FileBrowser, type Folder, type FolderPath } from './file-browser';
+import { FilePreview } from './file-preview';
+import { recordRecentDocument, type AvailableRecentFile } from './recent-documents';
 import { ReadingRoom } from './reading-room';
 import { PersonalDriveWorkspace, type Connection } from './personal-drives';
 import { api, expectTeam, post } from './drive-api';
@@ -171,6 +173,19 @@ export default function Drive() {
   const personalConnection = previewConnection?.personal ? previewConnection : undefined;
   const driveConnection = previewConnection ?? roots.find(root => root.id === browsedRoot);
   const [driveHome,setDriveHome]=useState(true);
+  const [recentPreview,setRecentPreview]=useState<AvailableRecentFile|null>(null);
+  const recentPreviewTrigger=useRef<HTMLButtonElement|null>(null);
+  function closeRecentPreview() {
+    const trigger=recentPreviewTrigger.current;
+    recentPreviewTrigger.current=null;
+    setRecentPreview(null);
+    if(trigger)requestAnimationFrame(()=>{if(trigger.isConnected)trigger.focus({preventScroll:true});});
+  }
+  function openRecentFolder(file:AvailableRecentFile) {
+    recentPreviewTrigger.current=null;
+    setRecentPreview(null);
+    void act(()=>selectRoot(file.parent_id,{location:file.location.slice(0,-1),ancestor_ids:file.ancestor_ids.slice(0,-1)}));
+  }
   const [scope,setScope]=useState('');
   const navigationRequest = useRef(0);
   const [rootLoading, setRootLoading] = useState(false);
@@ -420,7 +435,7 @@ export default function Drive() {
         })} />}
       <main className="design-preview-main">
         {sessionChecked && !readingQuery && canManage && user &&
-          <BackupAlert key={user.id} accountId={user.id} onOpen={() => setSettings('backup')} />}
+          <BackupAlert key={user.id} accountId={user.id} visible={!settingsPanel} onOpen={() => setSettings('backup')} />}
         {sessionChecked && process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
           <p role="note" style={{margin:'8px 16px'}}>디자인 프리뷰 · 샘플 워크스페이스</p>}
         {message && <p role="alert">{message}</p>}
@@ -552,7 +567,13 @@ export default function Drive() {
             <ContentSkeleton layout={pendingStorage?.layout} label={label('저장소를 여는 중…','Opening storage…')}/>
           </section>}
           <div className="drive-view" hidden={!!settingsPanel || rootLoading}>
-            {showDriveHome && <DriveHome writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else setWorkspace('plugins');}} roots={roots} personalRoots={personalHomeRoots} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}/>}
+            {showDriveHome && <DriveHome key={user.id+':'+user.space_id} writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else setWorkspace('plugins');}} roots={roots} personalRoots={personalHomeRoots} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}
+              onOpenRecent={(file,trigger)=>{
+                recordRecentDocument(user.id+':'+user.space_id,{id:file.id,name:file.name,path:file.location,
+                  size:file.size,registered_at:file.registered_at,hasThumbnail:file.hasThumbnail});
+                recentPreviewTrigger.current=trigger;
+                setRecentPreview(file);
+              }}/>}
             {!designPreview && user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
               ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} onConnections={updatePersonalRoots} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
               : !designPreview && workspace === 'trash' && !canTrash && user.status === 'active' ?
@@ -577,6 +598,12 @@ export default function Drive() {
                 <button onClick={() => void act(refresh)}>새로고침</button>
               </section>}
           </div>
+          {recentPreview && showDriveHome && !settingsPanel && <div className="workspace recent-preview-host"><FilePreview key={recentPreview.id} file={recentPreview}
+            accountId={user.id} writable={user.role!=='viewer'} canClassify={user.role==='admin'}
+            close={closeRecentPreview} onOpenFolder={()=>openRecentFolder(recentPreview)} onRestored={version=>{
+              closeRecentPreview();
+              setPreviewNotice({message:`v${version}으로 복원했습니다.`});
+            }}/></div>}
         </>)}
         {sessionChecked && !user && <nav className="service-links" aria-label="서비스 안내">
           <a href="/about" target="_blank" rel="noopener">서비스 소개</a><a href="/terms" target="_blank" rel="noopener">서비스 이용약관</a><a href="/privacy" target="_blank" rel="noopener">개인정보 처리방침</a>

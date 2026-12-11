@@ -297,6 +297,29 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByLabel('애플리케이션 비밀번호',{exact:true}).fill('fixture-not-a-secret');
   await page.getByRole('button',{name:'연결 확인 및 저장',exact:true}).click();
   await page.getByText('네이버 메일에 연결했습니다.',{exact:true}).waitFor();
+  async function verifyDisconnectAlignment() {
+    const disconnectActions=page.getByRole('button',{name:'연결 해제',exact:true});
+    await disconnectActions.first().waitFor();
+    const originalViewport=page.viewportSize()!;
+    for (const width of [1440,420]) {
+      await page.setViewportSize({width,height:900});
+      const alignment=await disconnectActions.evaluateAll(buttons=>buttons.map(button=>{
+        const card=button.closest('.plugin-card')!;
+        const switchRow=card.querySelector('.setting-switch-row');
+        const action=button.getBoundingClientRect();
+        const style=getComputedStyle(card);
+        return {
+          rightGap:card.getBoundingClientRect().right-action.right,
+          inset:parseFloat(style.paddingRight)+parseFloat(style.borderRightWidth),
+          aboveSwitch:!switchRow || action.bottom<=switchRow.getBoundingClientRect().top,
+        };
+      }));
+      assert.equal(alignment.length,1);
+      assert.ok(alignment.every(({rightGap,inset,aboveSwitch})=>Math.abs(rightGap-inset)<=1 && aboveSwitch));
+    }
+    await page.setViewportSize(originalViewport);
+  }
+  await verifyDisconnectAlignment();
   const [mailConnection]=((await (await owner.request.get(mailUrl)).json()).connections);
   assert.equal(mailConnection.mcpEnabled,false);
   assert.equal(JSON.stringify(mailConnection).includes('password'),false);
@@ -358,6 +381,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button',{name:'둘러보기',exact:true}).click();
   await page.getByRole('button', { name:'연결', exact:true }).click();
   await page.getByText('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.').waitFor();
+  await verifyDisconnectAlignment();
   assert.equal(attempts, 1);
   const config = await owner.request.get(origin + '/api/personal-drives');
   const raw = await config.text();

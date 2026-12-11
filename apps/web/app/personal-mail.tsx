@@ -139,35 +139,6 @@ export function PersonalMail({
               <strong>{names[connection.provider]}</strong>
               <p>{connection.address}</p>
             </div>
-            <SettingSwitch className="plugin-agent" label="내 Cibo Drive MCP 앱에서 메일 열람 허용"
-              description="Cibo Drive 플러그인에서 이 계정의 메일을 검색하고 읽을 수 있습니다."
-              checked={connection.mcpEnabled}
-                  disabled={busy}
-                  onChange={(e) => {
-                    const enabled = e.target.checked;
-                    void run(async () => {
-                      const updated: Connection = await api(base + '/' + connection.id, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ enabled }),
-                      });
-                      setCatalog(
-                        (current) =>
-                          current && {
-                            ...current,
-                            connections: current.connections.map((c) =>
-                              c.id === updated.id ? updated : c,
-                            ),
-                          },
-                      );
-                      setNotice(
-                        enabled
-                          ? '이 연결의 MCP 메일 접근을 허용했습니다.'
-                          : '이 연결의 MCP 메일 접근을 차단했습니다.',
-                      );
-                    });
-                  }}
-            />
             <div className="plugin-actions">
               {confirmDisconnect === connection.id ? (
                 <>
@@ -211,6 +182,35 @@ export function PersonalMail({
                 </button>
               )}
             </div>
+            <SettingSwitch className="plugin-agent" label="내 Cibo Drive MCP 앱에서 메일 열람 허용"
+              description="Cibo Drive 플러그인에서 이 계정의 메일을 검색하고 읽을 수 있습니다."
+              checked={connection.mcpEnabled}
+              disabled={busy}
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                void run(async () => {
+                  const updated: Connection = await api(base + '/' + connection.id, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled }),
+                  });
+                  setCatalog(
+                    (current) =>
+                      current && {
+                        ...current,
+                        connections: current.connections.map((c) =>
+                          c.id === updated.id ? updated : c,
+                        ),
+                      },
+                  );
+                  setNotice(
+                    enabled
+                      ? '이 연결의 MCP 메일 접근을 허용했습니다.'
+                      : '이 연결의 MCP 메일 접근을 차단했습니다.',
+                  );
+                });
+              }}
+            />
           </article>
         ))}
     </section>

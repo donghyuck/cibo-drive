@@ -286,10 +286,15 @@
   .workspace[data-team-documents] :is(.catalog-selection-cell,.td-tile-pick) input:is(:checked,:indeterminate){forced-color-adjust:none;color:HighlightText;background:Highlight;border-color:Highlight}
 }
 .workspace.recent-document-list {--td-panel:color-mix(in srgb,var(--canvas) 90%,var(--ink));min-height:0;padding:0}
+.drive-shell .recent-preview-host {display:contents}
 .recent-document-list .recent-date{width:116px}.recent-document-list .recent-size{width:82px}.recent-document-list .recent-format{width:74px}
 .recent-document-list .file-table-entry>a{display:block;text-decoration:none;color:var(--ink)}
+.workspace.recent-document-list .file-table-entry>.recent-document-open{display:block;width:100%;border:0;background:transparent}
+.recent-document-list tr[data-recent-open]{cursor:pointer}
+.recent-document-list tr[data-recent-open]:hover{background:var(--hover)}
 .recent-document-list .file-table-label{gap:0}
 .recent-document-list .file-table-label small{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent-document-list .file-table-label .recent-deleted{color:var(--danger);font-weight:650}
 @media(max-width:600px){
   .recent-document-list .recent-date,.recent-document-list :is(th,td):nth-child(2){display:none}
   .recent-document-list .recent-size{width:74px}.recent-document-list .recent-format{width:56px}

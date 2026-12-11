@@ -14,7 +14,7 @@ function acknowledgedAt(key: string) {
   }
 }
 
-export function BackupAlert({accountId, onOpen}: {accountId:string; onOpen:() => void}) {
+export function BackupAlert({accountId, onOpen, visible = true}: {accountId:string; onOpen:() => void; visible?:boolean}) {
   const {label} = useDriveLocale();
   const storageKey = 'cibo.backup.acknowledged.' + accountId;
   const [acknowledged, setAcknowledged] = useState(0);
@@ -57,7 +57,7 @@ export function BackupAlert({accountId, onOpen}: {accountId:string; onOpen:() =>
     try { localStorage.setItem(storageKey, String(latest)); } catch {}
   }
 
-  if (failure <= acknowledged) return null;
+  if (!visible || failure <= acknowledged) return null;
   return <section className="backup-warning-toast" aria-label={label('백업 알림','Backup notification')}>
     <TriangleAlert size={20} aria-hidden />
     <div role="alert">
