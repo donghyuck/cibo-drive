@@ -1,9 +1,11 @@
 import { PersonalMail } from './personal-mail';
+import { DriveFolderIcon } from './drive-folder-icon';
+import { PluginBrowseActions, PluginConnectDialog, PluginConnectionProgress, PluginConnectionRow, PluginDirectoryEmpty, PluginDirectoryPage, PluginDirectoryToolbar, directoryProviders, type PluginCategory, type PluginView } from './plugin-directory';
 import { PersonalSvn } from './personal-svn';
 import {TeamDrivePicker} from './team-drive-picker';
 import {downloadZip} from './download-zip';
 import { DocumentArt, DocumentIcon } from './document-art';
-import { ArrowLeft, ArrowUpRight, ChevronRight, Cloud, Folder, FolderPlus, Plus, SlidersHorizontal, ArrowDownAZ, ArrowUpZA, Search, RefreshCw, PanelRight, Eye, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, ChevronRight, Cloud, FolderPlus, Plus, SlidersHorizontal, ArrowDownAZ, ArrowUpZA, Search, RefreshCw, PanelRight, Eye, Trash2, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, apiResponse, filePreviewUrl, post, uploadFile } from './drive-api';
 import { useDriveLocale } from './drive-language';
@@ -54,20 +56,65 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   notice: 'connected' | 'denied' | 'failed' | null;
 }) {
   const { label } = useDriveLocale();
+  const notify = useContext(OperationNoticeContext);
   const [catalog, setCatalog] = useState<Catalog>();
   const [selected, setSelected] = useState<string|undefined>(initialConnection);
-  const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [pluginTab, setPluginTab] = useState<'browse'|'connected'>(notice === 'connected' ? 'connected' : 'browse');
+  const [pluginTab, setPluginTab] = useState<PluginView>(notice === 'connected' ? 'connected' : 'browse');
+  const [oneDriveDialog, setOneDriveDialog] = useState<string>();
   const [disconnect, setDisconnect] = useState<string>();
+  const [pluginFilters, setPluginFilters] = useState<Record<PluginView, { query: string; category: PluginCategory }>>({
+    browse: { query: '', category: 'all' },
+    connected: { query: '', category: 'all' },
+  });
+  const [settings, setSettings] = useState<{ category: Exclude<PluginCategory, 'all'>; id: string; name: string }>();
+  const { query: pluginQuery, category: pluginCategory } = pluginFilters[pluginTab];
+  function changeFilters(change: Partial<(typeof pluginFilters)[PluginView]>) {
+    setSettings(undefined);
+    setPluginFilters((current) => ({ ...current, [pluginTab]: { ...current[pluginTab], ...change } }));
+  }
+  function viewPlugins(view: PluginView) {
+    if (view === pluginTab) return;
+    setSettings(undefined);
+    setPluginTab(view);
+  }
+  function browseConnections(category: PluginCategory = 'all', query = '') {
+    setPluginFilters((current) => ({ ...current, browse: { query, category } }));
+    viewPlugins('browse');
+  }
+  function showNewConnection() {
+    setPluginFilters((current) => ({ ...current, connected: { query: '', category: 'all' } }));
+    viewPlugins('connected');
+  }
+  const matched = directoryProviders.filter((item) =>
+    (pluginCategory === 'all' || item.category === pluginCategory) &&
+    pluginQuery.toLowerCase().trim().split(/\s+/).every((word) => item.terms.toLowerCase().includes(word)));
+  const showOneDrive = settings ? settings.category === 'storage' : matched.some((item) => item.id === 'onedrive');
+  const showSvn = settings ? settings.category === 'version' : matched.some((item) => item.id === 'svn');
+  const mailProviders = (settings?.category === 'mail' ? directoryProviders : matched)
+    .flatMap(({ id }) => id === 'naver' || id === 'bizbee' ? [id] : []);
+  const showMail = settings ? settings.category === 'mail' : mailProviders.length > 0;
+  function managePlugin(category: Exclude<PluginCategory, 'all'>, query = '', id?: string) {
+    const name = category === 'storage' ? 'Microsoft OneDrive'
+      : category === 'version' ? 'Apache Subversion (SVN)'
+        : query === 'naver' ? label('네이버 메일', 'NAVER Mail') : label('Bizbee 메일', 'Bizbee Mail');
+    if (id) setSettings({ category, id, name });
+    else setPluginFilters((current) => ({ ...current, connected: { category, query } }));
+    setPluginTab('connected');
+  }
+  function closeSettings() {
+    setSettings(undefined);
+    setError('');
+    setDisconnect(undefined);
+  }
   useEffect(() => {
     const controller = new AbortController();
     api(base, { signal: controller.signal }).then(setCatalog).catch((failure) => {
       if (!controller.signal.aborted) setError(failure.message);
     });
     return () => controller.abort();
-  }, [revision]);
+  }, []);
   useEffect(() => { if (catalog) onConnections(catalog.connections); }, [catalog, onConnections]);
   const open = (id: string) => {
     setSelected(id);
@@ -80,53 +127,102 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
     catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   };
+  function connectOneDrive(providerId: string) {
+    void run(async () => {
+      const {url} = await post(base + '/start', {provider:providerId});
+      window.location.assign(url);
+    });
+  }
+  async function removeConnection(id: string) {
+    await api(base + '/' + id, { method: 'DELETE' });
+    setCatalog((current) => current && { ...current, connections: current.connections.filter((entry) => entry.id !== id) });
+    if (selected === id) setSelected(undefined);
+    setDisconnect(undefined);
+    if (settings?.id === id) closeSettings();
+  }
+  const oneDriveConnection = catalog?.connections.length === 1 ? catalog.connections[0] : undefined;
   const active = catalog?.connections.find((item) => item.id === selected);
-  if (mode === 'plugins') return <WorkspacePage title={label('플러그인','Plugins')} scene="plugins">
-    <div className="plugin-switch" role="group" aria-label={label('플러그인 보기','Plugin views')}>
-      <button type="button" aria-pressed={pluginTab === 'browse'} onClick={() => setPluginTab('browse')}>{label('둘러보기','Browse')}</button>
-      <button type="button" aria-pressed={pluginTab === 'connected'} onClick={() => setPluginTab('connected')}>{label('내 연결','My connections')}</button>
-    </div>
-    {notice && <p role={notice === 'connected' ? 'status' : 'alert'}>
+  if (mode === 'plugins') {
+    const content = <>
+    {!settings && <PluginDirectoryToolbar view={pluginTab} category={pluginCategory} query={pluginQuery}
+      onView={viewPlugins} onCategory={(category) => changeFilters({ category })} onQuery={(query) => changeFilters({ query })}/>}
+    {!settings && notice && <p role={notice === 'connected' ? 'status' : 'alert'}>
       {notice === 'connected' ? label('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.', 'OneDrive is connected. Select a folder to use.')
         : notice === 'denied' ? label('OneDrive 연결을 취소했습니다.', 'OneDrive connection canceled.')
           : label('OneDrive 연결에 실패했습니다. 다시 시도하세요.', 'Could not connect OneDrive. Try again.')}
     </p>}
-    {error && <p role="alert">{error}</p>}
-    <header><h2>{pluginTab === 'browse' ? label('개인 저장소','Personal storage') : label('연결된 저장소','Connected storage')}</h2></header>
+    {error && !oneDriveDialog && <p role="alert">{error}</p>}
+    {oneDriveDialog && <PluginConnectDialog title="Microsoft OneDrive"
+      icon={<OneDriveLogo />} busy={busy} onClose={() => { setOneDriveDialog(undefined); setError(''); }}>
+      <p>{label('Microsoft에 로그인한 뒤 Cibo Drive에서 사용할 폴더를 선택하세요.', 'Sign in to Microsoft, then choose the folders to use in Cibo Drive.')}</p>
+      {error && <p role="alert">{error}</p>}
+      <button type="button" className="plugin-connect-primary preview-primary" disabled={busy} onClick={() => connectOneDrive(oneDriveDialog)}>
+        {busy ? <PluginConnectionProgress>{label('로그인 화면을 여는 중…', 'Opening Microsoft sign-in…')}</PluginConnectionProgress>
+          : label('연결', 'Connect')}
+      </button>
+    </PluginConnectDialog>}
+    <div className="plugin-directory" data-view={pluginTab} data-settings={settings ? true : undefined}>
+    {showOneDrive && <section className="plugin-directory-group">
+    {!settings && <header><h2>{pluginTab === 'browse' ? label('저장소', 'Storage') : label('연결된 저장소','Connected storage')}</h2></header>}
     {!catalog && !error && <ContentSkeleton layout="plugins" label={label('연결 목록을 불러오는 중…','Loading connections…')} />}
     {catalog && (pluginTab === 'browse' ? catalog.providers.map(provider => <article key={provider.id} className="plugin-card">
       <OneDriveLogo />
-      <div><strong>Microsoft OneDrive</strong><p>{label('개인 Microsoft 계정의 OneDrive를 연결해 폴더를 탐색합니다.', 'Connect your personal Microsoft account to browse OneDrive folders.')}</p></div>
+      <div><strong>Microsoft OneDrive</strong><p>{label('클라우드에 파일을 저장하고 기기 간에 동기화하거나 공유합니다.', 'Store, sync, and share files with Microsoft’s cloud storage.')}</p></div>
       <div className="plugin-actions">
-        {!!catalog.connections.length && <button type="button" onClick={() => setPluginTab('connected')}>{label('연결 보기','View connections')}</button>}
-        {provider.configured ? <button type="button" className={catalog.connections.length ? undefined : 'preview-primary'}
-          disabled={busy} onClick={() => void run(async () => {
-            const {url} = await post(base + '/start', {provider:provider.id});
-            window.location.assign(url);
-          })}>{label('연결','Connect')}</button>
+        {catalog.connections.length || provider.configured
+          ? <PluginBrowseActions name="Microsoft OneDrive" disabled={busy} connectAnother
+              onManage={catalog.connections.length ? () => managePlugin('storage', '', oneDriveConnection?.id) : undefined}
+              onOpen={oneDriveConnection?.configured ? () => open(oneDriveConnection.id) : undefined}
+              onConnect={provider.configured ? () => { setError(''); setOneDriveDialog(provider.id); } : undefined}
+              removals={catalog.connections.map((entry) => ({
+                id: entry.id, name: connectionName(entry), remove: () => removeConnection(entry.id),
+              }))}/>
           : <span className="personal-muted">{label('서버 설정 필요','Server setup required')}</span>}
       </div>
-    </article>) : catalog.connections.length ? catalog.connections.map(entry => <article className="plugin-card" key={entry.id}>
+    </article>) : catalog.connections.length ? catalog.connections.filter(entry => !settings || entry.id === settings.id).map(entry =>
+      !settings ? <PluginConnectionRow key={entry.id} icon={<OneDriveLogo />}
+        name={connectionName(entry)} detail="Microsoft OneDrive" onSettings={() => managePlugin('storage', '', entry.id)}/>
+      : <article className="plugin-card plugin-settings-card" key={entry.id}>
       <OneDriveLogo />
-      <div><strong>{connectionName(entry)}</strong><p>Microsoft OneDrive</p></div>
+      <div><h2>{connectionName(entry)}</h2><p>Microsoft OneDrive</p></div>
       <div className="plugin-actions">
         <button type="button" disabled={busy} onClick={() => open(entry.id)}>
-          {entry.configured ? label('열기','Open') : label('폴더 선택','Select folder')}
+          {entry.configured ? label('드라이브 열기', 'Open drive') : label('폴더 선택','Select folder')}
         </button>
         {disconnect === entry.id ? <>
-          <button type="button" disabled={busy} onClick={() => void run(async () => {
-            await api(base + '/' + entry.id, {method:'DELETE'});
-            if (selected === entry.id) setSelected(undefined);
-            setDisconnect(undefined);
-            setRevision(n => n + 1);
-          })}>{label('해제 확인','Confirm disconnect')}</button>
+          <button type="button" data-remove disabled={busy} onClick={() => void run(async () => {
+            await removeConnection(entry.id);
+            notify({ message: label('OneDrive 연결을 삭제했습니다.', 'OneDrive connection removed.') });
+          })}>
+            {label('삭제 확인', 'Confirm removal')}
+          </button>
           <button type="button" disabled={busy} onClick={() => setDisconnect(undefined)}>{label('취소','Cancel')}</button>
-        </> : <button type="button" disabled={busy} onClick={() => setDisconnect(entry.id)}>{label('연결 해제','Disconnect')}</button>}
+        </> : <button type="button" data-remove disabled={busy} onClick={() => setDisconnect(entry.id)}>
+          {label('삭제', 'Remove connection')}
+        </button>}
       </div>
-    </article>) : <p>{label('연결된 OneDrive가 없습니다.','No OneDrive accounts connected.')}</p>)}
-    <PersonalSvn active={workspaceActive} tab={pluginTab} onConnected={()=>setPluginTab('connected')}/>
-    <PersonalMail tab={pluginTab} onConnected={()=>setPluginTab('connected')}/>
-  </WorkspacePage>;
+      <section className="plugin-settings-section">
+        <h3>{label('연결된 폴더', 'Connected folders')}</h3>
+        {entry.roots.length ? <ul>{entry.roots.map(folder => <li key={folder.id}><DriveFolderIcon size={16} />{folder.name}</li>)}</ul>
+          : <p>{label('연결된 폴더가 없습니다.', 'No folders connected.')}</p>}
+      </section>
+    </article>) : <PluginDirectoryEmpty message={label('연결된 OneDrive 계정이 없습니다.', 'No OneDrive accounts connected.')}
+          action={label('OneDrive 찾아보기', 'Browse OneDrive')} onAction={() => browseConnections('storage', pluginQuery)} />)}
+    </section>}
+    {showSvn && <PersonalSvn active={workspaceActive} tab={pluginTab} onConnected={showNewConnection} onBrowse={() => browseConnections('version', pluginQuery)}
+      onManage={(id)=>managePlugin('version', '', id)} settingsId={settings?.id} onSettingsBack={closeSettings}/>}
+    {showMail && <PersonalMail tab={pluginTab} onConnected={showNewConnection} onBrowse={() => browseConnections('mail', pluginQuery)}
+      providers={mailProviders}
+      onManage={(provider,id)=>managePlugin('mail',provider,id)}
+      settingsId={settings?.id} onSettingsBack={closeSettings}/>}
+    {!settings && matched.length === 0 && <PluginDirectoryEmpty
+      message={label('검색 조건에 맞는 플러그인이 없습니다.', 'No plugins match your filters.')}
+      action={label('검색·필터 초기화', 'Clear search and filters')}
+      onAction={() => changeFilters({ category: 'all', query: '' })} />}
+    </div>
+    </>;
+    return <PluginDirectoryPage settingsName={settings?.name} onBack={settings ? closeSettings : undefined} onAdd={pluginTab === 'connected' && !settings ? () => browseConnections() : undefined}>{content}</PluginDirectoryPage>;
+  }
 
   if (mode === 'personal' && active) return <PersonalFolder key={active.id} accountId={accountId} connection={active} initialRoot={initialRoot}
     onBack={() => { setSelected(undefined); setPluginTab('connected'); onMode('plugins'); }}
@@ -565,7 +661,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
               <button type="button" aria-label={entry.name} title={entry.name} disabled={busy || loading}
                 onClick={event=>openItem(entry,event.currentTarget)}>
                 <span className={entry.folder?'file-icon folder':'file-icon doc'}>
-                  {entry.folder ? <span className="cover-glyph"><Folder size={74} aria-hidden /></span>
+                  {entry.folder ? <span className="cover-glyph"><DriveFolderIcon size={74} /></span>
                     : <span className="personal-provider-icon personal-thumb"><DocumentArt name={entry.name} src={fileUrl(path,selectedId,entry.id,'thumbnail',true)}/></span>}
                 </span>
                 <strong className="filename">{entry.name}</strong>
@@ -579,7 +675,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           </ul> : shown.map(entry => <div key={entry.id} className="personal-file-select-row">
             <button type="button" className="personal-file-row" data-folder={entry.folder} title={entry.name}
               disabled={busy || loading} onClick={event=>openItem(entry,event.currentTarget)}>
-              <span className="personal-card-title"><Folder size={20} aria-hidden /><strong>{entry.name}</strong></span>
+              <span className="personal-card-title"><DriveFolderIcon size={20} /><strong>{entry.name}</strong></span>
               <small aria-hidden="true">{label('폴더','Folder')}</small>
             </button>
           </div>)}{!shown.length && !loading && (!remoteKey || remote?.key===remoteKey) && <p>{query ? label('불러온 항목에서 일치하는 파일이 없습니다.','No matches in the loaded items.')

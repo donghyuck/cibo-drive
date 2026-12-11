@@ -1,3 +1,4 @@
+import { PreviewCloseButton } from './preview-close-button';
 import { LoadingStatus } from './loading-status';
 import {ScrollEdges} from './content-edges';
 import { DocumentCatalog } from './catalog-fields';
@@ -269,9 +270,9 @@ export function FilePreview({
           >
             {expanded ? <Minimize2 /> : <Maximize2 />}
           </button>}
-        <button ref={back} className="icon" onClick={close}
+        <PreviewCloseButton ref={back} onClick={close}
           aria-label={returnToSearch?'검색으로 돌아가기':'목록으로 돌아가기'}
-          title={returnToSearch?'검색으로 돌아가기':'목록으로 돌아가기'}><X /></button>
+          title={returnToSearch?'검색으로 돌아가기':'목록으로 돌아가기'} />
         </div>
       </header>
       {(file.replaced || changedSource) && (

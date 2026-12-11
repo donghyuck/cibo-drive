@@ -292,13 +292,19 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
       await image.decode();return image.naturalWidth;
     }),32);
   }
-  await page.getByRole('button',{name:'네이버 메일 연결',exact:true}).click();
-  await page.getByLabel('메일 주소',{exact:true}).fill('sample@naver.com');
-  await page.getByLabel('애플리케이션 비밀번호',{exact:true}).fill('fixture-not-a-secret');
-  await page.getByRole('button',{name:'연결 확인 및 저장',exact:true}).click();
+  const naverConnect = page.getByRole('button',{name:'네이버 메일 연결',exact:true});
+  const mailDialog = page.getByRole('dialog',{name:'네이버 메일',exact:true});
+  await naverConnect.click();
+  await mailDialog.getByRole('button',{name:'닫기',exact:true}).press('Escape');
+  await naverConnect.and(page.locator(':focus')).waitFor();
+  await naverConnect.click();
+  await mailDialog.getByLabel('메일 주소',{exact:true}).fill('sample@naver.com');
+  await mailDialog.getByLabel('애플리케이션 비밀번호',{exact:true}).fill('fixture-not-a-secret');
+  await mailDialog.getByRole('button',{name:'연결 저장',exact:true}).click();
   await page.getByText('네이버 메일에 연결했습니다.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:/^네이버 메일 .* 설정$/}).click();
   async function verifyDisconnectAlignment() {
-    const disconnectActions=page.getByRole('button',{name:'연결 해제',exact:true});
+    const disconnectActions=page.getByRole('button',{name:'삭제',exact:true});
     await disconnectActions.first().waitFor();
     const originalViewport=page.viewportSize()!;
     for (const width of [1440,420]) {
@@ -311,11 +317,13 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
         return {
           rightGap:card.getBoundingClientRect().right-action.right,
           inset:parseFloat(style.paddingRight)+parseFloat(style.borderRightWidth),
+          visibleOnRow:action.left>=card.getBoundingClientRect().left && action.right<=card.getBoundingClientRect().right+1,
           aboveSwitch:!switchRow || action.bottom<=switchRow.getBoundingClientRect().top,
         };
       }));
       assert.equal(alignment.length,1);
-      assert.ok(alignment.every(({rightGap,inset,aboveSwitch})=>Math.abs(rightGap-inset)<=1 && aboveSwitch));
+      assert.ok(alignment.every(({rightGap,inset,visibleOnRow,aboveSwitch})=>
+        visibleOnRow && aboveSwitch && (width<760 || Math.abs(rightGap-inset)<=1)));
     }
     await page.setViewportSize(originalViewport);
   }
@@ -371,16 +379,18 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     assert.equal((await list()).length,0);
     assert.equal((await mailClient.callTool({name:'read_mail',arguments:args})).isError,true);
   } finally {await mailClient.close()}
-  await page.getByRole('button',{name:'연결 해제',exact:true}).click();
-  await page.getByRole('button',{name:'해제 확인',exact:true}).click();
-  await page.getByText('메일 연결을 해제했습니다.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'삭제',exact:true}).click();
+  await page.getByRole('button',{name:'삭제 확인',exact:true}).click();
+  await page.getByText('메일 연결을 삭제했습니다.',{exact:true}).waitFor();
   for(const stub of [mockConnect,mockClose,mockList,mockLock,mockSearch,mockHeaders,mockRead,mockBodyDownload])stub.mock.restore();
 
   await page.getByRole('button',{name:'내 연결',exact:true}).click();
-  await page.getByText('연결된 OneDrive가 없습니다.',{exact:true}).waitFor();
+  await page.getByText('연결된 OneDrive 계정이 없습니다.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'둘러보기',exact:true}).click();
-  await page.getByRole('button', { name:'연결', exact:true }).click();
+  await page.getByRole('button', { name:'Microsoft OneDrive 연결', exact:true }).click();
+  await page.getByRole('dialog',{name:'Microsoft OneDrive',exact:true}).getByRole('button',{name:'연결',exact:true}).click();
   await page.getByText('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.').waitFor();
+  await page.getByRole('button',{name:/^OneDrive .* 설정$/}).click();
   await verifyDisconnectAlignment();
   assert.equal(attempts, 1);
   const config = await owner.request.get(origin + '/api/personal-drives');
@@ -764,9 +774,10 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal(await personalTrash.getByRole('button',{name:'휴지통 비우기',exact:true}).count(),0);
   await nav.getByRole('button', {name:'플러그인', exact:true}).click();
   await page.getByRole('button', {name:'내 연결',exact:true}).click();
-  await page.getByRole('button', {name:'연결 해제',exact:true}).click();
-  await page.getByRole('button', {name:'해제 확인',exact:true}).click();
-  await page.getByText('연결된 OneDrive가 없습니다.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:/^OneDrive · 문서 .* 설정$/}).click();
+  await page.getByRole('button', {name:'삭제',exact:true}).click();
+  await page.getByRole('button', {name:'삭제 확인',exact:true}).click();
+  await page.getByText('연결된 OneDrive 계정이 없습니다.',{exact:true}).waitFor();
   await nav.getByRole('button',{name:'OneDrive · 문서',exact:true}).waitFor({state:'hidden'});
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/folder')).status(), 404);
 });

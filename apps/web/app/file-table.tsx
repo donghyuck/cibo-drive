@@ -1,3 +1,4 @@
+import { DriveFolderIcon } from './drive-folder-icon';
 import { DocumentArt } from './document-art';
 import {
   useEffect,
@@ -10,7 +11,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  Folder as FolderIcon,
 } from 'lucide-react';
 import { FileKeywords, useCatalogLabel } from './catalog-fields';
 import type { Folder } from './file-browser';
@@ -293,7 +293,7 @@ export function FileTable<Row extends Entry>({
                       data-folder={item.folder || undefined}
                     >
                       <span className="file-table-thumb" aria-hidden="true">
-                        {item.folder ? <FolderIcon /> : <DocumentArt name={item.name} src={cover}/>}
+                        {item.folder ? <DriveFolderIcon /> : <DocumentArt name={item.name} src={cover}/>}
                       </span>
                       <span className="file-table-label">
                         <span className="file-table-title" title={item.name}>

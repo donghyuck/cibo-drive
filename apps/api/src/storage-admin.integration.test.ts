@@ -514,12 +514,14 @@ test(
     await page
       .getByRole('heading', { name: 'NAVER 교차 검색', level: 1, exact: true })
       .waitFor();
-    assert.equal(await sidebarRoot.getAttribute('aria-current'), 'page');
+    // The heading renders while the folder request is still pending.
+    await sidebarRoot.and(page.locator('[aria-current="page"]')).waitFor();
     await button('NAVER 교차 검색 경로 메뉴').click();
     await page.getByRole('group',{name:'폴더 경로 선택'}).getByRole('button',{name:root.name,exact:true}).click();
     await page
       .getByRole('heading', { name: root.name, level: 1, exact: true })
       .waitFor();
+    await page.getByRole('status', { name: '폴더를 불러오는 중…' }).waitFor({ state: 'hidden' });
     const upload = page.waitForResponse(
       (r) =>
         r.request().method() === 'POST' &&
