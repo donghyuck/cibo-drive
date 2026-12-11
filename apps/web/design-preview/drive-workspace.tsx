@@ -6,7 +6,7 @@ import {useContext,useEffect,useRef,useState} from 'react';
 import {api,filePreviewUrl,uploadFile} from '../app/drive-api';
 import {UploadFeedback} from '../app/upload-feedback';
 import {RecentDocumentTable} from '../app/recent-document-table';
-import {recentDocuments} from '../app/recent-documents';
+import {recentDocuments,type AvailableRecentFile} from '../app/recent-documents';
 import {Database,Cloud,FileText,Pin,ChevronRight,Check,Copy,Search} from 'lucide-react';
 import {FileDropNotice,useFileDrop} from './file-drop';
 import {WorkspacePage} from './workspace-page';
@@ -21,9 +21,10 @@ import {designPreview,locations,makeLocation,markRecent,originFor,pathFor,recent
 export type PersonalHomeRoot = {id:string; connectionId:string; folderId:string; name:string};
 type HomeHit = FolderPath & {id:string; name:string; folder?:boolean; href?:string};
 
-export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,personalRoots=[],recentScope}:{
+export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,personalRoots=[],recentScope,onOpenRecent}:{
   writable:boolean;manageTeam?:()=>void;connectPersonal:()=>void;roots:StorageRoot[];
   onRoot:(id:string, path?:FolderPath)=>void;personalRoots?:PersonalHomeRoot[];recentScope?:string;
+  onOpenRecent?:(file:AvailableRecentFile, trigger:HTMLButtonElement|null)=>void;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [destination,setDestination]=useState('');
@@ -82,7 +83,7 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
     },250);
     return ()=>{clearTimeout(timer);controller.abort();};
   },[term,roots.length,personalRoots.length]);
-  const liveRecent = recentScope ? recentDocuments(recentScope) : [];
+  const [liveRecent]=useState(()=>recentScope ? recentDocuments(recentScope) : []);
 
   const groups = [
     { title: '팀 드라이브', personal: false, rows: connected.filter(row => !row.personal), action: manageTeam, actionLabel: '팀 저장소 추가' },
@@ -163,8 +164,9 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
       </section>}
       <header><h2>{term?'검색 결과':'최근 문서'}</h2>{term && designPreview && <small role="status">{visible.length+uploads.length}개</small>}</header>
       {!term ? <RecentDocumentTable
+        key={recentScope}
         items={designPreview ? visible.map(doc=>({id:doc.id,name:doc.title+'.md',path:pathFor(doc)})) : liveRecent}
-        preview={designPreview} onOpen={designPreview?id=>{markRecent(id);setRecent(recentIds())}:undefined}/>
+        preview={designPreview} onOpen={onOpenRecent} onSampleOpen={designPreview?id=>{markRecent(id);setRecent(recentIds())}:undefined}/>
         : designPreview ? <>
       <div className="ux-recents">{visible.map(d=><a key={d.id} href={sourceUrl(d.id)} target="_blank" rel="noopener" onClick={()=>{markRecent(d.id);setRecent(recentIds());}}><FileText size={19}/><strong>{d.title}.md</strong><small>{pathFor(d).join(' / ')}</small><ChevronRight size={15}/></a>)}{uploads.map(f=><button key={f.id} onClick={()=>onRoot(f.parent_id)}><FileText size={19}/><strong>{f.name}</strong><small>{f.location.join(' / ')} · 폴더 열기</small><ChevronRight size={15}/></button>)}</div>
       {term && !visible.length && !uploads.length && <p role="status">일치하는 문서가 없습니다. 다른 파일명이나 폴더명으로 검색해 보세요.</p>}

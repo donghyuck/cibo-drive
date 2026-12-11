@@ -1,52 +1,96 @@
-import {useEffect,useState} from 'react';
-import {api,filePreviewUrl} from './drive-api';
+import {useEffect,useRef,useState} from 'react';
+import {api} from './drive-api';
 import {fileSize} from './file-table';
 import {DocumentArt} from './document-art';
-import type {RecentDocument} from './recent-documents';
+import type {AvailableRecentFile,RecentDocument,RecentFileState} from './recent-documents';
 import {sourceUrl} from '../design-preview/locations';
 
-type Info={name:string;location:string[];size:number|null;registered_at:string|null};
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const recentFilesUrl=(ids:string)=>'recent-files?'+new URLSearchParams({ids});
 
-function RecentRow({item,preview,onOpen}:{item:RecentDocument;preview:boolean;onOpen?:(id:string)=>void}){
-  const [info,setInfo]=useState<Info>();
-  const [missing,setMissing]=useState(false);
-  useEffect(()=>{
-    if(preview || (item.registered_at!==undefined && item.size!==undefined))return;
-    const controller=new AbortController();
-    api('files/'+encodeURIComponent(item.id)+'/info',{signal:controller.signal})
-      .then(value=>{if(!controller.signal.aborted)setInfo(value)})
-      .catch(error=>{if(!controller.signal.aborted && [403,404].includes(error.status))setMissing(true)});
-    return ()=>controller.abort();
-  },[item.id,item.registered_at,item.size,preview]);
+function RecentRow({item,preview,state,checked,onOpen,onSampleOpen,opening}:{
+  item:RecentDocument;preview:boolean;state?:RecentFileState;checked:boolean;
+  onOpen:(id:string, trigger:HTMLButtonElement|null)=>void;onSampleOpen?:(id:string)=>void;opening:boolean;
+}){
+  const button=useRef<HTMLButtonElement>(null);
+  const info=state?.status==='available'?state:undefined;
+  const status=preview || info ? undefined : state?.status==='deleted' ? '삭제됨' : checked ? '접근할 수 없는 문서' : '파일 상태 확인 중…';
   const name=info?.name ?? item.name;
   const date=info?.registered_at ?? item.registered_at;
   const path=(info?.location ?? item.path).join(' / ');
   const format=name.includes('.')?name.split('.').pop()?.toUpperCase():'—';
   const body=<span className="file-table-name">
     <span className="file-table-thumb" aria-hidden="true">
-      <DocumentArt name={name} src={!missing && !preview && item.hasThumbnail!==false
-        ? '/api/files/'+encodeURIComponent(item.id)+'/thumbnail'
-        : undefined}/>
+      <DocumentArt name={name} src={info?.hasThumbnail ? '/api/files/'+encodeURIComponent(item.id)+'/thumbnail' : undefined}/>
     </span>
     <span className="file-table-label"><span className="file-table-title">{name}</span>
-      <small>{missing?'접근할 수 없는 문서':path}</small>
+      <small className={state?.status==='deleted'?'recent-deleted':undefined}>{status ?? path}</small>
     </span>
   </span>;
-  return <tr>
-    <td className="file-table-entry">{missing?body:<a href={preview?sourceUrl(item.id):filePreviewUrl(item.id)}
-      target="_blank" rel="noopener" onClick={()=>onOpen?.(item.id)}>{body}</a>}</td>
+  const action=info && !opening ? ()=>onOpen(item.id,button.current) : undefined;
+  return <tr data-recent-open={action ? true : undefined} onClick={action}>
+    <td className="file-table-entry">{preview
+      ? <a href={sourceUrl(item.id)} target="_blank" rel="noopener" onClick={()=>onSampleOpen?.(item.id)}>{body}</a>
+      : info ? <button type="button" ref={button} className="recent-document-open" disabled={opening} onClick={event=>{
+          event.stopPropagation();
+          action?.();
+        }}>{body}</button> : body}</td>
     <td>{date ? <time dateTime={date}>{new Date(date).toLocaleDateString('ko-KR')}</time>:'—'}</td>
     <td>{fileSize(info?.size ?? item.size ?? null)}</td><td>{format}</td>
   </tr>;
 }
 
-export function RecentDocumentTable({items,preview=false,onOpen}:{items:RecentDocument[];preview?:boolean;onOpen?:(id:string)=>void}){
+export function RecentDocumentTable({items,preview=false,onSampleOpen,onOpen}:{items:RecentDocument[];preview?:boolean;
+  onSampleOpen?:(id:string)=>void;onOpen?:(file:AvailableRecentFile, trigger:HTMLButtonElement|null)=>void;
+}){
+  const ids=[...new Set(items.map(item=>item.id).filter(id=>uuid.test(id)))].sort().join(',');
+  const [verified,setVerified]=useState<{ids:string;files:RecentFileState[]}>();
+  const [opening,setOpening]=useState(false);
+  const pending=useRef<AbortController|null>(null);
+  useEffect(()=>{
+    if(preview || !ids)return;
+    const controller=new AbortController();
+    api(recentFilesUrl(ids),{signal:controller.signal}).then((files:RecentFileState[])=>{
+      if(!controller.signal.aborted)setVerified({ids,files});
+    }).catch(()=>{if(!controller.signal.aborted)setVerified({ids,files:[]});});
+    return ()=>{
+      controller.abort();
+      pending.current?.abort();
+    };
+  },[ids,preview]);
+
+  const checked=verified?.ids===ids;
+  const files=checked?verified.files:[];
+  async function open(id:string, trigger:HTMLButtonElement|null) {
+    if(pending.current || !onOpen)return;
+    const controller=new AbortController();
+    pending.current=controller;
+    setOpening(true);
+    try{
+      const [file]=await api(recentFilesUrl(id),{signal:controller.signal}) as RecentFileState[];
+      if(controller.signal.aborted)return;
+      setVerified(previous=>({ids,files:[...(previous?.files??[]).filter(item=>item.id!==id),file??{id,status:'unavailable'}]}));
+      if(file?.status==='available')onOpen(file,trigger);
+    }catch{
+      if(!controller.signal.aborted)setVerified(previous=>({ids,files:[
+        ...(previous?.files??[]).filter(item=>item.id!==id),{id,status:'unavailable'},
+      ]}));
+    }finally{
+      if(pending.current===controller){
+        pending.current=null;
+        setOpening(false);
+      }
+    }
+  }
+
   if(!items.length)return <p>최근에 연 문서가 없습니다.</p>;
   return <div className="workspace recent-document-list" data-team-documents="true">
     <div className="file-table-scroll"><table className="file-table" aria-label="최근 문서">
       <colgroup><col/><col className="recent-date"/><col className="recent-size"/><col className="recent-format"/></colgroup>
       <thead><tr>{['이름','등록일','크기','형식'].map(title=><th key={title} scope="col">{title}</th>)}</tr></thead>
-      <tbody>{items.map(item=><RecentRow key={item.id} item={item} preview={preview} onOpen={onOpen}/>)}</tbody>
+      <tbody>{items.map(item=><RecentRow key={item.id} item={item} preview={preview}
+        state={files.find(file=>file.id===item.id)} checked={checked||!uuid.test(item.id)}
+        onOpen={open} onSampleOpen={onSampleOpen} opening={opening}/>)}</tbody>
     </table></div>
   </div>;
 }

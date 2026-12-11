@@ -1068,9 +1068,12 @@ body:has(.drive-view:not([hidden]) .drive-browser-view:not([hidden]) .workspace-
 .workspace .drive-connection-trigger:hover,.workspace .drive-connection-trigger[aria-expanded=true] {background:var(--active)}
 
 .plugin-switch,.plugin-actions {display:flex;gap:6px;flex-wrap:wrap}
+.plugin-actions {justify-content:flex-end;min-width:0}
+.plugin-actions>button{white-space:nowrap}
 .plugin-switch button,.plugin-card button {display:inline-flex;align-items:center;gap:5px;padding:6px 10px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px}
 .plugin-switch button[aria-pressed=true] {background:var(--active)}
 .plugin-card {display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:start;gap:12px;max-width:550px;margin-bottom:10px;padding:15px;border-radius:11px;background:var(--surface);border:1px solid var(--line)}
+.plugin-card>div:not(.plugin-actions) {min-width:0;overflow-wrap:anywhere}
 .plugin-card>svg {color:var(--accent)}.plugin-card p {margin:4px 0 0;color:var(--muted)}.plugin-agent {grid-column:2/-1}
 @media(max-width:550px){.plugin-card {grid-template-columns:24px minmax(0,1fr)}.plugin-card>button,.plugin-actions {grid-column:2}}
 

@@ -249,6 +249,31 @@ test(
     await landing.getByRole('heading',{name:'언어',exact:true}).waitFor();
     assert.equal(await landing.locator('html').getAttribute('lang'),'ko');
     await signInContext.close();
+    const touchContext=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    try {
+      const loginResponse=await touchContext.request.post(origin+'/api/login',{
+        headers:{Origin:origin},data:{credential:'owner'},
+      });
+      assert.equal(loginResponse.status(),204);
+      const touchPage=await touchContext.newPage();
+      await touchPage.goto(origin);
+      const touchBackup=touchPage.getByRole('region',{name:'백업 알림'});
+      await touchBackup.waitFor();
+      await touchPage.getByRole('button',{name:'메뉴 열기',exact:true}).tap();
+      const drawer=touchPage.getByRole('dialog',{name:'사이드바'});
+      const account=drawer.getByLabel('계정 메뉴',{exact:true});
+      await account.tap();
+      // Some mobile browsers blur the summary without focusing the button on a tap.
+      await account.evaluate((summary:HTMLElement)=>{summary.focus();summary.blur();});
+      await drawer.getByRole('button',{name:'설정',exact:true}).tap();
+      await drawer.waitFor({state:'hidden'});
+      await touchPage.getByRole('heading',{name:'설정',exact:true}).waitFor();
+      await touchBackup.waitFor({state:'hidden'});
+      await touchPage.getByRole('button',{name:'테마 설정',exact:true}).tap();
+      await touchPage.getByRole('heading',{name:'테마 설정',exact:true}).waitFor();
+      await touchPage.getByRole('button',{name:'작업 공간으로 돌아가기'}).tap();
+      await touchBackup.waitFor();
+    } finally {await touchContext.close();}
     const login = async (subject: string) => {
       const ctx = await browser.newContext();
       await ctx.route(avatar, route => route.abort());
@@ -1212,19 +1237,47 @@ test(
     const recentHome=await editor.context().newPage();
     await recentHome.goto(origin);
     const recentTable=recentHome.getByRole('table',{name:'최근 문서'});
-    const recentRow=recentTable.getByRole('row').filter({has:recentHome.getByRole('link',{name:new RegExp(renamed)})});
+    const recentRow=recentTable.getByRole('row').filter({hasText:renamed});
     await recentRow.waitFor();
-    assert.equal(await recentRow.getByRole('link').getAttribute('href'),'/?file='+id);
+    const openRecent=recentRow.getByRole('button',{name:new RegExp(renamed)});
+    await openRecent.waitFor();
     assert.match(await recentRow.innerText(),/TXT/);
     await recentRow.locator('.document-format-icon').getByText('TXT',{exact:true}).waitFor();
     assert.ok((await recentRow.innerText()).includes(destination));
     assert.equal(Math.round((await recentRow.boundingBox())!.height),50);
-    await recentHome.close();
+    await recentRow.scrollIntoViewIfNeeded();
+    const recentPosition=await recentRow.evaluate(row=>row.getBoundingClientRect().top);
+    await recentRow.getByRole('cell',{name:'TXT',exact:true}).click();
+    const recentPreview=recentHome.getByRole('dialog',{name:renamed});
+    await recentPreview.getByText(bytes.toString(),{exact:true}).waitFor();
+    assert.equal(new URL(recentHome.url()).search,'');
+    assert.equal(await recentHome.locator('.drive-browser-view:not([hidden])').count(),0);
+    await recentPreview.getByRole('button',{name:/돌아가기/}).click();
+    await recentPreview.waitFor({state:'hidden'});
+    await openRecent.and(recentHome.locator(':focus')).waitFor();
+    assert.equal(await recentRow.evaluate(row=>row.getBoundingClientRect().top),recentPosition);
+    await openRecent.press('Enter');
+    await recentPreview.getByText(bytes.toString(),{exact:true}).waitFor();
+    await recentPreview.getByRole('button',{name:'폴더에서 보기',exact:true}).click();
+    await recentPreview.waitFor({state:'hidden'});
+    await recentHome.getByRole('heading',{name:destination,exact:true}).waitFor();
+    await button(recentHome,renamed+' 미리보기').waitFor();
+    await recentHome.reload();
+    await openRecent.waitFor();
     await accessible();
     await button(editor, renamed + ' 작업').click();
     await button(editor,'휴지통으로 이동').click();
     await button(editor, '휴지통으로 이동').click();
     await button(editor, renamed + ' 미리보기').waitFor({ state: 'hidden' });
+    await openRecent.click();
+    await recentRow.getByText('삭제됨',{exact:true}).waitFor();
+    assert.equal(await recentRow.getByRole('button').count(),0);
+    assert.equal(await recentRow.getByRole('link').count(),0);
+    assert.equal(await recentPreview.count(),0);
+    await recentHome.reload();
+    await recentRow.getByText('삭제됨',{exact:true}).waitFor();
+    assert.equal(await recentRow.getByRole('button').count(),0);
+    await recentHome.close();
     assert.deepEqual(await (await webSearch()).json(), { results: [] });
     const hidden = await call('search_passages', question);
     assert.ok(!hidden.isError);

@@ -3,7 +3,7 @@ import {ScrollEdges} from './content-edges';
 import { DocumentCatalog } from './catalog-fields';
 import { FileInformation } from './file-information';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Moon, Sun, ArrowDownToLine, Ellipsis, ExternalLink, FileText, X, Info, Maximize2, Minimize2 } from 'lucide-react';
+import { Moon, Sun, ArrowDownToLine, Ellipsis, ExternalLink, FileText, FolderOpen, X, Info, Maximize2, Minimize2 } from 'lucide-react';
 import type { EvidenceHit } from './evidence-search';
 import { FileVersions } from './file-versions';
 import { DocumentSources, sourceLocation } from './document-sources';
@@ -35,6 +35,7 @@ export function FilePreview({
   canClassify = false,
   onClassified = () => {},
   onRestored,
+  onOpenFolder,
   close,
 }: {
   source?: EvidenceHit;
@@ -46,6 +47,7 @@ export function FilePreview({
   canClassify?: boolean;
   onClassified?: () => void;
   onRestored: (revision: number) => void;
+  onOpenFolder?: () => void;
   close: () => void;
 }) {
   const panel = useRef<HTMLDialogElement>(null);
@@ -228,6 +230,9 @@ export function FilePreview({
               aria-expanded={showInfo} aria-controls="reader-file-info" onClick={()=>setShowInfo(!showInfo)}><Info /></button>
 
           </div>
+          {onOpenFolder && <button type="button" aria-label="폴더에서 보기" title="폴더에서 보기" onClick={onOpenFolder}>
+            <FolderOpen size={17} aria-hidden="true"/>
+          </button>}
           {ext && ['pdf', 'epub', 'md'].includes(ext) && (
             <a
               href={

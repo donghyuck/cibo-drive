@@ -18,7 +18,7 @@ import { indexOperations } from './index-operations.js';
 import { personalDriveRoutes } from './personal-drives.js';
 import { oauthProtocolRoutes, oauthConsentRoutes } from './mcp-oauth.js';
 import { HttpError, nameOf, transaction } from './drive-db.js';
-import { bibliographyCandidates, catalogRefreshStatus, requestCatalogRefresh, fileInfo, listFolder, folder, readText, bookContents, tree } from './drive-reads.js';
+import { bibliographyCandidates, catalogRefreshStatus, requestCatalogRefresh, fileInfo, recentFileStates, listFolder, folder, readText, bookContents, tree } from './drive-reads.js';
 import { searchPassages, previewLink } from './evidence-search.js';
 import { mcpEndpoint, tokenRoutes } from './user-mcp.js';
 import { catalogType, currentCatalog, parseDocumentFilters } from './document-catalog.js';
@@ -489,6 +489,12 @@ export function driveRouter(settings: Settings) {
     }
     throw new StorageReadError(file.storage_name);
   }
+  router.get('/recent-files',async(req,res)=>{
+    const ids=typeof req.query.ids==='string' ? req.query.ids.split(',') : [];
+    if (!(z.array(z.uuid()).min(1).max(18).safeParse(ids).success))
+      throw new HttpError(400,'최근 문서 목록을 확인하세요.');
+    res.json(await recentFileStates(db,res.locals.user.space_id,[...new Set(ids)]));
+  });
   router.get('/files/:id/info',async (req,res) => {
     const info = await fileInfo(db,res.locals.user.space_id,req.params.id,settings.embeddings?.model);
     res.set('Cache-Control','private, no-store').json(info);

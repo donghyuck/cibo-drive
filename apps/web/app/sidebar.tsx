@@ -81,7 +81,7 @@ function AccountMenu({ user, onSettings, onLogout }: {
       className="account-menu"
       ref={menu}
       onBlur={event => {
-        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
       }}
       onKeyDown={event => {
         if (event.key === 'Escape' && menu.current?.open) {
@@ -107,7 +107,7 @@ function AccountMenu({ user, onSettings, onLogout }: {
           <strong>{user.email}</strong>
           <small>{role}</small>
         </div>
-        <button onClick={() => run(onSettings)}><Settings2 />{label('설정','Settings')}</button>
+        <button type="button" onClick={() => run(onSettings)}><Settings2 />{label('설정','Settings')}</button>
         <details className="account-help" onKeyDown={event => {
           if (event.key !== 'Escape' || !event.currentTarget.open) return;
           event.preventDefault();
