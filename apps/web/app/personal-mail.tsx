@@ -1,8 +1,10 @@
+import { OperationNoticeContext } from './operation-toast';
 import { ContentSkeleton } from './content-skeleton';
 import { SettingSwitch } from './setting-switch';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 
 import { api, post } from './drive-api';
+import { PluginBrowseActions, PluginConnectDialog, PluginConnectionProgress, PluginConnectionRow, PluginDirectoryEmpty } from './plugin-directory';
 
 type Connection = {
   id: string;
@@ -11,6 +13,10 @@ type Connection = {
   mcpEnabled: boolean;
 };
 const names = { naver: '네이버 메일', bizbee: 'Bizbee 메일' };
+const descriptions = {
+  naver: '스마트메일함과 자동 분류로 받은 메일을 정리합니다.',
+  bizbee: '회사 계정으로 업무 메일을 주고받고 메일함을 관리합니다.',
+};
 const base = 'personal-mail';
 
 function MailProviderLogo({ provider }: { provider: Connection['provider'] }) {
@@ -24,14 +30,24 @@ function MailProviderLogo({ provider }: { provider: Connection['provider'] }) {
 export function PersonalMail({
   tab,
   onConnected,
+  onBrowse,
+  providers,
+  onManage,
+  settingsId,
+  onSettingsBack,
 }: {
   tab: 'browse' | 'connected';
   onConnected: () => void;
+  onBrowse: () => void;
+  providers: readonly Connection['provider'][];
+  onManage: (provider: Connection['provider'], id?: string) => void;
+  settingsId?: string;
+  onSettingsBack: () => void;
 }) {
   const [catalog, setCatalog] = useState<{ configured: boolean; connections: Connection[] }>();
   const [provider, setProvider] = useState<Connection['provider']>();
   const [confirmDisconnect, setConfirmDisconnect] = useState<string>();
-  const [notice, setNotice] = useState('');
+  const notify = useContext(OperationNoticeContext);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -48,7 +64,6 @@ export function PersonalMail({
     if (busy) return;
     setBusy(true);
     setError('');
-    setNotice('');
     try {
       await work();
     } catch (e) {
@@ -57,35 +72,59 @@ export function PersonalMail({
       setBusy(false);
     }
   }
+  async function removeConnection(id: string) {
+    await api(base + '/' + id, { method: 'DELETE' });
+    setCatalog((current) => current && {
+      ...current, connections: current.connections.filter((item) => item.id !== id),
+    });
+    setConfirmDisconnect(undefined);
+    if (settingsId === id) onSettingsBack();
+  }
+  function closeForm() {
+    setProvider(undefined);
+    setError('');
+  }
+  function chooseProvider(id: Connection['provider']) {
+    setError('');
+    setProvider(id);
+  }
   return (
-    <section className="personal-mail">
-      <header>
-        <h2>{tab === 'browse' ? '개인 메일' : '연결된 메일'}</h2>
-      </header>
+    <section className="personal-mail plugin-directory-group plugin-directory-mail" aria-label="메일">
+      {!settingsId && <header>
+        <h2>{tab === 'browse' ? '메일' : '연결된 메일'}</h2>
+      </header>}
       <p role="status" className="mail-status">
-        {busy ? '메일 요청을 처리하는 중…' : notice}
+        {busy && !provider ? '메일 요청을 처리하는 중…' : ''}
       </p>
-      {error && <p role="alert">{error}</p>}
+      {error && !provider && <p role="alert">{error}</p>}
       {!catalog && !error && <ContentSkeleton layout="plugins" label="메일 연결을 불러오는 중…"/>}
       {tab === 'browse' &&
         catalog &&
-        (Object.keys(names) as Array<keyof typeof names>).map((id) => (
+        providers.map((id) => (
           <article className="plugin-card" key={id}>
             <MailProviderLogo provider={id} />
             <div>
               <strong>{names[id]}</strong>
-              <p>계정을 연결하고 MCP에서 받은 메일을 읽을 수 있도록 설정합니다.</p>
+              <p>{descriptions[id]}</p>
             </div>
-            {catalog.configured ? (
-              <button type="button" disabled={busy} onClick={() => setProvider(id)}>
-                {names[id]} 연결
-              </button>
-            ) : (
-              <span>서버 암호화 키 설정 필요</span>
-            )}
+            <div className="plugin-actions">
+              {catalog.connections.some((item) => item.provider === id) || catalog.configured
+                ? <PluginBrowseActions name={names[id]} disabled={busy} connectAnother
+                    onManage={catalog.connections.some((item) => item.provider === id) ? () => {
+                      const connections = catalog.connections.filter((item) => item.provider === id);
+                      onManage(id, connections.length === 1 ? connections[0]?.id : undefined);
+                    } : undefined}
+                    onConnect={catalog.configured ? () => chooseProvider(id) : undefined}
+                    removals={catalog.connections.filter((item) => item.provider === id).map((item) => ({
+                      id: item.id, name: item.address, remove: () => removeConnection(item.id),
+                    }))} />
+                : <span>서버 암호화 키 설정 필요</span>}
+            </div>
           </article>
         ))}
-      {tab === 'browse' && provider && (
+      {tab === 'browse' && provider && providers.includes(provider) && (
+        <PluginConnectDialog title={names[provider]} icon={<MailProviderLogo provider={provider} />} busy={busy}
+          onClose={closeForm}>
         <form
           className="personal-mail-form"
           key={provider}
@@ -105,84 +144,46 @@ export function PersonalMail({
                   current && { ...current, connections: [...current.connections, connection] },
               );
               setProvider(undefined);
-              setNotice(names[connection.provider] + '에 연결했습니다.');
+              notify({ message: names[connection.provider] + '에 연결했습니다.' });
               onConnected();
             });
           }}
         >
-          <h3>{names[provider]} 연결</h3>
+          {error && <p role="alert">{error}</p>}
           {provider === 'naver' && (
             <p>네이버 메일에서 IMAP을 켜고 애플리케이션 비밀번호를 발급하세요.</p>
           )}
           <label>
             메일 주소
-            <input name="address" type="email" autoComplete="username" required maxLength={254} />
+            <input name="address" type="email" autoComplete="username" required
+              placeholder={provider === 'naver' ? 'example@naver.com' : 'name@example.com'} maxLength={254} />
           </label>
           <label>
             {provider === 'naver' ? '애플리케이션 비밀번호' : 'IMAP 비밀번호'}
             <input name="password" type="password" autoComplete="off" required maxLength={256} />
           </label>
-          <button disabled={busy}>연결 확인 및 저장</button>
-          <button type="button" disabled={busy} onClick={() => setProvider(undefined)}>
+          <button className="plugin-connect-primary" disabled={busy}>
+            {busy ? <PluginConnectionProgress>메일 연결을 확인하는 중…</PluginConnectionProgress> : '연결 저장'}
+          </button>
+          <button type="button" disabled={busy} onClick={closeForm}>
             취소
           </button>
         </form>
+        </PluginConnectDialog>
       )}
-      {tab === 'connected' && catalog && !catalog.connections.length && (
-        <p>연결된 메일이 없습니다.</p>
+      {tab === 'connected' && catalog && !catalog.connections.some((item) => providers.includes(item.provider)) && (
+        <PluginDirectoryEmpty
+          message={providers.length === 1 && providers[0] ? `${names[providers[0]]} 계정이 연결되어 있지 않습니다.` : '연결된 메일 계정이 없습니다.'}
+          action="메일 플러그인 찾아보기" onAction={onBrowse} />
       )}
       {tab === 'connected' &&
-        catalog?.connections.map((connection) => (
-          <article className="plugin-card" key={connection.id}>
-            <MailProviderLogo provider={connection.provider} />
-            <div>
-              <strong>{names[connection.provider]}</strong>
-              <p>{connection.address}</p>
-            </div>
-            <div className="plugin-actions">
-              {confirmDisconnect === connection.id ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await api(base + '/' + connection.id, { method: 'DELETE' });
-                        setCatalog(
-                          (current) =>
-                            current && {
-                              ...current,
-                              connections: current.connections.filter(
-                                (c) => c.id !== connection.id,
-                              ),
-                            },
-                        );
-                        setConfirmDisconnect(undefined);
-                        setNotice('메일 연결을 해제했습니다.');
-                      })
-                    }
-                  >
-                    해제 확인
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setConfirmDisconnect(undefined)}
-                  >
-                    취소
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setConfirmDisconnect(connection.id)}
-                >
-                  연결 해제
-                </button>
-              )}
-            </div>
-            <SettingSwitch className="plugin-agent" label="내 Cibo Drive MCP 앱에서 메일 열람 허용"
+        catalog?.connections.filter((item) => providers.includes(item.provider) &&
+          (!settingsId || item.id === settingsId)).map((connection) => {
+          if (!settingsId) return <PluginConnectionRow key={connection.id}
+            icon={<MailProviderLogo provider={connection.provider} />} name={names[connection.provider]} detail={connection.address}
+            status={connection.mcpEnabled ? 'MCP 열람 허용' : 'MCP 열람 차단'}
+            onSettings={() => onManage(connection.provider, connection.id)}/>;
+          const permission = (<SettingSwitch className="plugin-agent" label="내 Cibo Drive MCP 앱에서 메일 열람 허용"
               description="Cibo Drive 플러그인에서 이 계정의 메일을 검색하고 읽을 수 있습니다."
               checked={connection.mcpEnabled}
               disabled={busy}
@@ -203,16 +204,58 @@ export function PersonalMail({
                         ),
                       },
                   );
-                  setNotice(
-                    enabled
-                      ? '이 연결의 MCP 메일 접근을 허용했습니다.'
-                      : '이 연결의 MCP 메일 접근을 차단했습니다.',
-                  );
+                  notify({ message: enabled
+                    ? '이 연결의 MCP 메일 접근을 허용했습니다.'
+                    : '이 연결의 MCP 메일 접근을 차단했습니다.' });
                 });
               }}
-            />
+            />);
+          return (
+          <article className="plugin-card plugin-settings-card" key={connection.id}>
+            <MailProviderLogo provider={connection.provider} />
+            <div>
+              <h2>{names[connection.provider]}</h2>
+              <p>{connection.address}</p>
+            </div>
+            <div className="plugin-actions">
+              {confirmDisconnect === connection.id ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    data-remove
+                    onClick={() =>
+                      void run(async () => {
+                        await removeConnection(connection.id);
+                        notify({ message: '메일 연결을 삭제했습니다.' });
+                      })
+                    }
+                  >
+                    삭제 확인
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmDisconnect(undefined)}
+                  >
+                    취소
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-remove
+                  onClick={() => setConfirmDisconnect(connection.id)}
+                >
+                  삭제
+                </button>
+              )}
+            </div>
+            <section className="plugin-settings-section"><h3>권한</h3>{permission}</section>
           </article>
-        ))}
+          );
+        })}
     </section>
   );
 }

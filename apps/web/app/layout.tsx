@@ -7,6 +7,7 @@ import './workspace-controls.css';
 import './workspace-redesign.css';
 
 import './team-documents.css';
+import './plugin-directory.css';
 import './content-preview.css';
 
 export const metadata: Metadata = {

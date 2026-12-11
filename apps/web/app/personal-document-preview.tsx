@@ -1,8 +1,9 @@
+import { PreviewCloseButton } from './preview-close-button';
 import dynamic from 'next/dynamic';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import { LoadingStatus } from './loading-status';
 import {apiResponse} from './drive-api';
-import {X,ExternalLink,Info} from 'lucide-react';
+import {ExternalLink,Info} from 'lucide-react';
 
 const DocxReader=dynamic(()=>import('./docx-reader').then(m=>m.DocxReader),{ssr:false, loading:()=> <LoadingStatus preview>미리보기를 준비하는 중…</LoadingStatus>});
 
@@ -23,7 +24,7 @@ export function PersonalDocumentPreview({name,type,url,original,media,informatio
   return <dialog ref={panel} className="preview workspace-reader expanded personal-document-reader" aria-label={name+' 미리보기'} onCancel={e=>{e.preventDefault();close()}}>
     <header><div className="preview-filename"><h2>{name}</h2></div><div className="pdf-header-tools" ref={setTools}/>
       <div className="preview-actions"><button aria-label="파일 정보" aria-expanded={!!information} onClick={toggleInfo}><Info size={17}/></button><a href={original} target="_blank" rel="noreferrer" aria-label="OneDrive에서 원문 열기" title="OneDrive에서 원문 열기"><ExternalLink size={17}/></a>
-        <button aria-label="미리보기 닫기" onClick={close}><X size={17}/></button></div></header>
+        <PreviewCloseButton aria-label="미리보기 닫기" title="미리보기 닫기" onClick={close}/></div></header>
     <div className="preview-split"><div className="preview-body">
       {error?<p role="alert">{error}</p>:type==='docx'?(blob?<DocxReader blob={blob} controlsTarget={tools} night={false} close={close}/>:<LoadingStatus preview>문서를 불러오는 중…</LoadingStatus>):
         media}

@@ -1,7 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useState, type FormEvent } from 'react';
 import { api, post } from './drive-api';
 import { useDriveLocale } from './drive-language';
 import { ContentSkeleton } from './content-skeleton';
+import { OperationNoticeContext } from './operation-toast';
+import { PluginBrowseActions, PluginConnectDialog, PluginConnectionRow, PluginDirectoryEmpty } from './plugin-directory';
 import { LoadingStatus } from './loading-status';
 
 type Connection = { id: string; address: string; username: string };
@@ -15,12 +17,17 @@ function SvnLogo() {
   </span>;
 }
 
-export function PersonalSvn({ active, tab, onConnected }: {
+export function PersonalSvn({ active, tab, onConnected, onBrowse, onManage, settingsId, onSettingsBack }: {
   active: boolean;
   tab: 'browse' | 'connected';
   onConnected: () => void;
+  onBrowse: () => void;
+  onManage: (id?: string) => void;
+  settingsId?: string;
+  onSettingsBack: () => void;
 }) {
   const { label } = useDriveLocale();
+  const notify = useContext(OperationNoticeContext);
   const [catalog, setCatalog] = useState<Catalog>();
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -74,7 +81,7 @@ export function PersonalSvn({ active, tab, onConnected }: {
       form.reset();
       setEditing(false);
       setTested(false);
-      setNotice(label('SVN 연결을 저장했습니다.', 'SVN connection saved.'));
+      notify({ message: label('SVN 연결을 저장했습니다.', 'SVN connection saved.') });
       onConnected();
     });
   }
@@ -87,40 +94,60 @@ export function PersonalSvn({ active, tab, onConnected }: {
     });
   }
 
+  async function removeConnection(id: string) {
+    await api(endpoint + '/' + id, { method: 'DELETE' });
+    setCatalog((current) => current && { ...current, connections: current.connections.filter((item) => item.id !== id) });
+    setDisconnect(undefined);
+    setHistory((current) => current?.id === id ? undefined : current);
+    if (settingsId === id) onSettingsBack();
+  }
+
   function remove(id: string) {
-    void run(label('SVN 연결을 해제하는 중…', 'Disconnecting SVN…'), async () => {
-      await api(endpoint + '/' + id, { method: 'DELETE' });
-      setCatalog((current) => current && { ...current, connections: current.connections.filter((item) => item.id !== id) });
-      setDisconnect(undefined);
-      setHistory((current) => current?.id === id ? undefined : current);
-      setNotice(label('SVN 연결을 해제했습니다.', 'SVN connection removed.'));
+    void run(label('SVN 연결을 삭제하는 중…', 'Removing SVN connection…'), async () => {
+      await removeConnection(id);
+      notify({ message: label('SVN 연결을 삭제했습니다.', 'SVN connection removed.') });
     });
   }
 
-  return <section aria-label="Apache Subversion" className="personal-svn">
-    <header><h2>{tab === 'browse' ? label('버전 관리', 'Version control') : label('연결된 버전 관리', 'Connected version control')}</h2></header>
-    {busy ? <LoadingStatus>{busy}</LoadingStatus> : notice && <p role="status">{notice}</p>}
-    {error && <p role="alert">{error}</p>}
+  function closeForm() {
+    setEditing(false);
+    setTested(false);
+    setNotice('');
+    setError('');
+  }
+
+  return <section aria-label="Apache Subversion" className="personal-svn plugin-directory-group">
+    {!settingsId && <header><h2>{tab === 'browse' ? label('버전 관리', 'Version control') : label('연결된 버전 관리', 'Connected version control')}</h2></header>}
+    {!editing && (busy ? <LoadingStatus>{busy}</LoadingStatus> : notice && <p role="status">{notice}</p>)}
+    {error && !editing && <p role="alert">{error}</p>}
     {!catalog && !error && <ContentSkeleton layout="plugins" label={label('SVN 연결을 불러오는 중…', 'Loading SVN connections…')} />}
     {tab === 'browse' && catalog && <article className="plugin-card">
       <SvnLogo />
       <div><strong>Apache Subversion (SVN)</strong>
-        <p>{label('지정한 경로의 최근 변경 이력을 읽기 전용으로 조회합니다.', 'Read recent revisions for a selected path.')}</p></div>
+        <p>{label('지정한 저장소 경로의 최근 변경 이력을 읽기 전용으로 조회합니다.', 'Read recent revisions for the selected repository path.')}</p></div>
       <div className="plugin-actions">
-        {catalog.configured
-          ? <button type="button" disabled={!!busy || editing} onClick={() => setEditing(true)}>{label('SVN 연결', 'Connect SVN')}</button>
+        {catalog.configured || catalog.connections.length
+          ? <PluginBrowseActions name="SVN" disabled={!!busy || editing} connectAnother
+              onManage={catalog.connections.length ? () => onManage(catalog.connections.length === 1 ? catalog.connections[0]?.id : undefined) : undefined}
+              onConnect={catalog.configured ? () => { closeForm(); setEditing(true); } : undefined}
+              removals={catalog.connections.map((item) => ({
+                id: item.id, name: item.address, remove: () => removeConnection(item.id),
+              }))} />
           : <>
             <span className="personal-muted">{label('서버 암호화 키 설정 필요', 'Server encryption key required')}</span>
             <button type="button" onClick={() => { setError(''); setReload((n) => n + 1); }}>{label('상태 새로고침', 'Refresh status')}</button>
           </>}
       </div>
     </article>}
-    {tab === 'browse' && editing && catalog?.configured && <form className="personal-mail-form svn-connection-form" onSubmit={submit} onChange={() => {
+    {tab === 'browse' && editing && catalog?.configured && <PluginConnectDialog title="Apache Subversion (SVN)"
+      icon={<SvnLogo />} busy={!!busy} onClose={closeForm}>
+      <form className="personal-mail-form svn-connection-form" onSubmit={submit} onChange={() => {
       setTested(false);
       setNotice('');
       setError('');
     }}>
-      <h3>{label('SVN 연결', 'Connect SVN')}</h3>
+      {busy ? <LoadingStatus>{busy}</LoadingStatus> : notice && <p role="status">{notice}</p>}
+      {error && <p role="alert">{error}</p>}
       <p>{label('저장소 경로가 포함된 HTTPS 서버 주소를 입력하세요. 인증이 필요한 저장소에는 본인의 읽기 전용 계정을 사용하세요.', 'Enter the HTTPS server URL including the repository path. Use your own read-only account if authentication is required.')}</p>
       <fieldset disabled={!!busy}>
         <label>{label('SVN 서버 주소', 'SVN server URL')}
@@ -134,27 +161,27 @@ export function PersonalSvn({ active, tab, onConnected }: {
         </label>
         <div className="svn-form-actions">
           <button type="submit" value="test">{label('읽기 전용 연결 테스트', 'Test read-only connection')}</button>
-          <button type="submit" value="save" disabled={!tested}>{label('연결 저장', 'Save connection')}</button>
-          <button type="button" onClick={() => {
-            setEditing(false);
-            setTested(false);
-            setNotice('');
-            setError('');
-          }}>{label('취소', 'Cancel')}</button>
+          <button type="submit" value="save" className="plugin-connect-primary" disabled={!tested}>{label('연결 저장', 'Save connection')}</button>
+          <button type="button" onClick={closeForm}>{label('취소', 'Cancel')}</button>
         </div>
       </fieldset>
-    </form>}
-    {tab === 'connected' && catalog && !catalog.connections.length && <p>{label('연결된 SVN 경로가 없습니다.', 'No SVN paths connected.')}</p>}
-    {tab === 'connected' && catalog?.connections.map((item) => <article className="plugin-card" key={item.id}>
+    </form></PluginConnectDialog>}
+    {tab === 'connected' && catalog && !catalog.connections.length && <PluginDirectoryEmpty
+      message={label('연결된 SVN 저장소가 없습니다.', 'No SVN repositories connected.')}
+      action={label('SVN 찾아보기', 'Browse SVN')} onAction={onBrowse} />}
+    {tab === 'connected' && catalog?.connections.filter((item) => !settingsId || item.id === settingsId).map((item) =>
+      !settingsId ? <PluginConnectionRow key={item.id} name="Apache Subversion (SVN)" detail={item.address}
+        icon={<SvnLogo />} onSettings={() => onManage(item.id)}/>
+      : <article className="plugin-card plugin-settings-card" key={item.id}>
       <SvnLogo />
-      <div><strong>Apache Subversion (SVN)</strong><p>{item.address}</p><p>{item.username || label('공개 저장소', 'Public repository')}</p></div>
+      <div><h2>Apache Subversion (SVN)</h2><p>{item.address}</p><p>{item.username || label('공개 저장소', 'Public repository')}</p></div>
       <div className="plugin-actions">
         {disconnect === item.id ? <>
-          <button type="button" disabled={!!busy} onClick={() => remove(item.id)}>{label('해제 확인', 'Confirm disconnect')}</button>
+          <button type="button" disabled={!!busy} data-remove onClick={() => remove(item.id)}>{label('삭제 확인', 'Confirm removal')}</button>
           <button type="button" disabled={!!busy} onClick={() => setDisconnect(undefined)}>{label('취소', 'Cancel')}</button>
         </> : <>
           <button type="button" disabled={!!busy || !catalog.configured} onClick={() => showHistory(item.id)}>{label('최근 변경 이력', 'Recent revisions')}</button>
-          <button type="button" disabled={!!busy} onClick={() => setDisconnect(item.id)}>{label('연결 해제', 'Disconnect')}</button>
+          <button type="button" disabled={!!busy} data-remove onClick={() => setDisconnect(item.id)}>{label('삭제', 'Remove connection')}</button>
         </>}
       </div>
       {history?.id === item.id && <section className="svn-history" aria-label={label('최근 변경 이력', 'Recent revisions')}>

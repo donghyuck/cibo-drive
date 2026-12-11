@@ -1,0 +1,151 @@
+.plugin-catalog-page {
+  width: min(1060px, calc(100% - 48px));
+  margin-inline: auto;
+  padding-block: 28px 48px;
+  color: var(--ink);
+}
+.plugin-catalog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-end: 18px;
+}
+.plugin-catalog-heading h1 {
+  margin: 0;
+  font-size: 1.375rem;
+  letter-spacing: -.025em;
+}
+.plugin-catalog-heading p { margin: 5px 0 0; color: var(--muted); font-size: .9rem; }
+.plugin-catalog-heading > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 7px 12px;
+  min-height: 36px;
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.plugin-catalog-heading > button:hover, .plugin-directory-search button:hover { background: var(--hover); }
+.plugin-directory-toolbar { display: grid; gap: 14px; margin-block-end: 22px; }
+.plugin-directory-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding-inline: 12px;
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--muted);
+}
+.plugin-directory-search:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.plugin-directory-search input[type=search] {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  min-height: 42px;
+  padding-inline: 0;
+  border: 0;
+  color: var(--ink);
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+}
+.plugin-directory-search :is(svg,button) { flex: none; }
+.plugin-directory-search input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.plugin-directory-search button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  min-height: 32px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink);
+  background: transparent;
+}
+.plugin-directory-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.plugin-directory-category {
+  position: relative;
+  max-width: 100%;
+  color: var(--ink);
+}
+.plugin-directory-category > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--ink);
+  list-style: none;
+  cursor: pointer;
+}
+.plugin-directory-category > summary::-webkit-details-marker { display: none; }
+.plugin-directory-category > summary:hover,
+.plugin-directory-category[open] > summary { background: var(--hover); }
+.plugin-category-options {
+  position: absolute;
+  z-index: 6;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + 4px);
+  display: grid;
+  min-width: 10.5rem;
+  padding: .25rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 6px 20px #0004;
+}
+.plugin-category-options > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  min-height: 36px;
+  padding: .4rem .55rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+}
+.plugin-category-options > button:first-child {
+  margin-block-end: .25rem;
+  border-block-end: 1px solid var(--line);
+}
+.plugin-category-options > button:hover { background: var(--hover); }
+.plugin-category-options > button svg { color: var(--accent); }
+.plugin-directory {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.plugin-directory[data-view=browse] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.plugin-directory-group { display: contents; }
+.plugin-directory .plugin-directory-mail { margin-top: 0; }
+.plugin-directory .plugin-directory-group > header { display: none; }
+.plugin-directory .plugin-directory-group > :not(.plugin-card, header),
+.plugin-directory-empty { grid-column: 1 / -1; }
+.plugin-directory .mail-status:empty { display: none; }
+.plugin-directory [role=status], .plugin-directory [role=alert] { margin-block: 0; }
+.plugin-directory .plugin-card { max-width: none; min-width: 0; margin: 0; }
+.plugin-directory .plugin-card > div { min-width: 0; }
+.plugin-directory[data-view=browse] .plugin-card {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 13px;
+}
+.plugin-directory[data-view=browse] .plugin-card > .plugin-actions { grid-area: 1 / 3; }
