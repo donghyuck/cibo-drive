@@ -1,4 +1,4 @@
-import {ContentSkeleton} from './content-skeleton';
+import { LoadingStatus } from './loading-status';
 import {ScrollEdges} from './content-edges';
 import { ReaderOutline } from './reader-outline';
 import {ReaderSearchMenu} from './reader-search-menu';
@@ -155,7 +155,7 @@ export function MarkdownReader({
   }
 
   if (error) return <p role="alert">{error}</p>;
-  if (raw === undefined) return <ContentSkeleton layout="article" label="Markdown을 여는 중…"/>;
+  if (raw === undefined) return <LoadingStatus preview>Markdown을 여는 중…</LoadingStatus>;
   const searchForm=(<form
           onSubmit={(event) => {
             event.preventDefault();

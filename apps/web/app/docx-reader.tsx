@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {ContentSkeleton} from './content-skeleton';
+import { LoadingStatus } from './loading-status';
 import {ContentEdges,ScrollEdges} from './content-edges';
 import {prepareDocx} from './docx-package';
 import {docxText} from './docx-text';
@@ -82,10 +82,10 @@ export function DocxReader({blob,controlsTarget,night,close}:{blob:Blob;controls
     {!plain && ready && !(edges.first && edges.last) && <ContentEdges {...edges} turn={delta=>port.current?.postMessage({type:'turn',delta})}/>}
     {!error && formatted && <iframe className="docx-frame" hidden={plain || !ready} sandbox="allow-scripts"
       title="DOCX 문서 서식" src="/docx-reader/reader.html" onLoad={e=>start(e.currentTarget)}/>}
-    {!plain && !ready && <ContentSkeleton layout="document" label="문서 서식을 불러오는 중…"/>}
+    {!plain && !ready && <LoadingStatus preview>문서 서식을 불러오는 중…</LoadingStatus>}
     {plain && <>
       {error && <p role="status">{error}</p>}
-      {textError ? <p role="alert">{textError}</p> : !textLoaded ? <ContentSkeleton layout="article" label="본문을 읽는 중…"/> : <>
+      {textError ? <p role="alert">{textError}</p> : !textLoaded ? <LoadingStatus preview>본문을 읽는 중…</LoadingStatus> : <>
         <ScrollEdges viewport={viewport}/><div className="text-scroll" ref={viewport}><article className="preview-paper">
           {text.trim()?<pre>{text.slice(0,limit)}</pre>:<p>표시할 본문이 없습니다.</p>}
           {text.length>limit && <p>처음 100,000자만 표시합니다. 전체 내용은 원본을 다운로드해 확인하세요.</p>}

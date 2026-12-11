@@ -14,6 +14,7 @@ import { UploadFeedback, type UploadFailure } from './upload-feedback';
 import { OperationNoticeContext } from './operation-toast';
 import {WorkspaceHero} from './workspace-hero';
 import { ContentSkeleton } from './content-skeleton';
+import { LoadingStatus } from './loading-status';
 import { FileInformation } from './file-information';
 import { WorkspacePage } from '../design-preview/workspace-page';
 import { OneDriveLogo } from '../design-preview/onedrive-logo';
@@ -688,10 +689,7 @@ function PreviewMedia({src, alt, pdf = false, fallback}: {src:string;alt:string;
   if (status === 'failed' && fallback)
     return <PreviewMedia key={fallback} src={fallback} alt={alt} />;
   return <div className="personal-file-preview" data-preview-state={status}>
-    {status === 'loading' && <div className="personal-preview-loading">
-      <div className="personal-preview-skeleton" aria-hidden="true" />
-      <progress aria-label={label('미리보기 불러오는 중','Loading preview')} />
-    </div>}
+    {status === 'loading' && <LoadingStatus preview>{label('미리보기를 불러오는 중…','Loading preview…')}</LoadingStatus>}
     {status === 'failed' ? <DocumentIcon name={alt}/> : pdf
       ? <iframe title={label('PDF 미리보기','PDF preview')} src={src} onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} />
       : <img src={src} alt={alt} decoding="async" onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} />}
