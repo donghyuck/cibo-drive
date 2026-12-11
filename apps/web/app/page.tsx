@@ -15,6 +15,7 @@ import { StorageSettings, EmbeddingKeySettings, type StorageRoot } from './stora
 import { BackupAlert } from './backup-alert';
 import { UploadSettings } from './upload-settings';
 import { BackupSettings } from './backup-settings';
+import { SvnAccessSettings } from './svn-access-settings';
 import { IndexOperations } from './index-operations';
 import { McpConnections } from './mcp-connections';
 import { Sidebar, type WorkspaceView } from './sidebar';
@@ -285,6 +286,7 @@ export default function Drive() {
   },[canSearch,canManage,accountId]);
   const canOpenSetting = (key:SettingsPanel) => key==='plugins' ? designPreview : key === 'team-storage' || key === 'team-indexing' ? canManageTeam
     : key === 'indexing' ? canViewIndex
+    : key === 'svn-access' ? canManage && !designPreview
     : key === 'accounts' || key === 'backup' || key === 'storage' || key === 'document-types' ? canManage : Boolean(user);
   const settingsPanel = settings && canOpenSetting(settings) ? settings : settings ? 'profile' : null;
   const showDriveHome = driveHome && workspace === 'files' && user?.status === 'active' &&
@@ -532,6 +534,7 @@ export default function Drive() {
             {settingsPanel === 'storage' && (designPreview ? <LocationSettings personal={false} changed={refreshRoots}/> : <StorageSettings onRootsChanged={refreshRoots} />)}
             {settingsPanel === 'team-storage' && (designPreview ? <LocationSettings personal={false} changed={refreshRoots}/> : <StorageSettings team onRootsChanged={refreshRoots} />)}
             {settingsPanel === 'backup' && <BackupSettings />}
+            {settingsPanel === 'svn-access' && <SvnAccessSettings />}
             {settingsPanel === 'indexing' && <><IndexOperations /><EmbeddingKeySettings /></>}
             {settingsPanel === 'team-indexing' && <IndexOperations key={user.space_id} team />}
             {settingsPanel === 'document-types' && <DocumentTypeSettings onSaved={setCatalogTypes} />}
@@ -575,7 +578,7 @@ export default function Drive() {
                 setRecentPreview(file);
               }}/>}
             {!designPreview && user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
-              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} onConnections={updatePersonalRoots} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
+              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} active={!settingsPanel} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} onConnections={updatePersonalRoots} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
               : !designPreview && workspace === 'trash' && !canTrash && user.status === 'active' ?
                 <PersonalTrashPage onBack={() => {setDriveHome(true);setWorkspace('files');}} />
               : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout

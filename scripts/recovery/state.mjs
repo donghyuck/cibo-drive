@@ -45,6 +45,7 @@ export const tables = {
   object_storage: 'storage_id',
   embedding_secret: 'singleton',
   catalog_isbn_setting: 'singleton',
+  svn_access_policy: 'singleton',
   doc_sctn_prefix: 'artcl_idntfr,sctn_sn',
   doc_cmp_sctn: 'artcl_idntfr,sctn_sn',
   user_acnt: 'acnt_idntfr',
@@ -61,7 +62,7 @@ export const tables = {
 // Hash canonical per-row digests in primary-key order. Payloads, including
 // extracted text and thumbnail bytes, stay in PostgreSQL during comparison.
 export const optionalTables = new Set([
-  'embedding_secret', 'catalog_isbn_setting', 'object_storage', 'doc_cmp_sctn', 'doc_sctn_prefix', 'doc_type_def',
+  'embedding_secret', 'catalog_isbn_setting', 'svn_access_policy', 'object_storage', 'doc_cmp_sctn', 'doc_sctn_prefix', 'doc_type_def',
   'doc_artcl_ver', 'doc_sctn_idx', 'embed_use_stats',
 ]);
 
