@@ -33,8 +33,8 @@ export async function migrate(db: pg.Pool) {
     const needsAccountAvatar = !(await client.query(
       "SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.user_acnt') AND attname='prfl_img_url' AND NOT attisdropped",
     )).rowCount;
-    // Acquire before DDL: an older backup may still be copying its snapshot.
     const needsPersonalSvn = !(await client.query("SELECT to_regclass(current_schema() || '.personal_svn_connection') AS tab")).rows[0].tab;
+    // Acquire before DDL: an older backup may still be copying its snapshot.
     if (needsStorageId || needsTeamMembership || needsWebTeamScope || needsTeamStorageManagement ||
         needsPersonalDrives || needsPersonalDriveFolders || needsPersonalUploadSearch || needsPersonalDriveTrash || needsAccountAvatar || needsPersonalSvn)
       await client.query('SELECT pg_advisory_xact_lock(73041, 16)');
