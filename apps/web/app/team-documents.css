@@ -555,3 +555,26 @@
 }
 [aria-selected=true] .td-inspector-note-count { background:var(--active) }
 .td-inspector .document-notes { margin-block-start:0 }
+
+.svn-connection-form {
+  max-width: 550px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+.svn-connection-form fieldset {
+  display: grid;
+  flex-basis: 100%;
+  gap: 10px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.svn-form-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.svn-history { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+.svn-history ol { list-style: none; margin: 0; padding: 0; }
+.svn-history li { border-top: 1px solid var(--line); padding-block: 8px; }
+.svn-history time { color: var(--muted); }
+.svn-history p { white-space: pre-wrap; }

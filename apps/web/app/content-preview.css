@@ -1,7 +1,7 @@
 /* Keep reading tools on the perimeter and give the document its own scroll area. */
 .workspace dialog.workspace-reader {position:fixed;inset:0;margin:auto;box-sizing:border-box;width:calc(100vw - 32px);height:calc(100dvh - 32px);max-width:none;max-height:none;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:transparent;box-shadow:0 16px 64px #0007}
 .workspace dialog.workspace-reader:not([open]){display:none}
-.workspace dialog.workspace-reader::backdrop{background:rgb(19 24 33 / .57);backdrop-filter:blur(3px)}
+.workspace dialog.workspace-reader::backdrop{background:rgb(19 24 33 / var(--reader-backdrop-opacity, .57));backdrop-filter:blur(3px)}
 .workspace dialog.workspace-reader.expanded{width:100vw;height:100dvh;border:0;border-radius:0}
 .workspace .workspace-reader>header{display:flex;align-items:center;justify-content:space-between;padding:8px 14px;min-height:48px;box-sizing:border-box;background:var(--td-panel,color-mix(in srgb,var(--canvas) 90%,var(--ink)));color:var(--ink);border:0;border-bottom:1px solid var(--line);gap:12px}
 .workspace-reader .preview-filename h2{font-size:1rem;margin:0;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -126,4 +126,25 @@
   position: absolute;
   inset: 0 0 auto;
   visibility: hidden;
+}
+
+.workspace dialog.workspace-reader:has(.preview-body .preview-loading-status) {
+  --reader-backdrop-opacity: .64;
+  border-color: transparent;
+  box-shadow: none;
+}
+.workspace .workspace-reader .preview-body:has(.preview-loading-status),
+.workspace .workspace-reader .book-sheet:has(> .preview-loading-status) {
+  background: transparent;
+  box-shadow: none;
+}
+.workspace .workspace-reader .book-sheet:has(> .preview-loading-status)::before {
+  content: none;
+}
+.workspace .workspace-reader .preview-body .preview-loading-status {
+  background: transparent;
+  color: #fff;
+}
+.workspace-reader .preview-loading-status .loading-spinner {
+  color: inherit;
 }

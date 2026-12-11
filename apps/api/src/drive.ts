@@ -1,6 +1,7 @@
 import { documentNotes } from './document-notes.js';
 import { googleProfilePicture } from './google-profile-image.js';
 import { personalMail } from './personal-mail.js';
+import { personalSvn } from './personal-svn.js';
 import { teamShares } from './team-shares.js';
 import { compareDocuments } from './compare-documents.js';
 import { embeddingKeyAdmin } from './embedding-key.js';
@@ -184,6 +185,7 @@ export function driveRouter(settings: Settings) {
   router.use('/oauth', oauthConsentRoutes(settings));
   router.use('/personal-drives', personal.router);
   router.use('/personal-mail', personalMail(settings).router);
+  router.use('/personal-svn', personalSvn(settings));
   router.use('/mcp-tokens', tokenRoutes(db));
   router.get('/me', async (_req, res) => {
     const user = res.locals.user;

@@ -55,6 +55,7 @@ try {
         'objt_del_wait',
         'personal_drive_connection',
         'personal_drive_oauth',
+        'personal_svn_connection',
       ].filter((name) => names.includes(name)),
     ]
       .sort()
@@ -94,6 +95,7 @@ try {
       '--exclude-table-data=public.objt_del_wait',
       '--exclude-table-data=public.personal_drive_connection',
       '--exclude-table-data=public.personal_drive_oauth',
+      '--exclude-table-data=public.personal_svn_connection',
       '--snapshot=' + point.snapshot,
       '--file',
       join(dir, 'database.dump'),
