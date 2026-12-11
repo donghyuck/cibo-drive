@@ -1,4 +1,4 @@
-import {ContentSkeleton} from './content-skeleton';
+import { LoadingStatus } from './loading-status';
 import {ScrollEdges} from './content-edges';
 import { DocumentCatalog } from './catalog-fields';
 import { FileInformation } from './file-information';
@@ -12,9 +12,9 @@ import dynamic from 'next/dynamic';
 import { api } from './drive-api';
 import { MarkdownReader } from './markdown-reader';
 
-const PdfReader = dynamic(() => import('./pdf-reader').then(mod=>mod.PdfReader),{ssr:false});
-const PptxReader = dynamic(() => import('./pptx-reader').then(mod=>mod.PptxReader),{ssr:false});
-const DocxReader = dynamic(() => import('./docx-reader').then(mod=>mod.DocxReader),{ssr:false});
+const PdfReader = dynamic(() => import('./pdf-reader').then(mod=>mod.PdfReader),{ssr:false, loading:()=> <LoadingStatus preview>미리보기를 준비하는 중…</LoadingStatus>});
+const PptxReader = dynamic(() => import('./pptx-reader').then(mod=>mod.PptxReader),{ssr:false, loading:()=> <LoadingStatus preview>미리보기를 준비하는 중…</LoadingStatus>});
+const DocxReader = dynamic(() => import('./docx-reader').then(mod=>mod.DocxReader),{ssr:false, loading:()=> <LoadingStatus preview>미리보기를 준비하는 중…</LoadingStatus>});
 type Preview =
   | { kind: 'docx'; blob: Blob }
   | { kind: 'pptx'; blob: Blob }
@@ -309,7 +309,7 @@ export function FilePreview({
             }}
           />
         ) : !preview ? (
-          <ContentSkeleton layout="article" label="파일을 불러오는 중…"/>
+          <LoadingStatus preview>파일을 불러오는 중…</LoadingStatus>
         ) : preview.kind === 'error' ? (
           null
         ) : preview.kind === 'pptx' ? (
@@ -326,7 +326,7 @@ export function FilePreview({
             writable={writable}
           />
         ) : ((preview.kind === 'pdf' || preview.kind === 'markdown') && source && citation === undefined) ? (
-          <ContentSkeleton layout="article" label="원문 위치를 확인하는 중…"/>
+          <LoadingStatus preview>원문 위치를 확인하는 중…</LoadingStatus>
         ) : preview.kind === 'pdf' ? (
           <PdfReader controlsTarget={pdfTools} previewSize onOpenError={originalFailed} url={url} outlineTarget={outlineTarget}
             source={pdfCitation}

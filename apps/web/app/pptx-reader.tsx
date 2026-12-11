@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ContentEdges } from './content-edges';
-import { ContentSkeleton } from './content-skeleton';
+import { LoadingStatus } from './loading-status';
 
 type Page = { index: number; total: number };
 
@@ -84,7 +84,7 @@ export function PptxReader({
         style={{ visibility: page ? 'visible' : 'hidden' }}
         onLoad={(event) => start(event.currentTarget)}
       />
-      {!page && <ContentSkeleton layout="slides" label="슬라이드를 불러오는 중…" />}
+      {!page && <LoadingStatus preview>슬라이드를 불러오는 중…</LoadingStatus>}
     </>
   );
 }

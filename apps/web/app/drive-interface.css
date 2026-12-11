@@ -1451,20 +1451,15 @@ dialog.preview::backdrop {
 .personal-file-tools label:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .personal-file-tools label input:focus-visible { outline: 0; }
 .personal-card-art .personal-thumb { width: 100%; height: 100%; border: 0; background: transparent; }
-.personal-preview-loading { width: min(100%, 280px); padding: 16px; }
-.personal-preview-loading progress { display: block; width: 100%; height: 4px; margin-top: 14px; accent-color: var(--accent); }
-.personal-preview-skeleton { height: 140px; border-radius: 8px; background: var(--active); }
 .personal-file-preview[data-preview-state="loading"] > :is(img, iframe) { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .personal-file-preview { position: relative; }
 @media (prefers-reduced-motion: no-preference) {
   .personal-file-details { animation: personal-details-in 180ms ease-out both; }
   .personal-file-details[data-closing="true"] { animation: personal-details-out 160ms ease-in both; }
   .personal-file-preview[data-preview-state="ready"] > :is(img, iframe) { animation: personal-details-in 180ms ease-out both; }
-  .personal-preview-skeleton { animation: personal-preview-pulse 1.2s ease-in-out infinite alternate; }
 }
 @keyframes personal-details-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes personal-details-out { from { opacity: 1; } to { opacity: 0; } }
-@keyframes personal-preview-pulse { from { opacity: .55; } to { opacity: 1; } }
 @media (max-width: 760px) {
   .personal-split[data-preview="true"] .personal-file-details { order: -1; }
 }

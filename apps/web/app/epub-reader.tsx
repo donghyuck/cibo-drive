@@ -1,5 +1,5 @@
 import {createPortal} from 'react-dom';
-import {ContentSkeleton} from './content-skeleton';
+import { LoadingStatus } from './loading-status';
 import { ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
 import {
   useContext,
@@ -276,7 +276,7 @@ export function EpubReader({
   }
   if (error) return <p role="alert">{error}</p>;
   if (!book || book.status === 'processing')
-    return <ContentSkeleton layout="article" label="책의 목차와 본문을 준비하고 있습니다."/>;
+    return <LoadingStatus preview>책의 목차와 본문을 준비하고 있습니다.</LoadingStatus>;
   if (book.status === 'failed')
     return (
       <div>
@@ -401,7 +401,7 @@ export function EpubReader({
       >
         <div className="book-sheet">
           {text === null ? (
-            <ContentSkeleton layout="article" label="챕터를 불러오는 중…"/>
+            <LoadingStatus preview>챕터를 불러오는 중…</LoadingStatus>
           ) : (
             <div className="book-clip">
               <article

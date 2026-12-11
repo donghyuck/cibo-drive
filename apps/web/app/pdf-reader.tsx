@@ -1,6 +1,6 @@
 import {createPortal} from 'react-dom';
 import {ReaderSearchMenu} from './reader-search-menu';
-import {ContentSkeleton} from './content-skeleton';
+import { LoadingStatus } from './loading-status';
 import {ContentEdges} from './content-edges';
 import {ChevronUp,ChevronDown,MoveHorizontal,Search,CornerDownLeft} from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
@@ -371,9 +371,10 @@ export function PdfReader({
       {previewSize && maxPage>1 && <ContentEdges first={page<=1} last={page>=maxPage} turn={delta=>go(page+delta)}/>}
       <div ref={viewport} className="pdf-scroll">
         {error && <p role="alert">{error}</p>}
-        {!painted && !error && <ContentSkeleton layout="document" label="PDF 페이지를 불러오는 중…"/>}
+        {!painted && !error && <LoadingStatus preview>PDF 페이지를 불러오는 중…</LoadingStatus>}
         <div
           className="pdf-sheet"
+          hidden={!painted}
           style={
             size &&
             ({ width: size.width, height: size.height } as CSSProperties)
