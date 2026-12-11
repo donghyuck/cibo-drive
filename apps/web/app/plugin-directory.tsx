@@ -135,7 +135,7 @@ export function PluginDirectoryPage({ children, onAdd, onBack, settingsName }: {
         <Plus size={16} aria-hidden />{label('연결 추가', 'Add connection')}
       </button>}
     </WorkspaceHero>
-    {children}
+    <div className="plugin-catalog-body">{children}</div>
   </section>;
 }
 
