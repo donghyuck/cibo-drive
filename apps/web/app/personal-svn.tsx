@@ -6,7 +6,7 @@ import { LoadingStatus } from './loading-status';
 
 type Connection = { id: string; address: string; username: string };
 type Revision = { revision: string; author: string; date: string; message: string };
-type Catalog = { configured: boolean; connections: Connection[] };
+type Catalog = { configured: boolean; setup: 'key' | 'paths' | null; connections: Connection[] };
 const endpoint = 'personal-svn';
 
 function SvnLogo() {
@@ -15,12 +15,14 @@ function SvnLogo() {
   </span>;
 }
 
-export function PersonalSvn({ tab, onConnected }: {
+export function PersonalSvn({ active, tab, onConnected }: {
+  active: boolean;
   tab: 'browse' | 'connected';
   onConnected: () => void;
 }) {
   const { label } = useDriveLocale();
   const [catalog, setCatalog] = useState<Catalog>();
+  const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState(false);
   const [tested, setTested] = useState(false);
   const [busy, setBusy] = useState<string>();
@@ -30,12 +32,15 @@ export function PersonalSvn({ tab, onConnected }: {
   const [history, setHistory] = useState<{ id: string; revisions: Revision[] }>();
 
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
-    api(endpoint, { signal: controller.signal }).then(setCatalog).catch((failure) => {
+    api(endpoint, { signal: controller.signal }).then((updated: Catalog) => {
+      if (!controller.signal.aborted) setCatalog(updated);
+    }).catch((failure) => {
       if (!controller.signal.aborted) setError(failure.message);
     });
     return () => controller.abort();
-  }, []);
+  }, [active, reload]);
 
   async function run(status: string, work: () => Promise<void>) {
     if (busy) return;
@@ -104,10 +109,15 @@ export function PersonalSvn({ tab, onConnected }: {
       <div className="plugin-actions">
         {catalog.configured
           ? <button type="button" disabled={!!busy || editing} onClick={() => setEditing(true)}>{label('SVN 연결', 'Connect SVN')}</button>
-          : <span className="personal-muted">{label('서버 설정 필요', 'Server setup required')}</span>}
+          : <>
+            <span className="personal-muted">{catalog.setup === 'key'
+              ? label('서버 암호화 키 설정 필요', 'Server encryption key required')
+              : label('관리자 허용 경로 등록 필요', 'Administrator must add an allowed path')}</span>
+            <button type="button" onClick={() => { setError(''); setReload((n) => n + 1); }}>{label('상태 새로고침', 'Refresh status')}</button>
+          </>}
       </div>
     </article>}
-    {tab === 'browse' && editing && <form className="personal-mail-form svn-connection-form" onSubmit={submit} onChange={() => {
+    {tab === 'browse' && editing && catalog?.configured && <form className="personal-mail-form svn-connection-form" onSubmit={submit} onChange={() => {
       setTested(false);
       setNotice('');
       setError('');

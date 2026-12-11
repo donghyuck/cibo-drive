@@ -44,8 +44,9 @@ type SearchResult = {
 const base = 'personal-drives';
 const connectionName = (connection: Connection) => connection.rootName ? 'OneDrive · ' + connection.rootName : 'OneDrive';
 
-export function PersonalDriveWorkspace({ mode, accountId, onMode, notice, initialConnection, initialRoot, onConnections }: {
+export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountId, onMode, notice, initialConnection, initialRoot, onConnections }: {
   mode: PersonalWorkspace;
+  active: boolean;
   accountId:string;
   initialConnection?:string;initialRoot?:string;
   onMode: (mode: PersonalWorkspace) => void;
@@ -123,7 +124,7 @@ export function PersonalDriveWorkspace({ mode, accountId, onMode, notice, initia
         </> : <button type="button" disabled={busy} onClick={() => setDisconnect(entry.id)}>{label('연결 해제','Disconnect')}</button>}
       </div>
     </article>) : <p>{label('연결된 OneDrive가 없습니다.','No OneDrive accounts connected.')}</p>)}
-    <PersonalSvn tab={pluginTab} onConnected={()=>setPluginTab('connected')}/>
+    <PersonalSvn active={workspaceActive} tab={pluginTab} onConnected={()=>setPluginTab('connected')}/>
     <PersonalMail tab={pluginTab} onConnected={()=>setPluginTab('connected')}/>
   </WorkspacePage>;
 

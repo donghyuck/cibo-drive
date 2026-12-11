@@ -2,6 +2,7 @@ import { documentNotes } from './document-notes.js';
 import { googleProfilePicture } from './google-profile-image.js';
 import { personalMail } from './personal-mail.js';
 import { personalSvn } from './personal-svn.js';
+import { svnAccessPolicy } from './svn-access-policy.js';
 import { teamShares } from './team-shares.js';
 import { compareDocuments } from './compare-documents.js';
 import { embeddingKeyAdmin } from './embedding-key.js';
@@ -185,7 +186,8 @@ export function driveRouter(settings: Settings) {
   router.use('/oauth', oauthConsentRoutes(settings));
   router.use('/personal-drives', personal.router);
   router.use('/personal-mail', personalMail(settings).router);
-  router.use('/personal-svn', personalSvn(settings));
+  const svn = svnAccessPolicy(db, settings.serverEnv ?? process.env);
+  router.use('/personal-svn', personalSvn(settings, svn));
   router.use('/mcp-tokens', tokenRoutes(db));
   router.get('/me', async (_req, res) => {
     const user = res.locals.user;
@@ -276,6 +278,7 @@ export function driveRouter(settings: Settings) {
   });
   router.use('/admin/embedding-key', embeddingKeyAdmin(db,settings.serverEnv ?? process.env));
   router.use('/admin/storage', storageAdmin(settings));
+  router.use('/admin/svn-access', svn.admin);
   router.use('/team/storage', storageAdmin(settings, (req, res) => {
     const user = res.locals.user;
     if (user.status !== 'active' || !user.space_id || user.role !== 'admin')

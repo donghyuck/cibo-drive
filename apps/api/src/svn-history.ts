@@ -61,14 +61,18 @@ function svnXml(xml: string, limit: number) {
   return rows;
 }
 
-export function createSvnHistory(roots: URL[], request: typeof fetch = fetch) {
+export function requireSvnPath(address: URL, roots: URL[]) {
+  if (!roots.some((root) => {
+    const path = root.pathname.replace(/\/+$/, '');
+    return root.origin === address.origin &&
+      (address.pathname === path || address.pathname.startsWith(path + '/'));
+  })) throw new HttpError(403, '관리자가 허용한 SVN 경로를 입력하세요.');
+}
+
+export function createSvnHistory(loadRoots: () => URL[] | Promise<URL[]>, request: typeof fetch = fetch) {
   let active = 0;
   return async (address: URL, username: string, password: string, test = false) => {
-    if (!roots.some((root) => {
-      const path = root.pathname.replace(/\/+$/, '');
-      return root.origin === address.origin &&
-        (address.pathname === path || address.pathname.startsWith(path + '/'));
-    })) throw new HttpError(403, '관리자가 허용한 SVN 경로를 입력하세요.');
+    requireSvnPath(address, await loadRoots());
     if (active >= 2) throw new HttpError(429, 'SVN 조회가 많습니다. 잠시 후 다시 시도하세요.');
     active++;
     const limit = test ? 1 : historyLimit;

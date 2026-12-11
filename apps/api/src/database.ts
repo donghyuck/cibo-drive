@@ -34,9 +34,10 @@ export async function migrate(db: pg.Pool) {
       "SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.user_acnt') AND attname='prfl_img_url' AND NOT attisdropped",
     )).rowCount;
     const needsPersonalSvn = !(await client.query("SELECT to_regclass(current_schema() || '.personal_svn_connection') AS tab")).rows[0].tab;
+    const needsSvnPolicy = !(await client.query("SELECT to_regclass(current_schema() || '.svn_access_policy') AS tab")).rows[0].tab;
     // Acquire before DDL: an older backup may still be copying its snapshot.
     if (needsStorageId || needsTeamMembership || needsWebTeamScope || needsTeamStorageManagement ||
-        needsPersonalDrives || needsPersonalDriveFolders || needsPersonalUploadSearch || needsPersonalDriveTrash || needsAccountAvatar || needsPersonalSvn)
+        needsPersonalDrives || needsPersonalDriveFolders || needsPersonalUploadSearch || needsPersonalDriveTrash || needsAccountAvatar || needsPersonalSvn || needsSvnPolicy)
       await client.query('SELECT pg_advisory_xact_lock(73041, 16)');
     const catalog = await client.query(`
       SELECT relname FROM pg_class
@@ -252,6 +253,8 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/044-account-avatar.sql', import.meta.url), 'utf8'));
     if (needsPersonalSvn)
       await client.query(await readFile(new URL('../migrations/045-personal-svn.sql', import.meta.url), 'utf8'));
+    if (needsSvnPolicy)
+      await client.query(await readFile(new URL('../migrations/046-svn-access-policy.sql', import.meta.url), 'utf8'));
     // Preserve account IDs, memberships and history from earlier M1 builds.
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);
