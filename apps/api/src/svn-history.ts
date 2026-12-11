@@ -1,5 +1,6 @@
 import { SaxesParser, type SaxesTagNS } from 'saxes';
 import { HttpError } from './drive-db.js';
+import { requestSvnHistory } from './svn-transport.js';
 
 const historyLimit = 20;
 const byteLimit = 256 * 1024;
@@ -61,26 +62,16 @@ function svnXml(xml: string, limit: number) {
   return rows;
 }
 
-export function requireSvnPath(address: URL, roots: URL[]) {
-  if (!roots.some((root) => {
-    const path = root.pathname.replace(/\/+$/, '');
-    return root.origin === address.origin &&
-      (address.pathname === path || address.pathname.startsWith(path + '/'));
-  })) throw new HttpError(403, '관리자가 허용한 SVN 경로를 입력하세요.');
-}
-
-export function createSvnHistory(loadRoots: () => URL[] | Promise<URL[]>, request: typeof fetch = fetch) {
+export function createSvnHistory(request: typeof requestSvnHistory = requestSvnHistory) {
   let active = 0;
   return async (address: URL, username: string, password: string, test = false) => {
-    requireSvnPath(address, await loadRoots());
     if (active >= 2) throw new HttpError(429, 'SVN 조회가 많습니다. 잠시 후 다시 시도하세요.');
     active++;
     const limit = test ? 1 : historyLimit;
+    const signal = AbortSignal.timeout(8000);
     try {
       const response = await request(address, {
-        method: 'REPORT',
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
+        signal,
         headers: {
           ...(username && { Authorization: 'Basic ' + Buffer.from(username + ':' + password).toString('base64') }),
           'Content-Type': 'text/xml; charset=utf-8',
@@ -88,7 +79,7 @@ export function createSvnHistory(loadRoots: () => URL[] | Promise<URL[]>, reques
         body: '<S:log-report xmlns:S="svn:"><S:end-revision>0</S:end-revision>' +
           '<S:limit>' + limit + '</S:limit><S:strict-node-history/><S:path/></S:log-report>',
       });
-      if (!response.ok) {
+      if (response.status !== 200) {
         await response.body?.cancel();
         if (response.status === 401 || response.status === 403)
           throw new HttpError(422, 'SVN 계정, 비밀번호 및 경로의 읽기 권한을 확인하세요.');
@@ -113,7 +104,7 @@ export function createSvnHistory(loadRoots: () => URL[] | Promise<URL[]>, reques
       return svnXml(xml + decoder.decode(), limit);
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      if (error instanceof Error && error.name === 'TimeoutError')
+      if (signal.aborted)
         throw new HttpError(504, 'SVN 서버의 응답 시간이 초과됐습니다.');
       throw new HttpError(502, 'SVN 서버에서 변경 이력을 읽을 수 없습니다. HTTPS 주소를 확인하세요.');
     } finally {

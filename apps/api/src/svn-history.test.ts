@@ -1,18 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createSvnHistory, svnAddress } from './svn-history.js';
+import { isPublicSvnAddress } from './svn-transport.js';
 
-const root = svnAddress('https://svn.example.test/repo');
 const folder = svnAddress('https://svn.example.test/repo/branch');
 const log = '<S:log-report xmlns:S="svn:" xmlns:D="DAV:">' +
   '<S:log-item><D:version-name>42</D:version-name><D:creator-displayname>reader</D:creator-displayname>' +
   '<S:date>2026-12-10T10:00:00.000000Z</S:date><D:comment>설계 &amp; 문서</D:comment></S:log-item></S:log-report>';
 
-test('SVN requests only the configured path, has fixed limits and parses revision metadata', async () => {
-  const read = createSvnHistory(() => [root], async (url, init) => {
+test('SVN requests the user-entered path, has fixed limits and parses revision metadata', async () => {
+  const read = createSvnHistory(async (url, init) => {
     assert.equal(String(url), folder.href);
-    assert.equal(init?.method, 'REPORT');
-    assert.equal(init?.redirect, 'error');
     assert.ok(init?.signal);
     assert.equal(new Headers(init?.headers).get('authorization'), 'Basic ' + Buffer.from('reader:secret').toString('base64'));
     assert.match(String(init?.body), /<S:limit>(?:1|20)<\/S:limit><S:strict-node-history\/><S:path\/>/);
@@ -25,22 +23,30 @@ test('SVN requests only the configured path, has fixed limits and parses revisio
   }]);
 });
 
-test('SVN refuses unrelated addresses, credentials in URLs and ambiguous path separators', async () => {
-  const read = createSvnHistory(() => [root], async () => { assert.fail('unexpected network request'); });
-  for (const address of ['https://svn.example.test/repo-other', 'https://other.example.test/repo', 'https://svn.example.test/repo/../private'])
-    await assert.rejects(read(svnAddress(address), 'reader', 'secret'), { status: 403 });
+test('SVN addresses reject credentials in URLs and ambiguous path separators', () => {
   for (const address of ['http://svn.example.test', 'file:///repo', 'https://user:p@svn.example.test/repo', 'https://svn.example.test/repo/%252f', 'https://svn.example.test/repo?x=y'])
     assert.throws(() => svnAddress(address));
 });
 
+test('personal SVN requests require a public address before opening a connection', async () => {
+  const read = createSvnHistory();
+  for (const value of ['127.0.0.1', '192.168.1.5', '172.16.1.5', '169.254.169.254', '100.64.0.1', '168.63.129.16', '::1', '::ffff:127.0.0.1', 'fd00::1', '2002::1']) {
+    assert.equal(isPublicSvnAddress(value), false);
+    const host = value.includes(':') ? '[' + value + ']' : value;
+    await assert.rejects(read(svnAddress('https://' + host + '/svn'), 'reader', 'fixture'), { status: 422 });
+  }
+  assert.equal(isPublicSvnAddress('8.8.8.8'), true);
+  assert.equal(isPublicSvnAddress('2606:4700:4700::1111'), true);
+});
+
 test('SVN bounds in-flight reads and rejects unsupported or oversized responses', async () => {
-  const oversize = createSvnHistory(() => [root], async () => new Response('x'.repeat(256 * 1024 + 1)));
+  const oversize = createSvnHistory(async () => new Response('x'.repeat(256 * 1024 + 1)));
   await assert.rejects(oversize(folder, 'reader', 'secret'), { status: 502 });
-  const xmlWithDoctype = createSvnHistory(() => [root], async () => new Response('<!DOCTYPE log>' + log));
+  const xmlWithDoctype = createSvnHistory(async () => new Response('<!DOCTYPE log>' + log));
   await assert.rejects(xmlWithDoctype(folder, 'reader', 'secret'), { status: 502 });
-  const forbidden = createSvnHistory(() => [root], async () => new Response(null, { status: 403 }));
+  const forbidden = createSvnHistory(async () => new Response(null, { status: 403 }));
   await assert.rejects(forbidden(folder, 'reader', 'secret'), { status: 422 });
-  const empty = createSvnHistory(() => [root], async (_url, init) => {
+  const empty = createSvnHistory(async (_url, init) => {
     assert.equal(new Headers(init?.headers).has('authorization'), false);
     return new Response('<S:log-report xmlns:S="svn:"/>');
   });
@@ -48,21 +54,9 @@ test('SVN bounds in-flight reads and rejects unsupported or oversized responses'
 
   let done!: () => void;
   const hold = new Promise<void>((resolve) => { done = resolve; });
-  const limited = createSvnHistory(() => [root], async () => { await hold; return new Response(log); });
+  const limited = createSvnHistory(async () => { await hold; return new Response(log); });
   const running = [limited(folder, 'reader', 'secret'), limited(folder, 'reader', 'secret')];
   try { await assert.rejects(limited(folder, 'reader', 'secret'), { status: 429 }); }
   finally { done(); }
   await Promise.all(running);
-});
-
-test('SVN looks up the allowlist for every request using the same reader', async () => {
-  let roots: URL[] = [];
-  let requests = 0;
-  const read = createSvnHistory(async () => roots, async () => { requests++; return new Response(log); });
-  await assert.rejects(read(folder, 'reader', 'secret'), { status: 403 });
-  roots = [root];
-  assert.equal((await read(folder, 'reader', 'secret')).length, 1);
-  roots = [];
-  await assert.rejects(read(folder, 'reader', 'secret'), { status: 403 });
-  assert.equal(requests, 1);
 });

@@ -3,7 +3,7 @@ import { Database, Languages, Tags, DatabaseBackup, ListChecks, Plug, SunMoon, U
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useDriveLocale } from './drive-language';
 
-export type SettingsPanel = 'plugins' | 'profile' | 'theme' | 'language' | 'mcp' | 'accounts' | 'document-types' | 'indexing' | 'storage' | 'team-storage' | 'team-indexing' | 'backup' | 'svn-access';
+export type SettingsPanel = 'plugins' | 'profile' | 'theme' | 'language' | 'mcp' | 'accounts' | 'document-types' | 'indexing' | 'storage' | 'team-storage' | 'team-indexing' | 'backup';
 const groups = [
   {label:['개인 설정','Personal settings'], items:[
     [['profile'],'계정','Account',UserRound],
@@ -16,7 +16,6 @@ const groups = [
     [['team-storage','storage'],'저장소','Storage',Database],
     [['document-types'],'자료 유형','Document types',Tags],
     [['team-indexing','indexing'],'색인 및 사용량','Indexing and usage',ListChecks],
-    [['svn-access'],'SVN 허용 경로','Allowed SVN paths',Plug],
     [['backup'],'백업 및 복구','Backup and recovery',DatabaseBackup],
   ]},
 ] as const;

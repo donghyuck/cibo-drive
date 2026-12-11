@@ -6,7 +6,7 @@ import { LoadingStatus } from './loading-status';
 
 type Connection = { id: string; address: string; username: string };
 type Revision = { revision: string; author: string; date: string; message: string };
-type Catalog = { configured: boolean; setup: 'key' | 'paths' | null; connections: Connection[] };
+type Catalog = { configured: boolean; connections: Connection[] };
 const endpoint = 'personal-svn';
 
 function SvnLogo() {
@@ -110,9 +110,7 @@ export function PersonalSvn({ active, tab, onConnected }: {
         {catalog.configured
           ? <button type="button" disabled={!!busy || editing} onClick={() => setEditing(true)}>{label('SVN 연결', 'Connect SVN')}</button>
           : <>
-            <span className="personal-muted">{catalog.setup === 'key'
-              ? label('서버 암호화 키 설정 필요', 'Server encryption key required')
-              : label('관리자 허용 경로 등록 필요', 'Administrator must add an allowed path')}</span>
+            <span className="personal-muted">{label('서버 암호화 키 설정 필요', 'Server encryption key required')}</span>
             <button type="button" onClick={() => { setError(''); setReload((n) => n + 1); }}>{label('상태 새로고침', 'Refresh status')}</button>
           </>}
       </div>
@@ -123,9 +121,9 @@ export function PersonalSvn({ active, tab, onConnected }: {
       setError('');
     }}>
       <h3>{label('SVN 연결', 'Connect SVN')}</h3>
-      <p>{label('조회할 폴더의 HTTPS 주소를 입력하세요. 인증이 필요한 저장소에는 읽기 전용 계정을 사용하세요.', 'Enter the folder’s HTTPS address. Use a read-only account if the repository requires authentication.')}</p>
+      <p>{label('저장소 경로가 포함된 HTTPS 서버 주소를 입력하세요. 인증이 필요한 저장소에는 본인의 읽기 전용 계정을 사용하세요.', 'Enter the HTTPS server URL including the repository path. Use your own read-only account if authentication is required.')}</p>
       <fieldset disabled={!!busy}>
-        <label>{label('SVN 저장소 경로', 'SVN repository path')}
+        <label>{label('SVN 서버 주소', 'SVN server URL')}
           <input name="address" type="url" placeholder="https://svn.example.com/repository/project" required maxLength={2048} />
         </label>
         <label>{label('SVN 계정', 'SVN username')}

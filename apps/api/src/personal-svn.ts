@@ -3,8 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Settings } from './drive.js';
 import { HttpError } from './drive-db.js';
-import { createSvnHistory, requireSvnPath, svnAddress } from './svn-history.js';
-import type { svnAccessPolicy } from './svn-access-policy.js';
+import { createSvnHistory, svnAddress } from './svn-history.js';
 import { openSecret, sealSecret } from '../../../scripts/recovery/storage.mjs';
 
 const connectionInput = z.object({
@@ -23,12 +22,9 @@ function address(value: string) {
   catch { throw new HttpError(400, '계정 정보나 쿼리 문자열이 없는 HTTPS SVN 주소를 입력하세요.'); }
 }
 
-export function personalSvn(
-  { db, serverEnv = process.env }: Settings,
-  policy: ReturnType<typeof svnAccessPolicy>,
-) {
-  const loadRoots = async () => (await policy.current()).allowedPaths.map(svnAddress);
-  const read = createSvnHistory(loadRoots);
+export function personalSvn({ db, serverEnv = process.env }: Settings) {
+  const configured = /^[a-f0-9]{64}$/i.test(serverEnv.CIBO_STORAGE_MASTER_KEY ?? '');
+  const read = createSvnHistory();
   const router = express.Router();
   const owner = (res: express.Response): string => res.locals.user.id;
   router.use((_req, res, next) => {
@@ -36,7 +32,7 @@ export function personalSvn(
     next();
   });
   function requireConfig() {
-    if (!policy.keyConfigured) throw new HttpError(503, '서버의 SVN 암호화 키 설정이 필요합니다.');
+    if (!configured) throw new HttpError(503, '서버의 SVN 암호화 키 설정이 필요합니다.');
   }
   function connection(value: unknown) {
     requireConfig();
@@ -54,22 +50,18 @@ export function personalSvn(
       'SELECT ' + fields + ' FROM personal_svn_connection WHERE account_id=$1 ORDER BY address, username',
       [owner(res)],
     );
-    const allowed = (await policy.current()).allowedPaths.length > 0;
-    const setup = !policy.keyConfigured ? 'key' : !allowed ? 'paths' : null;
-    res.json({ configured: setup === null, setup, connections: rows });
+    res.json({ configured, connections: rows });
   });
   router.post('/test', async (req, res) => {
     const input = connection(req.body);
     const target = address(input.address);
     await read(target, input.username, input.password, true);
-    requireSvnPath(target, await loadRoots());
     res.sendStatus(204);
   });
   router.post('/', async (req, res) => {
     const input = connection(req.body);
     const target = address(input.address);
     await read(target, input.username, input.password, true);
-    requireSvnPath(target, await loadRoots());
     const account = owner(res);
     const row = { id: randomUUID(), address: target.href, username: input.username };
     const sealed = sealSecret(serverEnv, context(account, row), input.password);
@@ -95,7 +87,6 @@ export function personalSvn(
     catch { throw new HttpError(503, '저장된 SVN 인증 정보를 열 수 없습니다. 연결을 다시 등록하세요.'); }
     const target = address(row.address);
     const revisions = await read(target, row.username, password);
-    requireSvnPath(target, await loadRoots());
     const current = await db.query('SELECT 1 FROM personal_svn_connection WHERE id=$1 AND account_id=$2', [id, account]);
     if (!current.rowCount) throw new HttpError(404, 'SVN 연결이 해제됐거나 변경됐습니다.');
     res.json({ revisions });
