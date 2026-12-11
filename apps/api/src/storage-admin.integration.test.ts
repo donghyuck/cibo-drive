@@ -521,6 +521,7 @@ test(
     await page
       .getByRole('heading', { name: root.name, level: 1, exact: true })
       .waitFor();
+    await page.getByRole('status', { name: '폴더를 불러오는 중…' }).waitFor({ state: 'hidden' });
     const upload = page.waitForResponse(
       (r) =>
         r.request().method() === 'POST' &&
