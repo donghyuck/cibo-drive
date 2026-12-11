@@ -513,11 +513,11 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button',{name:'budget-photo.png 작업'}).click();
   await page.getByRole('button',{name:'상세정보',exact:true}).click();
   const details = page.getByRole('complementary', { name:'파일 정보' });
+  const previewStatus = details.getByRole('status').filter({hasText:'미리보기를 불러오는 중…'});
   try {
-    await details.getByRole('progressbar',{name:'미리보기 불러오는 중'}).waitFor();
-    assert.equal(await details.locator('.personal-preview-skeleton').count(),1);
+    await previewStatus.locator('.loading-spinner').waitFor();
   } finally { releasePreview(); }
-  await details.getByRole('progressbar',{name:'미리보기 불러오는 중'}).waitFor({state:'hidden'});
+  await previewStatus.waitFor({state:'hidden'});
   await details.getByRole('link', { name:'OneDrive에서 원문 열기' }).waitFor();
   await details.getByText('수정일', { exact:true }).waitFor();
   await details.locator('img').evaluate(image => image.decode());
