@@ -32,6 +32,7 @@ export function SvnFolderActions({id,updated}:{id:string;updated:()=>void}){
   const [plan,setPlan]=useState<Preview>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [notice,setNotice]=useState(''),dialog=useRef<HTMLDialogElement>(null);
   const [retry,setRetry]=useState(0);
+  const [includeHidden,setIncludeHidden]=useState(false);
   useEffect(()=>{
     if(!mode)return;
     const panel=dialog.current!;
@@ -43,29 +44,31 @@ export function SvnFolderActions({id,updated}:{id:string;updated:()=>void}){
     const controller=new AbortController();
     setError('');setPlan(undefined);setReady(undefined);
     const url=mode==='sync'?'svn-folder-sync/'+id+'/preview':'personal-svn/folders/'+id+'/settings';
-    api(url,{method:mode==='sync'?'POST':'GET',signal:controller.signal}).then(data=>{
+    api(url,{...(mode==='sync'&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({includeHidden})}),signal:controller.signal}).then(data=>{
       if(controller.signal.aborted)return;
       if(mode==='sync')setPlan(data);else if(data.settings)setReady(data.settings);else setError(label('연결이 해제되었습니다.','Connection removed.'));
     }).catch(e=>{if(!controller.signal.aborted)setError(e.message)});
     return ()=>controller.abort();
-  },[id,mode,retry]); // Locale changes do not restart an in-flight sync preview.
+  },[id,mode,retry,includeHidden]); // Locale changes do not restart an in-flight sync preview.
   async function apply(){
     if(!plan||busy)return;
     setBusy(true);setError('');
     try{
-      const result=await post('svn-folder-sync/'+id+'/apply',{token:plan.token});
+      const result=await post('svn-folder-sync/'+id+'/apply',{token:plan.token,includeHidden});
       setNotice(label(`${result.applied}개 항목을 반영했습니다.`,`Applied ${result.applied} changes.`));
       setMode(null);updated();
     }catch(e){setError((e as Error).message);setPlan(undefined)}finally{setBusy(false)}
   }
   return <div className="svn-folder-actions">
     <button type="button" onClick={()=>{setNotice('');setMode('settings')}}><Settings2 size={15}/>{label('설정 편집','Edit settings')}</button>
-    <button type="button" onClick={()=>{setNotice('');setMode('sync')}}><RefreshCw size={15}/>{label('동기화','Sync')}</button>
+    <button type="button" onClick={()=>{setNotice('');setIncludeHidden(false);setPlan(undefined);setMode('sync')}}><RefreshCw size={15}/>{label('동기화','Sync')}</button>
     {notice&&<small role="status">{notice}</small>}
     {mode&&<dialog ref={dialog} className="folder-repository-status svn-sync-dialog" aria-label={mode==='sync'?label('SVN 동기화','SVN sync'):label('SVN 연결 설정','SVN settings')}
       onCancel={e=>{e.preventDefault();if(!busy)setMode(null)}}>
       <header><h2>{mode==='sync'?label('SVN에서 팀 폴더로 동기화','Sync from SVN to team folder'):label('SVN 연결 설정','SVN settings')}</h2>
         <CloseButton autoFocus disabled={busy} label={label('닫기','Close')} onClick={()=>setMode(null)}/></header>
+      {mode==='sync'&&<label className="sync-hidden-option"><input type="checkbox" disabled={busy} checked={includeHidden}
+        onChange={event=>{setPlan(undefined);setError('');setIncludeHidden(event.target.checked)}}/>{label('숨김 파일·폴더 포함','Include hidden files and folders')}</label>}
       {error?<><p role="alert">{error}</p><button onClick={()=>setRetry(n=>n+1)}>{label('다시 확인','Check again')}</button></>
         :mode==='settings'&&ready?<RepositoryPicker folderId={id} saved={ready} onSave={()=>{setMode(null);updated()}}/>
         :mode==='sync'&&plan?<><p>{plan.changes.length?label(`이번 반영 ${plan.batch.length}개 / 전체 변경 ${plan.changes.length}개`,`${plan.batch.length} to apply / ${plan.changes.length} changes`):label('최신 상태입니다.','Up to date.')}</p>

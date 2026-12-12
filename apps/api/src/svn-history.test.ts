@@ -82,3 +82,11 @@ test('pull refuses partial DAV listings and protects untracked, nested and local
   assert.ok(planPull(remote,local,[],{create:true,update:true,delete:true}).every(change=>change.reason));
   assert.deepEqual(planPull([],local,[],{create:true,update:true,delete:true}),[]);
 });
+
+test('DAV traversal excludes dot entries by default and retains ordinary dotted filenames',()=>{
+  const url=new URL('https://example.test/svn/');
+  const row=(name:string,dir:boolean)=>`<D:response><D:href>/svn/${name}</D:href><D:propstat><D:prop><D:resourcetype>${dir?'<D:collection/>':''}</D:resourcetype><D:getetag>"r1"</D:getetag><D:getcontentlength>2</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`;
+  const xml='<D:multistatus xmlns:D="DAV:">'+row('',true)+row('.env',false)+row('.config/',true)+row('note.v2.md',false)+'</D:multistatus>';
+  assert.deepEqual([...parseListing(xml,url).keys()],['note.v2.md']);
+  assert.deepEqual([...parseListing(xml,url,true).keys()],['.env','.config','note.v2.md']);
+});
