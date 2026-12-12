@@ -680,7 +680,7 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 .sync-route span {display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow-wrap:anywhere}
 .sync-route svg {flex:none}
 .svn-sync-dialog .sync-scope {display:flex;flex-wrap:wrap;gap:8px 18px;min-width:0;margin:0;padding:10px 0;border:0;border-top:1px solid var(--line)}
-.sync-scope legend {float:left;font-weight:600;margin-inline-end:14px}
+.sync-scope strong {font-weight:600}
 .svn-sync-dialog .sync-scope label {display:inline-flex;align-items:center;gap:6px;color:var(--ink)}
 .svn-sync-dialog .sync-scope input {width:16px;height:16px;min-height:0;padding:0;margin:0;accent-color:var(--accent)}
 .svn-sync-dialog .sync-summary {margin:4px 0 10px;color:var(--muted)}
@@ -691,7 +691,11 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 .sync-inventory td:first-child div {display:flex;align-items:center;gap:9px}
 .sync-inventory svg {flex:none;color:var(--muted)}
 .sync-inventory small {display:block;color:var(--muted)}
-.sync-inventory td:nth-child(2) {font-variant-numeric:tabular-nums}
+.sync-inventory {--status-width:7rem}
+.sync-inventory :is(th,td):last-child {box-sizing:border-box;position:sticky;right:0;min-width:var(--status-width);max-width:var(--status-width);width:var(--status-width);white-space:normal;background:var(--surface)}
+.sync-inventory :is(th,td):nth-child(2) {position:sticky;right:var(--status-width);background:var(--surface);font-variant-numeric:tabular-nums;border-inline-start:1px solid var(--line)}
+.sync-inventory th:nth-child(n+2) {z-index:2}
+@media(max-width:600px){.sync-inventory {--status-width:5.5rem}.sync-inventory :is(th,td) {padding-inline:6px}}
 .sync-state[data-queued] {color:var(--accent);font-weight:600}
 .svn-sync-dialog .sync-footer {flex:none;display:flex;justify-content:flex-end;padding-top:12px;margin-top:auto}
 @media(max-height:460px){.workspace dialog.svn-sync-dialog[data-sync]{overflow:auto}.sync-inventory{min-height:100px}}

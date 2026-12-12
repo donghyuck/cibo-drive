@@ -75,10 +75,10 @@ export function SvnFolderActions({id,source,destination,updated}:{id:string;sour
         <CloseButton autoFocus disabled={busy} label={label('닫기','Close')} onClick={()=>setMode(null)}/></header>
       {mode==='sync'&&<>
         <div className="sync-route"><span><GitBranch size={15} aria-hidden/>{source}</span><ArrowRight size={15} aria-hidden/><span><Folder size={15} aria-hidden/>{destination}</span></div>
-        <fieldset className="sync-scope" disabled={busy}><legend>{label('동기화 범위','Sync scope')}</legend>
-          <label><input type="checkbox" checked={includeSubfolders} onChange={e=>{setPlan(undefined);setError('');setIncludeSubfolders(e.target.checked)}}/>{label('하위 폴더 포함','Include subfolders')}</label>
-          <label><input type="checkbox" checked={includeHidden} onChange={e=>{setPlan(undefined);setError('');setIncludeHidden(e.target.checked)}}/>{label('숨김 파일·폴더 포함','Include hidden files and folders')}</label>
-        </fieldset></>}
+        <div className="sync-scope" role="group" aria-label={label('동기화 범위','Sync scope')}><strong>{label('동기화 범위','Sync scope')}</strong>
+          <label><input type="checkbox" disabled={busy} checked={includeSubfolders} onChange={e=>{setPlan(undefined);setError('');setIncludeSubfolders(e.target.checked)}}/>{label('하위 폴더 포함','Include subfolders')}</label>
+          <label><input type="checkbox" disabled={busy} checked={includeHidden} onChange={e=>{setPlan(undefined);setError('');setIncludeHidden(e.target.checked)}}/>{label('숨김 파일·폴더 포함','Include hidden files and folders')}</label>
+        </div></>}
       {mode==='sync'&&notice&&<small role="status">{notice}</small>}
       {error?<><p role="alert">{error}</p><button onClick={()=>setRetry(n=>n+1)}>{label('다시 확인','Check again')}</button></>
         :mode==='settings'&&ready?<RepositoryPicker folderId={id} saved={ready} onSave={()=>{setMode(null);updated()}}/>
