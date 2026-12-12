@@ -71,7 +71,7 @@ test('SVN folder tree uses only direct DAV collections inside the selected path'
   assert.throws(()=>directoryNames('<!DOCTYPE doc>'+xml,root));
 });
 
-import {parseListing} from './svn-pull-source.js';
+import {parseListing,svnPullSource} from './svn-pull-source.js';
 import {planPull} from './svn-folder-pull.js';
 test('pull refuses partial DAV listings and protects untracked, nested and locally edited content',()=>{
   const target=new URL('https://example.test/svn/docs/');
@@ -89,4 +89,22 @@ test('DAV traversal excludes dot entries by default and retains ordinary dotted 
   const xml='<D:multistatus xmlns:D="DAV:">'+row('',true)+row('.env',false)+row('.config/',true)+row('note.v2.md',false)+'</D:multistatus>';
   assert.deepEqual([...parseListing(xml,url).keys()],['note.v2.md']);
   assert.deepEqual([...parseListing(xml,url,true).keys()],['.env','.config','note.v2.md']);
+});
+
+test('SVN pull compares DAV ETags with the actual GET header bytes for international paths',async()=>{
+  const name='분석/문항 조회.xlsx';
+  const etag='"26157//'+name+'"';
+  const item={path:name,folder:false,etag,size:3};
+  let header:string|null='W/'+Buffer.from(etag,'utf8').toString('latin1');
+  const repo=svnPullSource('https://svn.example.test/repos/team','docs','','',async()=>new Response('abc',{headers:header?{etag:header}:{}}));
+  assert.equal((await repo.read(item)).toString(),'abc');
+  await assert.rejects(repo.read({...item,size:4}),/변경/);
+  for(const different of [etag.replace('26157','26158'),etag.replace('문항','항목'),etag.normalize('NFD')]){
+    header=Buffer.from(different,'utf8').toString('latin1');
+    await assert.rejects(repo.read(item),/변경/);
+  }
+  header=null;
+  await assert.rejects(repo.read(item),/변경/);
+  header='"42//readme.md"';
+  assert.equal((await repo.read({...item,etag:'W/'+header})).toString(),'abc');
 });
