@@ -61,14 +61,16 @@ function folderAncestors(path?: FolderPath): Folder['current'][] | undefined {
   return ids.map((id, index) => ({id, name:names[index], parent_id:ids[index-1] ?? null}));
 }
 
+export type FolderSvnSummary = {repository:string;address?:string;path:string;create:boolean;update:boolean;delete:boolean};
 export type Folder = FolderPath & {
   uploadLimitMiB: number;
-  current: { id: string; name: string; parent_id: string | null };
+  current: { id: string; name: string; parent_id: string | null; svn?:FolderSvnSummary };
   entries: {
     id: string;
     name: string;
     folder: boolean;
     file_count?: number;
+    svn?: FolderSvnSummary;
     document_type?:CatalogType;
     note_count?:number;
     note_match?: {id:string;title:string;snippet:string}|null;
@@ -622,7 +624,7 @@ export function FileBrowser({
       onDragEnd={endDrag}
       disabled={item.folder && busy}
       aria-label={item.folder ? (item.location?.length ? item.name : undefined) : item.name + ' 미리보기'}
-      aria-description={!teamView && !item.folder && item.keywords?.length ? '핵심 키워드 '+item.keywords.slice(0,3).join(', ') : undefined}
+      aria-description={item.svn ? label('SVN 연결 폴더','SVN-linked folder') : !teamView && !item.folder && item.keywords?.length ? '핵심 키워드 '+item.keywords.slice(0,3).join(', ') : undefined}
       onClick={() => item.folder ? navigate(item.id,item) : openPreview(item)}
     >{body}</button>;
   }
@@ -957,7 +959,7 @@ export function FileBrowser({
         {!teamView && firstQuestion}
         {busy && !folderLoading && uploadState!=='pending' && <LoadingStatus>{progress || '파일을 처리하는 중…'}</LoadingStatus>}
         {active && teamFolder && writable && current.parent_id && !folderLoading && !searchQuery && !appliedFilterCount &&
-          <EmptyTeamFolder key={accountId+':'+current.id} folderId={current.id} empty={!folder.entries.length} busy={busy} upload={()=>picker.current?.click()}/>}
+          <EmptyTeamFolder key={accountId+':'+current.id} folderId={current.id} linked={!!folder.current.svn} empty={!folder.entries.length} busy={busy} upload={()=>picker.current?.click()}/>}
         <div className={teamView?"td-list-split":undefined}><div className={teamView?"td-results":undefined}>
         {folderLoading || (searchQuery && remote?.query !== searchQuery)
           ? <ContentSkeleton layout={grid?'grid':'list'} label={folderLoading
@@ -981,7 +983,7 @@ export function FileBrowser({
                 const type = fileType(item);
                 const inside = (
                   <>
-                    <span
+                    <span data-svn={item.folder && item.svn && !grid ? true : undefined}
                       className={
                         'file-icon ' +
                         (item.folder
@@ -991,7 +993,7 @@ export function FileBrowser({
                             : 'doc')
                       }
                     >
-                      {item.folder ? (grid ? <span className="cover-glyph" aria-hidden="true"><FolderIcon/></span> : <FolderIcon/>)
+                      {item.folder ? (grid ? <span className="cover-glyph" data-svn={item.svn?true:undefined} aria-hidden="true"><FolderIcon/></span> : <FolderIcon/>)
                         : <DocumentArt name={item.name} className={type==='PPTX' ? 'art-thumbnail slide-cover' : 'art-thumbnail'}
                             src={item.thumbnail?.image ? '/api/files/'+item.id+'/thumbnail' : undefined}/>}
                     </span>

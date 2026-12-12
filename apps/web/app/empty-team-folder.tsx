@@ -109,7 +109,7 @@ export function ImportRepositoryDialog({folderId,close,complete}:{folderId:strin
   </dialog>;
 }
 
-export function EmptyTeamFolder({upload,busy,folderId,empty}:{upload:()=>void;busy:boolean;folderId:string;empty:boolean}) {
+export function EmptyTeamFolder({upload,busy,folderId,empty,linked}:{linked:boolean;upload:()=>void;busy:boolean;folderId:string;empty:boolean}) {
   const {label}=useDriveLocale();
   const dialog=useRef<HTMLDialogElement>(null);
   const title=useId();
@@ -123,17 +123,20 @@ export function EmptyTeamFolder({upload,busy,folderId,empty}:{upload:()=>void;bu
       .then(data=>{if(!controller.signal.aborted)setSaved(data.settings)}).catch(e=>{if(!controller.signal.aborted)setLoadError(e.message)});
     return ()=>controller.abort();
   },[folderId,reload]);
+  const connected=linked||Boolean(saved);
+  const action=connected?label('SVN 연결 설정','SVN connection settings'):label('외부 저장소 연결','External repository connection');
   if(!empty&&!saved&&!loadError)return null;
   return <section className="empty empty-team-folder">
     {empty&&<span className="empty-icon"><Folder aria-hidden/></span>}
-    <h2>{saved?label('연결된 외부 저장소','Linked external repository'):empty?label('폴더가 비어 있습니다','This folder is empty'):label('외부 저장소 연결','External repository connection')}</h2>
+    <h2>{connected?label('연결된 외부 저장소','Linked external repository'):empty?label('폴더가 비어 있습니다','This folder is empty'):label('외부 저장소 연결','External repository connection')}</h2>
     <p>{saved?saved.address.replace(/\/$/,'')+'/'+saved.path:empty&&label('파일을 여기에 끌어 놓거나 업로드하세요.','Drop files here or choose files to upload.')}</p>
     <div className="empty-folder-actions">
       <button type="button" className="primary" disabled={busy} onClick={upload}><Upload size={15} aria-hidden/>{label('파일 업로드','Upload files')}</button>
-      <button type="button" aria-haspopup="dialog" aria-label={label('외부 저장소 연결','External repository connection')} onClick={()=>{setOpen(true);dialog.current?.showModal()}}><Link2 size={15} aria-hidden/>{label('외부 저장소 연결','External repository connection')}</button>
+      {(saved || (!linked && saved===null)) && <button type="button" aria-haspopup="dialog" aria-label={action} onClick={()=>{setOpen(true);dialog.current?.showModal()}}><Link2 size={15} aria-hidden/>{action}</button>}
+      {loadError&&<button type="button" onClick={()=>{setLoadError('');setReload(n=>n+1)}}>{label('연결 상태 다시 확인','Retry connection status')}</button>}
     </div>
     <dialog className="folder-repository-status" ref={dialog} onClose={()=>setOpen(false)} aria-labelledby={title}>
-      <header><h2 id={title}>{label('외부 저장소 연결','External repository connection')}</h2>
+      <header><h2 id={title}>{action}</h2>
         <CloseButton autoFocus label={label('닫기','Close')} onClick={()=>dialog.current?.close()}/></header>
       {open&&(loadError?<><p role="alert">{loadError}</p><button type="button" onClick={()=>{setLoadError('');setReload(n=>n+1)}}>{label('다시 시도','Retry')}</button></>
         :saved===undefined?<p role="status">{label('설정 조회 중…','Loading settings…')}</p>:<RepositoryPicker folderId={folderId} saved={saved} onSave={value=>{setSaved(value);dialog.current?.close()}}/>)}

@@ -1,3 +1,4 @@
+import {addFolderSvnSummaries} from './folder-svn-summary.js';
 import express from 'express';
 import type pg from 'pg';
 import { z } from 'zod';
@@ -36,6 +37,7 @@ export function entryRoutes(db: pg.Pool, model?:string) {
     const cards = req.query.cards==='1' ? {model,includeFolders:req.query.folders==='1',topicsOnly:req.query.topics==='1'} : undefined;
     if (related && (!keyword || !cards?.topicsOnly)) throw new HttpError(400,'연관 키워드 검색 조건을 확인하세요.');
     const rows = await searchFiles(db,res.locals.user.space_id,q.trim(),null,0,folderId,cards,keyword,related);
+    await addFolderSvnSummaries(db,res.locals.user.space_id,res.locals.user.id,rows.filter(item=>item.folder));
     res.set('Cache-Control','private, no-store');
     res.json(rows);
   });

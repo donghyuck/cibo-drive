@@ -57,6 +57,17 @@ export function TeamDocumentDetails({selected,location,close,accountId,writable,
             onChanged={count=>onNotesChanged(focus.id,count)}/>
         : <>
           <div className="td-inspector-art" data-folder={focus.folder || undefined}><TeamThumbnail key={focus.id} item={focus} tile/></div>
+          {focus.folder && focus.svn && <section className="svn-folder-details">
+            <h3>{label('SVN 연결 정보','SVN connection')}</h3>
+            <dl><dt>{label('리포지토리','Repository')}</dt><dd>{focus.svn.repository}</dd>
+              {focus.svn.address&&<><dt>{label('주소','Address')}</dt><dd>{focus.svn.address}</dd></>}
+              <dt>{label('연결 폴더','Linked directory')}</dt><dd>{focus.svn.path||'/'}</dd></dl>
+            <h3>{label('동기화 권한','Sync permissions')}</h3><dl>
+              {(['create','update','delete'] as const).map((key,i)=><div key={key}>
+                <dt>{label(['생성','변경','삭제'][i],['Create','Update','Delete'][i])}</dt>
+                <dd>{focus.svn![key]?label('허용','Allowed'):label('차단','Blocked')}</dd>
+              </div>)}</dl>
+          </section>}
           {focus.folder
             ? <dl><dt>{label('위치','Location')}</dt><dd>{focus.location?.join(' / ') || location}</dd><dt>{label('유형','Type')}</dt><dd>{fileType(focus)}</dd><dt>{label('등록일','Date added')}</dt><dd>{date(focus)}</dd><dt>{label('크기','Size')}</dt><dd>{count(focus)}</dd></dl>
             : <div key={focus.id}><FileInformation file={focus}/><DocumentCatalog fileId={focus.id} canClassify={false} compact/></div>}
