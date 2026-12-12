@@ -60,3 +60,13 @@ test('SVN bounds in-flight reads and rejects unsupported or oversized responses'
   finally { done(); }
   await Promise.all(running);
 });
+
+import {directoryNames,directoryUrl} from './svn-directories.js';
+test('SVN folder tree uses only direct DAV collections inside the selected path',()=>{
+  const root=directoryUrl('https://svn.example.test/svn/project','docs');
+  const row=(href:string,folder:boolean)=>`<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:resourcetype>${folder?'<d:collection/>':''}</d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+  const xml='<d:multistatus xmlns:d="DAV:">'+[row(root.pathname,true),row('guide/',true),row('x.txt',false),row('deep/nested/',true),row('../outside/',true),row('https://elsewhere.example/svn/project/docs/other/',true)].join('')+'</d:multistatus>';
+  assert.deepEqual(directoryNames(xml,root),['guide']);
+  assert.throws(()=>directoryUrl(root.href,'../outside'));
+  assert.throws(()=>directoryNames('<!DOCTYPE doc>'+xml,root));
+});

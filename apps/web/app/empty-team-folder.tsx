@@ -1,6 +1,7 @@
 import {useEffect, useId, useRef, useState} from 'react';
 import {Check, ChevronDown, ChevronRight, Folder, GitBranch, Link2, Upload} from 'lucide-react';
 import {useDriveLocale} from './drive-language';
+import {SvnDirectoryPicker,type SyncSettings} from './svn-directory-picker';
 import {api} from './drive-api';
 import {CloseButton} from './workspace-buttons';
 
@@ -19,15 +20,27 @@ function repositoryName(address:string) {
   } catch { return address; }
 }
 
-function RepositoryPicker() {
+function RepositoryPicker({folderId,saved,onSave}:{folderId:string;saved:SyncSettings|null;onSave:(value:SyncSettings)=>void}) {
   const {label}=useDriveLocale();
-  const [svn,setSvn]=useState(false);
-  const [menu,setMenu]=useState<'provider'|'repo'|null>('provider');
+  const [svn,setSvn]=useState(Boolean(saved));
+  const [menu,setMenu]=useState<'provider'|'repo'|null>(saved?null:'provider');
   const [repos,setRepos]=useState<Repository[]>();
   const [error,setError]=useState(false);
   const [attempt,setAttempt]=useState(0);
-  const [selected,setSelected]=useState<Repository>();
-  const [review,setReview]=useState(false);
+  const [selected,setSelected]=useState<Repository|undefined>(saved?{id:saved.connectionId,address:saved.address,username:''}:undefined);
+  const [step,setStep]=useState<1|2|3>(saved?3:1);
+  const [path,setPath]=useState<string|null>(saved?.path??null);
+  const [rights,setRights]=useState({create:saved?.create??false,update:saved?.update??false,delete:saved?.delete??false});
+  const [saving,setSaving]=useState(false);
+  const [saveError,setSaveError]=useState('');
+  async function persist(){
+    if(!selected || path===null || saving)return;
+    setSaving(true);setSaveError('');
+    try{
+      const response=await api('personal-svn/folders/'+folderId+'/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId:selected.id,path,...rights})});
+      onSave(response.settings);
+    }catch(reason){setSaveError((reason as Error).message)}finally{setSaving(false)}
+  }
   const repoTrigger=useRef<HTMLButtonElement>(null);
   const providerTrigger=useRef<HTMLButtonElement>(null);
   const prefix=useId();
@@ -43,7 +56,7 @@ function RepositoryPicker() {
     if(menu==='repo')repoTrigger.current?.focus();
   },[menu]);
   const logo=(icon:string)=><img src={'/providers/'+icon+'.svg'} alt="" width={18} height={18} data-provider={icon}/>;
-  function toggle(next:'provider'|'repo') {setReview(false);setMenu(menu===next?null:next)}
+  function toggle(next:'provider'|'repo') {setStep(1);setSaveError('');setMenu(menu===next?null:next)}
   return <div className="repository-picker" onKeyDown={e=>{
     if(e.key==='Escape'&&menu){e.preventDefault();e.stopPropagation();(menu==='repo'?repoTrigger:providerTrigger).current?.focus();setMenu(null)}
   }}>
@@ -57,38 +70,60 @@ function RepositoryPicker() {
     </nav>
     {menu==='provider'&&<div className="repository-options" id={prefix+'p'} role="group" aria-label={label('저장소 선택','Choose provider')}>
       {providers.map(({name,icon})=><button key={icon} type="button" disabled={name!=='SVN'} aria-pressed={name==='SVN'&&svn}
-        onClick={()=>{setSvn(true);setMenu('repo')}}>{logo(icon)}<span><strong>{name}</strong><small>{name==='SVN'?'Apache Subversion':label('플러그인 준비 중','Plugin coming soon')}</small></span>{name==='SVN'&&svn&&<Check size={16}/>}</button>)}
+        onClick={()=>{setStep(1);setSvn(true);setMenu('repo')}}>{logo(icon)}<span><strong>{name}</strong><small>{name==='SVN'?'Apache Subversion':label('플러그인 준비 중','Plugin coming soon')}</small></span>{name==='SVN'&&svn&&<Check size={16}/>}</button>)}
     </div>}
     {menu==='repo'&&<div className="repository-options" id={prefix+'r'} role="group" aria-label={label('리포지토리 선택','Choose repository')}>
       {error?<><p role="alert">{label('리포지토리를 불러오지 못했습니다.','Could not load repositories.')}</p><button type="button" onClick={()=>{setError(false);setAttempt(n=>n+1)}}>{label('다시 시도','Retry')}</button></>
         :!repos?<p role="status">{label('불러오는 중…','Loading…')}</p>
         :!repos.length?<p>{label('플러그인에서 SVN 리포지토리를 먼저 등록하세요.','Register an SVN repository in Plugins first.')}</p>
-        :repos.map(repo=><button type="button" key={repo.id} aria-pressed={selected?.id===repo.id} onClick={()=>{setSelected(repo);setMenu(null);repoTrigger.current?.focus()}}>
+        :repos.map(repo=><button type="button" key={repo.id} aria-pressed={selected?.id===repo.id} onClick={()=>{if(repo.id!==selected?.id){setPath(null);setRights({create:false,update:false,delete:false})}setSelected(repo);setMenu(null);repoTrigger.current?.focus()}}>
           <GitBranch size={16}/><span><strong>{repositoryName(repo.address)}</strong><small>{repo.address}{repo.username?' · '+repo.username:''}</small></span>{selected?.id===repo.id&&<Check size={16}/>}</button>)}
     </div>}
-    {selected&&!menu&&(review?<div className="repository-review"><h3>{label('선택한 리포지토리','Selected repository')}</h3><p>{selected.address}</p>
-      <p>{label('이 리포지토리의 폴더 탐색과 팀 폴더 동기화는 준비 중입니다.','Folder browsing and team folder sync for this repository are coming soon.')}</p></div>:
-      <footer><button className="primary" type="button" onClick={()=>setReview(true)}>{label('다음','Next')}<ChevronRight size={15}/></button></footer>)}
+    {selected&&!menu&&<>
+      {step===2&&<section><h3>{label('동기화 폴더 선택','Choose sync folder')}</h3>
+        <ul className="svn-folder-tree"><SvnDirectoryPicker key={selected.id} root connectionId={selected.id} name={repositoryName(selected.address)} path="" selected={path} select={setPath}/></ul>
+      </section>}
+      {step===3&&<section><h3>{label('동기화 권한','Sync permissions')}</h3><p className="svn-path">{selected.address.replace(/\/$/,'')}/{path}</p>
+        <p>{label('동기화할 때 허용할 작업을 선택하세요. 모두 끄면 모든 변경을 차단합니다.','Choose allowed sync operations. Turn all off to block all changes.')}</p>
+        <fieldset className="svn-rights" disabled={saving}><legend>{label('허용할 작업','Allowed operations')}</legend>
+        {(['create','update','delete'] as const).map((action,i)=><label key={action}><input type="checkbox" checked={rights[action]}
+          onChange={e=>setRights({...rights,[action]:e.target.checked})}/>{label(['생성','변경','삭제'][i],['Create','Update','Delete'][i])}</label>)}</fieldset></section>}
+      {saveError&&<p role="alert">{saveError}</p>}
+      <footer>{step>1&&<button disabled={saving} type="button" onClick={()=>{setSaveError('');setStep(step===3?2:1)}}>{label('이전','Back')}</button>}
+        <button className="primary" type="button" disabled={saving||(step===2&&path===null)} onClick={()=>step===3?void persist():setStep(step===1?2:3)}>
+          {step===3?label('설정 저장','Save settings'):label('다음','Next')}{step<3&&<ChevronRight size={15}/>}</button></footer></>}
+
   </div>;
 }
 
-export function EmptyTeamFolder({upload,busy}:{upload:()=>void;busy:boolean}) {
+export function EmptyTeamFolder({upload,busy,folderId,empty}:{upload:()=>void;busy:boolean;folderId:string;empty:boolean}) {
   const {label}=useDriveLocale();
   const dialog=useRef<HTMLDialogElement>(null);
   const title=useId();
   const [open,setOpen]=useState(false);
+  const [saved,setSaved]=useState<SyncSettings|null>();
+  const [loadError,setLoadError]=useState('');
+  const [reload,setReload]=useState(0);
+  useEffect(()=>{
+    const controller=new AbortController();
+    api('personal-svn/folders/'+folderId+'/settings',{signal:controller.signal})
+      .then(data=>{if(!controller.signal.aborted)setSaved(data.settings)}).catch(e=>{if(!controller.signal.aborted)setLoadError(e.message)});
+    return ()=>controller.abort();
+  },[folderId,reload]);
+  if(!empty&&!saved&&!loadError)return null;
   return <section className="empty empty-team-folder">
-    <span className="empty-icon"><Folder aria-hidden/></span>
-    <h2>{label('폴더가 비어 있습니다','This folder is empty')}</h2>
-    <p>{label('파일을 여기에 끌어 놓거나 업로드하세요.','Drop files here or choose files to upload.')}</p>
+    {empty&&<span className="empty-icon"><Folder aria-hidden/></span>}
+    <h2>{saved?label('연결된 외부 저장소','Linked external repository'):empty?label('폴더가 비어 있습니다','This folder is empty'):label('외부 저장소 연결','External repository connection')}</h2>
+    <p>{saved?saved.address.replace(/\/$/,'')+'/'+saved.path:empty&&label('파일을 여기에 끌어 놓거나 업로드하세요.','Drop files here or choose files to upload.')}</p>
     <div className="empty-folder-actions">
       <button type="button" className="primary" disabled={busy} onClick={upload}><Upload size={15} aria-hidden/>{label('파일 업로드','Upload files')}</button>
-      <button type="button" aria-haspopup="dialog" aria-label={label('저장소 연결 현황','Repository connection availability')} onClick={()=>{setOpen(true);dialog.current?.showModal()}}><Link2 size={15} aria-hidden/>{label('저장소 연결','Connect repository')}</button>
+      <button type="button" aria-haspopup="dialog" aria-label={label('외부 저장소 연결','External repository connection')} onClick={()=>{setOpen(true);dialog.current?.showModal()}}><Link2 size={15} aria-hidden/>{label('외부 저장소 연결','External repository connection')}</button>
     </div>
     <dialog className="folder-repository-status" ref={dialog} onClose={()=>setOpen(false)} aria-labelledby={title}>
-      <header><h2 id={title}>{label('저장소 연결','Connect repository')}</h2>
+      <header><h2 id={title}>{label('외부 저장소 연결','External repository connection')}</h2>
         <CloseButton autoFocus label={label('닫기','Close')} onClick={()=>dialog.current?.close()}/></header>
-      {open&&<RepositoryPicker/>}
+      {open&&(loadError?<><p role="alert">{loadError}</p><button type="button" onClick={()=>{setLoadError('');setReload(n=>n+1)}}>{label('다시 시도','Retry')}</button></>
+        :saved===undefined?<p role="status">{label('설정 조회 중…','Loading settings…')}</p>:<RepositoryPicker folderId={folderId} saved={saved} onSave={value=>{setSaved(value);dialog.current?.close()}}/>)}
     </dialog>
   </section>;
 }

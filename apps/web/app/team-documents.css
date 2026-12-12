@@ -623,3 +623,20 @@
 .repository-options small {display:block;color:var(--muted)}
 .repository-picker footer {display:flex;justify-content:flex-end;margin-top:16px}
 .repository-review {margin-top:16px;overflow-wrap:anywhere}
+dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-height:calc(100dvh - 32px);width:min(30rem,calc(100% - 32px))}
+.folder-repository-status[open] {display:flex;flex-direction:column}
+.repository-picker {flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
+.repository-picker section {min-height:0;overflow:auto}
+.repository-picker nav,.repository-picker footer {flex:none}
+.repository-picker footer {margin-top:auto;gap:8px;padding-block-start:8px}
+.repository-picker .svn-folder-tree,.repository-picker .svn-folder-tree ul {display:block;list-style:none;margin:0;padding:0}
+.repository-picker .svn-folder-tree {border:1px solid var(--line);border-radius:8px;padding:5px;overflow:auto}
+.repository-picker .svn-folder-tree ul {margin-inline-start:14px;border-inline-start:1px solid var(--line);padding-inline-start:6px}
+.repository-picker .svn-folder-tree li {display:block;padding:0;border:0}
+.svn-tree-row {display:flex;align-items:center;border-radius:5px}
+.svn-tree-row[data-selected=true] {background:var(--active)}
+.repository-picker .svn-tree-row button {border:0;background:transparent;padding:4px 6px;min-width:0;text-align:start;overflow-wrap:anywhere}
+.repository-picker .svn-tree-row button:nth-child(2) {flex:1;justify-content:flex-start}
+.svn-rights {display:flex;flex-wrap:wrap;gap:14px;border:0;padding:0}
+.svn-rights label {display:flex;gap:5px;align-items:center}
+.svn-path,.empty-team-folder p {overflow-wrap:anywhere}

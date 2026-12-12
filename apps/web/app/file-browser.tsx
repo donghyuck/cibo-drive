@@ -949,6 +949,8 @@ export function FileBrowser({
           dismiss={()=>{setFailedUpload(null);setUploadState('idle');}}/>}
         {!teamView && firstQuestion}
         {busy && !folderLoading && uploadState!=='pending' && <LoadingStatus>{progress || '파일을 처리하는 중…'}</LoadingStatus>}
+        {active && teamFolder && writable && current.parent_id && !folderLoading && !searchQuery && !appliedFilterCount &&
+          <EmptyTeamFolder key={accountId+':'+current.id} folderId={current.id} empty={!folder.entries.length} busy={busy} upload={()=>picker.current?.click()}/>}
         <div className={teamView?"td-list-split":undefined}><div className={teamView?"td-results":undefined}>
         {folderLoading || (searchQuery && remote?.query !== searchQuery)
           ? <ContentSkeleton layout={grid?'grid':'list'} label={folderLoading
@@ -1062,7 +1064,7 @@ export function FileBrowser({
             </ul>
           </>
         ) : teamFolder && writable && current.parent_id && !folder.entries.length && !searchQuery && !appliedFilterCount
-          ? <EmptyTeamFolder busy={busy} upload={()=>picker.current?.click()}/> : (
+          ? null : (
           <div className="empty">
             <span className="empty-icon">
               {searchQuery ? <Search /> : <FolderIcon />}

@@ -48,14 +48,14 @@ async function remoteAddress(hostname: string, signal: AbortSignal) {
 
 export async function requestSvnHistory(
   url: URL,
-  options: { headers: Record<string, string>; body: string; signal: AbortSignal },
+  options: { method?: 'PROPFIND'; headers: Record<string, string>; body: string; signal: AbortSignal },
 ) {
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   const destination = await remoteAddress(hostname, options.signal);
   return new Promise<Response>((resolve, reject) => {
     const upstream = request({
       protocol: 'https:',
-      method: 'REPORT',
+      method: options.method ?? 'REPORT',
       hostname: destination,
       port: url.port || 443,
       path: url.pathname,
@@ -67,7 +67,7 @@ export async function requestSvnHistory(
       headers: { ...options.headers, Host: url.host, 'Content-Length': Buffer.byteLength(options.body) },
     }, (response) => {
       const status = response.statusCode ?? 502;
-      if (status !== 200) {
+      if (status !== (options.method === 'PROPFIND' ? 207 : 200)) {
         response.destroy();
         resolve(new Response(null, { status: status >= 200 && status <= 599 ? status : 502 }));
         return;

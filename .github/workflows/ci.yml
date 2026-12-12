@@ -44,6 +44,8 @@ jobs:
       - run: npm run test:acceptance
       - name: Verify storage registration and root activation
         run: node --env-file=.env --import tsx --test apps/api/src/storage-admin.integration.test.ts
+      - name: Verify SVN folder policy ownership and persistence
+        run: node --env-file=.env --import tsx --test apps/api/src/svn-folder-policy.integration.test.ts
       - name: Verify team membership and legacy OCI access
         run: node --env-file=.env --import tsx --test apps/api/src/team-membership.integration.test.ts
       - name: Verify team storage administrator permissions
