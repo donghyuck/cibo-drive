@@ -59,7 +59,10 @@ export function SvnFolderActions({id,source,destination,updated}:{id:string;sour
     try{
       const result=await post('svn-folder-sync/'+id+'/apply',{token:plan.token,includeHidden,includeSubfolders});
       setNotice(label(`${result.applied}개 항목을 반영했습니다.`,`Applied ${result.applied} changes.`));
-      setMode(null);updated();
+      if(plan.changes.filter(change=>!change.reason).length>plan.batch.length){
+        setPlan(undefined);setRetry(n=>n+1);
+      }else setMode(null);
+      updated();
     }catch(e){setError((e as Error).message);setPlan(undefined)}finally{setBusy(false)}
   }
   return <div className="svn-folder-actions">
@@ -76,6 +79,7 @@ export function SvnFolderActions({id,source,destination,updated}:{id:string;sour
           <label><input type="checkbox" checked={includeSubfolders} onChange={e=>{setPlan(undefined);setError('');setIncludeSubfolders(e.target.checked)}}/>{label('하위 폴더 포함','Include subfolders')}</label>
           <label><input type="checkbox" checked={includeHidden} onChange={e=>{setPlan(undefined);setError('');setIncludeHidden(e.target.checked)}}/>{label('숨김 파일·폴더 포함','Include hidden files and folders')}</label>
         </fieldset></>}
+      {mode==='sync'&&notice&&<small role="status">{notice}</small>}
       {error?<><p role="alert">{error}</p><button onClick={()=>setRetry(n=>n+1)}>{label('다시 확인','Check again')}</button></>
         :mode==='settings'&&ready?<RepositoryPicker folderId={id} saved={ready} onSave={()=>{setMode(null);updated()}}/>
         :mode==='sync'&&plan?<><p className="sync-summary">{plan.changes.length?label(`이번 반영 ${plan.batch.length}개 / 전체 변경 ${plan.changes.length}개`,`${plan.batch.length} to apply / ${plan.changes.length} changes`):label('최신 상태입니다.','Up to date.')}</p>
