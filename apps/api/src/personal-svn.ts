@@ -2,7 +2,9 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Settings } from './drive.js';
-import { HttpError } from './drive-db.js';
+import {folder} from './drive-reads.js';
+import {listSvnDirectories} from './svn-directories.js';
+import { HttpError, transaction, lockSpace } from './drive-db.js';
 import { createSvnHistory, svnAddress } from './svn-history.js';
 import { openSecret, sealSecret } from '../../../scripts/recovery/storage.mjs';
 
@@ -22,7 +24,7 @@ function address(value: string) {
   catch { throw new HttpError(400, '계정 정보나 쿼리 문자열이 없는 HTTPS SVN 주소를 입력하세요.'); }
 }
 
-export function personalSvn({ db, serverEnv = process.env }: Settings) {
+export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|'serverEnv'>, readDirectories = listSvnDirectories) {
   const configured = /^[a-f0-9]{64}$/i.test(serverEnv.CIBO_STORAGE_MASTER_KEY ?? '');
   const read = createSvnHistory();
   const router = express.Router();
@@ -73,10 +75,7 @@ export function personalSvn({ db, serverEnv = process.env }: Settings) {
     if (!rows.length) throw new HttpError(409, '이미 연결된 SVN 경로와 계정입니다.');
     res.status(201).json(rows[0]);
   });
-  router.post('/:id/history', async (req, res) => {
-    requireConfig();
-    const id = connectionId(req.params.id);
-    const account = owner(res);
+  async function credentials(id:string, account:string) {
     const { rows: [row] } = await db.query<Connection>(
       'SELECT ' + fields + ', sealed_password FROM personal_svn_connection WHERE id=$1 AND account_id=$2',
       [id, account],
@@ -85,7 +84,66 @@ export function personalSvn({ db, serverEnv = process.env }: Settings) {
     let password: string;
     try { password = z.string().parse(openSecret(serverEnv, context(account, row), row.sealed_password)); }
     catch { throw new HttpError(503, '저장된 SVN 인증 정보를 열 수 없습니다. 연결을 다시 등록하세요.'); }
-    const target = address(row.address);
+    return {row,password};
+  }
+  router.get('/:id/directories',async(req,res)=>{
+    requireConfig();
+    const id=connectionId(req.params.id),account=owner(res);
+    const path=req.query.path??'';
+    if(typeof path!=='string'||path.length>2048)throw new HttpError(400,'폴더 경로를 확인하세요.');
+    const {row,password}=await credentials(id,account);
+    const directories=await readDirectories(row.address,path,row.username,password);
+    if(!(await db.query('SELECT 1 FROM personal_svn_connection WHERE id=$1 AND account_id=$2',[id,account])).rowCount)
+      throw new HttpError(404,'SVN 연결이 해제되었습니다.');
+    res.json({path,directories});
+  });
+  const policyInput=z.object({connectionId:z.uuid(),path:z.string().max(2048),create:z.boolean(),update:z.boolean(),delete:z.boolean()}).strict();
+  function team(res:express.Response):number {
+    const user=res.locals.user;
+    if(!user.space_id||!['editor','admin'].includes(user.role))throw new HttpError(403,'팀 폴더 편집 권한이 필요합니다.');
+    return user.space_id;
+  }
+  router.get('/folders/:folderId/settings',async(req,res)=>{
+    const space=team(res),id=connectionId(req.params.folderId);
+    await folder(db,id,space);
+    const {rows}=await db.query(`SELECT p.connection_id AS "connectionId",p.directory AS path,c.address,p.allow_create AS create,p.allow_update AS update,p.allow_delete AS delete
+      FROM svn_folder_policy p JOIN personal_svn_connection c ON c.id=p.connection_id
+      WHERE p.folder_id=$1 AND p.space_id=$2 AND c.account_id=$3`,[id,space,owner(res)]);
+    res.json({settings:rows[0]??null});
+  });
+  router.put('/folders/:folderId/settings',async(req,res)=>{
+    requireConfig();
+    const id=connectionId(req.params.folderId),space=team(res),account=owner(res);
+    const parsed=policyInput.safeParse(req.body);
+    if(!parsed.success)throw new HttpError(400,'연결 경로와 동기화 권한을 확인하세요.');
+    const input=parsed.data;
+    const {row,password}=await credentials(input.connectionId,account);
+    await readDirectories(row.address,input.path,row.username,password,true);
+    await transaction(db,async client=>{
+      await lockSpace(client,space);
+      const member=await client.query(`SELECT 1 FROM doc_space_acs_authrt m JOIN user_acnt a USING(acnt_idntfr)
+        WHERE m.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND m.team_role_cd IN ('admin','editor') AND a.acnt_stts_cd='active' FOR SHARE OF m,a`,[account,space]);
+      if(!member.rowCount)throw new HttpError(403,'팀 폴더 편집 권한이 필요합니다.');
+      const target=await folder(client,id,space);
+      if(!target.parent_id)throw new HttpError(400,'팀 하위 폴더를 선택하세요.');
+      const personal=await client.query('SELECT 1 FROM personal_svn_connection WHERE id=$1 AND account_id=$2 FOR SHARE',[input.connectionId,account]);
+      if(!personal.rowCount)throw new HttpError(404,'SVN 연결이 해제되었습니다.');
+      const existing=await client.query('SELECT connection_id,space_id FROM svn_folder_policy WHERE folder_id=$1 FOR UPDATE',[id]);
+      if(existing.rowCount && (existing.rows[0].space_id!==space || !(await client.query('SELECT 1 FROM personal_svn_connection WHERE id=$1 AND account_id=$2',[existing.rows[0].connection_id,account])).rowCount))
+        throw new HttpError(409,'다른 연결이 설정된 폴더입니다.');
+      if(!existing.rowCount && (await client.query('SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL LIMIT 1',[id])).rowCount)
+        throw new HttpError(409,'최초 연결은 빈 폴더에서 설정하세요.');
+      await client.query(`INSERT INTO svn_folder_policy(folder_id,space_id,connection_id,directory,allow_create,allow_update,allow_delete)
+        VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(folder_id) DO UPDATE SET connection_id=excluded.connection_id,directory=excluded.directory,
+        allow_create=excluded.allow_create,allow_update=excluded.allow_update,allow_delete=excluded.allow_delete`,[id,space,input.connectionId,input.path,input.create,input.update,input.delete]);
+    });
+    res.json({settings:{...input,address:row.address}});
+  });
+  router.post('/:id/history', async (req, res) => {
+    requireConfig();
+    const id=connectionId(req.params.id),account=owner(res);
+    const {row,password}=await credentials(id,account);
+    const target=address(row.address);
     const revisions = await read(target, row.username, password);
     const current = await db.query('SELECT 1 FROM personal_svn_connection WHERE id=$1 AND account_id=$2', [id, account]);
     if (!current.rowCount) throw new HttpError(404, 'SVN 연결이 해제됐거나 변경됐습니다.');

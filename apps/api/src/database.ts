@@ -255,6 +255,8 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/045-personal-svn.sql', import.meta.url), 'utf8'));
     if (needsSvnPolicy)
       await client.query(await readFile(new URL('../migrations/046-svn-access-policy.sql', import.meta.url), 'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.svn_folder_policy') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/047-svn-folder-policy.sql', import.meta.url), 'utf8'));
     // Preserve account IDs, memberships and history from earlier M1 builds.
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);
