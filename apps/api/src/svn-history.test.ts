@@ -70,3 +70,15 @@ test('SVN folder tree uses only direct DAV collections inside the selected path'
   assert.throws(()=>directoryUrl(root.href,'../outside'));
   assert.throws(()=>directoryNames('<!DOCTYPE doc>'+xml,root));
 });
+
+import {parseListing} from './svn-pull-source.js';
+import {planPull} from './svn-folder-pull.js';
+test('pull refuses partial DAV listings and protects untracked, nested and locally edited content',()=>{
+  const target=new URL('https://example.test/svn/docs/');
+  const incomplete='<D:multistatus xmlns:D="DAV:"><D:response><D:href>/svn/docs/file.md</D:href><D:status>HTTP/1.1 403 Forbidden</D:status></D:response></D:multistatus>';
+  assert.throws(()=>parseListing(incomplete,target));
+  const remote=[{path:'nested',folder:true,etag:'',size:0},{path:'nested/a.md',folder:false,etag:'1',size:2},{path:'new.md',folder:false,etag:'2',size:2}];
+  const local=[{path:'nested',id:'n',folder:true,revision:1,hash:null,nested:true},{path:'new.md',id:'f',folder:false,revision:1,hash:'local',nested:false}];
+  assert.ok(planPull(remote,local,[],{create:true,update:true,delete:true}).every(change=>change.reason));
+  assert.deepEqual(planPull([],local,[],{create:true,update:true,delete:true}),[]);
+});

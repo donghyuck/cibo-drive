@@ -2,6 +2,8 @@ import {useEffect,useId,useRef} from 'react';
 import {DocumentNotes} from './document-notes';
 import {FileText,NotebookPen,X} from 'lucide-react';
 import type {Folder as DriveFolder} from './file-browser';
+import {StoragePermissions} from './storage-permissions';
+import {SvnFolderActions} from './svn-folder-actions';
 import {TeamThumbnail} from './team-thumbnail';
 import {FileInformation} from './file-information';
 import {DocumentCatalog} from './catalog-fields';
@@ -9,10 +11,13 @@ import {fileSize, fileType} from './file-table';
 import {useDriveLocale} from './drive-language';
 
 type Item = DriveFolder['entries'][number];
-function SvnFolderDetails({svn}:{svn:NonNullable<Item['svn']>}) {
+function SvnFolderDetails({svn,id,writable,uploadAllowed,updated}:{svn:NonNullable<Item['svn']>;id:string;writable:boolean;uploadAllowed:boolean;updated?:()=>void}) {
   const {label}=useDriveLocale();
+  const group=useId();
   return <section className="svn-folder-details">
-            <h3>{label('SVN 연결 정보','SVN connection')}</h3>
+    <details name={group}><summary>{label('문서 관리','Document management')}</summary><p>{label('Cibo Drive에서 파일 메타데이터와 검색 색인을 관리합니다.','Cibo Drive manages file metadata and the search index.')}</p></details>
+    <details name={group}><summary>{label('권한','Permissions')}</summary><StoragePermissions read createFile={uploadAllowed} createFolder={writable} edit={writable} remove={writable}/></details>
+    <details name={group} open><summary>{label('SVN 연결 설정','SVN settings')}</summary>
             <dl><dt>{label('리포지토리','Repository')}</dt><dd>{svn.repository}</dd>
               {svn.address&&<><dt>{label('주소','Address')}</dt><dd>{svn.address}</dd></>}
               <dt>{label('연결 폴더','Linked directory')}</dt><dd>{svn.path||'/'}</dd></dl>
@@ -21,10 +26,11 @@ function SvnFolderDetails({svn}:{svn:NonNullable<Item['svn']>}) {
                 <dt>{label(['생성','변경','삭제'][i],['Create','Update','Delete'][i])}</dt>
                 <dd>{svn[key]?label('허용','Allowed'):label('차단','Blocked')}</dd>
               </div>)}</dl>
-          </section>;
+            {writable&&svn.address&&updated&&<SvnFolderActions key={id} id={id} updated={updated}/>}
+    </details></section>;
 }
-export function TeamDocumentDetails({selected,currentFolder,location,close,accountId,writable,admin,tab,setTab,noteCount,onNotesChanged,panelId='team-document-details'}:{
-  currentFolder?:DriveFolder['current'];accountId:string;writable:boolean;admin:boolean;
+export function TeamDocumentDetails({selected,currentFolder,updated,location,close,accountId,writable,uploadAllowed=writable,admin,tab,setTab,noteCount,onNotesChanged,panelId='team-document-details'}:{
+  currentFolder?:DriveFolder['current'];uploadAllowed?:boolean;updated?:()=>void;accountId:string;writable:boolean;admin:boolean;
   tab:'info'|'notes';setTab:(tab:'info'|'notes')=>void;
   noteCount:(item:Item)=>number;onNotesChanged:(id:string,count:number)=>void;
   selected:Item[];location:string;close:()=>void;panelId?:string;
@@ -71,13 +77,13 @@ export function TeamDocumentDetails({selected,currentFolder,location,close,accou
             onChanged={count=>onNotesChanged(focus.id,count)}/>
         : <>
           <div className="td-inspector-art" data-folder={focus.folder || undefined}><TeamThumbnail key={focus.id} item={focus} tile/></div>
-          {focus.folder && focus.svn && <SvnFolderDetails svn={focus.svn}/>}
+          {focus.folder && focus.svn && <SvnFolderDetails key={focus.id} id={focus.id} svn={focus.svn} writable={writable} uploadAllowed={uploadAllowed} updated={updated}/>}
           {focus.folder
             ? <dl><dt>{label('위치','Location')}</dt><dd>{focus.location?.join(' / ') || location}</dd><dt>{label('유형','Type')}</dt><dd>{fileType(focus)}</dd><dt>{label('등록일','Date added')}</dt><dd>{date(focus)}</dd><dt>{label('크기','Size')}</dt><dd>{count(focus)}</dd></dl>
             : <div key={focus.id}><FileInformation file={focus}/><DocumentCatalog fileId={focus.id} canClassify={false} compact/></div>}
         </>
         }</div>  : !selected.length && currentFolder?.svn ? <>
-          <h2 className="td-inspector-name">{currentFolder.name}</h2><SvnFolderDetails svn={currentFolder.svn}/>
+          <h2 className="td-inspector-name">{currentFolder.name}</h2><SvnFolderDetails key={currentFolder.id} id={currentFolder.id} svn={currentFolder.svn} writable={writable} uploadAllowed={uploadAllowed} updated={updated}/>
         </> : !selected.length && <p className="td-inspector-status">{label('목록에서 항목을 선택하세요.','Select an item in the list.')}</p>}
     </aside>;
 }

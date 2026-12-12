@@ -20,7 +20,7 @@ function repositoryName(address:string) {
   } catch { return address; }
 }
 
-function RepositoryPicker({folderId,saved,onSave,importing=false}:{folderId:string;importing?:boolean;saved:SyncSettings|null;onSave:(value:SyncSettings)=>void}) {
+export function RepositoryPicker({folderId,saved,onSave,importing=false}:{folderId:string;importing?:boolean;saved:SyncSettings|null;onSave:(value:SyncSettings)=>void}) {
   const {label}=useDriveLocale();
   const [svn,setSvn]=useState(Boolean(saved));
   const [menu,setMenu]=useState<'provider'|'repo'|null>(saved?null:'provider');
@@ -118,21 +118,22 @@ export function EmptyTeamFolder({upload,busy,folderId,empty,linked,updated}:{upd
   const [loadError,setLoadError]=useState('');
   const [reload,setReload]=useState(0);
   useEffect(()=>{
+    if(linked)return;
     const controller=new AbortController();
     api('personal-svn/folders/'+folderId+'/settings',{signal:controller.signal})
       .then(data=>{if(!controller.signal.aborted)setSaved(data.settings)}).catch(e=>{if(!controller.signal.aborted)setLoadError(e.message)});
     return ()=>controller.abort();
-  },[folderId,reload]);
+  },[folderId,reload,linked]);
   const connected=linked||Boolean(saved);
   const action=connected?label('SVN 연결 설정','SVN connection settings'):label('외부 저장소 연결','External repository connection');
-  if(!empty&&!saved&&!loadError)return null;
+  if(!empty)return null;
   return <section className="empty empty-team-folder">
     {empty&&<span className="empty-icon" data-svn={connected||undefined} aria-hidden="true"><Folder/></span>}
     <h2>{connected?label('연결된 외부 저장소','Linked external repository'):empty?label('폴더가 비어 있습니다','This folder is empty'):label('외부 저장소 연결','External repository connection')}</h2>
-    <p>{saved?saved.address.replace(/\/$/,'')+'/'+saved.path:empty&&label('파일을 여기에 끌어 놓거나 업로드하세요.','Drop files here or choose files to upload.')}</p>
+    <p>{connected?label('세부 정보에서 SVN 연결 설정과 동기화를 확인하세요.','Open Details for SVN settings and sync.'):empty&&label('파일을 여기에 끌어 놓거나 업로드하세요.','Drop files here or choose files to upload.')}</p>
     <div className="empty-folder-actions">
       <button type="button" className="primary" disabled={busy} onClick={upload}><Upload size={15} aria-hidden/>{label('파일 업로드','Upload files')}</button>
-      {(saved || (!linked && saved===null)) && <button type="button" aria-haspopup="dialog" aria-label={action} onClick={()=>{setOpen(true);dialog.current?.showModal()}}><Link2 size={15} aria-hidden/>{action}</button>}
+      {(!connected && saved===null) && <button type="button" aria-haspopup="dialog" aria-label={action} onClick={()=>{setOpen(true);dialog.current?.showModal()}}><Link2 size={15} aria-hidden/>{action}</button>}
       {loadError&&<button type="button" onClick={()=>{setLoadError('');setReload(n=>n+1)}}>{label('연결 상태 다시 확인','Retry connection status')}</button>}
     </div>
     <dialog className="folder-repository-status" ref={dialog} onClose={()=>setOpen(false)} aria-labelledby={title}>
