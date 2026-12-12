@@ -18,14 +18,12 @@ import {
 } from './upload-policy.js';
 export const sha256 = (data: Buffer | string) =>
   createHash('sha256').update(data).digest('hex');
+export function supportsDocumentText(name:string) {
+  return ['.pdf','.docx','.pptx','.txt','.md','.epub'].includes(extname(name).toLowerCase());
+}
 export function fileName(raw: unknown) {
-  const name = nameOf(raw);
-  if (
-    !['.pdf', '.docx', '.pptx', '.txt', '.md', '.epub'].includes(
-      extname(name).toLowerCase(),
-    )
-  )
-    throw new HttpError(400, '지원하지 않는 확장자입니다.');
+  const name=nameOf(raw);
+  if(!supportsDocumentText(name))throw new HttpError(400,'지원하지 않는 확장자입니다.');
   return name;
 }
 
@@ -139,6 +137,7 @@ export async function writeEntry(
   replacement?: Replacement,
   reservation?: Reservation,
   allowExistingContent = false,
+  preserveRepositoryPaths = false,
 ) {
   let checksum = bytes === null ? null : sha256(bytes);
   let size = bytes?.length ?? null;
@@ -258,7 +257,7 @@ export async function writeEntry(
   }
   if (bytes !== null) {
     if (replacement?.sourceRevision === undefined)
-      await rejectDuplicate(
+      if(!preserveRepositoryPaths)await rejectDuplicate(
         client,
         settings,
         user.space_id,
@@ -290,7 +289,7 @@ export async function writeEntry(
     await client.query('DELETE FROM doc_artcl_txt WHERE artcl_idntfr=$1', [
       replacement.id,
     ]);
-    await client.query(
+    if(supportsDocumentText(name))await client.query(
       'INSERT INTO doc_artcl_txt(artcl_idntfr) VALUES ($1)',
       [replacement.id],
     );
@@ -317,7 +316,7 @@ export async function writeEntry(
     'INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz,file_sha256,storage_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING artcl_idntfr AS id',
     [user.space_id, parent, name, storedKey, user.id, size, checksum, storageId],
   );
-  if (storedKey)
+  if (storedKey && supportsDocumentText(name))
     await client.query(
       'INSERT INTO doc_artcl_txt(artcl_idntfr) VALUES ($1)',
       [row.id],

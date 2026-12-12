@@ -814,7 +814,7 @@ export function FileBrowser({
               {writable && <details className="td-create"><summary>＋ {label('만들기 또는 업로드','Create or upload')}</summary><div>
                 <button disabled={folderLoading} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setName('');setError('');dialog.current?.showModal();}}><FolderPlus size={16}/>{label('새 폴더','New folder')}</button>
                 <button disabled={!uploadAllowed || busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');picker.current?.click();}}><Upload size={16}/>{label('파일 올리기','Upload files')}</button>
-                <button type="button" disabled={folderLoading || busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setImportParent(current.id)}}><FolderInput size={16}/>{label('가져오기','Import')}</button>
+                {!folder.current.svn && !folderLoading && <button type="button" disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setImportParent(current.id)}}><FolderInput size={16}/>{label('가져오기','Import')}</button>}
               </div></details>}
             </div>}
             {teamFolder && connectionTrigger}
@@ -951,7 +951,7 @@ export function FileBrowser({
         {!keywordView && <UploadFeedback failure={failedUpload} progress={uploadPercent} busy={uploadState==='pending'}
           retry={()=>{if(failedUpload) upload(failedUpload.pending, failedUpload.parent, failedUpload.target);}}
           dismiss={()=>{setFailedUpload(null);setUploadState('idle');}}/>}
-        {active && teamFolder && writable && importParent===current.id && <ImportRepositoryDialog folderId={current.id} close={()=>setImportParent(null)} complete={()=>{
+        {active && teamFolder && writable && !folder.current.svn && !folderLoading && importParent===current.id && <ImportRepositoryDialog folderId={current.id} close={()=>setImportParent(null)} complete={()=>{
           setImportParent(null);
           notify({message:label('현재 위치에 폴더를 만들고 외부 저장소를 연결했습니다.','Created and connected the folder here.')});
           void read(current.id).then(next=>setFolder(previous=>previous.current.id===current.id?next:previous)).catch(reason=>setError(reason.message));
