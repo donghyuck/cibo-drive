@@ -1,3 +1,4 @@
+import {addFolderSvnSummaries} from './folder-svn-summary.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -50,6 +51,15 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   const imported=await importTo(root,{...policy,path:'trunk/docs'});
   assert.equal(imported.status,201);
   const child=(await imported.json()).folderId;
+  async function readSummaries(space:number,viewer:string) {
+    const rows:{id:string;svn?:unknown}[]=[{id:child},{id:root}];
+    await addFolderSvnSummaries(db,space,viewer,rows);
+    return rows;
+  }
+  const summary={repository:'svn',path:'trunk/docs',create:true,update:false,delete:false};
+  assert.deepEqual(await readSummaries(1,account),[{id:child,svn:{...summary,address}},{id:root}]);
+  assert.deepEqual(await readSummaries(1,randomUUID()),[{id:child,svn:summary},{id:root}]);
+  assert.deepEqual(await readSummaries(2,account),[{id:child},{id:root}]);
   const stored=(await db.query('SELECT a.artcl_nm,a.up_artcl_idntfr,a.storage_id,p.directory,p.allow_create,p.allow_update,p.allow_delete FROM doc_artcl a JOIN svn_folder_policy p ON a.artcl_idntfr=p.folder_id WHERE a.artcl_idntfr=$1',[child])).rows[0];
   assert.equal(stored.artcl_nm,'docs');assert.equal(stored.up_artcl_idntfr,root);assert.equal(stored.directory,'trunk/docs');
   assert.deepEqual([stored.allow_create,stored.allow_update,stored.allow_delete],[true,false,false]);

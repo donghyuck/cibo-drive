@@ -292,7 +292,7 @@ export function FileTable<Row extends Entry>({
                       className="file-table-name"
                       data-folder={item.folder || undefined}
                     >
-                      <span className="file-table-thumb" aria-hidden="true">
+                      <span className="file-table-thumb" data-svn={item.folder&&item.svn?true:undefined} aria-hidden="true">
                         {item.folder ? <DriveFolderIcon /> : <DocumentArt name={item.name} src={cover}/>}
                       </span>
                       <span className="file-table-label">

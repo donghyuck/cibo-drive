@@ -1,3 +1,4 @@
+import {addFolderSvnSummaries} from './folder-svn-summary.js';
 import { documentNotes } from './document-notes.js';
 import { googleProfilePicture } from './google-profile-image.js';
 import { personalMail } from './personal-mail.js';
@@ -451,6 +452,8 @@ export function driveRouter(settings: Settings) {
   router.get('/folder', async (req, res) => {
     const space = res.locals.user.space_id;
     const folder = await listFolder(db, space, req.query.id, null, 0, true, settings.embeddings?.model);
+    await addFolderSvnSummaries(db,space,res.locals.user.id,[folder.current,...folder.entries.filter(item=>item.folder)]);
+    res.set('Cache-Control','private, no-store');
     res.json({ ...folder, ...(!req.query.id && {roots:await storageRoots(db,space)}), uploadLimitMiB: await uploadLimit(db, space) });
   });
   router.post('/folders', async (req, res) => {
