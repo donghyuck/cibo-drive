@@ -67,7 +67,7 @@ export function DocxReader({blob,controlsTarget,night,close}:{blob:Blob;controls
   }
   return <>
     {controlsTarget && createPortal(<div className="docx-tools">
-      <div role="group" aria-label="DOCX 보기 방식">
+      <div className="segmented-control" role="group" aria-label="DOCX 보기 방식">
         <button type="button" aria-pressed={!plain} disabled={!!error} onClick={()=>setPlain(false)}>문서 서식</button>
         <button type="button" aria-pressed={plain} onClick={()=>setPlain(true)}>본문만</button>
       </div>

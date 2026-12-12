@@ -22,7 +22,7 @@ export function StoragePlugins({onOpen,onChange}:{onOpen:(id:string)=>void;onCha
     setTab('connected');
   }
   return <WorkspacePage title="플러그인" scene="plugins">
-    <div className="plugin-switch" role="group" aria-label="플러그인 보기">
+    <div className="plugin-switch segmented-control" role="group" aria-label="플러그인 보기">
       <button aria-pressed={tab==='browse'} onClick={()=>setTab('browse')}>둘러보기</button>
       <button aria-pressed={tab==='connected'} onClick={()=>setTab('connected')}>내 연결</button>
     </div>

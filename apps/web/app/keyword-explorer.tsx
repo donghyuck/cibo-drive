@@ -67,7 +67,7 @@ export function KeywordExplorer({teamScope,folderId, folderName, scope, onScopeC
         <div className="keyword-field">
           <label htmlFor="keyword-topic-query">{label('키워드','Keyword')}</label>
           <div className="keyword-input-group">
-            <div className="keyword-input"><Search size={17} aria-hidden="true" />
+            <div className="keyword-input icon-search-field"><Search size={17} aria-hidden="true" />
               <input ref={field} id="keyword-topic-query" type="search" maxLength={48}
                 placeholder={label('키워드 입력','Enter a keyword')}
                 value={query} onChange={event=>setQuery(event.currentTarget.value)} />
@@ -109,19 +109,21 @@ export function KeywordExplorer({teamScope,folderId, folderName, scope, onScopeC
               const active = selected===item.key;
               return <li key={item.key}><button type="button" className="keyword-chip"
                 data-weight={weight} aria-pressed={active} onClick={()=>apply(active ? '' : item.label)}>
-                {active && <Check size={14} aria-hidden="true" />}
+                <Check className="keyword-check" size={14} aria-hidden="true" />
                 <span>{item.label}</span>
                 <small aria-label={language==='ko' ? `파일 ${item.count}개` : `${item.count} files`}>{format.format(item.count)}</small>
               </button></li>;
             })}
           </ul>}
-        {!term && items.length>6 && <button type="button" className="keyword-more" aria-expanded={showAll}
-          onClick={()=>setShowAll(value=>!value)}>
-          {showAll ? label('간단히 보기','Show fewer') : label(`추천 ${items.length}개 보기`,`Show all ${items.length} suggestions`)}
-        </button>}
-        {selected && <button type="button" className="keyword-clear" onClick={()=>apply('')}>
-          <X size={15} aria-hidden="true" />{label('키워드 선택 해제','Clear selected keyword')}
-        </button>}
+        <div className="keyword-suggestion-actions">
+          {!term && items.length>6 && <button type="button" className="keyword-more" aria-expanded={showAll}
+            onClick={()=>setShowAll(value=>!value)}>
+            {showAll ? label('간단히 보기','Show fewer') : label(`추천 ${items.length}개 보기`,`Show all ${items.length} suggestions`)}
+          </button>}
+          {selected && <button type="button" className="keyword-clear" onClick={()=>apply('')}>
+            <X size={15} aria-hidden="true" />{label('키워드 선택 해제','Clear selected keyword')}
+          </button>}
+        </div>
       </div>
       <KeywordRelations folderId={folderId} revision={revision} selected={selected} paired={paired}
         onPair={onPair} onTopic={value=>{apply(value);field.current?.focus({preventScroll:true});}}/>

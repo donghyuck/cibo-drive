@@ -140,7 +140,7 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
     }
   }
   return <WorkspacePage dragHandlers={fileDrop.handlers} title="드라이브" scene="driveHome">
-    <div className="ux-findbar workspace-action-bar"><label><Search size={18}/><input type="search" aria-label="파일 이름 또는 폴더 검색" placeholder="파일 이름 또는 폴더로 찾기" value={query} onChange={e=>setQuery(e.target.value)}/></label>{canUpload && <UploadProgressButton state={uploading ? 'pending' : 'idle'} onClick={()=>chooseUpload()}/>}</div>
+    <div className="ux-findbar workspace-action-bar"><label className="icon-search-field"><Search size={17} aria-hidden/><input type="search" aria-label="파일 이름 또는 폴더 검색" placeholder="파일 이름 또는 폴더로 찾기" value={query} onChange={e=>setQuery(e.target.value)}/></label>{canUpload && <UploadProgressButton state={uploading ? 'pending' : 'idle'} onClick={()=>chooseUpload()}/>}</div>
       {fileDrop.active && <FileDropNotice>파일을 놓고 업로드 위치를 선택하세요</FileDropNotice>}
       {!term && <section className="drive-overview" aria-labelledby="drive-overview-title">
         <header><h2 id="drive-overview-title">저장소 현황</h2><small>연결된 저장소 {connected.length}개</small></header>

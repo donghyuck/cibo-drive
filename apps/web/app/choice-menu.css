@@ -1,0 +1,131 @@
+/* The category picker supplies the visual language for single-choice menus. */
+.shell.design-preview-shell {
+  --choice-panel-border: 1px solid var(--line);
+  --choice-panel-radius: 12px;
+  --choice-panel-shadow: 0 6px 20px #0004;
+  --choice-row-padding: .4rem .55rem;
+}
+
+.shell.design-preview-shell :is(.choice-trigger, select:not([multiple]):not([size]), select[size="1"]:not([multiple])) {
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 4px 11px;
+  gap: 6px;
+  border: var(--choice-panel-border);
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--ink);
+  box-shadow: none;
+  font-size: 14px;
+  line-height: 1.35;
+  cursor: pointer;
+
+  &:hover:not(:disabled), &:is(:open, [aria-expanded="true"]) { background-color: var(--hover); }
+  &:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  &:disabled { cursor: default; opacity: .65; }
+}
+.shell.design-preview-shell details[open] > .choice-trigger { background-color: var(--hover); }
+.shell.design-preview-shell .choice-trigger {
+  display: inline-flex;
+  align-items: center;
+  list-style: none;
+}
+.choice-trigger::-webkit-details-marker { display: none; }
+.shell.design-preview-shell .choice-trigger > strong { font-size: inherit; }
+
+/* Native selects retain their labels, keyboard interaction and form submission. */
+.shell.design-preview-shell select:not([multiple]):not([size]),
+.shell.design-preview-shell select[size="1"]:not([multiple]) {
+  appearance: auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  text-overflow: ellipsis;
+}
+
+.shell.design-preview-shell .choice-menu {
+  box-sizing: border-box;
+  max-inline-size: calc(100vw - 16px);
+  max-block-size: min(22rem, 60dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: .25rem;
+  border: var(--choice-panel-border);
+  border-radius: var(--choice-panel-radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--choice-panel-shadow);
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.shell.design-preview-shell :is(.choice-options > button, .choice-scope section > label, option) {
+  align-items: center;
+  min-height: 36px;
+  margin: 0;
+  padding: var(--choice-row-padding);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  text-align: start;
+  overflow-wrap: anywhere;
+
+  &:is(:hover, :focus-visible):not(:disabled) { background: var(--hover); }
+  &:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+}
+.shell.design-preview-shell .choice-options > button > .lucide-check { margin-inline-start: auto; color: var(--accent); }
+.shell.design-preview-shell .choice-options > button[aria-pressed="true"]:not(:has(svg))::after {
+  content: "✓" / "";
+  margin-inline-start: auto;
+  color: var(--accent);
+}
+.shell.design-preview-shell :is(.plugin-category-options, .evidence-type-menu) > button:first-child {
+  margin-block-end: .25rem;
+  border-block-end: 1px solid var(--line);
+}
+.shell.design-preview-shell .reader-mode-menu > button { display: flex; justify-content: space-between; }
+.shell.design-preview-shell .choice-scope { padding: .55rem; }
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+  .shell.design-preview-shell select:not([multiple]):not([size]),
+  .shell.design-preview-shell select[size="1"]:not([multiple]) {
+    appearance: base-select;
+    align-items: center;
+
+    &::picker(select) {
+      appearance: base-select;
+      box-sizing: border-box;
+      min-inline-size: min(max(anchor-size(width), 10.5rem), calc(100vw - 16px));
+      max-inline-size: calc(100vw - 16px);
+      max-block-size: min(22rem, 60dvh);
+      margin-block: 4px;
+      padding: .25rem;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border: var(--choice-panel-border);
+      border-radius: var(--choice-panel-radius);
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--choice-panel-shadow);
+    }
+    &::picker-icon {
+      content: "";
+      flex: none;
+      inline-size: 7px;
+      block-size: 7px;
+      margin-inline: 4px 2px;
+      margin-block-start: -3px;
+      border: solid currentColor;
+      border-width: 0 1.5px 1.5px 0;
+      rotate: 45deg;
+    }
+    option { display: flex; gap: .75rem; white-space: normal; }
+    option:disabled { opacity: .55; }
+    option::checkmark { order: 1; margin-inline-start: auto; color: var(--accent); }
+    option[value=""]:first-child:not(:only-child) {
+      margin-block-end: .25rem;
+      border-block-end: 1px solid var(--line);
+    }
+  }
+}

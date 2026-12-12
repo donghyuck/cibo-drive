@@ -685,7 +685,8 @@ dialog.preview::backdrop {
 }
 .shell[data-appearance="night"]
   :is(.admin, .mcp-connections, .welcome, dialog)
-  :is(button, input, select, textarea) {
+  :is(button, input, select, textarea),
+.shell[data-appearance="night"] .svn-scope-panel .svn-directory-input {
   background-color: var(--surface);
   color: var(--ink);
   border-color: var(--line);

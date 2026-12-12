@@ -60,8 +60,8 @@ export function PluginDirectoryToolbar({ view, category, query, onView, onCatego
   }
 
   return <div className="plugin-directory-toolbar">
-    <div className="plugin-directory-search">
-      <Search size={18} aria-hidden />
+    <div className="plugin-directory-search icon-search-field">
+      <Search size={17} aria-hidden />
       <input ref={search} type="search" value={query} aria-label={label('플러그인 이름 검색', 'Search plugins')}
         placeholder={label('찾을 플러그인 이름 입력', 'Find a plugin by name')}
         onChange={(event) => onQuery(event.target.value)} />
@@ -70,7 +70,7 @@ export function PluginDirectoryToolbar({ view, category, query, onView, onCatego
       </button>}
     </div>
     <div className="plugin-directory-navigation">
-      <div ref={viewControls} className="plugin-view-toggle" role="group" aria-label={label('플러그인 보기', 'Plugin views')}>
+      <div ref={viewControls} className="plugin-view-toggle segmented-control" role="group" aria-label={label('플러그인 보기', 'Plugin views')}>
         <button type="button" aria-pressed={view === 'browse'} onClick={() => onView('browse')}>
           {label('둘러보기', 'Browse')}
         </button>
@@ -88,11 +88,11 @@ export function PluginDirectoryToolbar({ view, category, query, onView, onCatego
             closeCategoryMenu();
           }
         }}>
-        <summary ref={categoryTrigger}>
+        <summary className="choice-trigger" ref={categoryTrigger}>
           {label(selectedCategory.ko, selectedCategory.en)}
           <ChevronDown size={15} aria-hidden />
         </summary>
-        <div className="plugin-category-options" role="group" aria-label={label('플러그인 카테고리', 'Plugin category')}>
+        <div className="plugin-category-options choice-menu choice-options" role="group" aria-label={label('플러그인 카테고리', 'Plugin category')}>
           {categories.map((entry) => <button key={entry.id} type="button" aria-pressed={entry.id === category}
             onClick={() => {
               onCategory(entry.id);

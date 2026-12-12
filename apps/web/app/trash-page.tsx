@@ -49,7 +49,7 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
       </div>
     </WorkspaceHero>
     <div className="trash-content">
-    <div className="plugin-switch" role="group" aria-label="휴지통 보기">
+    <div className="plugin-switch segmented-control" role="group" aria-label="휴지통 보기">
       <button type="button" aria-pressed={view === 'team'} onClick={() => setView('team')}>팀 드라이브</button>
       <button type="button" aria-pressed={view === 'onedrive'} onClick={() => {setTarget(null); setView('onedrive');}}>개인 OneDrive</button>
     </div>

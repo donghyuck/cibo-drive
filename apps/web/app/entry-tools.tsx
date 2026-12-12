@@ -124,7 +124,7 @@ export function EntryTools({
         </header>
         <p className="item-context">{item.name}</p>
         {!restore && !moveFrom && (
-          <div className="entry-actions">
+          <div className="entry-actions segmented-control" role="group" aria-label="항목 관리 방식">
             {(['rename', 'move', 'trash'] as const).map((a) => (
               <button
                 type="button"

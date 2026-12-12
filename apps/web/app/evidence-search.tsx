@@ -285,8 +285,8 @@ export function EvidenceSearch({
             </div>
           </div>
           <div className="catalog-filters evidence-filters" id={filtersId+'-keywords'} hidden={!keywordsOpen}>
-            <input aria-label={label('검색 핵심 키워드','Search keywords')} placeholder={label('핵심 키워드','Keywords')} value={keyword} maxLength={48} onChange={e=>setKeyword(e.target.value)}/>
-            <input aria-label={label('검색 프로젝트','Search project')} placeholder={label('프로젝트 이름','Project name')} value={project} maxLength={80} onChange={e=>setProject(e.target.value)}/>
+            <input className="plain-search-input" aria-label={label('검색 핵심 키워드','Search keywords')} placeholder={label('핵심 키워드','Keywords')} value={keyword} maxLength={48} onChange={e=>setKeyword(e.target.value)}/>
+            <input className="plain-search-input" aria-label={label('검색 프로젝트','Search project')} placeholder={label('프로젝트 이름','Project name')} value={project} maxLength={80} onChange={e=>setProject(e.target.value)}/>
           </div>
         </div>
         {designPreview && !started && <button type="button" className="ux-example" onClick={e=>void search(e,'검수 기준을 비교해줘')}>예시 질문 · 검수 기준을 비교해줘</button>}

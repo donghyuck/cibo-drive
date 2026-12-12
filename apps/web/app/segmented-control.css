@@ -1,0 +1,73 @@
+/* Shared by mutually exclusive view, filter and tab controls in the design preview. */
+.design-preview-shell .design-preview-main .segmented-control[role] {
+  --segment-min-width: 4.6rem;
+  --segment-padding: .85rem;
+  display: inline-flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--field);
+
+  > button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .35rem;
+    flex: 1 1 auto;
+    min-inline-size: var(--segment-min-width);
+    inline-size: auto;
+    height: auto;
+    min-block-size: 34px;
+    margin: 0;
+    padding: 3px var(--segment-padding);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+  > button + button::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: 1px;
+    background: color-mix(in srgb, var(--ink) 16%, var(--field));
+    pointer-events: none;
+  }
+  > button:is([aria-pressed=true], [aria-selected=true]) {
+    background: var(--active);
+    color: var(--ink);
+    box-shadow: none;
+  }
+  @media (hover: hover) {
+    > button:enabled:hover { background: var(--hover); }
+    > button:enabled:is([aria-pressed=true], [aria-selected=true]):hover {
+      background: color-mix(in srgb, var(--active) 91%, var(--ink));
+    }
+  }
+  > button:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -3px;
+  }
+  &.segmented-control-icons {
+    --segment-min-width: 34px;
+    --segment-padding: 0;
+  }
+  &.segmented-control-icons svg {
+    inline-size: 16px;
+    block-size: 16px;
+  }
+  &[role=tablist] > button::after { content: none; }
+}

@@ -85,22 +85,6 @@
   max-width: 100%;
   color: var(--ink);
 }
-.plugin-directory-category > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 4px 11px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--field);
-  color: var(--ink);
-  list-style: none;
-  cursor: pointer;
-}
-.plugin-directory-category > summary::-webkit-details-marker { display: none; }
-.plugin-directory-category > summary:hover,
-.plugin-directory-category[open] > summary { background: var(--hover); }
 .plugin-category-options {
   position: absolute;
   z-index: 6;
@@ -108,32 +92,12 @@
   inset-block-start: calc(100% + 4px);
   display: grid;
   min-width: 10.5rem;
-  padding: .25rem;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: 0 6px 20px #0004;
 }
 .plugin-category-options > button {
   display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: .75rem;
-  min-height: 36px;
-  padding: .4rem .55rem;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  text-align: start;
 }
-.plugin-category-options > button:first-child {
-  margin-block-end: .25rem;
-  border-block-end: 1px solid var(--line);
-}
-.plugin-category-options > button:hover { background: var(--hover); }
-.plugin-category-options > button svg { color: var(--accent); }
 .plugin-directory {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -207,29 +171,6 @@
 }
 
 
-.plugin-view-toggle {
-  display: inline-flex;
-  width: max-content;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--field);
-}
-.plugin-view-toggle button {
-  min-height: 30px;
-  padding: 3px 12px;
-  border: 0;
-  border-radius: 999px;
-  color: var(--muted);
-  background: transparent;
-  white-space: nowrap;
-}
-.plugin-view-toggle button[aria-pressed=true] {
-  background: var(--active);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
 .plugin-directory .plugin-card .plugin-icon-control {
   display: inline-grid;
   place-items: center;
@@ -308,7 +249,6 @@
 }
 
 
-.plugin-view-toggle button,
 .plugin-directory-category,
 .plugin-directory[data-view=browse] > .plugin-directory-group > header h2 {
   font-size: 14px;
@@ -514,14 +454,19 @@
   .plugin-connection-chevron { grid-column: 3; grid-row: 1 / span 2; }
 }
 
+.drive-view:has(> .plugin-catalog-page) { container-type: inline-size; }
 .plugin-catalog-heading.workspace-hero {
   position: relative;
   isolation: isolate;
   min-height: 94px;
   padding: 14px clamp(12px, 3vw, 24px) calc(var(--plugin-hero-overlap) + 12px);
-  overflow: hidden;
-  border-radius: 12px;
+  overflow: visible;
+  border-radius: 0;
   color: #f4f5ed;
+}
+.drive-view > .plugin-catalog-page .plugin-catalog-heading .workspace-hero-backdrop {
+  inset-inline: calc((100% - 100cqw) / 2);
+  overflow: hidden;
 }
 .plugin-catalog-heading .workspace-hero-backdrop::after {
   background: linear-gradient(to bottom, transparent 60%, var(--canvas)), var(--hero-shade);
@@ -541,37 +486,6 @@
   border-radius: var(--plugin-button-radius);
 }
 .plugin-catalog-page :is(.plugin-card, .plugin-connect-dialog) .plugin-icon-control { border-radius: var(--plugin-button-radius); }
-.plugin-catalog-page .plugin-view-toggle {
-  --plugin-view-divider: color-mix(in srgb, var(--ink) 16%, var(--field));
-  gap: 0;
-  padding: 0;
-  overflow: hidden;
-}
-.plugin-catalog-page .plugin-view-toggle button {
-  border-radius: 0;
-  min-inline-size: 4.6rem;
-  min-height: var(--plugin-button-height);
-  padding-inline: .85rem;
-}
-@media (hover: hover) {
-  .plugin-catalog-page .plugin-view-toggle button[aria-pressed=false]:hover {
-    background-color: var(--hover);
-  }
-  .plugin-catalog-page .plugin-view-toggle button[aria-pressed=true]:hover {
-    background-color: color-mix(in srgb, var(--active) 91%, var(--ink));
-  }
-}
-/* Keep the joint visible in both selected states without adding a text character. */
-.plugin-catalog-page .plugin-view-toggle button + button { position: relative; }
-.plugin-catalog-page .plugin-view-toggle button + button::before {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 0;
-  width: 1px;
-  background: var(--plugin-view-divider);
-  pointer-events: none;
-}
 .plugin-catalog-page .plugin-settings-card .plugin-actions button:not([data-remove]) + button[data-remove] {
   position: relative;
   margin-inline-start: 9px;
@@ -585,8 +499,6 @@
   background: var(--control-line);
   pointer-events: none;
 }
-.plugin-catalog-page .plugin-view-toggle button[aria-pressed=true] { box-shadow: none; }
-.plugin-catalog-page .plugin-view-toggle button:focus-visible { outline-offset: -3px; }
 .plugin-catalog-page .plugin-connect-dialog .plugin-connect-primary {
   min-height: 44px;
   background: var(--active);

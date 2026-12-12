@@ -332,7 +332,7 @@ export function PdfReader({
             void search();
           }}
         >
-          <input
+          <input className="plain-search-input"
             type="search"
             aria-label="PDF 문서 내 검색"
             value={query}
