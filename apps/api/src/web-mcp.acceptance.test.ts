@@ -773,7 +773,6 @@ test(
     await folderSearch.route('**/api/personal-svn/qa/directories?*',route=>route.fulfill({json:{directories:['trunk']}}));
     await providers.getByRole('button',{name:/SVN/}).click();
     await availability.getByRole('group',{name:'리포지토리 선택'}).getByRole('button',{name:/project/}).click();
-    await availability.getByRole('button',{name:'다음',exact:true}).click();
     await availability.getByRole('heading',{name:'동기화 폴더 선택'}).waitFor();
     const pickerHeight=await availability.evaluate(el=>el.getBoundingClientRect().height);
     await availability.getByRole('button',{name:'trunk',exact:true}).click();

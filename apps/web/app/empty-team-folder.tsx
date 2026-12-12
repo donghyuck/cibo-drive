@@ -20,7 +20,7 @@ function repositoryName(address:string) {
   } catch { return address; }
 }
 
-function RepositoryPicker({folderId,saved,onSave}:{folderId:string;saved:SyncSettings|null;onSave:(value:SyncSettings)=>void}) {
+function RepositoryPicker({folderId,saved,onSave,importing=false}:{folderId:string;importing?:boolean;saved:SyncSettings|null;onSave:(value:SyncSettings)=>void}) {
   const {label}=useDriveLocale();
   const [svn,setSvn]=useState(Boolean(saved));
   const [menu,setMenu]=useState<'provider'|'repo'|null>(saved?null:'provider');
@@ -37,7 +37,7 @@ function RepositoryPicker({folderId,saved,onSave}:{folderId:string;saved:SyncSet
     if(!selected || path===null || saving)return;
     setSaving(true);setSaveError('');
     try{
-      const response=await api('personal-svn/folders/'+folderId+'/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId:selected.id,path,...rights})});
+      const response=await api('personal-svn/folders/'+folderId+(importing?'/import':'/settings'),{method:importing?'POST':'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId:selected.id,path,...rights})});
       onSave(response.settings);
     }catch(reason){setSaveError((reason as Error).message)}finally{setSaving(false)}
   }
@@ -56,15 +56,15 @@ function RepositoryPicker({folderId,saved,onSave}:{folderId:string;saved:SyncSet
     if(menu==='repo')repoTrigger.current?.focus();
   },[menu]);
   const logo=(icon:string)=><img src={'/providers/'+icon+'.svg'} alt="" width={18} height={18} data-provider={icon}/>;
-  function toggle(next:'provider'|'repo') {setStep(1);setSaveError('');setMenu(menu===next?null:next)}
+  function toggle(next:'provider'|'repo') {setStep(selected?2:1);setSaveError('');setMenu(menu===next?null:next)}
   return <div className="repository-picker" onKeyDown={e=>{
     if(e.key==='Escape'&&menu){e.preventDefault();e.stopPropagation();(menu==='repo'?repoTrigger:providerTrigger).current?.focus();setMenu(null)}
   }}>
     <nav aria-label={label('저장소 연결 경로','Repository connection path')}>
-      <button ref={providerTrigger} type="button" aria-controls={prefix+'p'} aria-expanded={menu==='provider'} onClick={()=>toggle('provider')}>
+      <button ref={providerTrigger} disabled={saving} type="button" aria-controls={prefix+'p'} aria-expanded={menu==='provider'} onClick={()=>toggle('provider')}>
         {svn?logo('subversion'):<Link2 size={16}/>} {svn?'SVN':label('저장소','Provider')}<ChevronDown size={15}/>
       </button><ChevronRight size={15} aria-hidden/>
-      <button ref={repoTrigger} type="button" disabled={!svn} aria-controls={prefix+'r'} aria-expanded={menu==='repo'} onClick={()=>toggle('repo')}>
+      <button ref={repoTrigger} type="button" disabled={!svn||saving} aria-controls={prefix+'r'} aria-expanded={menu==='repo'} onClick={()=>toggle('repo')}>
         <GitBranch size={16}/><span>{selected?repositoryName(selected.address):label('리포지토리','Repository')}</span><ChevronDown size={15}/>
       </button>
     </nav>
@@ -76,7 +76,7 @@ function RepositoryPicker({folderId,saved,onSave}:{folderId:string;saved:SyncSet
       {error?<><p role="alert">{label('리포지토리를 불러오지 못했습니다.','Could not load repositories.')}</p><button type="button" onClick={()=>{setError(false);setAttempt(n=>n+1)}}>{label('다시 시도','Retry')}</button></>
         :!repos?<p role="status">{label('불러오는 중…','Loading…')}</p>
         :!repos.length?<p>{label('플러그인에서 SVN 리포지토리를 먼저 등록하세요.','Register an SVN repository in Plugins first.')}</p>
-        :repos.map(repo=><button type="button" key={repo.id} aria-pressed={selected?.id===repo.id} onClick={()=>{if(repo.id!==selected?.id){setPath(null);setRights({create:false,update:false,delete:false})}setSelected(repo);setMenu(null);repoTrigger.current?.focus()}}>
+        :repos.map(repo=><button type="button" key={repo.id} aria-pressed={selected?.id===repo.id} onClick={()=>{if(repo.id!==selected?.id){setPath(null);setRights({create:false,update:false,delete:false})}setSelected(repo);setStep(2);setMenu(null);repoTrigger.current?.focus()}}>
           <GitBranch size={16}/><span><strong>{repositoryName(repo.address)}</strong><small>{repo.address}{repo.username?' · '+repo.username:''}</small></span>{selected?.id===repo.id&&<Check size={16}/>}</button>)}
     </div>}
     {selected&&!menu&&<>
@@ -85,15 +85,28 @@ function RepositoryPicker({folderId,saved,onSave}:{folderId:string;saved:SyncSet
       </section>}
       {step===3&&<section><h3>{label('동기화 권한','Sync permissions')}</h3><p className="svn-path">{selected.address.replace(/\/$/,'')}/{path}</p>
         <p>{label('동기화할 때 허용할 작업을 선택하세요. 모두 끄면 모든 변경을 차단합니다.','Choose allowed sync operations. Turn all off to block all changes.')}</p>
+        {importing&&<p>{label('현재 위치에 생성할 폴더','Folder to create here')} · <strong>{path?path.split('/').pop():repositoryName(selected.address)}</strong></p>}
         <fieldset className="svn-rights" disabled={saving}><legend>{label('허용할 작업','Allowed operations')}</legend>
         {(['create','update','delete'] as const).map((action,i)=><label key={action}><input type="checkbox" checked={rights[action]}
           onChange={e=>setRights({...rights,[action]:e.target.checked})}/>{label(['생성','변경','삭제'][i],['Create','Update','Delete'][i])}</label>)}</fieldset></section>}
       {saveError&&<p role="alert">{saveError}</p>}
-      <footer>{step>1&&<button disabled={saving} type="button" onClick={()=>{setSaveError('');setStep(step===3?2:1)}}>{label('이전','Back')}</button>}
+      <footer>{step>1&&<button disabled={saving} type="button" onClick={()=>{setSaveError('');if(step===3)setStep(2);else setMenu('repo')}}>{label('이전','Back')}</button>}
         <button className="primary" type="button" disabled={saving||(step===2&&path===null)} onClick={()=>step===3?void persist():setStep(step===1?2:3)}>
-          {step===3?label('설정 저장','Save settings'):label('다음','Next')}{step<3&&<ChevronRight size={15}/>}</button></footer></>}
+          {step===3?(importing?label('폴더 생성 및 연결','Create folder and connect'):label('설정 저장','Save settings')):label('다음','Next')}{step<3&&<ChevronRight size={15}/>}</button></footer></>}
 
   </div>;
+}
+
+export function ImportRepositoryDialog({folderId,close,complete}:{folderId:string;close:()=>void;complete:()=>void}){
+  const {label}=useDriveLocale();
+  const ref=useRef<HTMLDialogElement>(null);
+  const title=useId();
+  useEffect(()=>{const dialog=ref.current;dialog?.showModal();return ()=>dialog?.close()},[]);
+  return <dialog ref={ref} className="folder-repository-status" aria-labelledby={title} onCancel={event=>{event.preventDefault();close()}}>
+    <header><h2 id={title}>{label('외부 저장소에서 가져오기','Import from external repository')}</h2>
+      <CloseButton autoFocus label={label('닫기','Close')} onClick={close}/></header>
+    <RepositoryPicker folderId={folderId} saved={null} importing onSave={complete}/>
+  </dialog>;
 }
 
 export function EmptyTeamFolder({upload,busy,folderId,empty}:{upload:()=>void;busy:boolean;folderId:string;empty:boolean}) {

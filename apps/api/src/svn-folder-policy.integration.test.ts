@@ -46,6 +46,16 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   actor.role='editor';actor.space_id=2;assert.equal((await fetch(target)).status,404);
   actor.space_id=1;assert.equal((await put({...policy,create:false,update:true})).status,200);
   assert.equal((await (await fetch(target)).json()).settings.delete,false);
+  const importTo=(parent:string,body:typeof policy)=>fetch(origin+'/folders/'+parent+'/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const imported=await importTo(root,{...policy,path:'trunk/docs'});
+  assert.equal(imported.status,201);
+  const child=(await imported.json()).folderId;
+  const stored=(await db.query('SELECT a.artcl_nm,a.up_artcl_idntfr,a.storage_id,p.directory,p.allow_create,p.allow_update,p.allow_delete FROM doc_artcl a JOIN svn_folder_policy p ON a.artcl_idntfr=p.folder_id WHERE a.artcl_idntfr=$1',[child])).rows[0];
+  assert.equal(stored.artcl_nm,'docs');assert.equal(stored.up_artcl_idntfr,root);assert.equal(stored.directory,'trunk/docs');
+  assert.deepEqual([stored.allow_create,stored.allow_update,stored.allow_delete],[true,false,false]);
+  assert.equal((await importTo(root,policy)).status,409);
+  assert.equal((await importTo(root,{...policy,path:'missing'})).status,422);
+  assert.equal((await db.query("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm='missing'",[root])).rowCount,0);
   actor.id=randomUUID();assert.equal((await put(policy)).status,404);
   actor.id=account;await db.query('DELETE FROM personal_svn_connection WHERE id=$1',[id]);
   assert.equal((await (await fetch(target)).json()).settings,null);
