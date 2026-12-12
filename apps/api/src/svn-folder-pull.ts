@@ -58,17 +58,17 @@ export function svnFolderPull(settings:Pick<Settings,'db'|'serverEnv'|'s3'|'buck
     if(!row)throw new HttpError(403,'연결 소유자 및 팀 편집 권한이 필요합니다.');
     return row;
   }
-  async function localItems(client:pg.Pool|pg.PoolClient,id:string,space:number,includeHidden:boolean){
+  async function localItems(client:pg.Pool|pg.PoolClient,id:string,space:number,includeHidden:boolean,includeSubfolders:boolean){
     const {rows}=await client.query<Local>(`WITH RECURSIVE items AS (
       SELECT a.artcl_idntfr AS id,a.artcl_nm::text AS path,a.s3_objt_key IS NULL AS folder,a.cn_ver_no AS revision,a.file_sha256 AS hash,
         EXISTS(SELECT 1 FROM svn_folder_policy p WHERE p.folder_id=a.artcl_idntfr) AS nested
         FROM doc_artcl a WHERE a.up_artcl_idntfr=$1 AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL AND ($3::boolean OR left(a.artcl_nm,1)<>'.') AND ${storageOwnedBy('a.storage_id','$2')}
       UNION ALL SELECT a.artcl_idntfr,i.path||'/'||a.artcl_nm,a.s3_objt_key IS NULL,a.cn_ver_no,a.file_sha256,
         EXISTS(SELECT 1 FROM svn_folder_policy p WHERE p.folder_id=a.artcl_idntfr)
-        FROM doc_artcl a JOIN items i ON a.up_artcl_idntfr=i.id WHERE i.folder AND NOT i.nested AND a.doc_space_idntfr=$2
+        FROM doc_artcl a JOIN items i ON a.up_artcl_idntfr=i.id WHERE $4::boolean AND i.folder AND NOT i.nested AND a.doc_space_idntfr=$2
         AND a.del_grp_idntfr IS NULL AND ($3::boolean OR left(a.artcl_nm,1)<>'.') AND ${storageOwnedBy('a.storage_id','$2')})
       SELECT i.*,i.folder AND EXISTS(SELECT 1 FROM doc_artcl child WHERE child.up_artcl_idntfr=i.id AND child.del_grp_idntfr IS NULL) AS "hasChildren"
-      FROM items i LIMIT 2001`,[id,space,includeHidden]);
+      FROM items i LIMIT 2001`,[id,space,includeHidden,includeSubfolders]);
     if(rows.length>2000)throw new HttpError(413,'팀 폴더 범위가 너무 큽니다.');
     return rows.sort(sortPaths);
   }
@@ -81,6 +81,8 @@ export function svnFolderPull(settings:Pick<Settings,'db'|'serverEnv'|'s3'|'buck
     if(apply&&!/^[a-f0-9]{64}$/.test(String(req.body?.token??'')))throw new HttpError(400,'변경 목록을 먼저 확인하세요.');
     const includeHidden=req.body?.includeHidden===undefined?false:req.body.includeHidden;
     if(typeof includeHidden!=='boolean')throw new HttpError(400,'숨김 항목 포함 여부를 확인하세요.');
+    const includeSubfolders=req.body?.includeSubfolders===undefined?true:req.body.includeSubfolders;
+    if(typeof includeSubfolders!=='boolean')throw new HttpError(400,'하위 폴더 포함 여부를 확인하세요.');
     if(active>=2)throw new HttpError(429,'동기화 요청을 처리 중입니다. 잠시 후 다시 시도하세요.');
     active++;
     const staged:StoredObject[]=[];
@@ -90,10 +92,10 @@ export function svnFolderPull(settings:Pick<Settings,'db'|'serverEnv'|'s3'|'buck
       const link=await policy(settings.db,folderId,actor,session);
       const secret=openSecret(settings.serverEnv??process.env,JSON.stringify(['personal-svn',actor.id,link.id,link.address,link.username]),link.sealed_password);
       const repo=source(link.address,link.directory,link.username,z.string().parse(secret));
-      const visible=(item:{path:string})=>includeHidden||!hiddenPath(item.path);
-      const list=async()=>(await repo.list(includeHidden)).filter(visible).sort(sortPaths);
-      const remote=await list(),local=await localItems(settings.db,folderId,actor.space_id,includeHidden);
-      const key=(p:typeof link,items:Local[])=>signature([folderId,includeHidden,p.id,p.directory,p.create,p.update,p.delete,p.baseline,remote,items]);
+      const visible=(item:{path:string;folder:boolean})=>(includeHidden||!hiddenPath(item.path)) && (includeSubfolders||(!item.folder&&!item.path.includes('/')));
+      const list=async()=>(await repo.list(includeHidden,includeSubfolders)).filter(visible).sort(sortPaths);
+      const remote=await list(),local=await localItems(settings.db,folderId,actor.space_id,includeHidden,includeSubfolders);
+      const key=(p:typeof link,items:Local[])=>signature([folderId,includeHidden,includeSubfolders,p.id,p.directory,p.create,p.update,p.delete,p.baseline,remote,items]);
       const token=key(link,local),changes=planPull(remote,local,(link.baseline as Base[]).filter(visible),link);
       // Only this explicitly displayed batch can be applied.
       const batch:Change[]=[];let bytes=0;
@@ -111,7 +113,7 @@ export function svnFolderPull(settings:Pick<Settings,'db'|'serverEnv'|'s3'|'buck
         await lockSpace(client,actor.space_id);
         const root=await folder(client,folderId,actor.space_id,true);
         await requireStorageWrite(client,root.storage_id,actor.space_id);
-        const current=await policy(client,folderId,actor,session,true),fresh=await localItems(client,folderId,actor.space_id,includeHidden);
+        const current=await policy(client,folderId,actor,session,true),fresh=await localItems(client,folderId,actor.space_id,includeHidden,includeSubfolders);
         if(key(current,fresh)!==token)throw new HttpError(409,'폴더 또는 권한이 변경되었습니다. 다시 확인하세요.');
         const dest=byPath(fresh),baseline=byPath<Base>(current.baseline);
         for(const c of batch){

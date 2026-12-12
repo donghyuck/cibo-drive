@@ -76,13 +76,14 @@ export function svnPullSource(address:string,root:string,username:string,passwor
   const headers:Record<string,string>=username?{Authorization:'Basic '+Buffer.from(username+':'+password).toString('base64')}:{};
   const target=(relative:string)=>directoryUrl(address,[root,relative].filter(Boolean).join('/'));
   return {
-    async list(includeHidden=false){
+    async list(includeHidden=false,includeSubfolders=true){
       const queue=[''],result:SourceItem[]=[];
       for(let index=0;index<queue.length;index++){
         const parent=queue[index],url=target(parent);
         const response=await requestSvnHistory(url,{method:'PROPFIND',signal,headers:{...headers,Depth:'1','Content-Type':'application/xml'},body:'<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getetag/><D:getcontentlength/></D:prop></D:propfind>'});
         if(response.status!==207)throw new HttpError(422,'SVN 폴더의 읽기 권한과 경로를 확인하세요.');
         for(const [name,props] of parseListing((await body(response,2*1024*1024)).toString('utf8'),url,includeHidden)){
+          if(props.folder&&!includeSubfolders)continue;
           const path=parent?parent+'/'+name:name;
           if(result.length>=1000||path.split('/').length>24)throw new HttpError(413,'더 작은 SVN 하위 폴더를 선택하세요 (최대 1,000개 항목).');
           result.push({path,...props});if(props.folder)queue.push(path);

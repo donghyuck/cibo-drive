@@ -78,8 +78,8 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   assert.equal((await importTo(root,policy)).status,409);
   assert.equal((await importTo(root,{...policy,path:'missing'})).status,422);
   assert.equal((await db.query("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm='missing'",[root])).rowCount,0);
-  const preview=async(includeHidden?:boolean)=>{const r=await fetch(origin+'/sync/'+child+'/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({includeHidden})});assert.equal(r.status,200);return r.json()};
-  const apply=(token:string,includeHidden?:boolean)=>fetch(origin+'/sync/'+child+'/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,includeHidden})});
+  const preview=async(includeHidden?:boolean,includeSubfolders?:boolean)=>{const r=await fetch(origin+'/sync/'+child+'/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({includeHidden,includeSubfolders})});assert.equal(r.status,200);return r.json()};
+  const apply=(token:string,includeHidden?:boolean,includeSubfolders?:boolean)=>fetch(origin+'/sync/'+child+'/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,includeHidden,includeSubfolders})});
   remote=[{path:'sub',folder:true,etag:'',size:0},{path:'sub/test.md',folder:false,etag:'1',size:content.length}];
   let plan=await preview();assert.equal(plan.batch.length,2);
   assert.equal((await apply(plan.token)).status,200);
@@ -122,6 +122,15 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   plan=await preview();assert.deepEqual(plan.batch,['guard']);assert.equal(plan.items.length,4);
   assert.equal((await apply(plan.token,true)).status,409);
   plan=await preview(true);assert.equal(plan.batch.length,5);assert.equal((await apply(plan.token,true)).status,200);
+  const rootFiles=await preview(true,false);
+  assert.deepEqual(rootFiles.items.map((i:{path:string})=>i.path),['.env']);
+  assert.equal(rootFiles.changes.length,0);
+  assert.equal((await apply(rootFiles.token,true,true)).status,409);
+  const shallow=await preview(false,false);
+  assert.equal(shallow.items.length,0);
+  assert.equal(shallow.changes.length,0); // Existing managed subtrees must never become deletions.
+  assert.equal((await apply(shallow.token,false,false)).status,200);
+  assert.equal((await preview(true,true)).changes.length,0);
   remote=visibleRemote;
   plan=await preview();assert.equal(plan.items.length,3);assert.equal(plan.batch.length,0);
   assert.deepEqual(plan.changes.map((c:{path:string})=>c.path),['guard']); // Hidden children protect their visible parent from recursive trash.
