@@ -599,10 +599,27 @@
 .workspace .empty-folder-actions .primary {background:var(--accent);color:var(--on-accent);border-color:transparent}
 .folder-repository-status {position:fixed;inset:0;box-sizing:border-box;width:min(28rem,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;margin:auto;padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);text-align:start}
 .folder-repository-status::backdrop {background:#0007}
-.folder-repository-status header {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.folder-repository-status header {padding-inline-end:40px}
+.workspace .folder-repository-status > header > .workspace-close {
+  position:absolute;inset-block-start:12px;inset-inline-end:14px;margin:0;
+}
 .folder-repository-status header h2 {margin:0;font-size:1.12rem}
 .folder-repository-status ul {display:grid;gap:6px;margin:12px 0 0;padding:0;list-style:none}
 .folder-repository-status li {display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:9px;padding:10px}
 .folder-repository-status li span {margin-inline-start:auto;color:var(--muted);font-size:.82rem}
 .folder-repository-status img {object-fit:contain}
 [data-appearance=night] .folder-repository-status [data-provider=github] {filter:invert(1)}
+.repository-picker {margin-top:18px}
+.repository-picker nav {display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted)}
+.repository-picker button {display:inline-flex;align-items:center;gap:7px;margin:0;min-height:34px;color:var(--ink)}
+.repository-picker nav button {min-width:0;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--field)}
+.repository-picker nav button span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.repository-picker svg,.repository-picker img {flex:none}
+.repository-options {margin:5px 0 0;width:fit-content;min-width:min(16rem,100%);max-width:100%;max-height:40dvh;overflow:auto;padding:4px;border-radius:12px;border:1px solid var(--line);background:var(--surface);box-shadow:0 6px 20px #0002}
+.repository-options button {width:100%;padding:6px 9px;border:0;border-radius:7px;text-align:start;background:transparent}
+.repository-options button:enabled:is(:hover,[aria-pressed=true]) {background:var(--active)}
+.repository-options button:disabled {filter:grayscale(1);opacity:.55;cursor:not-allowed}
+.repository-options button span {flex:1;min-width:0;overflow-wrap:anywhere}
+.repository-options small {display:block;color:var(--muted)}
+.repository-picker footer {display:flex;justify-content:flex-end;margin-top:16px}
+.repository-review {margin-top:16px;overflow-wrap:anywhere}
