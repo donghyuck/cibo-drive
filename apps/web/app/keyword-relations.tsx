@@ -63,7 +63,7 @@ export function KeywordRelations({folderId,revision,selected,paired,onTopic,onPa
                 {leaves.map((leaf,j)=><path key={j} className="map-twig" d={curve(node,leaf)}/>)}
               </svg>
               {item?<button type="button" className="map-pill" style={pos(node)} aria-pressed={item.shared?paired===item.key:undefined}
-                title={item.label} onClick={()=>item.shared?onPair(paired===item.key?'':item.label):onTopic(item.label)}>
+                title={item.shared ? label(`${item.label} · 함께 태깅된 문서 ${item.shared}개 보기`,`${item.label} · Show ${item.shared} jointly tagged documents`) : label(item.label+' · 이 주제로 이동',item.label+' · Switch to this topic')} onClick={()=>item.shared?onPair(paired===item.key?'':item.label):onTopic(item.label)}>
                 <span>{item.label}</span><small>{item.shared||item.count}</small></button>:<span className="map-pill" style={pos(node)}/>}
               {leaves.map((leaf,j)=>children[j]?<button type="button" key={children[j].key} className="map-pill map-leaf" style={pos(leaf)}
                 title={children[j].label} onClick={()=>onTopic(children[j].label)}><span>{children[j].label}</span><small>{children[j].count}</small></button>:

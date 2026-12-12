@@ -469,7 +469,7 @@ test(
     assert.ok(rail && rail.y===0);
     const fileScope = editor.getByRole('combobox',{name:'파일 검색 범위'});
     await button(editor,'검색 필터').click();
-    assert.equal(await fileScope.evaluate(el=>getComputedStyle(el).appearance),'none');
+    assert.equal(await fileScope.evaluate(el=>getComputedStyle(el).borderRadius),'999px');
     const folderHero = editor.locator('.folder-top.workspace-hero');
     await folderHero.getByRole('heading',{name:'팀 문서 공간',exact:true}).waitFor();
     assert.equal(await folderHero.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
@@ -577,10 +577,10 @@ test(
     await mobileScope.selectOption('folder');
     await mobileFilters.click();
     await mobileGuide.click();
-    const mobileGuideContent = editor.getByRole('region',{name:'ChatGPT 첫 질문'});
+    const mobileGuideContent = editor.getByRole('dialog',{name:'첫 질문',exact:true});
     await mobileGuideContent.getByRole('link',{name:'ChatGPT에서 연결'}).waitFor();
-    assert.equal(await mobileGuide.getAttribute('aria-expanded'),'true');
-    await mobileGuide.click();
+    assert.ok(await mobileGuideContent.evaluate(el=>el.matches(':modal')));
+    await mobileGuideContent.getByRole('button',{name:'닫기',exact:true}).click();
     assert.equal(await mobileGuide.getAttribute('aria-expanded'),'false');
     assert.equal(await mobileGuideContent.getByRole('link',{name:'ChatGPT에서 연결'}).isVisible(),false);
     let previewDownloads = 0;
@@ -676,9 +676,9 @@ test(
     assert.equal(await editor.locator('.workspace .items:not(.grid)').evaluate(el=>getComputedStyle(el).borderStyle),'solid');
     await editor.setViewportSize({ width: 1400, height: 900 });
     await button(editor, '격자 보기').click();
-    const guide=editor.getByRole('region',{name:'ChatGPT 첫 질문'});
-    assert.equal(await guide.getByRole('button',{name:'첫 질문'}).getAttribute('aria-expanded'),'false');
-    await guide.getByRole('button',{name:'첫 질문'}).click();
+    const guide=editor.getByRole('dialog',{name:'첫 질문',exact:true});
+    assert.equal(await editor.getByRole('button',{name:'첫 질문',exact:true}).getAttribute('aria-expanded'),'false');
+    await editor.getByRole('button',{name:'첫 질문',exact:true}).click();
     await guide.getByText('본문과 색인을 준비하고 있습니다.').waitFor();
     await extractNext(
       db,
@@ -715,7 +715,7 @@ test(
     await setting(owner,'색인 및 사용량');
     const systemScope = button(owner,'시스템 색인 및 사용량');
     if (await systemScope.isVisible()) await systemScope.click();
-    await guide.getByRole('button',{name:'첫 질문'}).click();
+    await editor.getByRole('button',{name:'첫 질문',exact:true}).click();
     await guide.getByText('문서 처리가 실패했습니다. 관리자에게 재처리를 요청하세요.').waitFor();
     await owner.getByText('Embedding HTTP 429', { exact: true }).waitFor();
     await button(owner, existing + ' 재시도').click();
@@ -733,7 +733,7 @@ test(
     assert.ok(await modelFilter.inputValue());
     await editor.reload();
     await openTeamDrive(editor);
-    await guide.getByRole('button',{name:'첫 질문'}).click();
+    await editor.getByRole('button',{name:'첫 질문',exact:true}).click();
     await guide.getByText('질문 가능',{exact:true}).waitFor();
     assert.match((await guide.innerText()),/파일 ID .*핵심 세 가지/);
     const ask = guide.getByRole('link',{name:'질문 복사하고 ChatGPT 열기'});
@@ -749,6 +749,7 @@ test(
     await newTab.close();
     await editor.bringToFront();
     await guide.getByRole('button',{name:'복사됨'}).waitFor();
+    await guide.getByRole('button',{name:'닫기',exact:true}).click();
     assert.match(await editor.evaluate(()=>navigator.clipboard.readText()),/파일 ID [\da-f-]{36}인 문서/);
     await ctx.unroute(pluginPage);
     await setting(owner,'사용자 및 권한');
@@ -1547,19 +1548,18 @@ test(
     await button(taxonomySearch,'목록 새로고침').click();
     await nestedHit.waitFor();
     assert.ok(await keywordPick.isChecked());
-    const sharedNode = taxonomySearch.locator('.topic-map-node').filter({hasText:'같은 자료'});
+    const sharedNode = taxonomySearch.locator('button.map-pill').filter({hasText:'같은 자료'});
     await sharedNode.hover();
-    await sharedNode.getByRole('tooltip').filter({hasText:'함께 태깅된 문서 1개 보기'}).waitFor();
+    assert.match(await sharedNode.getAttribute('title')??'',/함께 태깅된 문서 1개 보기/);
     await sharedNode.click();
     await taxonomySearch.getByRole('status').filter({hasText:' + 같은 자료'}).waitFor();
     assert.equal(await sharedNode.getAttribute('aria-pressed'),'true');
     assert.equal(await keywordPick.isChecked(),false);
     await taxonomySearch.setViewportSize({width:390,height:844});
-    const sharedList=taxonomySearch.locator('.topic-relation-list').getByRole('button',{name:/같은 자료/});
-    await sharedList.waitFor();
-    assert.equal(await sharedNode.isVisible(),false);
-    await sharedList.click();
-    assert.equal(await sharedList.getAttribute('aria-pressed'),'false');
+    await sharedNode.scrollIntoViewIfNeeded();
+    assert.ok(await sharedNode.isVisible());
+    await sharedNode.click();
+    assert.equal(await sharedNode.getAttribute('aria-pressed'),'false');
     assert.ok(await explorer.locator('.keyword-discovery').evaluate(element=>element.scrollWidth<=element.clientWidth+1));
     assert.ok(await taxonomySearch.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await explorer.getByRole('combobox',{name:/검색 범위/}).selectOption('space');
