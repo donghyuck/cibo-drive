@@ -762,6 +762,15 @@ test(
     await folderSearch.getByRole('searchbox',{name:'파일 이름 또는 폴더 검색'}).fill(destination);
     await folderSearch.getByRole('button',{name:new RegExp(destination)}).click();
     await folderSearch.getByRole('heading',{name:destination,level:1,exact:true}).waitFor();
+    const emptyFolder = folderSearch.locator('.empty-team-folder');
+    await emptyFolder.getByRole('button',{name:'파일 업로드',exact:true}).waitFor();
+    await emptyFolder.getByRole('button',{name:'저장소 연결 현황',exact:true}).click();
+    const availability = folderSearch.getByRole('dialog',{name:'저장소 연결',exact:true});
+    for (const provider of ['SVN','GitLab','GitHub']) {
+      await availability.getByRole('listitem').filter({hasText:provider}).getByText('준비 중',{exact:true}).waitFor();
+    }
+    assert.equal(await availability.getByRole('button').count(),1);
+    await availability.getByRole('button',{name:'닫기',exact:true}).click();
     const folderArt = folderSearch.locator('.folder-top.workspace-hero [data-scene="drive"] img');
     await folderArt.waitFor({state:'visible'});
     const artSource = await folderArt.getAttribute('src');

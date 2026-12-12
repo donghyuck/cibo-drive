@@ -40,6 +40,7 @@ import { EntryTools, type DriveItem } from './entry-tools';
 import { TrashPage } from './trash-page';
 import { MoveConfirmation, type MoveRequest } from './move-confirmation';
 import { EvidenceSearch, type EvidenceHit } from './evidence-search';
+import { EmptyTeamFolder } from './empty-team-folder';
 import { FirstQuestion } from './first-question';
 import {recordRecentDocument} from './recent-documents';
 import { FilePreview } from './file-preview';
@@ -1060,7 +1061,8 @@ export function FileBrowser({
               })}
             </ul>
           </>
-        ) : (
+        ) : teamFolder && writable && current.parent_id && !folder.entries.length && !searchQuery && !appliedFilterCount
+          ? <EmptyTeamFolder busy={busy} upload={()=>picker.current?.click()}/> : (
           <div className="empty">
             <span className="empty-icon">
               {searchQuery ? <Search /> : <FolderIcon />}
