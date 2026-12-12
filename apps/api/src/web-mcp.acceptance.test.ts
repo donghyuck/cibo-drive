@@ -764,7 +764,7 @@ test(
     await folderSearch.getByRole('heading',{name:destination,level:1,exact:true}).waitFor();
     const emptyFolder = folderSearch.locator('.empty-team-folder');
     await emptyFolder.getByRole('button',{name:'파일 업로드',exact:true}).waitFor();
-    await emptyFolder.getByRole('button',{name:'저장소 연결',exact:true}).click();
+    await emptyFolder.getByRole('button',{name:'저장소 연결 현황',exact:true}).click();
     const availability = folderSearch.getByRole('dialog',{name:'저장소 연결',exact:true});
     for (const provider of ['SVN','GitLab','GitHub']) {
       await availability.getByRole('listitem').filter({hasText:provider}).getByText('준비 중',{exact:true}).waitFor();

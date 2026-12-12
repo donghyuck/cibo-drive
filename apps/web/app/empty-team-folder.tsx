@@ -19,7 +19,7 @@ export function EmptyTeamFolder({upload,busy}:{upload:()=>void;busy:boolean}) {
     <p>{label('파일을 여기에 끌어 놓거나 업로드하세요.','Drop files here or choose files to upload.')}</p>
     <div className="empty-folder-actions">
       <button type="button" className="primary" disabled={busy} onClick={upload}><Upload size={15} aria-hidden/>{label('파일 업로드','Upload files')}</button>
-      <button type="button" aria-haspopup="dialog" onClick={()=>dialog.current?.showModal()}><Link2 size={15} aria-hidden/>{label('저장소 연결','Connect repository')}</button>
+      <button type="button" aria-haspopup="dialog" aria-label={label('저장소 연결 현황','Repository connection availability')} onClick={()=>dialog.current?.showModal()}><Link2 size={15} aria-hidden/>{label('저장소 연결','Connect repository')}<small>{label('준비 중','Coming soon')}</small></button>
     </div>
     <dialog className="folder-repository-status" ref={dialog} aria-labelledby={title}>
       <header><h2 id={title}>{label('저장소 연결','Connect repository')}</h2>
