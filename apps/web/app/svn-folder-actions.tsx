@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {RefreshCw,Settings2,FileText,Folder} from 'lucide-react';
+import {ArrowRight,GitBranch,RefreshCw,Settings2,FileText,Folder} from 'lucide-react';
 import {api,post} from './drive-api';
 import {RepositoryPicker} from './empty-team-folder';
 import type {SyncSettings} from './svn-directory-picker';
@@ -15,24 +15,27 @@ function SyncInventory({plan}:{plan:Preview}){
   const changes=new Map(plan.changes.map(c=>[c.path,c]));
   const queued=new Set(plan.batch);
   const items=plan.items?[...plan.items,...plan.changes.filter(c=>c.action==='delete')]:plan.changes;
+  const priority=(path:string)=>queued.has(path)?0:changes.has(path)?1:2;
+  items.sort((a,b)=>priority(a.path)-priority(b.path)||a.path.localeCompare(b.path));
   if(!items.length)return <p>{label('파일이 없습니다.','No files.')}</p>;
-  return <div className="sync-inventory"><table aria-label={label('동기화 파일 목록','Sync file list')}><thead><tr>
+  return <div className="sync-inventory" role="region" aria-label={label('동기화 파일 목록 스크롤','Scrollable sync file list')} tabIndex={0}><table aria-label={label('동기화 파일 목록','Sync file list')}><thead><tr>
     <th>{label('이름','Name')}</th><th>{label('크기','Size')}</th><th>{label('상태','Status')}</th>
   </tr></thead><tbody>{items.map(item=>{
     const change=changes.get(item.path),cut=item.path.lastIndexOf('/');
     const status=!change?label('최신','Current'):change.reason??(!queued.has(item.path)?label('다음 차례','Next batch'):
       {create:label('생성','Create'),update:label('변경','Update'),delete:label('휴지통 이동','Move to trash')}[change.action]);
     return <tr key={item.path}><td><div>{item.folder?<Folder size={16}/>:<FileText size={16}/>}<span>{item.path.slice(cut+1)}{cut>=0&&<small>{item.path.slice(0,cut)}</small>}</span></div></td>
-      <td>{item.folder||change?.action==='delete'?'—':item.size<1024?item.size+' B':item.size<1048576?Math.ceil(item.size/1024)+' KB':(item.size/1048576).toFixed(1)+' MB'}</td><td>{status}</td></tr>
+      <td>{item.folder||change?.action==='delete'?'—':item.size<1024?item.size+' B':item.size<1048576?Math.ceil(item.size/1024)+' KB':(item.size/1048576).toFixed(1)+' MB'}</td><td><span className="sync-state" data-queued={queued.has(item.path)||undefined}>{status}</span></td></tr>
   })}</tbody></table></div>;
 }
-export function SvnFolderActions({id,updated}:{id:string;updated:()=>void}){
+export function SvnFolderActions({id,source,destination,updated}:{id:string;source:string;destination:string;updated:()=>void}){
   const {label}=useDriveLocale();
   const [mode,setMode]=useState<'settings'|'sync'|null>(null),[ready,setReady]=useState<SyncSettings>();
   const [plan,setPlan]=useState<Preview>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [notice,setNotice]=useState(''),dialog=useRef<HTMLDialogElement>(null);
   const [retry,setRetry]=useState(0);
   const [includeHidden,setIncludeHidden]=useState(false);
+  const [includeSubfolders,setIncludeSubfolders]=useState(true);
   useEffect(()=>{
     if(!mode)return;
     const panel=dialog.current!;
@@ -44,36 +47,44 @@ export function SvnFolderActions({id,updated}:{id:string;updated:()=>void}){
     const controller=new AbortController();
     setError('');setPlan(undefined);setReady(undefined);
     const url=mode==='sync'?'svn-folder-sync/'+id+'/preview':'personal-svn/folders/'+id+'/settings';
-    api(url,{...(mode==='sync'&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({includeHidden})}),signal:controller.signal}).then(data=>{
+    api(url,{...(mode==='sync'&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({includeHidden,includeSubfolders})}),signal:controller.signal}).then(data=>{
       if(controller.signal.aborted)return;
       if(mode==='sync')setPlan(data);else if(data.settings)setReady(data.settings);else setError(label('연결이 해제되었습니다.','Connection removed.'));
     }).catch(e=>{if(!controller.signal.aborted)setError(e.message)});
     return ()=>controller.abort();
-  },[id,mode,retry,includeHidden]); // Locale changes do not restart an in-flight sync preview.
+  },[id,mode,retry,includeHidden,includeSubfolders]); // Locale changes do not restart an in-flight sync preview.
   async function apply(){
     if(!plan||busy)return;
     setBusy(true);setError('');
     try{
-      const result=await post('svn-folder-sync/'+id+'/apply',{token:plan.token,includeHidden});
+      const result=await post('svn-folder-sync/'+id+'/apply',{token:plan.token,includeHidden,includeSubfolders});
       setNotice(label(`${result.applied}개 항목을 반영했습니다.`,`Applied ${result.applied} changes.`));
-      setMode(null);updated();
+      if(plan.changes.filter(change=>!change.reason).length>plan.batch.length){
+        setPlan(undefined);setRetry(n=>n+1);
+      }else setMode(null);
+      updated();
     }catch(e){setError((e as Error).message);setPlan(undefined)}finally{setBusy(false)}
   }
   return <div className="svn-folder-actions">
     <button type="button" onClick={()=>{setNotice('');setMode('settings')}}><Settings2 size={15}/>{label('설정 편집','Edit settings')}</button>
-    <button type="button" onClick={()=>{setNotice('');setIncludeHidden(false);setPlan(undefined);setMode('sync')}}><RefreshCw size={15}/>{label('동기화','Sync')}</button>
+    <button type="button" onClick={()=>{setNotice('');setIncludeHidden(false);setIncludeSubfolders(true);setPlan(undefined);setMode('sync')}}><RefreshCw size={15}/>{label('동기화','Sync')}</button>
     {notice&&<small role="status">{notice}</small>}
-    {mode&&<dialog ref={dialog} className="folder-repository-status svn-sync-dialog" aria-label={mode==='sync'?label('SVN 동기화','SVN sync'):label('SVN 연결 설정','SVN settings')}
+    {mode&&<dialog ref={dialog} className="folder-repository-status svn-sync-dialog" data-sync={mode==='sync'||undefined} aria-label={mode==='sync'?label('SVN 동기화','SVN sync'):label('SVN 연결 설정','SVN settings')}
       onCancel={e=>{e.preventDefault();if(!busy)setMode(null)}}>
       <header><h2>{mode==='sync'?label('SVN에서 팀 폴더로 동기화','Sync from SVN to team folder'):label('SVN 연결 설정','SVN settings')}</h2>
         <CloseButton autoFocus disabled={busy} label={label('닫기','Close')} onClick={()=>setMode(null)}/></header>
-      {mode==='sync'&&<label className="sync-hidden-option"><input type="checkbox" disabled={busy} checked={includeHidden}
-        onChange={event=>{setPlan(undefined);setError('');setIncludeHidden(event.target.checked)}}/>{label('숨김 파일·폴더 포함','Include hidden files and folders')}</label>}
+      {mode==='sync'&&<>
+        <div className="sync-route"><span><GitBranch size={15} aria-hidden/>{source}</span><ArrowRight size={15} aria-hidden/><span><Folder size={15} aria-hidden/>{destination}</span></div>
+        <div className="sync-scope" role="group" aria-label={label('동기화 범위','Sync scope')}><strong>{label('동기화 범위','Sync scope')}</strong>
+          <label><input type="checkbox" disabled={busy} checked={includeSubfolders} onChange={e=>{setPlan(undefined);setError('');setIncludeSubfolders(e.target.checked)}}/>{label('하위 폴더 포함','Include subfolders')}</label>
+          <label><input type="checkbox" disabled={busy} checked={includeHidden} onChange={e=>{setPlan(undefined);setError('');setIncludeHidden(e.target.checked)}}/>{label('숨김 파일·폴더 포함','Include hidden files and folders')}</label>
+        </div></>}
+      {mode==='sync'&&notice&&<small role="status">{notice}</small>}
       {error?<><p role="alert">{error}</p><button onClick={()=>setRetry(n=>n+1)}>{label('다시 확인','Check again')}</button></>
         :mode==='settings'&&ready?<RepositoryPicker folderId={id} saved={ready} onSave={()=>{setMode(null);updated()}}/>
-        :mode==='sync'&&plan?<><p>{plan.changes.length?label(`이번 반영 ${plan.batch.length}개 / 전체 변경 ${plan.changes.length}개`,`${plan.batch.length} to apply / ${plan.changes.length} changes`):label('최신 상태입니다.','Up to date.')}</p>
+        :mode==='sync'&&plan?<><p className="sync-summary">{plan.changes.length?label(`이번 반영 ${plan.batch.length}개 / 전체 변경 ${plan.changes.length}개`,`${plan.batch.length} to apply / ${plan.changes.length} changes`):label('최신 상태입니다.','Up to date.')}</p>
           <SyncInventory plan={plan}/>
-          {!!plan.batch.length&&<button className="primary" disabled={busy} onClick={apply}>{busy?label('동기화 중…','Syncing…'):label('변경 반영','Apply changes')}</button>}</>
+          <footer className="sync-footer"><button className="primary" disabled={busy||!plan.batch.length} onClick={apply}>{busy?label('동기화 중…','Syncing…'):label('변경 반영','Apply changes')}</button></footer></>
         :<p role="status">{label('불러오는 중…','Loading…')}</p>}
     </dialog>}
   </div>
