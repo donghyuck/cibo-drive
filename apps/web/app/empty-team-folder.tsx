@@ -127,7 +127,7 @@ export function EmptyTeamFolder({upload,busy,folderId,empty,linked,updated}:{upd
   const action=connected?label('SVN 연결 설정','SVN connection settings'):label('외부 저장소 연결','External repository connection');
   if(!empty&&!saved&&!loadError)return null;
   return <section className="empty empty-team-folder">
-    {empty&&<span className="empty-icon"><Folder aria-hidden/></span>}
+    {empty&&<span className="empty-icon" data-svn={connected||undefined} aria-hidden="true"><Folder/></span>}
     <h2>{connected?label('연결된 외부 저장소','Linked external repository'):empty?label('폴더가 비어 있습니다','This folder is empty'):label('외부 저장소 연결','External repository connection')}</h2>
     <p>{saved?saved.address.replace(/\/$/,'')+'/'+saved.path:empty&&label('파일을 여기에 끌어 놓거나 업로드하세요.','Drop files here or choose files to upload.')}</p>
     <div className="empty-folder-actions">
