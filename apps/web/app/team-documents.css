@@ -593,3 +593,16 @@
 .svn-history li { border-top: 1px solid var(--line); padding-block: 8px; }
 .svn-history time { color: var(--muted); }
 .svn-history p { white-space: pre-wrap; }
+
+.empty-team-folder .empty-folder-actions {display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-block-start:24px}
+.workspace .empty-folder-actions button {display:inline-flex;align-items:center;gap:6px;min-height:36px;margin:0;padding:5px 14px;border-radius:999px}
+.workspace .empty-folder-actions .primary {background:var(--accent);color:var(--on-accent);border-color:transparent}
+.folder-repository-status {position:fixed;inset:0;box-sizing:border-box;width:min(28rem,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;margin:auto;padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);text-align:start}
+.folder-repository-status::backdrop {background:#0007}
+.folder-repository-status header {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.folder-repository-status header h2 {margin:0;font-size:1.12rem}
+.folder-repository-status ul {display:grid;gap:6px;margin:12px 0 0;padding:0;list-style:none}
+.folder-repository-status li {display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:9px;padding:10px}
+.folder-repository-status li span {margin-inline-start:auto;color:var(--muted);font-size:.82rem}
+.folder-repository-status img {object-fit:contain}
+[data-appearance=night] .folder-repository-status [data-provider=github] {filter:invert(1)}
