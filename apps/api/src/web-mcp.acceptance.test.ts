@@ -766,10 +766,14 @@ test(
     await emptyFolder.getByRole('button',{name:'파일 업로드',exact:true}).waitFor();
     await emptyFolder.getByRole('button',{name:'저장소 연결 현황',exact:true}).click();
     const availability = folderSearch.getByRole('dialog',{name:'저장소 연결',exact:true});
-    for (const provider of ['SVN','GitLab','GitHub']) {
-      await availability.getByRole('listitem').filter({hasText:provider}).getByText('준비 중',{exact:true}).waitFor();
-    }
-    assert.equal(await availability.getByRole('button').count(),1);
+    const providers=availability.getByRole('group',{name:'저장소 선택'});
+    for (const provider of ['GitLab','GitHub']) assert.ok(await providers.getByRole('button',{name:new RegExp(provider)}).isDisabled());
+    assert.equal(await availability.getByRole('button',{name:'다음',exact:true}).count(),0);
+    await folderSearch.route('**/api/personal-svn',route=>route.fulfill({json:{configured:true,connections:[{id:'qa',address:'https://example.test/svn/project',username:'reader'}]}}));
+    await providers.getByRole('button',{name:/SVN/}).click();
+    await availability.getByRole('group',{name:'리포지토리 선택'}).getByRole('button',{name:/project/}).click();
+    await availability.getByRole('button',{name:'다음',exact:true}).click();
+    await availability.getByRole('heading',{name:'선택한 리포지토리'}).waitFor();
     await availability.getByRole('button',{name:'닫기',exact:true}).click();
     const folderArt = folderSearch.locator('.folder-top.workspace-hero [data-scene="drive"] img');
     await folderArt.waitFor({state:'visible'});
