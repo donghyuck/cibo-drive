@@ -653,3 +653,12 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 .svn-folder-details dd {overflow-wrap:anywhere}
 .svn-folder-details dl > div {display:contents}
 .workspace .grid .cover-glyph[data-svn=true] {position:absolute;inset:0;margin:auto;width:clamp(64px,8vw,84px);height:clamp(64px,8vw,84px)}
+
+/* Keep the inspector beside the results, including the connected-folder empty state. */
+.workspace[data-team-documents] .td-list-split {flex-wrap:nowrap}
+@media(max-width:800px) {
+  .workspace[data-team-documents] .td-list-split > .td-inspector {
+    position:fixed;inset:0 0 0 auto;z-index:12;width:min(340px,90vw);max-height:100dvh;
+    border-radius:12px 0 0 12px;box-shadow:-8px 0 24px #0003;overscroll-behavior:contain;
+  }
+}

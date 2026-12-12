@@ -109,7 +109,7 @@ export function ImportRepositoryDialog({folderId,close,complete}:{folderId:strin
   </dialog>;
 }
 
-export function EmptyTeamFolder({upload,busy,folderId,empty,linked}:{linked:boolean;upload:()=>void;busy:boolean;folderId:string;empty:boolean}) {
+export function EmptyTeamFolder({upload,busy,folderId,empty,linked,updated}:{updated:()=>void;linked:boolean;upload:()=>void;busy:boolean;folderId:string;empty:boolean}) {
   const {label}=useDriveLocale();
   const dialog=useRef<HTMLDialogElement>(null);
   const title=useId();
@@ -139,7 +139,7 @@ export function EmptyTeamFolder({upload,busy,folderId,empty,linked}:{linked:bool
       <header><h2 id={title}>{action}</h2>
         <CloseButton autoFocus label={label('닫기','Close')} onClick={()=>dialog.current?.close()}/></header>
       {open&&(loadError?<><p role="alert">{loadError}</p><button type="button" onClick={()=>{setLoadError('');setReload(n=>n+1)}}>{label('다시 시도','Retry')}</button></>
-        :saved===undefined?<p role="status">{label('설정 조회 중…','Loading settings…')}</p>:<RepositoryPicker folderId={folderId} saved={saved} onSave={value=>{setSaved(value);dialog.current?.close()}}/>)}
+        :saved===undefined?<p role="status">{label('설정 조회 중…','Loading settings…')}</p>:<RepositoryPicker folderId={folderId} saved={saved} onSave={value=>{setSaved(value);dialog.current?.close();updated()}}/>)}
     </dialog>
   </section>;
 }

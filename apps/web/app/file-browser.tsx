@@ -958,9 +958,9 @@ export function FileBrowser({
         }}/>}
         {!teamView && firstQuestion}
         {busy && !folderLoading && uploadState!=='pending' && <LoadingStatus>{progress || '파일을 처리하는 중…'}</LoadingStatus>}
-        {active && teamFolder && writable && current.parent_id && !folderLoading && !searchQuery && !appliedFilterCount &&
-          <EmptyTeamFolder key={accountId+':'+current.id} folderId={current.id} linked={!!folder.current.svn} empty={!folder.entries.length} busy={busy} upload={()=>picker.current?.click()}/>}
         <div className={teamView?"td-list-split":undefined}><div className={teamView?"td-results":undefined}>
+        {active && teamFolder && writable && current.parent_id && !folderLoading && !searchQuery && !appliedFilterCount &&
+          <EmptyTeamFolder key={accountId+':'+current.id} folderId={current.id} linked={!!folder.current.svn} updated={()=>{void read(current.id).then(next=>setFolder(previous=>previous.current.id===current.id?next:previous)).catch(reason=>setError(reason.message))}} empty={!folder.entries.length} busy={busy} upload={()=>picker.current?.click()}/>}
         {folderLoading || (searchQuery && remote?.query !== searchQuery)
           ? <ContentSkeleton layout={grid?'grid':'list'} label={folderLoading
             ? label('폴더를 불러오는 중…','Loading folder…') : label('파일을 찾고 있습니다…','Finding files…')} />
@@ -1094,7 +1094,7 @@ export function FileBrowser({
             )}
           </div>
         )}</div>
-        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails tab={detailsTab} setTab={setDetailsTab} noteCount={noteCount} onNotesChanged={updateNoteCount} accountId={accountId} writable={writable} admin={canClassify} selected={folderLoading?[]:inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={shownTrail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
+        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails currentFolder={teamFolder&&!folderLoading?folder.current:undefined} tab={detailsTab} setTab={setDetailsTab} noteCount={noteCount} onNotesChanged={updateNoteCount} accountId={accountId} writable={writable} admin={canClassify} selected={folderLoading?[]:inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={shownTrail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
       </div>
       </div>
       </div>
