@@ -670,3 +670,15 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 .svn-sync-dialog .svn-sync-changes li {justify-content:space-between;gap:8px}
 .svn-sync-changes strong {min-width:0;overflow-wrap:anywhere}
 .svn-sync-changes span {flex-shrink:0;max-width:45%}
+.svn-fixed-path {display:flex;align-items:center;flex-wrap:wrap;gap:6px;color:var(--ink);overflow-wrap:anywhere}
+.svn-fixed-path img {object-fit:contain}
+.workspace dialog.svn-sync-dialog {width:min(42rem,calc(100% - 32px))}
+.sync-inventory {min-height:0;overflow:auto;margin:6px 0 12px;border-block:1px solid var(--line)}
+.sync-inventory table {width:100%;border-collapse:collapse;text-align:start;font-size:.86rem}
+.sync-inventory :is(th,td) {text-align:start;padding:8px 5px;border-bottom:1px solid var(--line)}
+.sync-inventory th {position:sticky;top:0;background:var(--surface);color:var(--muted)}
+.sync-inventory td:first-child {width:55%;overflow-wrap:anywhere}
+.sync-inventory td:first-child div {display:flex;align-items:center;gap:7px}
+.sync-inventory svg {flex:none;color:var(--muted)}
+.sync-inventory small {display:block;color:var(--muted)}
+.sync-inventory td:nth-child(2) {white-space:nowrap}

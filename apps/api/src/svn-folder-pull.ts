@@ -6,7 +6,7 @@ import type {Settings} from './drive.js';
 import {HttpError,transaction,lockSpace} from './drive-db.js';
 import {folder} from './drive-reads.js';
 import {changeEntry} from './entry-routes.js';
-import {writeEntry,discardUncommittedObject,fileName,type StoredObject} from './drive-create.js';
+import {writeEntry,discardUncommittedObject,type StoredObject} from './drive-create.js';
 import {requireStorageWrite,storageOwnedBy} from './object-storage.js';
 import {openSecret} from '../../../scripts/recovery/storage.mjs';
 import {svnPullSource,maxFileBytes,maxBatchBytes,type SourceItem} from './svn-pull-source.js';
@@ -35,9 +35,6 @@ export function planPull(remote:SourceItem[],local:Local[],baseline:Base[],polic
     else if(action==='delete'&&l?.folder&&local.some(entry=>parent(entry.path)===path))reason='하위 항목 처리 후 다시 확인';
     else if(!policy[action])reason='동기화 권한 꺼짐';
     else if(r&&!r.folder&&r.size>maxFileBytes)reason='단일 파일 크기 한도 초과';
-    if(!reason&&r&&!r.folder){
-      try{fileName(path.split('/').pop())}catch{reason='팀 드라이브에서 지원하지 않는 파일 형식'}
-    }
     if(reason&&(r?.folder||l?.folder))blocked.add(path);
     changes.push({path,action,folder:r?.folder??l!.folder,reason,size:r?.size??0});
   }
@@ -98,7 +95,7 @@ export function svnFolderPull(settings:Pick<Settings,'db'|'serverEnv'|'s3'|'buck
         batch.push(item);bytes+=item.size;
       }
       if(key(await policy(settings.db,folderId,actor,session),local)!==token)throw new HttpError(409,'연결 설정이 변경되었습니다. 다시 확인하세요.');
-      if(!apply){res.json({token,changes,batch:batch.map(c=>c.path)});return}
+      if(!apply){res.json({token,items:remote.map(({path,folder,size})=>({path,folder,size})),changes,batch:batch.map(c=>c.path)});return}
       if(token!==req.body.token)throw new HttpError(409,'변경 목록이 달라졌습니다. 다시 확인하세요.');
       const src=byPath(remote),buffers=new Map<string,Buffer>();
       for(const c of batch)if(c.action!=='delete'&&!c.folder)buffers.set(c.path,await repo.read(src.get(c.path)!));
@@ -119,7 +116,7 @@ export function svnFolderPull(settings:Pick<Settings,'db'|'serverEnv'|'s3'|'buck
             baseline.delete(c.path);continue;
           }
           const file=await writeEntry(client,settings,actor,parentId,name,c.folder?null:buffers.get(c.path)!,
-            (storageId,key)=>staged.push({storageId,key}),existing?{id:existing.id,revision:existing.revision}:undefined);
+            (storageId,key)=>staged.push({storageId,key}),existing?{id:existing.id,revision:existing.revision}:undefined,undefined,false,true);
           dest.set(c.path,{id:file.id,path:c.path,folder:c.folder,revision:0,hash:file.sha256,nested:false});
           baseline.set(c.path,{path:c.path,id:file.id,folder:c.folder,hash:file.sha256,etag:src.get(c.path)!.etag});
         }

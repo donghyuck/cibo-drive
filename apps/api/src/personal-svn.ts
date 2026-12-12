@@ -119,7 +119,15 @@ export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|
     const input=parsed.data;
     const {row,password}=await credentials(input.connectionId,account);
     await folder(db,destination,space);
-    await readDirectories(row.address,input.path,row.username,password,true);
+    const before=await db.query('SELECT connection_id,directory FROM svn_folder_policy WHERE folder_id=$1 AND space_id=$2',[destination,space]);
+    const checkTarget=(existing:{connection_id:string;directory:string}|undefined)=>{
+      if(!existing)return;
+      if(importChild)throw new HttpError(409,'연결된 폴더 안에는 외부 저장소를 가져올 수 없습니다.');
+      if(existing.connection_id!==input.connectionId || existing.directory!==input.path)
+        throw new HttpError(409,'연결된 리포지토리와 폴더는 변경할 수 없습니다.');
+    };
+    checkTarget(before.rows[0]);
+    if(!before.rowCount)await readDirectories(row.address,input.path,row.username,password,true);
     const folderId=await transaction(db,async client=>{
       await lockSpace(client,space);
       const member=await client.query(`SELECT 1 FROM doc_space_acs_authrt m JOIN user_acnt a USING(acnt_idntfr)
@@ -129,6 +137,9 @@ export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|
       if(!importChild&&!target.parent_id)throw new HttpError(400,'팀 하위 폴더를 선택하세요.');
       const personal=await client.query('SELECT 1 FROM personal_svn_connection WHERE id=$1 AND account_id=$2 FOR SHARE',[input.connectionId,account]);
       if(!personal.rowCount)throw new HttpError(404,'SVN 연결이 해제되었습니다.');
+      const locked=await client.query('SELECT connection_id,directory FROM svn_folder_policy WHERE folder_id=$1 AND space_id=$2 FOR UPDATE',[destination,space]);
+      checkTarget(locked.rows[0]);
+      if(before.rowCount&&!locked.rowCount)throw new HttpError(409,'연결이 변경되었습니다. 다시 확인하세요.');
       let id=destination;
       if(importChild){
         const url=new URL(row.address);
@@ -147,9 +158,7 @@ export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|
       if(!existing.rowCount && (await client.query('SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL LIMIT 1',[id])).rowCount)
         throw new HttpError(409,'최초 연결은 빈 폴더에서 설정하세요.');
       await client.query(`INSERT INTO svn_folder_policy(folder_id,space_id,connection_id,directory,allow_create,allow_update,allow_delete)
-        VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(folder_id) DO UPDATE SET sync_baseline=CASE WHEN (svn_folder_policy.connection_id,svn_folder_policy.directory) IS DISTINCT FROM (excluded.connection_id,excluded.directory) THEN '[]'::jsonb ELSE svn_folder_policy.sync_baseline END,
-        connection_id=excluded.connection_id,directory=excluded.directory,
-        allow_create=excluded.allow_create,allow_update=excluded.allow_update,allow_delete=excluded.allow_delete`,[id,space,input.connectionId,input.path,input.create,input.update,input.delete]);
+        VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(folder_id) DO UPDATE SET allow_create=excluded.allow_create,allow_update=excluded.allow_update,allow_delete=excluded.allow_delete`,[id,space,input.connectionId,input.path,input.create,input.update,input.delete]);
       return id;
     });
     res.status(importChild?201:200).json({folderId,settings:{...input,address:row.address}});

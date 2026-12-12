@@ -1,3 +1,4 @@
+import {GetObjectCommand} from '@aws-sdk/client-s3';
 import {svnFolderPull} from './svn-folder-pull.js';
 import {objectStorage} from './object-storage.js';
 import type {SourceItem} from './svn-pull-source.js';
@@ -51,12 +52,14 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   const put=(body:typeof policy)=>fetch(target,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   assert.equal((await put(policy)).status,200);
   assert.deepEqual((await (await fetch(target)).json()).settings,{...policy,address});
-  assert.equal((await put({...policy,path:'missing'})).status,422);
+  assert.equal((await put({...policy,path:'missing'})).status,409);
+  assert.equal((await (await fetch(target)).json()).settings.path,'docs');
   actor.role='viewer';assert.equal((await put({...policy,delete:true})).status,403);
   actor.role='editor';actor.space_id=2;assert.equal((await fetch(target)).status,404);
   actor.space_id=1;assert.equal((await put({...policy,create:false,update:true})).status,200);
   assert.equal((await (await fetch(target)).json()).settings.delete,false);
   const importTo=(parent:string,body:typeof policy)=>fetch(origin+'/folders/'+parent+'/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await importTo(folder,policy)).status,409);
   const imported=await importTo(root,{...policy,path:'trunk/docs'});
   assert.equal(imported.status,201);
   const child=(await imported.json()).folderId;
@@ -99,6 +102,19 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   await db.query("UPDATE doc_artcl SET file_sha256=(SELECT elem->>'hash' FROM svn_folder_policy p,jsonb_array_elements(p.sync_baseline) elem WHERE p.folder_id=$1 AND elem->>'path'='sub/test.md') WHERE artcl_idntfr=$2",[child,file]);
   assert.equal((await apply((await preview()).token)).status,200);
   assert.ok((await db.query('SELECT del_grp_idntfr FROM doc_artcl WHERE artcl_idntfr=$1',[file])).rows[0].del_grp_idntfr);
+  // Distinct SVN paths may have identical arbitrary binary contents.
+  content=Buffer.from([0xff,0x00,0xc0,0x12]);
+  remote.push(...['sub/drawing.hwp','sub/Makefile'].map(path=>({path,folder:false,etag:'binary',size:content.length})));
+  plan=await preview();assert.equal(plan.batch.length,2);assert.equal(plan.items.length,3);
+  assert.equal((await apply(plan.token)).status,200);
+  const binaries=await db.query("SELECT a.artcl_nm,a.file_sha256,a.s3_objt_key,t.artcl_idntfr AS extraction FROM doc_artcl a LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE a.artcl_nm=ANY($1::text[])",[['drawing.hwp','Makefile']]);
+  assert.equal(binaries.rowCount,2);
+  for(const f of binaries.rows){
+    assert.equal(f.extraction,null);
+    const obj=await storage.s3.send(new GetObjectCommand({Bucket:storage.bucket,Key:f.s3_objt_key}));
+    assert.deepEqual(Buffer.from(await obj.Body!.transformToByteArray()),content);
+  }
+  plan=await preview();assert.equal(plan.changes.length,0);assert.equal(plan.items.length,3);
   actor.id=randomUUID();assert.equal((await put(policy)).status,404);
   actor.id=account;await db.query('DELETE FROM personal_svn_connection WHERE id=$1',[id]);
   assert.equal((await (await fetch(target)).json()).settings,null);

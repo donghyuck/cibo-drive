@@ -22,6 +22,7 @@ type Preview =
   | { kind: 'epub' }
   | { kind: 'pdf' }
   | { kind: 'markdown' }
+  | { kind: 'download' }
   | { kind: 'text'; text: string; truncated: boolean }
   | { kind: 'error'; message: string };
 const limit = 100_000;
@@ -82,7 +83,8 @@ export function FilePreview({
   const resizeLabel = expanded ? '기본 크기로 복원' : '전체 화면으로 확대';
   const src = '/api/files/' + encodeURIComponent(file.id);
   const url = src + (process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' ? '/preview.md' : '/preview');
-  const ext = file.name.split('.').pop()?.toLowerCase();
+  const dot=file.name.lastIndexOf('.');
+  const ext=dot>0?file.name.slice(dot+1).toLowerCase():undefined;
   const originalFailed = useCallback((message: string) => {
     setPreview({kind:'error',message});
     if(ext !== 'epub') setSources(true);
@@ -121,6 +123,7 @@ export function FilePreview({
         return;
       }
       if (ext === 'md') { setPreview({kind:'markdown'}); return; }
+      if(!ext||!['pdf','txt','docx','pptx'].includes(ext)){setPreview({kind:'download'});return}
       const pdf = ext === 'pdf';
       const response = await fetch(url, {
         method: pdf ? 'HEAD' : 'GET',
@@ -311,6 +314,8 @@ export function FilePreview({
           />
         ) : !preview ? (
           <LoadingStatus preview>파일을 불러오는 중…</LoadingStatus>
+        ) : preview.kind === 'download' ? (
+          <div className="original-load-error"><p>미리보기를 지원하지 않는 파일입니다.</p><a href={src} download>원본 다운로드</a></div>
         ) : preview.kind === 'error' ? (
           null
         ) : preview.kind === 'pptx' ? (

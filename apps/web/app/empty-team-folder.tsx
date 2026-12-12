@@ -45,13 +45,13 @@ export function RepositoryPicker({folderId,saved,onSave,importing=false}:{folder
   const providerTrigger=useRef<HTMLButtonElement>(null);
   const prefix=useId();
   useEffect(()=>{
-    if(!svn)return;
+    if(!svn||saved)return;
     const controller=new AbortController();
     api('personal-svn',{signal:controller.signal}).then(catalog=>{
       if(!controller.signal.aborted)setRepos(catalog.connections);
     }).catch(()=>{if(!controller.signal.aborted)setError(true)});
     return ()=>controller.abort();
-  },[svn,attempt]);
+  },[svn,attempt,saved]);
   useEffect(()=>{
     if(menu==='repo')repoTrigger.current?.focus();
   },[menu]);
@@ -60,14 +60,17 @@ export function RepositoryPicker({folderId,saved,onSave,importing=false}:{folder
   return <div className="repository-picker" onKeyDown={e=>{
     if(e.key==='Escape'&&menu){e.preventDefault();e.stopPropagation();(menu==='repo'?repoTrigger:providerTrigger).current?.focus();setMenu(null)}
   }}>
-    <nav aria-label={label('저장소 연결 경로','Repository connection path')}>
+    {saved?<div className="svn-fixed-path" aria-label={label('고정된 연결 경로','Linked path')}>
+      {logo('subversion')}<strong>SVN</strong><ChevronRight size={15} aria-hidden/><GitBranch size={16} aria-hidden/>
+      <strong>{repositoryName(saved.address)}</strong><ChevronRight size={15} aria-hidden/><Folder size={16} aria-hidden/><span>{saved.path||'/'}</span>
+    </div>:<nav aria-label={label('저장소 연결 경로','Repository connection path')}>
       <button ref={providerTrigger} disabled={saving} type="button" aria-controls={prefix+'p'} aria-expanded={menu==='provider'} onClick={()=>toggle('provider')}>
         {svn?logo('subversion'):<Link2 size={16}/>} {svn?'SVN':label('저장소','Provider')}<ChevronDown size={15}/>
       </button><ChevronRight size={15} aria-hidden/>
       <button ref={repoTrigger} type="button" disabled={!svn||saving} aria-controls={prefix+'r'} aria-expanded={menu==='repo'} onClick={()=>toggle('repo')}>
         <GitBranch size={16}/><span>{selected?repositoryName(selected.address):label('리포지토리','Repository')}</span><ChevronDown size={15}/>
       </button>
-    </nav>
+    </nav> }
     {menu==='provider'&&<div className="repository-options" id={prefix+'p'} role="group" aria-label={label('저장소 선택','Choose provider')}>
       {providers.map(({name,icon})=><button key={icon} type="button" disabled={name!=='SVN'} aria-pressed={name==='SVN'&&svn}
         onClick={()=>{setStep(1);setSvn(true);setMenu('repo')}}>{logo(icon)}<span><strong>{name}</strong><small>{name==='SVN'?'Apache Subversion':label('플러그인 준비 중','Plugin coming soon')}</small></span>{name==='SVN'&&svn&&<Check size={16}/>}</button>)}
@@ -90,7 +93,7 @@ export function RepositoryPicker({folderId,saved,onSave,importing=false}:{folder
         {(['create','update','delete'] as const).map((action,i)=><label key={action}><input type="checkbox" checked={rights[action]}
           onChange={e=>setRights({...rights,[action]:e.target.checked})}/>{label(['생성','변경','삭제'][i],['Create','Update','Delete'][i])}</label>)}</fieldset></section>}
       {saveError&&<p role="alert">{saveError}</p>}
-      <footer>{step>1&&<button disabled={saving} type="button" onClick={()=>{setSaveError('');if(step===3)setStep(2);else setMenu('repo')}}>{label('이전','Back')}</button>}
+      <footer>{!saved&&step>1&&<button disabled={saving} type="button" onClick={()=>{setSaveError('');if(step===3)setStep(2);else setMenu('repo')}}>{label('이전','Back')}</button>}
         <button className="primary" type="button" disabled={saving||(step===2&&path===null)} onClick={()=>step===3?void persist():setStep(step===1?2:3)}>
           {step===3?(importing?label('폴더 생성 및 연결','Create folder and connect'):label('설정 저장','Save settings')):label('다음','Next')}{step<3&&<ChevronRight size={15}/>}</button></footer></>}
 
