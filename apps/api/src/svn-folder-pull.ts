@@ -32,10 +32,12 @@ export function planPull(remote:SourceItem[],local:Local[],baseline:Base[],polic
     let reason:string|null=null;
     if(l?.nested || blocked.has(parent(path)))reason='상위 폴더 제외 또는 별도 연결';
     else if((!b&&l)||(b&&!localMatches)||(l&&r&&l.folder!==r.folder))reason='팀 폴더 변경 또는 이름 충돌';
-    else if(action==='delete'&&l?.folder&&(l.hasChildren??local.some(entry=>parent(entry.path)===path)))reason='하위 항목 처리 후 다시 확인';
     else if(!policy[action])reason='동기화 권한 꺼짐';
     else if(r&&!r.folder&&r.size>maxFileBytes)reason='단일 파일 크기 한도 초과';
     if(reason&&(r?.folder||l?.folder))blocked.add(path);
+    // Defer the parent itself, but allow individually reviewed children to move to trash.
+    if(!reason && action==='delete' && l?.folder && (l.hasChildren??local.some(entry=>parent(entry.path)===path)))
+      reason='하위 항목 처리 후 다시 확인';
     changes.push({path,action,folder:r?.folder??l!.folder,reason,size:r?.size??0});
   }
   return changes;
