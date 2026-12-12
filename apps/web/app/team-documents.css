@@ -682,3 +682,6 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 .sync-inventory svg {flex:none;color:var(--muted)}
 .sync-inventory small {display:block;color:var(--muted)}
 .sync-inventory td:nth-child(2) {white-space:nowrap}
+
+.svn-sync-dialog .sync-hidden-option {display:flex;align-items:center;gap:7px;margin-block:8px;color:var(--ink)}
+.svn-sync-dialog .sync-hidden-option input {width:16px;height:16px;min-height:0;flex:none;margin:0;padding:0;accent-color:var(--accent)}

@@ -19,7 +19,11 @@ async function body(response:Response,limit:number){
 }
 
 // Incomplete or ambiguous listings must never be interpreted as remote deletions.
-export function parseListing(xml:string,url:URL){
+export function hiddenPath(path:string) {
+  return path.split('/').some(name=>name.startsWith('.'));
+}
+
+export function parseListing(xml:string,url:URL,includeHidden=false){
   const parser=new SaxesParser({xmlns:true}),tags:string[]=[];
   const items=new Map<string,Omit<SourceItem,'path'>>();
   let href='',status='',collection=false,etag='',size='',typed=false,self=false;
@@ -45,19 +49,22 @@ export function parseListing(xml:string,url:URL){
   parser.on('closetag',()=>{
     const k=tags.join('/');
     if(k==='multistatus/response/propstat'&&typed&&/^HTTP\/\S+ 2\d\d\b/.test(status.trim())){
-      if(!collection&&(!etag.trim()||!/^\d+$/.test(size.trim())))fail();
-      props={folder:collection,etag:collection?'':etag.trim(),size:collection?0:Number(size)};
+      props={folder:collection,etag:collection?'':etag.trim(),size:collection?0:/^\d+$/.test(size.trim())?Number(size):NaN};
     }
     if(k==='multistatus/response'){
-      if(!href.trim()||!props)throw new HttpError(502,'SVN 항목에 접근할 수 없습니다.');
+      if(!href.trim())throw new HttpError(502,'SVN 항목에 접근할 수 없습니다.');
       const u=new URL(href.trim(),url),base=decodeURIComponent(url.pathname).replace(/\/$/,''),path=decodeURIComponent(u.pathname).replace(/\/$/,'');
       if(u.origin!==url.origin||u.search||u.hash||/%2f|%5c/i.test(u.pathname))fail();
-      if(path===base){if(!props.folder)fail();self=true}
+      if(path===base){if(!props?.folder)fail();self=true}
       else{
         if(!path.startsWith(base+'/'))fail();
         const name=path.slice(base.length+1);
-        if(nameOf(name)!==name||name.includes('%')||items.has(name))fail();
-        items.set(name,props);
+        if(name.includes('/'))fail();
+        if(includeHidden||!name.startsWith('.')){
+          if(!props||(!props.folder&&(!props.etag||!Number.isSafeInteger(props.size))))throw new HttpError(502,'SVN 항목 정보를 확인할 수 없습니다.');
+          if(nameOf(name)!==name||name.includes('%')||items.has(name))fail();
+          items.set(name,props);
+        }
       }
     }tags.pop();
   });
@@ -69,13 +76,13 @@ export function svnPullSource(address:string,root:string,username:string,passwor
   const headers:Record<string,string>=username?{Authorization:'Basic '+Buffer.from(username+':'+password).toString('base64')}:{};
   const target=(relative:string)=>directoryUrl(address,[root,relative].filter(Boolean).join('/'));
   return {
-    async list(){
+    async list(includeHidden=false){
       const queue=[''],result:SourceItem[]=[];
       for(let index=0;index<queue.length;index++){
         const parent=queue[index],url=target(parent);
         const response=await requestSvnHistory(url,{method:'PROPFIND',signal,headers:{...headers,Depth:'1','Content-Type':'application/xml'},body:'<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getetag/><D:getcontentlength/></D:prop></D:propfind>'});
         if(response.status!==207)throw new HttpError(422,'SVN 폴더의 읽기 권한과 경로를 확인하세요.');
-        for(const [name,props] of parseListing((await body(response,2*1024*1024)).toString('utf8'),url)){
+        for(const [name,props] of parseListing((await body(response,2*1024*1024)).toString('utf8'),url,includeHidden)){
           const path=parent?parent+'/'+name:name;
           if(result.length>=1000||path.split('/').length>24)throw new HttpError(413,'더 작은 SVN 하위 폴더를 선택하세요 (최대 1,000개 항목).');
           result.push({path,...props});if(props.folder)queue.push(path);
