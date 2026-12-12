@@ -81,7 +81,7 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   let plan=await preview();assert.equal(plan.batch.length,2);
   assert.equal((await apply(plan.token)).status,200);
   assert.equal((await preview()).changes.length,0);
-  const file=(await db.query("SELECT artcl_idntfr AS id FROM doc_artcl WHERE artcl_nm='test.md'")).rows[0].id;
+  const {id:file,revision:initialRevision}=(await db.query("SELECT artcl_idntfr AS id,cn_ver_no AS revision FROM doc_artcl WHERE artcl_nm='test.md'")).rows[0];
   content=Buffer.from('new sample content');remote[1]={...remote[1],etag:'2',size:content.length};
   assert.equal((await preview()).batch.length,0); // update is not granted
   await db.query("UPDATE svn_folder_policy SET allow_update=true WHERE folder_id=$1",[child]);
@@ -90,7 +90,8 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   assert.equal((await apply(plan.token)).status,409);
   await db.query("UPDATE svn_folder_policy SET allow_update=true WHERE folder_id=$1",[child]);
   assert.equal((await apply((await preview()).token)).status,200);
-  assert.equal((await db.query('SELECT cn_ver_no FROM doc_artcl WHERE artcl_idntfr=$1',[file])).rows[0].cn_ver_no,2);
+  assert.equal((await db.query('SELECT cn_ver_no FROM doc_artcl WHERE artcl_idntfr=$1',[file])).rows[0].cn_ver_no,initialRevision+1);
+  assert.equal((await db.query('SELECT 1 FROM doc_artcl_ver WHERE artcl_idntfr=$1 AND cn_ver_no=$2',[file,initialRevision])).rowCount,1);
   remote=remote.slice(0,1);assert.equal((await preview()).batch.length,0); // delete is not granted
   await db.query('UPDATE svn_folder_policy SET allow_delete=true WHERE folder_id=$1',[child]);
   plan=await preview();await db.query("UPDATE doc_artcl SET file_sha256=repeat('1',64) WHERE artcl_idntfr=$1",[file]);
