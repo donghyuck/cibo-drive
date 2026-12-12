@@ -1,5 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
-import {ArrowRight,GitBranch,RefreshCw,Settings2,FileText,Folder} from 'lucide-react';
+import {ArrowRight,GitBranch,RefreshCw,Settings2,Folder} from 'lucide-react';
+import {DocumentIcon} from './document-art';
+import {DriveFolderIcon} from './drive-folder-icon';
 import {api,post} from './drive-api';
 import {RepositoryPicker} from './empty-team-folder';
 import type {SyncSettings} from './svn-directory-picker';
@@ -22,12 +24,29 @@ function SyncInventory({plan}:{plan:Preview}){
     <th>{label('이름','Name')}</th><th>{label('크기','Size')}</th><th>{label('상태','Status')}</th>
   </tr></thead><tbody>{items.map(item=>{
     const change=changes.get(item.path),cut=item.path.lastIndexOf('/');
-    const status=!change?label('최신','Current'):change.reason??(!queued.has(item.path)?label('다음 차례','Next batch'):
-      {create:label('생성','Create'),update:label('변경','Update'),delete:label('휴지통 이동','Move to trash')}[change.action]);
-    return <tr key={item.path}><td><div>{item.folder?<Folder size={16}/>:<FileText size={16}/>}<span>{item.path.slice(cut+1)}{cut>=0&&<small>{item.path.slice(0,cut)}</small>}</span></div></td>
-      <td>{item.folder||change?.action==='delete'?'—':item.size<1024?item.size+' B':item.size<1048576?Math.ceil(item.size/1024)+' KB':(item.size/1048576).toFixed(1)+' MB'}</td><td><span className="sync-state" data-queued={queued.has(item.path)||undefined}>{status}</span></td></tr>
+    const name=item.path.slice(cut+1);
+    const action=change&&{create:label('생성 예정','Create'),update:label('변경 예정','Update'),delete:label('휴지통 이동 예정','Move to trash')}[change.action];
+    const state=!change?'current':change.reason?'blocked':queued.has(item.path)?change.action:'later';
+    const status=!change?label('동기화됨','Synced'):change.reason?label('제외','Skipped'):state==='later'?label('다음 차례','Later'):action;
+    return <tr key={item.path}><td><div>
+      <span className="sync-item-icon">{item.folder?<DriveFolderIcon size={26}/>:<DocumentIcon name={name}/>}</span>
+      <span>{name}{cut>=0&&<small>{item.path.slice(0,cut)}</small>}</span></div></td>
+      <td>{item.folder||change?.action==='delete'?'—':item.size<1024?item.size+' B':item.size<1048576?Math.ceil(item.size/1024)+' KB':(item.size/1048576).toFixed(1)+' MB'}</td><td><span className="sync-state" data-state={state}>{status}</span>{change?.reason&&<small>{change.reason}</small>}{state==='later'&&<small>{action}</small>}</td></tr>
   })}</tbody></table></div>;
 }
+function SyncSummary({plan}:{plan:Preview}){
+  const {label}=useDriveLocale();
+  const excluded=plan.changes.filter(item=>item.reason).length;
+  const later=plan.changes.length-excluded-plan.batch.length;
+  const current=(plan.items??[]).length-plan.changes.filter(item=>item.action!=='delete').length;
+  return <div className="sync-summary" aria-live="polite">
+    <span>{label('동기화됨','Synced')} <b>{current}</b></span>
+    <span>{label('이번 반영','This batch')} <b>{plan.batch.length}</b></span>
+    <span>{label('다음 차례','Later')} <b>{later}</b></span>
+    {excluded>0&&<span>{label('제외','Skipped')} <b>{excluded}</b></span>}
+  </div>;
+}
+
 export function SvnFolderActions({id,source,destination,updated}:{id:string;source:string;destination:string;updated:()=>void}){
   const {label}=useDriveLocale();
   const [mode,setMode]=useState<'settings'|'sync'|null>(null),[ready,setReady]=useState<SyncSettings>();
@@ -82,7 +101,7 @@ export function SvnFolderActions({id,source,destination,updated}:{id:string;sour
       {mode==='sync'&&notice&&<small role="status">{notice}</small>}
       {error?<><p role="alert">{error}</p><button onClick={()=>setRetry(n=>n+1)}>{label('다시 확인','Check again')}</button></>
         :mode==='settings'&&ready?<RepositoryPicker folderId={id} saved={ready} onSave={()=>{setMode(null);updated()}}/>
-        :mode==='sync'&&plan?<><p className="sync-summary">{plan.changes.length?label(`이번 반영 ${plan.batch.length}개 / 전체 변경 ${plan.changes.length}개`,`${plan.batch.length} to apply / ${plan.changes.length} changes`):label('최신 상태입니다.','Up to date.')}</p>
+        :mode==='sync'&&plan?<><SyncSummary plan={plan}/>
           <SyncInventory plan={plan}/>
           <footer className="sync-footer"><button className="primary" disabled={busy||!plan.batch.length} onClick={apply}>{busy?label('동기화 중…','Syncing…'):label('변경 반영','Apply changes')}</button></footer></>
         :<p role="status">{label('불러오는 중…','Loading…')}</p>}

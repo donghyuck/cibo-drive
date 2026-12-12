@@ -692,11 +692,20 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 .sync-inventory td:first-child div {display:flex;align-items:center;gap:9px}
 .sync-inventory svg {flex:none;color:var(--muted)}
 .sync-inventory small {display:block;color:var(--muted)}
-.sync-inventory {--status-width:7rem}
+.sync-inventory {--status-width:9rem}
 .sync-inventory :is(th,td):last-child {box-sizing:border-box;position:sticky;right:0;min-width:var(--status-width);max-width:var(--status-width);width:var(--status-width);white-space:normal;background:var(--surface)}
 .sync-inventory :is(th,td):nth-child(2) {position:sticky;right:var(--status-width);background:var(--surface);font-variant-numeric:tabular-nums;border-inline-start:1px solid var(--line)}
 .sync-inventory th:nth-child(n+2) {z-index:2}
-@media(max-width:600px){.sync-inventory {--status-width:5.5rem}.sync-inventory :is(th,td) {padding-inline:6px}}
-.sync-state[data-queued] {color:var(--accent);font-weight:600}
+@media(max-width:600px){.sync-inventory {--status-width:6.6rem}.sync-inventory :is(th,td) {padding-inline:6px}}
+.sync-item-icon {display:grid;place-items:center;width:30px;flex:none}
+.sync-inventory .sync-item-icon .drive-folder-icon {color:#b88529;fill:#efbc50}
+.sync-inventory .document-format-icon {font-size:9px}
+.svn-sync-dialog .sync-summary {display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.9rem}
+.sync-summary b {color:var(--ink);font-variant-numeric:tabular-nums}
+.sync-state {display:inline-block;padding:3px 8px;border-radius:10px;font-size:.82rem;font-weight:600;background:var(--active);color:var(--ink)}
+.sync-state[data-state=current] {color:var(--muted);background:transparent}
+.sync-state[data-state=create],.sync-state[data-state=update] {background:color-mix(in srgb,var(--accent) 14%,var(--surface));color:var(--accent)}
+.sync-state[data-state=delete],.sync-state[data-state=blocked] {color:light-dark(#8f3417,#ffb38c);background:light-dark(#ffede2,#402919)}
+.sync-inventory td:last-child small {margin-top:3px;overflow-wrap:anywhere}
 .svn-sync-dialog .sync-footer {flex:none;display:flex;justify-content:flex-end;padding-top:12px;margin-top:auto}
 @media(max-height:460px){.workspace dialog.svn-sync-dialog[data-sync]{overflow:auto}.sync-inventory{min-height:100px}}
