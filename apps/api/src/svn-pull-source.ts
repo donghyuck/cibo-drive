@@ -71,7 +71,18 @@ export function parseListing(xml:string,url:URL,includeHidden=false){
   parser.write(xml).close();if(!self)fail();return items;
 }
 
-export function svnPullSource(address:string,root:string,username:string,password:string){
+function matchesListedEtag(header:string|null,listed:string) {
+  if(!header || !listed)return false;
+  const tag=header.replace(/^W\//,'');
+  const expected=listed.replace(/^W\//,'');
+  // Node exposes HTTP header octets as Latin-1; the DAV XML parser returns Unicode.
+  const octets=Buffer.from(tag,'latin1');
+  if(octets.equals(Buffer.from(expected,'utf8')))return true;
+  // Preserve the original comparison for servers that send legacy single-byte tags.
+  return tag===expected;
+}
+
+export function svnPullSource(address:string,root:string,username:string,password:string,request=requestSvnHistory){
   const signal=AbortSignal.timeout(90000);
   const headers:Record<string,string>=username?{Authorization:'Basic '+Buffer.from(username+':'+password).toString('base64')}:{};
   const target=(relative:string)=>directoryUrl(address,[root,relative].filter(Boolean).join('/'));
@@ -80,7 +91,7 @@ export function svnPullSource(address:string,root:string,username:string,passwor
       const queue=[''],result:SourceItem[]=[];
       for(let index=0;index<queue.length;index++){
         const parent=queue[index],url=target(parent);
-        const response=await requestSvnHistory(url,{method:'PROPFIND',signal,headers:{...headers,Depth:'1','Content-Type':'application/xml'},body:'<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getetag/><D:getcontentlength/></D:prop></D:propfind>'});
+        const response=await request(url,{method:'PROPFIND',signal,headers:{...headers,Depth:'1','Content-Type':'application/xml'},body:'<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getetag/><D:getcontentlength/></D:prop></D:propfind>'});
         if(response.status!==207)throw new HttpError(422,'SVN 폴더의 읽기 권한과 경로를 확인하세요.');
         for(const [name,props] of parseListing((await body(response,2*1024*1024)).toString('utf8'),url,includeHidden)){
           if(props.folder&&!includeSubfolders)continue;
@@ -93,10 +104,10 @@ export function svnPullSource(address:string,root:string,username:string,passwor
     },
     async read(item:SourceItem){
       const url=target(item.path);url.pathname=url.pathname.slice(0,-1);
-      const response=await requestSvnHistory(url,{method:'GET',signal,headers,body:''});
+      const response=await request(url,{method:'GET',signal,headers,body:''});
       if(response.status!==200)throw new HttpError(422,'SVN 파일을 읽을 수 없습니다.');
       const data=await body(response,maxFileBytes);
-      if(data.length!==item.size||response.headers.get('etag')?.replace(/^W\//,'')!==item.etag.replace(/^W\//,''))throw new HttpError(409,'SVN 파일이 변경되었습니다. 다시 확인하세요.');
+      if(data.length!==item.size||!matchesListedEtag(response.headers.get('etag'),item.etag))throw new HttpError(409,'SVN 파일이 변경되었습니다. 다시 확인하세요.');
       return data;
     }
   };
