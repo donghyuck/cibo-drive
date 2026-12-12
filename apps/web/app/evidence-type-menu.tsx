@@ -50,7 +50,7 @@ export function EvidenceTypeMenu({definitions, selected, onSelect, onOpen}: {
   }
 
   return <>
-    <button ref={trigger} type="button" className="evidence-filter-toggle" aria-expanded={open}
+    <button ref={trigger} type="button" className="evidence-filter-toggle choice-trigger" aria-expanded={open}
       aria-controls={menuId} aria-haspopup="listbox" popoverTarget={menuId}
       aria-label={selected ? label('자료 유형 · '+catalogLabel(selected),'Document type · '+catalogLabel(selected)) : label('자료 유형','Document type')}
       onKeyDown={event=>{
@@ -62,7 +62,7 @@ export function EvidenceTypeMenu({definitions, selected, onSelect, onOpen}: {
       <span>{selected ? catalogLabel(selected) : label('자료 유형','Document type')}</span>
       <ChevronDown size={13} aria-hidden="true" />
     </button>
-    <div id={menuId} ref={menu} popover="auto" role="listbox" className="evidence-type-menu"
+    <div id={menuId} ref={menu} popover="auto" role="listbox" className="evidence-type-menu choice-menu choice-options"
       aria-label={label('검색 자료 유형','Search document type')}
       onToggle={event=>{const visible=event.newState==='open';setOpen(visible);if(visible)onOpen();}}
       onKeyDown={event=>{

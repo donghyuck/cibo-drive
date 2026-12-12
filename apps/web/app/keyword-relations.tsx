@@ -1,118 +1,77 @@
-import { ArrowUpRight } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
-import { api } from './drive-api';
-import { useDriveLocale } from './drive-language';
+import {useEffect, useId, useRef, useState} from 'react';
+import {api} from './drive-api';
+import {useDriveLocale} from './drive-language';
 
-type Topic = {key: string; label: string; count: number};
-type Relation = Topic & {shared: number; co: number};
-type Relations = {center: Topic | null; related: Relation[]};
-const positions = [[21,29],[79,29],[21,68],[79,68],[50,16],[50,84]];
+type Topic = {key:string; label:string; count:number};
+type Relation = Topic & {shared:number; children?:Topic[]};
+type Relations = {center:Topic|null; related:Relation[]};
+type Point = {x:number;y:number};
 
-export function KeywordRelations({folderId, revision, selected, paired, onTopic, onPair}: {
-  folderId?: string;
-  revision: number;
-  selected: string;
-  paired: string;
-  onTopic: (label: string) => void;
-  onPair: (label: string) => void;
+function curve(a:Point,b:Point) {
+  const mid=(a.x+b.x)/2;
+  return `M ${a.x} ${a.y} C ${mid} ${a.y}, ${mid} ${b.y}, ${b.x} ${b.y}`;
+}
+
+export function KeywordRelations({folderId,revision,selected,paired,onTopic,onPair}: {
+  folderId?:string;revision:number;selected:string;paired:string;
+  onTopic:(label:string)=>void;onPair:(label:string)=>void;
 }) {
-  const {label} = useDriveLocale();
-  const id = useId();
-  const graph = useRef<HTMLDivElement>(null);
-  const [result,setResult] = useState<{key:string;data?:Relations;failed?:true}>();
-  const requestKey = JSON.stringify([folderId,revision,selected]);
+  const {label}=useDriveLocale(),id=useId();
+  const viewport=useRef<HTMLDivElement>(null);
+  const key=JSON.stringify([folderId,revision,selected]);
+  const [result,setResult]=useState<{key:string;data?:Relations}>();
   useEffect(()=>{
-    if (!selected) return;
-    const request = new AbortController();
-    const params = new URLSearchParams({keyword:selected,...(folderId ? {folderId} : {})});
-    void api('keywords/relations?'+params,{signal:request.signal}).then((data:Relations)=>{
-      if (!request.signal.aborted) setResult({key:requestKey,data});
-    }).catch(()=>{
-      if (!request.signal.aborted) setResult({key:requestKey,failed:true});
-    });
-    return ()=>{request.abort();};
-  },[requestKey,selected,folderId]);
-
-  const current = result?.key===requestKey ? result : undefined;
-  const data = current?.data;
+    if(!selected)return;
+    const request=new AbortController();
+    const params=new URLSearchParams({keyword:selected,...(folderId?{folderId}:{})});
+    api('keywords/relations?'+params,{signal:request.signal}).then((data:Relations)=>{
+      if(!request.signal.aborted)setResult({key,data});
+    }).catch(()=>{if(!request.signal.aborted)setResult({key})});
+    return ()=>request.abort();
+  },[key,selected,folderId]);
+  const pending=result?.key!==key;
+  const data=!pending?result?.data:undefined;
   useEffect(()=>{
-    const element=graph.current;
-    if (!element || !data?.center || !data.related.length) return;
-    const center=element.querySelector('.topic-map-center')!;
-    const nodes=element.querySelectorAll('.topic-map-node');
-    const edges=element.querySelectorAll<HTMLElement>('.topic-map-edge');
-    function layout() {
-      const bounds=element!.getBoundingClientRect();
-      if (!bounds.width) return;
-      const origin=center.getBoundingClientRect();
-      const cx=origin.left+origin.width/2, cy=origin.top+origin.height/2;
-      nodes.forEach((node,index)=>{
-        const target=node.getBoundingClientRect(), edge=edges[index];
-        const dx=target.left+target.width/2-cx, dy=target.top+target.height/2-cy;
-        const length=Math.hypot(dx,dy);
-        if (!length) return;
-        const x=dx/length, y=dy/length;
-        const gap=(box:DOMRect)=>Math.min(box.width/2/Math.abs(x),box.height/2/Math.abs(y))+7;
-        const start=gap(origin), end=gap(target);
-        Object.assign(edge.style,{left:(cx-bounds.left+x*start)+'px',top:(cy-bounds.top+y*start)+'px',
-          width:Math.max(0,length-start-end)+'px',transform:'rotate('+Math.atan2(dy,dx)+'rad)'});
-      });
-    }
-    const observer=new ResizeObserver(layout);
-    observer.observe(element);
-    observer.observe(center);
-    nodes.forEach(node=>observer.observe(node));
-    layout();
-    return ()=>observer.disconnect();
-  },[data]);
-
-  if (!selected) return null;
+    const el=viewport.current;
+    if(el)el.scrollLeft=(el.scrollWidth-el.clientWidth)/2;
+  },[key,pending]);
+  if(!selected)return null;
+  const center={x:50,y:50};
+  const items=data?.related??[];
+  const count=pending?6:items.length;
+  const rows=Math.ceil(count/2);
+  const deep=pending||items.some(item=>item.children?.length);
   return <section className="topic-relations" aria-labelledby={id}>
     <h2 id={id}>{label('연관 키워드','Related keywords')}</h2>
-    {!current ? <p role="status">{label('연관 키워드를 찾고 있습니다…','Finding related keywords…')}</p>
-      : current.failed ? <p role="status">{label('연관 키워드를 불러오지 못했습니다.','Related keywords could not be loaded.')}</p>
-      : !data?.center || !data.related.length ? <p>{label('이 검색 범위에 표시할 연관 키워드가 없습니다.','No related keywords in this scope.')}</p>
-      : <>
-        <p>{label('연관 주제를 선택해 함께 태깅된 문서를 보거나 다른 주제로 이동하세요.',
-          'Select a topic to see jointly tagged documents or switch topics.')}</p>
-        <div className="topic-map" ref={graph}>
-          {data.related.map(item=><span key={item.key} className="topic-map-edge" aria-hidden="true"
-            data-kind={item.shared ? 'shared' : 'semantic'} style={{borderTopWidth:item.shared ? 2+3*item.co : 2}}/>)}
-          <span className="topic-map-center">{data.center.label}<small>{data.center.count}</small></span>
-          {data.related.map((item,index)=><button type="button" key={item.key} className="topic-map-node"
-            data-kind={item.shared ? 'shared' : 'semantic'} aria-pressed={item.shared ? paired===item.key : undefined}
-            aria-describedby={id+'-tip-'+index} data-tip-side={positions[index][1]<20 ? 'below' : undefined}
-            style={{left:positions[index][0]+'%',top:positions[index][1]+'%'}}
-            onKeyDown={event=>{if (event.key==='Escape') event.currentTarget.dataset.tipDismissed='true';}}
-            onPointerLeave={event=>{delete event.currentTarget.dataset.tipDismissed;}}
-            onBlur={event=>{delete event.currentTarget.dataset.tipDismissed;}}
-            onClick={()=>item.shared ? onPair(paired===item.key ? '' : item.label) : onTopic(item.label)}>
-            {item.label}{item.shared>0 && <small>{item.shared}</small>}
-            <span role="tooltip" className="topic-map-tooltip" id={id+'-tip-'+index}>
-              {item.shared
-                ? paired===item.key ? label('공통 문서 필터 해제','Clear jointly tagged filter')
-                  : label(`함께 태깅된 문서 ${item.shared}개 보기`,`Show ${item.shared} jointly tagged documents`)
-                : label('이 주제로 이동','Switch to this topic')}
-            </span>
-          </button>)}
-        </div>
-        <div className="topic-map-legend">
-          <span>{label('실선 · 함께 태깅된 문서 수','Solid · jointly tagged documents')}</span>
-          <span>{label('점선 · 의미가 가까운 주제','Dashed · semantically related topics')}</span>
-        </div>
-        <div className="topic-relation-list">
-          {([true,false] as const).map(shared=>{
-            const items=data.related.filter(item=>Boolean(item.shared)===shared);
-            return items.length>0 && <div key={String(shared)}>
-              <h3>{shared ? label('함께 태깅된 주제','Jointly tagged topics') : label('의미가 가까운 주제','Semantically related topics')}</h3>
-              <ul>{items.map(item=><li key={item.key}><button type="button"
-                aria-pressed={shared ? paired===item.key : undefined}
-                onClick={()=>shared ? onPair(paired===item.key ? '' : item.label) : onTopic(item.label)}>
-                {item.label}{shared ? <small>{label(`${item.shared}개`,`${item.shared} docs`)}</small> : <ArrowUpRight size={14} aria-hidden="true"/>}
-              </button></li>)}</ul>
+    {!pending && !data ? <p role="status">{label('연관 키워드를 불러오지 못했습니다.','Could not load related keywords.')}</p>
+      : !pending && (!data?.center || !count) ? <p>{label('이 검색 범위에 표시할 연관 키워드가 없습니다.','No related keywords in this scope.')}</p>
+      : <><div ref={viewport} className="mindmap-viewport" aria-busy={pending} role="region" aria-label={label('키워드 맵','Keyword map')} tabIndex={0}>
+        <div className="mindmap" data-loading={pending||undefined} data-deep={deep||undefined} style={{height:Math.max(324,rows*108)}}>
+          <span className="map-pill map-root" style={{left:'50%',top:'50%'}}>{data?.center?.label}<small>{data?.center?.count}</small></span>
+          {Array.from({length:count},(_,i)=>{
+            const left=i%2===0,item=items[i];
+            const sideRows=left?rows:Math.floor(count/2);
+            const node={x:left?(deep?30:20):(deep?70:80),y:(Math.floor(i/2)+.5)*100/sideRows};
+            const children=item?.children??[];
+            const leaves=Array.from({length:pending && i%3===0?2:children.length},(_,j)=>({
+              x:left?10:90,y:node.y+(j-((pending?2:children.length)-1)/2)*42/sideRows
+            }));
+            const pos=(p:Point)=>({left:p.x+'%',top:p.y+'%'});
+            return <div key={item?.key??i}>
+              <svg className="map-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <path d={curve(center,node)} strokeDasharray={item && !item.shared?'5 4':undefined}/>
+                {leaves.map((leaf,j)=><path key={j} className="map-twig" d={curve(node,leaf)}/>)}
+              </svg>
+              {item?<button type="button" className="map-pill" style={pos(node)} aria-pressed={item.shared?paired===item.key:undefined}
+                title={item.shared ? label(`${item.label} · 함께 태깅된 문서 ${item.shared}개 보기`,`${item.label} · Show ${item.shared} jointly tagged documents`) : label(item.label+' · 이 주제로 이동',item.label+' · Switch to this topic')} onClick={()=>item.shared?onPair(paired===item.key?'':item.label):onTopic(item.label)}>
+                <span>{item.label}</span><small>{item.shared||item.count}</small></button>:<span className="map-pill" style={pos(node)}/>}
+              {leaves.map((leaf,j)=>children[j]?<button type="button" key={children[j].key} className="map-pill map-leaf" style={pos(leaf)}
+                title={children[j].label} onClick={()=>onTopic(children[j].label)}><span>{children[j].label}</span><small>{children[j].count}</small></button>:
+                <span key={j} className="map-pill map-leaf" style={pos(leaf)}/>)}
             </div>;
           })}
-        </div>
+        </div></div>
+        <p role="status">{pending?label('연관 키워드를 불러오는 중…','Loading related keywords…'):label('연결된 키워드를 선택해 관련 문서를 확인하세요.','Select a connected keyword to explore its documents.')}</p>
       </>}
   </section>;
 }

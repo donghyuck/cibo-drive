@@ -20,7 +20,7 @@
 .td-create>div button:hover {background:var(--hover)}
 .workspace[data-team-documents] .drive-controls.workspace-action-bar {position:relative;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between;margin:0;padding:8px 0;background:transparent;border:0}
 .workspace[data-team-documents] .drive-controls .file-search-controls {display:flex;flex:1 1 260px;align-items:center;gap:8px;min-width:0}
-.workspace[data-team-documents] .file-search-controls input {width:100%;max-width:350px;min-width:80px;border-radius:18px;padding-inline:13px}
+.workspace[data-team-documents] .file-search-controls input[type=search] {width:100%;max-width:350px;min-width:80px}
 .workspace[data-team-documents] .file-search-controls .drive-filter-toggle {display:inline-flex;align-items:center;gap:5px;min-height:34px;border-radius:18px;padding-inline:10px}
 .workspace[data-team-documents] .drive-controls .drive-filter-fields {order:3;flex-basis:100%;display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-start;gap:10px}
 .workspace[data-team-documents] .drive-controls[data-filters-open=false] :is(.drive-filter-fields,.drive-search-scope,.drive-sort-fields) {display:none}
@@ -262,7 +262,21 @@
 .team-path-and-guide{display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:6px 10px}
 .workspace[data-team-documents] .team-path-and-guide .first-question{margin:0;min-width:0;max-width:100%;box-sizing:border-box;color:var(--ink)}
 .team-path-and-guide .first-question-toggle{gap:6px;white-space:nowrap}
-.team-path-and-guide .first-question[data-expanded=true]{flex-basis:100%}
+.first-question-dialog {
+  box-sizing:border-box; position:fixed; inset:0; margin:auto;
+  width:min(30rem,calc(100% - 32px)); max-height:calc(100dvh - 32px);
+  padding:20px; overflow:auto; overscroll-behavior:contain;
+  border:1px solid var(--line); border-radius:16px;
+  background:var(--surface); color:var(--ink); box-shadow:0 16px 48px #0004;
+}
+.first-question-dialog::backdrop {background:rgb(0 0 0 / .45)}
+.first-question-dialog > header {display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}
+.first-question-dialog h2 {margin:0;font-size:1.12rem;color:var(--ink)}
+.workspace[data-team-documents] .first-question[data-expanded=true] .first-question-dialog .first-question-body {
+  display:grid; gap:12px; padding:0; align-items:start; justify-items:start;
+}
+.workspace .first-question-dialog small {color:var(--muted)}
+
 .workspace[data-team-documents] .folder-top.workspace-hero:has(.td-create[open]){z-index:3}
 
 /* Native multi-select semantics, with the same circular control in each view. */
@@ -482,7 +496,8 @@
   padding:0;
   color:var(--muted);
 }
-.personal-mail-form input:not([type=checkbox]),.personal-mail-form select {
+.personal-mail-form input:not([type=checkbox]),.personal-mail-form select,
+.svn-scope-panel .svn-directory-input {
   min-height:36px;
   max-width:100%;
   padding:6px 9px;

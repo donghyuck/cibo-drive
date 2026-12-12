@@ -9,6 +9,8 @@ import './workspace-redesign.css';
 import './team-documents.css';
 import './plugin-directory.css';
 import './content-preview.css';
+import './segmented-control.css';
+import './choice-menu.css';
 
 export const metadata: Metadata = {
   title: 'Cibo Drive',

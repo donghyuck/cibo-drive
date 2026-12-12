@@ -35,7 +35,7 @@ export function TeamDocumentDetails({selected,location,close,accountId,writable,
   return <aside ref={panel} id={panelId} className="td-inspector" aria-label={label('선택 세부 정보','Selection details')}>
       <button type="button" className="td-inspector-close" aria-label={label('세부 정보 닫기','Close details')} onClick={close}><X size={16}/></button>
       {focus && <h2 className="td-inspector-name">{focus.name}</h2>}
-      {fileSelected && <div className="td-inspector-views" role="tablist" aria-label={label('파일 세부 정보 보기','File details view')}
+      {fileSelected && <div className="td-inspector-views segmented-control" role="tablist" aria-label={label('파일 세부 정보 보기','File details view')}
         onKeyDown={event=>{
           if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
           event.preventDefault();

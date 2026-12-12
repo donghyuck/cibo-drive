@@ -180,13 +180,13 @@ export function FilePreview({
         </div>
         {(ext==='pdf' || ext==='docx' || ext==='pptx') && <div className="pdf-header-tools" ref={setPdfTools}/>}
         <div className="preview-actions">
-          <button type="button" className="reader-mode-trigger" popoverTarget={modeId} aria-label="문서 보기 방식" title="문서 보기 방식" onClick={e=>{
+          <button type="button" className="reader-mode-trigger choice-trigger" popoverTarget={modeId} aria-label="문서 보기 방식" title="문서 보기 방식" onClick={e=>{
               const rect=e.currentTarget.getBoundingClientRect();const menu=modeMenu.current;
               if(menu){menu.style.left=Math.max(8,Math.min(innerWidth-180,rect.left))+'px';menu.style.right='auto';menu.style.top=(rect.bottom+4)+'px'}
             }}>
             <Ellipsis size={18} aria-hidden/>
           </button>
-      <div ref={modeMenu} id={modeId} popover="auto" onClick={event=>{if((event.target as Element).closest('button'))modeMenu.current?.hidePopover()}} className="preview-modes reader-mode-menu" aria-label="문서 보기 방식">
+      <div ref={modeMenu} id={modeId} popover="auto" onClick={event=>{if((event.target as Element).closest('button'))modeMenu.current?.hidePopover()}} className="preview-modes reader-mode-menu choice-menu choice-options" aria-label="문서 보기 방식">
         <button
           aria-pressed={!catalog && !versions && !sources}
           onClick={() => {

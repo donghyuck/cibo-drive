@@ -553,7 +553,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
         {ancestors.map((i,index)=><span key={i.id}><ChevronRight size={14} aria-hidden/>{index===ancestors.length-1?<span aria-current="page">{i.name}</span>:<button disabled={busy||loading} onClick={()=>changeFolder(i.id)}>{i.name}</button>}</span>)}
       </nav>}
       action={<div className={selecting?'drive-heading-actions':'td-head-tools'}>
-        {!selecting && <div className="pd-tabs" role="group" aria-label={label('파일 보기','File views')}>
+        {!selecting && <div className="pd-tabs segmented-control" role="group" aria-label={label('파일 보기','File views')}>
           {(['files','recent'] as const).map(v=><button key={v} aria-pressed={tab===v} onClick={()=>showFiles(v)}>{v==='files'?label('내 파일','My files'):label('최근 열어본 파일','Recently opened')}</button>)}</div>}
         {!selecting && tab==='files' && (canUploadFiles || permissions?.permissions?.canCreateFolders) &&
           <details className="td-create"><summary>＋ {label('만들기 또는 업로드','Create or upload')}</summary><div>
@@ -595,14 +595,14 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
         </button>
         </>}{checked.size > 0 && <button type="button" disabled={busy} onClick={() => setChecked(new Set())}>{label('선택 해제','Clear selection')}</button>}
 
-      </div> : <div className="filters" role="group" aria-label="항목 종류">{(['all','folder','file'] as const).map((v,i)=><button key={v} aria-pressed={filter===v} onClick={()=>{setFilter(v);setChecked(new Set());setSelectedFile(undefined)}}>{[label('전체','All'),label('폴더','Folders'),label('파일','Files')][i]}</button>)}</div>}
+      </div> : <div className="filters segmented-control" role="group" aria-label="항목 종류">{(['all','folder','file'] as const).map((v,i)=><button key={v} aria-pressed={filter===v} onClick={()=>{setFilter(v);setChecked(new Set());setSelectedFile(undefined)}}>{[label('전체','All'),label('폴더','Folders'),label('파일','Files')][i]}</button>)}</div>}
         {selecting && result?.parentId && <button type="button" disabled={busy || loading}
           onClick={() => changeFolder(result.parentId ?? undefined)}><ArrowLeft size={16} aria-hidden />{label('상위 폴더','Parent folder')}</button>}
         {!selecting && <>
           {!selected.length && <>
             {scopeOpen && tab==='files' && <select className="form-select drive-search-scope" aria-label="파일 검색 범위" value={rootSearch?'root':'folder'} onChange={e=>{setRootSearch(e.target.value==='root');setChecked(new Set())}}>
               <option value="folder">현재 폴더</option><option value="root">연결된 폴더 전체</option></select>}
-            <input type="search" aria-label={label('파일 이름 검색','Search filenames')} placeholder={label('파일명 검색','Search filenames')}
+            <input className="plain-search-input" type="search" aria-label={label('파일 이름 검색','Search filenames')} placeholder={label('파일명 검색','Search filenames')}
               value={query} onChange={event=>{setQuery(event.target.value);setChecked(new Set())}}/>
             {tab==='files' && <button className="drive-filter-toggle" aria-expanded={scopeOpen} onClick={()=>setScopeOpen(v=>!v)}><SlidersHorizontal size={16}/>{label('검색 범위','Search scope')}{rootSearch && <span className="drive-filter-count">1</span>}</button>}
           </>}
@@ -944,8 +944,8 @@ function StorageSearch() {
   return (
     <>
       <form className="personal-search" onSubmit={submit}>
-        <label>
-          <Search size={18} aria-hidden />
+        <label className="icon-search-field">
+          <Search size={17} aria-hidden />
           <input aria-label={label('통합 검색어', 'Search across storage')} placeholder={label('팀 저장소와 개인 드라이브 검색', 'Search team and personal drives')}
             value={question} maxLength={200} onChange={(event) => setQuestion(event.target.value)} />
         </label>

@@ -68,7 +68,7 @@ export function WorkspaceSettings({panel, available, onSelect, onClose, children
       {(unifiedOperations || scopes.length > 0) && activeItem && <header className="settings-scope">
         <h2>{label(activeItem[1],activeItem[2])}</h2>
         {scopes.length > 1
-          ? <div className="settings-scope-control" role="group" aria-label={label('관리 범위','Administration scope')}>
+          ? <div className="settings-scope-control segmented-control" role="group" aria-label={label('관리 범위','Administration scope')}>
               {scopes.map(({key,name}) => <button key={key} type="button" aria-pressed={panel === key}
                 onClick={() => { if (panel !== key) onSelect(key); }}>{label(name[0],name[1])}</button>)}
             </div>

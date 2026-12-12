@@ -1,5 +1,6 @@
 import { LoadingStatus } from './loading-status';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { CloseButton } from './workspace-buttons';
 import { ChevronDown } from 'lucide-react';
 import { useDriveLocale } from './drive-language';
 import plugin from './chatgpt-plugin.json';
@@ -23,10 +24,12 @@ const explanation = {
 export function FirstQuestion({
   fileId,
   reveal = 0,
+  overlay = false,
   clear,
 }: {
   fileId: string;
   reveal?: number;
+  overlay?: boolean;
   clear: () => void;
 }) {
   const {label} = useDriveLocale();
@@ -75,8 +78,15 @@ export function FirstQuestion({
     };
   }, [fileId, retry]);
   const doc = status?.document;
-  if (!fileId && (!status || status.connection === 'verified') && !message)
-    return null;
+  const visible = Boolean(fileId || message || (status && status.connection !== 'verified'));
+  const panel = useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    const dialog = panel.current;
+    if (!dialog || !expanded || !visible || !overlay) return;
+    dialog.showModal();
+    return () => dialog.close();
+  },[expanded,visible,overlay]);
+  if (!visible) return null;
   const prompt = doc
     ? 'Cibo Drive에서 파일 ID ' +
       doc.id +
@@ -90,13 +100,8 @@ export function FirstQuestion({
       setMessage('위 질문을 선택해 복사하세요.');
     }
   }
-  return (
-    <section className="first-question" data-expanded={expanded} aria-label="ChatGPT 첫 질문">
-      <button className="first-question-toggle" type="button" aria-controls={bodyId} aria-expanded={expanded}
-        onClick={()=>setExpanded(value=>!value)}>
-        {label('첫 질문','First question')}<ChevronDown size={16} aria-hidden="true" />
-      </button>
-      <div className="first-question-body" id={bodyId}>
+  const content = (
+    <div className="first-question-body" id={overlay ? undefined : bodyId}>
         <div>
           <strong>{doc ? doc.name : 'ChatGPT로 내 문서에 질문하기'}</strong>
           {doc?.state === 'pending' ? <LoadingStatus>{explanation.pending}</LoadingStatus> : <p role="status">
@@ -161,6 +166,26 @@ export function FirstQuestion({
           </div>
         )}
       </div>
+  );
+  return (
+    <section className="first-question" data-expanded={expanded} aria-label="ChatGPT 첫 질문">
+      <button className="first-question-toggle" type="button" aria-haspopup={overlay ? 'dialog' : undefined} aria-controls={bodyId} aria-expanded={expanded}
+        onClick={()=>setExpanded(value=>!value)}>
+        {label('첫 질문','First question')}<ChevronDown size={16} aria-hidden="true" />
+      </button>
+      {overlay ? <dialog ref={panel} id={bodyId} className="first-question-dialog"
+        aria-labelledby={bodyId+'-title'}
+        onCancel={event=>{event.preventDefault();setExpanded(false);}}
+        onClick={event=>{
+          if(event.target!==event.currentTarget)return;
+          const box=event.currentTarget.getBoundingClientRect();
+          if(event.clientX<box.left || event.clientX>box.right || event.clientY<box.top || event.clientY>box.bottom) setExpanded(false);
+        }}>
+        <header><h2 id={bodyId+'-title'}>{label('첫 질문','First question')}</h2>
+          <CloseButton autoFocus label={label('닫기','Close')} onClick={()=>setExpanded(false)}/>
+        </header>
+        {content}
+      </dialog> : content}
     </section>
   );
 }

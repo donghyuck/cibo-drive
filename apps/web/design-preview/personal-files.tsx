@@ -67,11 +67,11 @@ export function PersonalFiles({initial,rootId,rootName,onFolder,writable,connect
       </nav>}
     >
       <div className="personal-file-tools workspace-action-bar">
-        <div className="plugin-switch" role="group" aria-label="파일 보기">
+        <div className="plugin-switch segmented-control" role="group" aria-label="파일 보기">
           <button aria-pressed={tab==='files'} onClick={()=>{setTab('files');setSelected(undefined);}}>내 파일</button>
           <button aria-pressed={tab==='recent'} onClick={()=>{setTab('recent');setSelected(undefined);}}>최근 열어본 파일</button>
         </div>
-        <label><Search size={16}/><input type="search" aria-label="파일 이름 검색" placeholder="파일 이름 검색" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+        <label className="icon-search-field"><Search size={17} aria-hidden/><input type="search" aria-label="파일 이름 검색" placeholder="파일 이름 검색" value={query} onChange={e=>setQuery(e.target.value)}/></label>
         <FileLayoutSwitch className="personal-layout-switch" layout={layout} onChange={chooseLayout} />
         {writable && tab==='files'&&<UploadProgressButton state={uploadState} onClick={()=>picker.current?.click()}/>}
       </div>

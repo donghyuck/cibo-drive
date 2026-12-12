@@ -675,8 +675,8 @@ export function FileBrowser({
     ) : null;
   }
   const firstQuestion = !keywordView && (questionFile || shownFolder.id===initial.current.id) &&
-    <FirstQuestion key={questionFile} fileId={questionFile} reveal={questionReveal} clear={()=>showQuestion('')}/>;
-  const itemTypeControls = (<div className="filters" role="group" aria-label={label('항목 종류','Item type')}>
+    <FirstQuestion overlay={teamFolder} key={questionFile} fileId={questionFile} reveal={questionReveal} clear={()=>showQuestion('')}/>;
+  const itemTypeControls = (<div className="filters segmented-control" role="group" aria-label={label('항목 종류','Item type')}>
               {([['전체','All'],['폴더','Folders'],['파일','Files']] as const).map(([f,english]) => (
                 <button
                   key={f}
@@ -872,7 +872,7 @@ export function FileBrowser({
             <select className="form-select drive-search-scope" id={filterPanelId+'-scope'} aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
               <option value="folder">{label('현재 폴더와 하위 폴더','This folder and subfolders')}</option><option value="space">{label('팀 전체','Entire workspace')}</option>
             </select>
-            <input type="search" aria-label={label('파일명 검색','Search filenames')} placeholder={label('파일명 검색','Search filenames')} maxLength={200}
+            <input className="plain-search-input" type="search" aria-label={label('파일명 검색','Search filenames')} placeholder={label('파일명 검색','Search filenames')} maxLength={200}
               value={query} onChange={event=>setQuery(event.currentTarget.value)} />
             <button type="button" className="drive-filter-toggle"
               aria-label={label('검색 필터','Search filters')}
@@ -886,7 +886,7 @@ export function FileBrowser({
           {!keywordView && <div className="drive-filter-fields" id={filterPanelId}>
             {!teamView && itemTypeControls}
             <div className="catalog-filters">
-              <input aria-label={label('핵심 키워드','Keywords')} placeholder={label('핵심 키워드','Keywords')} value={keyword} maxLength={48} onChange={event=>setKeyword(event.target.value)}/>
+              <input className="plain-search-input" aria-label={label('핵심 키워드','Keywords')} placeholder={label('핵심 키워드','Keywords')} value={keyword} maxLength={48} onChange={event=>setKeyword(event.target.value)}/>
               <select className="form-select" aria-label={label('자료 유형','Document type')} value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
                 <option value="">{label('모든 자료 유형','All document types')}</option><CatalogOptions activeOnly/>
               </select>

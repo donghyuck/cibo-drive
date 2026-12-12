@@ -179,7 +179,7 @@ export function MarkdownReader({
             next?.scrollIntoView({ block: 'center' });
           }}
         >
-          <input
+          <input className="plain-search-input"
             type="search"
             aria-label="Markdown 문서 내 검색"
             value={query}
