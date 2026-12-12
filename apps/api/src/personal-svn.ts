@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Settings } from './drive.js';
 import {folder} from './drive-reads.js';
 import {listSvnDirectories} from './svn-directories.js';
-import { HttpError, transaction, lockSpace } from './drive-db.js';
+import { HttpError, transaction, lockSpace, nameOf } from './drive-db.js';
 import { createSvnHistory, svnAddress } from './svn-history.js';
 import { openSecret, sealSecret } from '../../../scripts/recovery/storage.mjs';
 
@@ -111,23 +111,36 @@ export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|
       WHERE p.folder_id=$1 AND p.space_id=$2 AND c.account_id=$3`,[id,space,owner(res)]);
     res.json({settings:rows[0]??null});
   });
-  router.put('/folders/:folderId/settings',async(req,res)=>{
+  async function saveFolderPolicy(req:express.Request,res:express.Response,importChild:boolean){
     requireConfig();
-    const id=connectionId(req.params.folderId),space=team(res),account=owner(res);
+    const destination=connectionId(req.params.folderId),space=team(res),account=owner(res);
     const parsed=policyInput.safeParse(req.body);
     if(!parsed.success)throw new HttpError(400,'연결 경로와 동기화 권한을 확인하세요.');
     const input=parsed.data;
     const {row,password}=await credentials(input.connectionId,account);
+    await folder(db,destination,space);
     await readDirectories(row.address,input.path,row.username,password,true);
-    await transaction(db,async client=>{
+    const folderId=await transaction(db,async client=>{
       await lockSpace(client,space);
       const member=await client.query(`SELECT 1 FROM doc_space_acs_authrt m JOIN user_acnt a USING(acnt_idntfr)
         WHERE m.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND m.team_role_cd IN ('admin','editor') AND a.acnt_stts_cd='active' FOR SHARE OF m,a`,[account,space]);
       if(!member.rowCount)throw new HttpError(403,'팀 폴더 편집 권한이 필요합니다.');
-      const target=await folder(client,id,space);
-      if(!target.parent_id)throw new HttpError(400,'팀 하위 폴더를 선택하세요.');
+      const target=await folder(client,destination,space,true);
+      if(!importChild&&!target.parent_id)throw new HttpError(400,'팀 하위 폴더를 선택하세요.');
       const personal=await client.query('SELECT 1 FROM personal_svn_connection WHERE id=$1 AND account_id=$2 FOR SHARE',[input.connectionId,account]);
       if(!personal.rowCount)throw new HttpError(404,'SVN 연결이 해제되었습니다.');
+      let id=destination;
+      if(importChild){
+        const url=new URL(row.address);
+        const leaf=input.path?input.path.split('/').pop():decodeURIComponent(url.pathname.split('/').filter(Boolean).pop()??url.hostname);
+        const name=nameOf(leaf);
+        if((await client.query('SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL LIMIT 1',[destination,name])).rowCount)
+          throw new HttpError(409,'현재 위치에 같은 이름의 파일 또는 폴더가 있습니다.');
+        const created=await client.query(`INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,storage_id,creatr_acnt_idntfr)
+          VALUES($1,$2,$3,$4,$5) RETURNING artcl_idntfr AS id`,[space,destination,name,target.storage_id,account]);
+        id=created.rows[0].id;
+        await client.query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'folder.create',$2)",[account,id]);
+      }
       const existing=await client.query('SELECT connection_id,space_id FROM svn_folder_policy WHERE folder_id=$1 FOR UPDATE',[id]);
       if(existing.rowCount && (existing.rows[0].space_id!==space || !(await client.query('SELECT 1 FROM personal_svn_connection WHERE id=$1 AND account_id=$2',[existing.rows[0].connection_id,account])).rowCount))
         throw new HttpError(409,'다른 연결이 설정된 폴더입니다.');
@@ -136,9 +149,12 @@ export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|
       await client.query(`INSERT INTO svn_folder_policy(folder_id,space_id,connection_id,directory,allow_create,allow_update,allow_delete)
         VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(folder_id) DO UPDATE SET connection_id=excluded.connection_id,directory=excluded.directory,
         allow_create=excluded.allow_create,allow_update=excluded.allow_update,allow_delete=excluded.allow_delete`,[id,space,input.connectionId,input.path,input.create,input.update,input.delete]);
+      return id;
     });
-    res.json({settings:{...input,address:row.address}});
-  });
+    res.status(importChild?201:200).json({folderId,settings:{...input,address:row.address}});
+  }
+  router.put('/folders/:folderId/settings',(req,res)=>saveFolderPolicy(req,res,false));
+  router.post('/folders/:folderId/import',(req,res)=>saveFolderPolicy(req,res,true));
   router.post('/:id/history', async (req, res) => {
     requireConfig();
     const id=connectionId(req.params.id),account=owner(res);

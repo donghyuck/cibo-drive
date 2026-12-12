@@ -640,3 +640,7 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 .svn-rights {display:flex;flex-wrap:wrap;gap:14px;border:0;padding:0}
 .svn-rights label {display:flex;gap:5px;align-items:center}
 .svn-path,.empty-team-folder p {overflow-wrap:anywhere}
+
+.workspace .svn-rights input[type=checkbox] {appearance:none;display:inline-grid;place-content:center;flex:none;width:18px;height:18px;min-height:0;margin:0;padding:0;border:1px solid var(--control-line);border-radius:50%;background:var(--field)}
+.workspace .svn-rights input[type=checkbox]:checked {background:var(--accent);border-color:var(--accent)}
+.workspace .svn-rights input[type=checkbox]:checked::after {content:"";width:8px;height:4px;transform:translateY(-1px) rotate(-45deg);border-inline-start:2px solid var(--on-accent);border-bottom:2px solid var(--on-accent)}
