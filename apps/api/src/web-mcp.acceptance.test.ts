@@ -1413,7 +1413,7 @@ test(
           return {overlap:banner.bottom-panel.getBoundingClientRect().top,height:banner.height,
             fits:element.scrollWidth<=element.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth};
         });
-        assert.ok(layout.fits);
+        assert.ok(layout.fits,`${scene} header overflow at ${width}px`);
         const searchEntry = scene==='netConnect' || scene==='keywordArchive';
         const expected = searchEntry ? (width===1400 ? 38 : 30) : overlap;
         assert.ok(Math.abs(layout.overlap-expected)<(scene==='driveHome' ? 6 : 1),`${scene} at ${width}px: ${layout.overlap}px`);

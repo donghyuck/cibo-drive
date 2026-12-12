@@ -460,13 +460,14 @@
   isolation: isolate;
   min-height: 94px;
   padding: 14px clamp(12px, 3vw, 24px) calc(var(--plugin-hero-overlap) + 12px);
-  overflow: visible;
+  overflow: hidden;
   border-radius: 0;
   color: #f4f5ed;
 }
-.drive-view > .plugin-catalog-page .plugin-catalog-heading .workspace-hero-backdrop {
-  inset-inline: calc((100% - 100cqw) / 2);
-  overflow: hidden;
+.drive-view > .plugin-catalog-page .plugin-catalog-heading {
+  --hero-side-space: calc((100cqw - 100%) / 2);
+  margin-inline: calc(-1 * var(--hero-side-space));
+  padding-inline: calc(var(--hero-side-space) + clamp(12px, 3vw, 24px));
 }
 .plugin-catalog-heading .workspace-hero-backdrop::after {
   background: linear-gradient(to bottom, transparent 60%, var(--canvas)), var(--hero-shade);
