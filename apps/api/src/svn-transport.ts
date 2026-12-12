@@ -48,7 +48,7 @@ async function remoteAddress(hostname: string, signal: AbortSignal) {
 
 export async function requestSvnHistory(
   url: URL,
-  options: { method?: 'PROPFIND'; headers: Record<string, string>; body: string; signal: AbortSignal },
+  options: { method?: 'PROPFIND' | 'GET'; headers: Record<string, string>; body: string; signal: AbortSignal },
 ) {
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   const destination = await remoteAddress(hostname, options.signal);
@@ -77,7 +77,7 @@ export async function requestSvnHistory(
         reject(new HttpError(502, 'SVN 서버가 지원하지 않는 압축 형식으로 응답했습니다.'));
         return;
       }
-      resolve(new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, { status }));
+      resolve(new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, { status, headers:response.headers.etag?{etag:response.headers.etag}:{} }));
     });
     upstream.once('error', reject);
     upstream.end(options.body);

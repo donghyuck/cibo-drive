@@ -1,3 +1,4 @@
+import {svnFolderPull} from './svn-folder-pull.js';
 import {addFolderSvnSummaries} from './folder-svn-summary.js';
 import { documentNotes } from './document-notes.js';
 import { googleProfilePicture } from './google-profile-image.js';
@@ -186,6 +187,7 @@ export function driveRouter(settings: Settings) {
   router.use('/oauth', oauthConsentRoutes(settings));
   router.use('/personal-drives', personal.router);
   router.use('/personal-mail', personalMail(settings).router);
+  router.use('/svn-folder-sync',svnFolderPull(settings,digest));
   router.use('/personal-svn', personalSvn(settings));
   router.use('/mcp-tokens', tokenRoutes(db));
   router.get('/me', async (_req, res) => {

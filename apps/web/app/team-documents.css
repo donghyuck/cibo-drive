@@ -662,3 +662,11 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
     border-radius:12px 0 0 12px;box-shadow:-8px 0 24px #0003;overscroll-behavior:contain;
   }
 }
+.svn-folder-details > details {border-top:1px solid var(--line);padding-block:8px}
+.svn-folder-details summary {padding-block:4px;font-weight:600;cursor:pointer}
+.svn-folder-actions {display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.svn-folder-actions small {width:100%}
+.svn-sync-dialog .svn-sync-changes {display:block;overflow:auto;min-height:0;max-height:55dvh;margin-bottom:12px}
+.svn-sync-dialog .svn-sync-changes li {justify-content:space-between;gap:8px}
+.svn-sync-changes strong {min-width:0;overflow-wrap:anywhere}
+.svn-sync-changes span {flex-shrink:0;max-width:45%}

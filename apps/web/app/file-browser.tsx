@@ -1094,7 +1094,7 @@ export function FileBrowser({
             )}
           </div>
         )}</div>
-        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails currentFolder={teamFolder&&!folderLoading?folder.current:undefined} tab={detailsTab} setTab={setDetailsTab} noteCount={noteCount} onNotesChanged={updateNoteCount} accountId={accountId} writable={writable} admin={canClassify} selected={folderLoading?[]:inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={shownTrail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
+        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails uploadAllowed={uploadAllowed} updated={()=>{setRevision(n=>n+1);void read(current.id).then(next=>setFolder(old=>old.current.id===current.id?next:old)).catch(reason=>setError(reason.message))}} currentFolder={teamFolder&&!folderLoading?folder.current:undefined} tab={detailsTab} setTab={setDetailsTab} noteCount={noteCount} onNotesChanged={updateNoteCount} accountId={accountId} writable={writable} admin={canClassify} selected={folderLoading?[]:inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={shownTrail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
       </div>
       </div>
       </div>

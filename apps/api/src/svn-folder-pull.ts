@@ -1,0 +1,138 @@
+import express from 'express';
+import type pg from 'pg';
+import {createHash} from 'node:crypto';
+import {z} from 'zod';
+import type {Settings} from './drive.js';
+import {HttpError,transaction,lockSpace} from './drive-db.js';
+import {folder} from './drive-reads.js';
+import {changeEntry} from './entry-routes.js';
+import {writeEntry,discardUncommittedObject,fileName,type StoredObject} from './drive-create.js';
+import {requireStorageWrite,storageOwnedBy} from './object-storage.js';
+import {openSecret} from '../../../scripts/recovery/storage.mjs';
+import {svnPullSource,maxFileBytes,maxBatchBytes,type SourceItem} from './svn-pull-source.js';
+
+type Local={path:string;id:string;folder:boolean;revision:number;hash:string|null;nested:boolean};
+type Base={path:string;id:string;etag:string;hash:string|null;folder:boolean};
+type Policy={create:boolean;update:boolean;delete:boolean};
+type Action=keyof Policy;
+type Change={path:string;action:Action;folder:boolean;reason:string|null;size:number};
+const parent=(path:string)=>path.slice(0,Math.max(0,path.lastIndexOf('/')));
+const byPath=<T extends {path:string}>(rows:T[])=>new Map(rows.map(item=>[item.path,item]));
+const sortPaths=(a:{path:string},b:{path:string})=>a.path<b.path?-1:a.path>b.path?1:0;
+
+export function planPull(remote:SourceItem[],local:Local[],baseline:Base[],policy:Policy){
+  const src=byPath(remote),dest=byPath(local),old=byPath(baseline),changes:Change[]=[];
+  const blocked=new Set<string>();
+  for(const path of [...new Set([...src.keys(),...old.keys()])].sort()){
+    const r=src.get(path),l=dest.get(path),b=old.get(path);
+    if(!r&&!l)continue;
+    const action:Action=r?(b?'update':'create'):'delete';
+    const localMatches=b&&l&&l.id===b.id&&l.folder===b.folder&&l.hash===b.hash;
+    if(r&&b&&localMatches&&r.etag===b.etag&&r.folder===b.folder&&!l?.nested)continue;
+    let reason:string|null=null;
+    if(l?.nested || blocked.has(parent(path)))reason='상위 폴더 제외 또는 별도 연결';
+    else if((!b&&l)||(b&&!localMatches)||(l&&r&&l.folder!==r.folder))reason='팀 폴더 변경 또는 이름 충돌';
+    else if(action==='delete'&&l?.folder&&local.some(entry=>parent(entry.path)===path))reason='하위 항목 처리 후 다시 확인';
+    else if(!policy[action])reason='동기화 권한 꺼짐';
+    else if(r&&!r.folder&&r.size>maxFileBytes)reason='단일 파일 크기 한도 초과';
+    if(!reason&&r&&!r.folder){
+      try{fileName(path.split('/').pop())}catch{reason='팀 드라이브에서 지원하지 않는 파일 형식'}
+    }
+    if(reason&&(r?.folder||l?.folder))blocked.add(path);
+    changes.push({path,action,folder:r?.folder??l!.folder,reason,size:r?.size??0});
+  }
+  return changes;
+}
+
+export function svnFolderPull(settings:Pick<Settings,'db'|'serverEnv'|'s3'|'bucket'|'resolveStorage'>,sessionHash:(req:express.Request)=>string,source=svnPullSource){
+  const router=express.Router();
+  type Actor={id:string;space_id:number};
+  async function policy(client:pg.Pool|pg.PoolClient,id:string,actor:Actor,session:string,locked=false){
+    const {rows:[row]}=await client.query(`SELECT p.directory,p.allow_create AS create,p.allow_update AS update,p.allow_delete AS delete,
+      p.sync_baseline AS baseline,c.id,c.address,c.username,c.sealed_password
+      FROM svn_folder_policy p JOIN personal_svn_connection c ON c.id=p.connection_id
+      JOIN doc_space_acs_authrt m ON m.doc_space_idntfr=p.space_id AND m.acnt_idntfr=c.account_id
+      JOIN user_acnt a ON a.acnt_idntfr=m.acnt_idntfr
+      JOIN lgn_ssn sess ON sess.acnt_idntfr=c.account_id AND sess.ssn_tkn_sha256=$4 AND sess.expry_dt>now() AND sess.active_space_idntfr=p.space_id
+      WHERE p.folder_id=$1 AND p.space_id=$2 AND c.account_id=$3 AND a.acnt_stts_cd='active' AND m.team_role_cd IN ('editor','admin')
+      ${locked?'FOR UPDATE OF p FOR SHARE OF c,m,a,sess':''}`,[id,actor.space_id,actor.id,session]);
+    if(!row)throw new HttpError(403,'연결 소유자 및 팀 편집 권한이 필요합니다.');
+    return row;
+  }
+  async function localItems(client:pg.Pool|pg.PoolClient,id:string,space:number){
+    const {rows}=await client.query<Local>(`WITH RECURSIVE items AS (
+      SELECT a.artcl_idntfr AS id,a.artcl_nm::text AS path,a.s3_objt_key IS NULL AS folder,a.cn_ver_no AS revision,a.file_sha256 AS hash,
+        EXISTS(SELECT 1 FROM svn_folder_policy p WHERE p.folder_id=a.artcl_idntfr) AS nested
+        FROM doc_artcl a WHERE a.up_artcl_idntfr=$1 AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL AND ${storageOwnedBy('a.storage_id','$2')}
+      UNION ALL SELECT a.artcl_idntfr,i.path||'/'||a.artcl_nm,a.s3_objt_key IS NULL,a.cn_ver_no,a.file_sha256,
+        EXISTS(SELECT 1 FROM svn_folder_policy p WHERE p.folder_id=a.artcl_idntfr)
+        FROM doc_artcl a JOIN items i ON a.up_artcl_idntfr=i.id WHERE i.folder AND NOT i.nested AND a.doc_space_idntfr=$2
+        AND a.del_grp_idntfr IS NULL AND ${storageOwnedBy('a.storage_id','$2')})
+      SELECT * FROM items LIMIT 2001`,[id,space]);
+    if(rows.length>2000)throw new HttpError(413,'팀 폴더 범위가 너무 큽니다.');
+    return rows.sort(sortPaths);
+  }
+  const signature=(values:unknown[])=>createHash('sha256').update(JSON.stringify(values)).digest('hex');
+  let active=0;
+  async function handle(req:express.Request,res:express.Response,apply:boolean){
+    const actor=res.locals.user as Actor,id=z.uuid().safeParse(req.params.folderId);
+    if(!id.success)throw new HttpError(400,'폴더를 확인하세요.');
+    if(!actor.space_id)throw new HttpError(403,'팀 폴더 편집 권한이 필요합니다.');
+    if(apply&&!/^[a-f0-9]{64}$/.test(String(req.body?.token??'')))throw new HttpError(400,'변경 목록을 먼저 확인하세요.');
+    if(active>=2)throw new HttpError(429,'동기화 요청을 처리 중입니다. 잠시 후 다시 시도하세요.');
+    active++;
+    const staged:StoredObject[]=[];
+    try{
+      const folderId=id.data,session=sessionHash(req);
+      await folder(settings.db,folderId,actor.space_id);
+      const link=await policy(settings.db,folderId,actor,session);
+      const secret=openSecret(settings.serverEnv??process.env,JSON.stringify(['personal-svn',actor.id,link.id,link.address,link.username]),link.sealed_password);
+      const repo=source(link.address,link.directory,link.username,z.string().parse(secret));
+      const remote=(await repo.list()).sort(sortPaths),local=await localItems(settings.db,folderId,actor.space_id);
+      const key=(p:typeof link,items:Local[])=>signature([folderId,p.id,p.directory,p.create,p.update,p.delete,p.baseline,remote,items]);
+      const token=key(link,local),changes=planPull(remote,local,link.baseline,link);
+      // Only this explicitly displayed batch can be applied.
+      const batch:Change[]=[];let bytes=0;
+      for(const item of changes.filter(c=>!c.reason)){
+        if(batch.length===50||bytes+item.size>maxBatchBytes)break;
+        batch.push(item);bytes+=item.size;
+      }
+      if(key(await policy(settings.db,folderId,actor,session),local)!==token)throw new HttpError(409,'연결 설정이 변경되었습니다. 다시 확인하세요.');
+      if(!apply){res.json({token,changes,batch:batch.map(c=>c.path)});return}
+      if(token!==req.body.token)throw new HttpError(409,'변경 목록이 달라졌습니다. 다시 확인하세요.');
+      const src=byPath(remote),buffers=new Map<string,Buffer>();
+      for(const c of batch)if(c.action!=='delete'&&!c.folder)buffers.set(c.path,await repo.read(src.get(c.path)!));
+      if(signature([(await repo.list()).sort(sortPaths)])!==signature([remote]))throw new HttpError(409,'SVN이 변경되었습니다. 다시 확인하세요.');
+      await transaction(settings.db,async client=>{
+        await lockSpace(client,actor.space_id);
+        const root=await folder(client,folderId,actor.space_id,true);
+        await requireStorageWrite(client,root.storage_id,actor.space_id);
+        const current=await policy(client,folderId,actor,session,true),fresh=await localItems(client,folderId,actor.space_id);
+        if(key(current,fresh)!==token)throw new HttpError(409,'폴더 또는 권한이 변경되었습니다. 다시 확인하세요.');
+        const dest=byPath(fresh),baseline=byPath<Base>(current.baseline);
+        for(const c of batch){
+          const prefix=parent(c.path),parentId=prefix?dest.get(prefix)?.id:folderId;
+          if(!parentId)throw new HttpError(409,'상위 폴더를 다시 확인하세요.');
+          const name=c.path.slice(prefix?prefix.length+1:0),existing=dest.get(c.path);
+          if(c.action==='delete'){
+            await changeEntry(client,actor,existing!.id,'trash',{expectedParent:parentId,expectedName:name});
+            baseline.delete(c.path);continue;
+          }
+          const file=await writeEntry(client,settings,actor,parentId,name,c.folder?null:buffers.get(c.path)!,
+            (storageId,key)=>staged.push({storageId,key}),existing?{id:existing.id,revision:existing.revision}:undefined);
+          dest.set(c.path,{id:file.id,path:c.path,folder:c.folder,revision:0,hash:file.sha256,nested:false});
+          baseline.set(c.path,{path:c.path,id:file.id,folder:c.folder,hash:file.sha256,etag:src.get(c.path)!.etag});
+        }
+        await client.query('UPDATE svn_folder_policy SET sync_baseline=$1 WHERE folder_id=$2',[JSON.stringify([...baseline.values()].sort(sortPaths)),folderId]);
+      });
+      res.json({applied:batch.length});
+    }catch(error){
+      for(const object of staged)await discardUncommittedObject(settings,object).catch(()=>console.warn('SVN 가져오기 임시 객체 정리 실패'));
+      if(error instanceof HttpError)throw error;
+      throw new HttpError(502,'SVN 동기화에 실패했습니다. 연결 및 저장소 상태를 확인하세요.');
+    }finally{active--}
+  }
+  router.post('/:folderId/preview',(req,res)=>handle(req,res,false));
+  router.post('/:folderId/apply',(req,res)=>handle(req,res,true));
+  return router;
+}

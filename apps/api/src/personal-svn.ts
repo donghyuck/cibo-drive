@@ -147,7 +147,8 @@ export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|
       if(!existing.rowCount && (await client.query('SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL LIMIT 1',[id])).rowCount)
         throw new HttpError(409,'최초 연결은 빈 폴더에서 설정하세요.');
       await client.query(`INSERT INTO svn_folder_policy(folder_id,space_id,connection_id,directory,allow_create,allow_update,allow_delete)
-        VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(folder_id) DO UPDATE SET connection_id=excluded.connection_id,directory=excluded.directory,
+        VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(folder_id) DO UPDATE SET sync_baseline=CASE WHEN (svn_folder_policy.connection_id,svn_folder_policy.directory) IS DISTINCT FROM (excluded.connection_id,excluded.directory) THEN '[]'::jsonb ELSE svn_folder_policy.sync_baseline END,
+        connection_id=excluded.connection_id,directory=excluded.directory,
         allow_create=excluded.allow_create,allow_update=excluded.allow_update,allow_delete=excluded.allow_delete`,[id,space,input.connectionId,input.path,input.create,input.update,input.delete]);
       return id;
     });

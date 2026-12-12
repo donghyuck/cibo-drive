@@ -1,3 +1,6 @@
+import {svnFolderPull} from './svn-folder-pull.js';
+import {objectStorage} from './object-storage.js';
+import type {SourceItem} from './svn-pull-source.js';
 import {addFolderSvnSummaries} from './folder-svn-summary.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,6 +32,12 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   await db.query('INSERT INTO personal_svn_connection(id,account_id,address,username,sealed_password) VALUES($1,$2,$3,$4,$5)',[id,account,address,username,secret]);
   const actor={id:account,space_id:1,role:'editor',status:'active'};
   const app=express();app.use(express.json());app.use((_req,res,next)=>{res.locals.user=actor;next()});
+  const session='d'.repeat(64);
+  await db.query("INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,active_space_idntfr) VALUES($1,$2,now()+interval '5 minutes',1)",[session,account]);
+  const storage=objectStorage(process.env,db);
+  t.after(()=>storage.closeStorage());
+  let content=Buffer.from('sample content'),remote:SourceItem[]=[];
+  app.use('/sync',svnFolderPull({db,serverEnv:env,...storage},()=>session,()=>({list:async()=>[...remote],read:async()=>content})));
   app.use(personalSvn({db,serverEnv:env},async (base,path,user,password)=>{
     assert.equal(base,address);assert.equal(user,username);assert.equal(password,'fixture-password');
     if(path==='missing')throw new HttpError(422,'missing');
@@ -66,6 +75,30 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   assert.equal((await importTo(root,policy)).status,409);
   assert.equal((await importTo(root,{...policy,path:'missing'})).status,422);
   assert.equal((await db.query("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm='missing'",[root])).rowCount,0);
+  const preview=async()=>{const r=await fetch(origin+'/sync/'+child+'/preview',{method:'POST'});assert.equal(r.status,200);return r.json()};
+  const apply=(token:string)=>fetch(origin+'/sync/'+child+'/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
+  remote=[{path:'sub',folder:true,etag:'',size:0},{path:'sub/test.md',folder:false,etag:'1',size:content.length}];
+  let plan=await preview();assert.equal(plan.batch.length,2);
+  assert.equal((await apply(plan.token)).status,200);
+  assert.equal((await preview()).changes.length,0);
+  const {id:file,revision:initialRevision}=(await db.query("SELECT artcl_idntfr AS id,cn_ver_no AS revision FROM doc_artcl WHERE artcl_nm='test.md'")).rows[0];
+  content=Buffer.from('new sample content');remote[1]={...remote[1],etag:'2',size:content.length};
+  assert.equal((await preview()).batch.length,0); // update is not granted
+  await db.query("UPDATE svn_folder_policy SET allow_update=true WHERE folder_id=$1",[child]);
+  plan=await preview();assert.equal(plan.batch.length,1);
+  await db.query("UPDATE svn_folder_policy SET allow_update=false WHERE folder_id=$1",[child]);
+  assert.equal((await apply(plan.token)).status,409);
+  await db.query("UPDATE svn_folder_policy SET allow_update=true WHERE folder_id=$1",[child]);
+  assert.equal((await apply((await preview()).token)).status,200);
+  assert.equal((await db.query('SELECT cn_ver_no FROM doc_artcl WHERE artcl_idntfr=$1',[file])).rows[0].cn_ver_no,initialRevision+1);
+  assert.equal((await db.query('SELECT 1 FROM doc_artcl_ver WHERE artcl_idntfr=$1 AND cn_ver_no=$2',[file,initialRevision])).rowCount,1);
+  remote=remote.slice(0,1);assert.equal((await preview()).batch.length,0); // delete is not granted
+  await db.query('UPDATE svn_folder_policy SET allow_delete=true WHERE folder_id=$1',[child]);
+  plan=await preview();await db.query("UPDATE doc_artcl SET file_sha256=repeat('1',64) WHERE artcl_idntfr=$1",[file]);
+  assert.equal((await apply(plan.token)).status,409);assert.equal((await preview()).batch.length,0);
+  await db.query("UPDATE doc_artcl SET file_sha256=(SELECT elem->>'hash' FROM svn_folder_policy p,jsonb_array_elements(p.sync_baseline) elem WHERE p.folder_id=$1 AND elem->>'path'='sub/test.md') WHERE artcl_idntfr=$2",[child,file]);
+  assert.equal((await apply((await preview()).token)).status,200);
+  assert.ok((await db.query('SELECT del_grp_idntfr FROM doc_artcl WHERE artcl_idntfr=$1',[file])).rows[0].del_grp_idntfr);
   actor.id=randomUUID();assert.equal((await put(policy)).status,404);
   actor.id=account;await db.query('DELETE FROM personal_svn_connection WHERE id=$1',[id]);
   assert.equal((await (await fetch(target)).json()).settings,null);
