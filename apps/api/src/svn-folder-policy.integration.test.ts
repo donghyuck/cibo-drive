@@ -135,6 +135,22 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   plan=await preview();assert.equal(plan.items.length,3);assert.equal(plan.batch.length,0);
   assert.deepEqual(plan.changes.map((c:{path:string})=>c.path),['guard']); // Hidden children protect their visible parent from recursive trash.
   plan=await preview(true);assert.ok(plan.batch.includes('.env')&&plan.batch.includes('sub/.cache/blob'));
+  const many=Array.from({length:112},(_,i)=>({path:'batch-'+String(i).padStart(3,'0'),folder:true,etag:'',size:0}));
+  remote=[...visibleRemote,...many];
+  const advance=(cursor:{token:string;after?:string})=>fetch(origin+'/sync/'+child+'/apply',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cursor)});
+  const first=await (await advance({token:(await preview()).token})).json();
+  assert.equal(first.applied,50);
+  assert.equal((await advance({...first.next,after:'another'})).status,409);
+  remote.push({path:'unreviewed',folder:true,etag:'',size:0});
+  assert.equal((await advance(first.next)).status,409);
+  remote.pop();
+  const second=await (await advance(first.next)).json();
+  assert.equal(second.applied,50);
+  assert.equal((await advance(first.next)).status,409);
+  const last=await (await advance(second.next)).json();
+  assert.deepEqual(last,{applied:12,next:null});
+  assert.equal((await preview()).batch.length,0);
   actor.id=randomUUID();assert.equal((await put(policy)).status,404);
   actor.id=account;await db.query('DELETE FROM personal_svn_connection WHERE id=$1',[id]);
   assert.equal((await (await fetch(target)).json()).settings,null);

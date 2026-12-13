@@ -15,7 +15,7 @@ type Preview={token:string;items:Item[];changes:Change[];batch:string[]};
 function SyncInventory({plan}:{plan:Preview}){
   const {label}=useDriveLocale();
   const changes=new Map(plan.changes.map(c=>[c.path,c]));
-  const queued=new Set(plan.batch);
+  const queued=new Set(plan.changes.filter(c=>!c.reason).map(c=>c.path));
   const items=plan.items?[...plan.items,...plan.changes.filter(c=>c.action==='delete')]:plan.changes;
   const priority=(path:string)=>queued.has(path)?0:changes.has(path)?1:2;
   items.sort((a,b)=>priority(a.path)-priority(b.path)||a.path.localeCompare(b.path));
@@ -26,23 +26,22 @@ function SyncInventory({plan}:{plan:Preview}){
     const change=changes.get(item.path),cut=item.path.lastIndexOf('/');
     const name=item.path.slice(cut+1);
     const action=change&&{create:label('생성 예정','Create'),update:label('변경 예정','Update'),delete:label('휴지통 이동 예정','Move to trash')}[change.action];
-    const state=!change?'current':change.reason?'blocked':queued.has(item.path)?change.action:'later';
-    const status=!change?label('동기화됨','Synced'):change.reason?label('제외','Skipped'):state==='later'?label('다음 차례','Later'):action;
+    const state=!change?'current':change.reason?'blocked':change.action;
+    const status=!change?label('동기화됨','Synced'):change.reason?label('제외','Skipped'):action;
     return <tr key={item.path}><td><div>
       <span className="sync-item-icon">{item.folder?<DriveFolderIcon size={26}/>:<DocumentIcon name={name}/>}</span>
       <span>{name}{cut>=0&&<small>{item.path.slice(0,cut)}</small>}</span></div></td>
-      <td>{item.folder||change?.action==='delete'?'—':item.size<1024?item.size+' B':item.size<1048576?Math.ceil(item.size/1024)+' KB':(item.size/1048576).toFixed(1)+' MB'}</td><td><span className="sync-state" data-state={state}>{status}</span>{change?.reason&&<small>{change.reason}</small>}{state==='later'&&<small>{action}</small>}</td></tr>
+      <td>{item.folder||change?.action==='delete'?'—':item.size<1024?item.size+' B':item.size<1048576?Math.ceil(item.size/1024)+' KB':(item.size/1048576).toFixed(1)+' MB'}</td><td><span className="sync-state" data-state={state}>{status}</span>{change?.reason&&<small>{change.reason}</small>}</td></tr>
   })}</tbody></table></div>;
 }
 function SyncSummary({plan}:{plan:Preview}){
   const {label}=useDriveLocale();
   const excluded=plan.changes.filter(item=>item.reason).length;
-  const later=plan.changes.length-excluded-plan.batch.length;
+
   const current=(plan.items??[]).length-plan.changes.filter(item=>item.action!=='delete').length;
   return <div className="sync-summary" aria-live="polite">
     <span>{label('동기화됨','Synced')} <b>{current}</b></span>
-    <span>{label('이번 반영','This batch')} <b>{plan.batch.length}</b></span>
-    <span>{label('다음 차례','Later')} <b>{later}</b></span>
+    <span>{label('반영 예정','To apply')} <b>{plan.changes.length-excluded}</b></span>
     {excluded>0&&<span>{label('제외','Skipped')} <b>{excluded}</b></span>}
   </div>;
 }
@@ -52,6 +51,7 @@ export function SvnFolderActions({id,source,destination,updated}:{id:string;sour
   const [mode,setMode]=useState<'settings'|'sync'|null>(null),[ready,setReady]=useState<SyncSettings>();
   const [plan,setPlan]=useState<Preview>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [notice,setNotice]=useState(''),dialog=useRef<HTMLDialogElement>(null);
+  const [progress,setProgress]=useState(0);
   const [retry,setRetry]=useState(0);
   const [includeHidden,setIncludeHidden]=useState(false);
   const [includeSubfolders,setIncludeSubfolders]=useState(true);
@@ -72,17 +72,35 @@ export function SvnFolderActions({id,source,destination,updated}:{id:string;sour
     }).catch(e=>{if(!controller.signal.aborted)setError(e.message)});
     return ()=>controller.abort();
   },[id,mode,retry,includeHidden,includeSubfolders]); // Locale changes do not restart an in-flight sync preview.
+  const total=plan?.changes.filter(change=>!change.reason).length??0;
   async function apply(){
-    if(!plan||busy)return;
-    setBusy(true);setError('');
+    if(!plan||busy||!total)return;
+    setBusy(true);
+    setProgress(0);
+    setError('');
+    setNotice('');
+    let completed=0;
+    let next:{token:string;after?:string}|null={token:plan.token};
     try{
-      const result=await post('svn-folder-sync/'+id+'/apply',{token:plan.token,includeHidden,includeSubfolders});
-      setNotice(label(`${result.applied}개 항목을 반영했습니다.`,`Applied ${result.applied} changes.`));
-      if(plan.changes.filter(change=>!change.reason).length>plan.batch.length){
-        setPlan(undefined);setRetry(n=>n+1);
-      }else setMode(null);
+      while(next&&completed<total){
+        const result:{applied:number;next?:{token:string;after:string}|null}=await post(
+          'svn-folder-sync/'+id+'/apply',{...next,includeHidden,includeSubfolders});
+        if(!result.applied)break;
+        completed+=result.applied;
+        setProgress(completed);
+        next=result.next??null;
+      }
+      if(completed!==total)throw new Error(label('남은 변경을 다시 확인하세요.','Review remaining changes.'));
+      setNotice(label(`${completed}개 항목을 반영했습니다.`,`Applied ${completed} changes.`));
+      setMode(null);
+    }catch(e){
+      const message=(e as Error).message;
+      setError(label(`${total}개 중 ${completed}개 반영 확인 후 중단했습니다. `,`Stopped after confirming ${completed} of ${total}. `)+message);
+      setPlan(undefined);
+    }finally{
+      setBusy(false);
       updated();
-    }catch(e){setError((e as Error).message);setPlan(undefined)}finally{setBusy(false)}
+    }
   }
   return <div className="svn-folder-actions">
     <button type="button" onClick={()=>{setNotice('');setMode('settings')}}><Settings2 size={15}/>{label('설정 편집','Edit settings')}</button>
@@ -103,7 +121,9 @@ export function SvnFolderActions({id,source,destination,updated}:{id:string;sour
         :mode==='settings'&&ready?<RepositoryPicker folderId={id} saved={ready} onSave={()=>{setMode(null);updated()}}/>
         :mode==='sync'&&plan?<><SyncSummary plan={plan}/>
           <SyncInventory plan={plan}/>
-          <footer className="sync-footer"><button className="primary" disabled={busy||!plan.batch.length} onClick={apply}>{busy?label('동기화 중…','Syncing…'):label('변경 반영','Apply changes')}</button></footer></>
+          <footer className="sync-footer">
+            {busy&&<progress aria-label={label('동기화 진행률','Sync progress')} value={progress} max={total}/>}
+            <button className="primary" disabled={busy||!total} onClick={apply}>{busy?label(`동기화 중 ${progress} / ${total}`,`Syncing ${progress} / ${total}`):label('변경 반영','Apply changes')}</button></footer></>
         :<p role="status">{label('불러오는 중…','Loading…')}</p>}
     </dialog>}
   </div>
