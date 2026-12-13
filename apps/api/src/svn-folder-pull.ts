@@ -83,6 +83,8 @@ export function svnFolderPull(settings:Pick<Settings,'db'|'serverEnv'|'s3'|'buck
     if(typeof includeHidden!=='boolean')throw new HttpError(400,'숨김 항목 포함 여부를 확인하세요.');
     const includeSubfolders=req.body?.includeSubfolders===undefined?true:req.body.includeSubfolders;
     if(typeof includeSubfolders!=='boolean')throw new HttpError(400,'하위 폴더 포함 여부를 확인하세요.');
+    const after=apply ? req.body?.after : undefined;
+    if(after!==undefined && (typeof after!=='string'||!after))throw new HttpError(400,'잘못된 동기화 진행 위치입니다.');
     if(active>=2)throw new HttpError(429,'동기화 요청을 처리 중입니다. 잠시 후 다시 시도하세요.');
     active++;
     const staged:StoredObject[]=[];
@@ -95,11 +97,16 @@ export function svnFolderPull(settings:Pick<Settings,'db'|'serverEnv'|'s3'|'buck
       const visible=(item:{path:string;folder:boolean})=>(includeHidden||!hiddenPath(item.path)) && (includeSubfolders||(!item.folder&&!item.path.includes('/')));
       const list=async()=>(await repo.list(includeHidden,includeSubfolders)).filter(visible).sort(sortPaths);
       const remote=await list(),local=await localItems(settings.db,folderId,actor.space_id,includeHidden,includeSubfolders);
-      const key=(p:typeof link,items:Local[])=>signature([folderId,includeHidden,includeSubfolders,p.id,p.directory,p.create,p.update,p.delete,p.baseline,remote,items]);
+      const key=(p:typeof link,items:Local[],cursor=after)=>signature([
+        folderId,includeHidden,includeSubfolders,p.id,p.directory,p.create,p.update,p.delete,p.baseline,remote,items,
+        ...(cursor===undefined?[]:[cursor]),
+      ]);
       const token=key(link,local),changes=planPull(remote,local,(link.baseline as Base[]).filter(visible),link);
-      // Only this explicitly displayed batch can be applied.
+      // A parent deferred until its children are removed sorts before them. Never
+      // promote it into a later batch of this confirmation.
+      const eligible=changes.filter(c=>!c.reason && (after===undefined||c.path>after));
       const batch:Change[]=[];let bytes=0;
-      for(const item of changes.filter(c=>!c.reason)){
+      for(const item of eligible){
         if(batch.length===50||bytes+item.size>maxBatchBytes)break;
         batch.push(item);bytes+=item.size;
       }
@@ -109,7 +116,7 @@ export function svnFolderPull(settings:Pick<Settings,'db'|'serverEnv'|'s3'|'buck
       const src=byPath(remote),buffers=new Map<string,Buffer>();
       for(const c of batch)if(c.action!=='delete'&&!c.folder)buffers.set(c.path,await repo.read(src.get(c.path)!));
       if(signature([await list()])!==signature([remote]))throw new HttpError(409,'SVN이 변경되었습니다. 다시 확인하세요.');
-      await transaction(settings.db,async client=>{
+      const next=await transaction(settings.db,async client=>{
         await lockSpace(client,actor.space_id);
         const root=await folder(client,folderId,actor.space_id,true);
         await requireStorageWrite(client,root.storage_id,actor.space_id);
@@ -130,8 +137,14 @@ export function svnFolderPull(settings:Pick<Settings,'db'|'serverEnv'|'s3'|'buck
           baseline.set(c.path,{path:c.path,id:file.id,folder:c.folder,hash:file.sha256,etag:src.get(c.path)!.etag});
         }
         await client.query('UPDATE svn_folder_policy SET sync_baseline=$1 WHERE folder_id=$2',[JSON.stringify([...baseline.values()].sort(sortPaths)),folderId]);
+        if(batch.length===eligible.length)return null;
+        // Bind the next request to the exact post-commit state and the same SVN snapshot.
+        const cursor=batch[batch.length-1].path;
+        const saved=await policy(client,folderId,actor,session);
+        const remaining=await localItems(client,folderId,actor.space_id,includeHidden,includeSubfolders);
+        return {after:cursor,token:key(saved,remaining,cursor)};
       });
-      res.json({applied:batch.length});
+      res.json({applied:batch.length,next});
     }catch(error){
       for(const object of staged)await discardUncommittedObject(settings,object).catch(()=>console.warn('SVN 가져오기 임시 객체 정리 실패'));
       if(error instanceof HttpError)throw error;

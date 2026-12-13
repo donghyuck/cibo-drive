@@ -709,3 +709,6 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 .sync-inventory td:last-child small {margin-top:3px;overflow-wrap:anywhere}
 .svn-sync-dialog .sync-footer {flex:none;display:flex;justify-content:flex-end;padding-top:12px;margin-top:auto}
 @media(max-height:460px){.workspace dialog.svn-sync-dialog[data-sync]{overflow:auto}.sync-inventory{min-height:100px}}
+
+.svn-sync-dialog .sync-footer {align-items:center;gap:12px}
+.svn-sync-dialog .sync-footer progress {flex:1;min-width:0;accent-color:var(--accent)}
