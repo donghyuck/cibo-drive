@@ -3,16 +3,36 @@ import { catalogType, currentCatalog, matchesKeyword } from './document-catalog.
 import { browseTopicsSql, relationTopicsSql } from './catalog-topics.js';
 import { HttpError, transaction } from './drive-db.js';
 import { storageOwnedBy } from './object-storage.js';
-export const tree = `WITH RECURSIVE tree AS (
+function buildTree(ai:boolean) {
+  const visible=ai?"AND NOT EXISTS(SELECT FROM ai_folder_policy p WHERE p.folder_id=a.artcl_idntfr AND p.space_id=$1 AND p.mode='blocked')":"";
+  return `WITH RECURSIVE tree AS (
  SELECT a.*, ARRAY[a.artcl_nm] AS path, ARRAY[a.artcl_idntfr] AS ids FROM doc_artcl a
  WHERE a.doc_space_idntfr=$1 AND a.up_artcl_idntfr IS NULL AND a.del_grp_idntfr IS NULL
-   AND ${storageOwnedBy('a.storage_id', '$1')}
+   AND ${storageOwnedBy('a.storage_id', '$1')} ${visible}
  UNION ALL
  SELECT a.*,t.path||a.artcl_nm,t.ids||a.artcl_idntfr FROM tree t
  JOIN doc_artcl a ON a.up_artcl_idntfr=t.artcl_idntfr
  WHERE a.doc_space_idntfr=$1 AND a.del_grp_idntfr IS NULL
-   AND ${storageOwnedBy('a.storage_id', '$1')}
+   AND ${storageOwnedBy('a.storage_id', '$1')} ${visible}
 )`;
+}
+export const tree=buildTree(false);
+export const aiTree=buildTree(true);
+
+export async function listAiFolder(db:pg.Pool,space:number,id:string|undefined,limit:number,offset:number) {
+  const {rows:[current]}=await db.query(aiTree+`
+    SELECT artcl_idntfr AS id,artcl_nm AS name,up_artcl_idntfr AS parent_id FROM tree
+    WHERE s3_objt_key IS NULL AND (CASE WHEN $2::uuid IS NULL THEN up_artcl_idntfr IS NULL ELSE artcl_idntfr=$2 END)
+    ORDER BY storage_id,artcl_idntfr LIMIT 1`,[space,id??null]);
+  if(!current)throw new HttpError(404,'폴더를 찾을 수 없습니다.');
+  const {rows:entries}=await db.query(aiTree+`, counts AS (
+    SELECT ids[array_position(ids,$2::uuid)+1] AS child,count(*)::int AS file_count
+    FROM tree WHERE s3_objt_key IS NOT NULL AND $2=ANY(ids) GROUP BY child)
+    SELECT ${fields}, CASE WHEN s3_objt_key IS NULL THEN coalesce(file_count,0) END AS file_count FROM tree
+    LEFT JOIN counts ON child=artcl_idntfr WHERE up_artcl_idntfr=$2
+    ORDER BY folder DESC,artcl_nm,artcl_idntfr LIMIT $3 OFFSET $4`,[space,current.id,limit,offset]);
+  return {current,entries};
+}
 const fields =
   'artcl_idntfr AS id, artcl_nm AS name, s3_objt_key IS NULL AS folder,file_sz::float8 AS size,reg_dt AS registered_at';
 
@@ -182,8 +202,9 @@ export async function searchFiles(
   cards?: { model?:string; includeFolders?:boolean; topicsOnly?:boolean },
   keyword?: string,
   related?: string,
+  ai=false,
 ) {
-  if (folderId) await folder(db, folderId, space);
+  if (folderId && !ai) await folder(db, folderId, space);
   const query = q.normalize('NFC');
   const keywordParam = cards ? '$8' : '$7';
   const keywordFilter = cards?.topicsOnly ? `t.catalog_rev_no=tree.cn_ver_no AND EXISTS (
@@ -210,7 +231,7 @@ export async function searchFiles(
     ) notes ON true` : '';
   const fileCondition = cards?.includeFolders && !keyword ? 'true' : 's3_objt_key IS NOT NULL';
   const { rows } = await db.query(
-    tree +
+    (ai?aiTree:tree) +
       ` SELECT ${fields},path[1:cardinality(path)-1] AS location,
     (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at ${cards ? ',up_artcl_idntfr AS parent_id'+cardFields('tree','$7') : ''}${ancestry} ${query ? ",matched_title_alias" : ""}${includeNotes ? ",note_match" : ""} FROM tree
     CROSS JOIN LATERAL (SELECT lower(normalize(artcl_nm, NFC)) AS filename) n
@@ -257,6 +278,7 @@ export async function readText(
   offset: number,
   limit = 10,
   range?: import('./evidence-search.js').SourceRange,
+  ai=false,
 ) {
   // Extraction emits ordered, contiguous groups for each page or chapter.
   const bounds = range
@@ -277,7 +299,7 @@ export async function readText(
       ARRAY(SELECT t.src_sctn_list->(${first}+i) FROM generate_series($3::int,least($3::int+$4::int-1,${total}-1)) i ORDER BY i) AS segments
       FROM doc_artcl a LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) ${bounds} WHERE a.artcl_idntfr=$1
       AND a.doc_space_idntfr=$2 AND a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL
-      AND ${storageOwnedBy('a.storage_id', '$2')}`,
+      AND ${storageOwnedBy('a.storage_id', '$2')} ${ai?"AND ai_allowed($2,$1,'read')":''}`,
     [
       id,
       space,
@@ -295,7 +317,7 @@ export async function readText(
   };
 }
 
-export async function bookContents(db: pg.Pool, space: number, id: string) {
+export async function bookContents(db: pg.Pool, space: number, id: string, ai=false) {
   const {
     rows: [book],
   } = await db.query(
@@ -306,7 +328,7 @@ export async function bookContents(db: pg.Pool, space: number, id: string) {
         WHERE s->>'unit'='chapter' GROUP BY 1,2,3,4,5) chapters ORDER BY n) AS chapters
     FROM doc_artcl a JOIN doc_artcl_txt t USING(artcl_idntfr)
     WHERE a.artcl_idntfr=$1 AND a.doc_space_idntfr=$2 AND a.del_grp_idntfr IS NULL AND lower(a.artcl_nm) LIKE '%.epub'
-      AND ${storageOwnedBy('a.storage_id', '$2')}`,
+      AND ${storageOwnedBy('a.storage_id', '$2')} ${ai?"AND ai_allowed($2,$1,'read')":''}`,
     [id, space],
   );
   if (!book) throw new HttpError(404, '책을 찾을 수 없습니다.');

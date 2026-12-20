@@ -94,6 +94,8 @@ test('restore two teams with their originals, versions, vectors and live access 
   const secondSourceBucket = prefix + '-source-team';
   await createBuckets(sourceStorage, [sourceEnv.S3_BUCKET, secondSourceBucket]);
   await migrate(source.db);
+  const sealedModel=sealSecret(sourceEnv,JSON.stringify(['model-setting','inference','https://model.example.test/v1/chat']),'local-model-fixture');
+  await source.db.query("INSERT INTO model_setting(kind,revision,endpoint,enabled,model,dimensions,sealed_key) VALUES('inference',1,'https://model.example.test/v1/chat',false,'mock',0,$1)",[sealedModel]);
   const { rows: [{ id: user }] } = await source.db.query(
     'INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd) VALUES($1,$2,$3,$4,$5) RETURNING acnt_idntfr AS id',
     ['https://accounts.google.com', 'restore-member', 'restore-member@example.test', 'active', 'viewer'],
@@ -132,6 +134,15 @@ test('restore two teams with their originals, versions, vectors and live access 
     return { id: file.id, root, body, previous };
   }
   const docs = [await upload(1, rootA, 10, 12), await upload(2, rootB, 21, 25)];
+  const labelId=randomUUID(), privateDrive=randomUUID();
+  await source.db.query("INSERT INTO drive_label(id,space_id,name,color,creator) VALUES($1,1,'사업 검수','blue',$2)",[labelId,user]);
+  await source.db.query('INSERT INTO team_item_label(item_id,label_id,space_id) VALUES($1,$2,1)',[rootA,labelId]);
+  await source.db.query("INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,root_id,root_name) VALUES($1,$2,'google','fixture-only','private-root','private')",[privateDrive,user]);
+  await source.db.query("INSERT INTO personal_item_label(drive_id,item_id,label_id) VALUES($1,'private-root',$2)",[privateDrive,labelId]);
+  const gl=randomUUID(),glProject=randomUUID();
+  await source.db.query("INSERT INTO gitlab_connection(id,account_id,origin,user_id,username,sealed_token) VALUES($1,$2,'https://gitlab.example.test',1,'fixture','private-test')",[gl,user]);
+  await source.db.query("INSERT INTO gitlab_project(id,connection_id,space_id,project_id,project_path) VALUES($1,$2,1,42,'private/project')",[glProject,gl]);
+  await source.db.query('INSERT INTO gitlab_project_label(space_id,project,label) VALUES(1,$1,$2)',[glProject,labelId]);
   const model = 'text-embedding-3-small@1536';
   const sourceModel = {
     model,
@@ -207,6 +218,7 @@ test('restore two teams with their originals, versions, vectors and live access 
     s3: recovery.s3, bucket: targets.get(id),
   }));
   await migrate(restored.db);
+  assert.deepEqual((await restored.db.query('SELECT model,enabled,sealed_key FROM model_setting')).rows,[{model:'mock',enabled:false,sealed_key:sealedModel}]);
   assert.deepEqual((await embeddings(restored.db)).rows, sourceVectors);
   assert.deepEqual((await restored.db.query(
     'SELECT doc_space_idntfr AS team,team_role_cd AS role,default_yn FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 ORDER BY team', [user],
@@ -256,6 +268,12 @@ test('restore two teams with their originals, versions, vectors and live access 
     return { context, api, call: (name, args) => mcp.callTool({ name, arguments: args }) };
   }
   const a = await session(1), b = await session(2);
+  const restoredLabels=await (await a.api('labels?provider=team&item='+docs[0].id)).json();
+  assert.equal(restoredLabels.labels[0].id,labelId);
+  assert.equal(restoredLabels.labels[0].inherited,true);
+  assert.deepEqual((await (await b.api('labels?provider=team&item='+docs[1].id)).json()).labels,[]);
+  assert.equal((await b.api('labels?provider=team&item='+docs[0].id)).status(),404);
+  assert.equal((await restored.db.query('SELECT count(*)::int n FROM personal_item_label')).rows[0].n,0);
   const page = await a.context.newPage();
   await page.goto(new URL(legacyLink.pathname + legacyLink.search, origin).href);
   await page.locator('.markdown-paper [data-citation="true"]').filter({ hasText: docs[0].body }).waitFor();

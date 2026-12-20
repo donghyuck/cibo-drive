@@ -3,7 +3,7 @@ import {ChevronDown,ChevronRight,Folder,Check} from 'lucide-react';
 import {api} from './drive-api';
 import {useDriveLocale} from './drive-language';
 
-export type SyncSettings={connectionId:string;address:string;path:string;create:boolean;update:boolean;delete:boolean};
+export type SyncSettings={connectionId:string;address:string;path:string;create:boolean;update:boolean;delete:boolean;push?:{create:boolean;update:boolean;delete:boolean}};
 type Props={connectionId:string;name:string;path:string;selected:string|null;select:(path:string)=>void;root?:boolean};
 
 export function SvnDirectoryPicker({connectionId,name,path,selected,select,root=false}:Props){

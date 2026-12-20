@@ -1,3 +1,4 @@
+import {folderImpact,confirmFolderAction} from './svn-folder-lifecycle.js';
 import {addFolderSvnSummaries} from './folder-svn-summary.js';
 import express from 'express';
 import type pg from 'pg';
@@ -25,8 +26,9 @@ function searchFolder(value: unknown) {
   return id.data;
 }
 
-export function entryRoutes(db: pg.Pool, model?:string) {
+export function entryRoutes(db: pg.Pool, current?:string|(()=>string|undefined)) {
   const r = express.Router();
+  const model=()=>typeof current==='function'?current():current;
   r.get('/search', async (req, res) => {
     const q = req.query.q ?? '';
     const {keyword} = parseDocumentFilters({keyword:req.query.keyword});
@@ -34,7 +36,7 @@ export function entryRoutes(db: pg.Pool, model?:string) {
       throw new HttpError(400, '검색어를 확인하세요.');
     const folderId = searchFolder(req.query.folderId);
     const {keyword:related} = parseDocumentFilters({keyword:req.query.related});
-    const cards = req.query.cards==='1' ? {model,includeFolders:req.query.folders==='1',topicsOnly:req.query.topics==='1'} : undefined;
+    const cards = req.query.cards==='1' ? {model:model(),includeFolders:req.query.folders==='1',topicsOnly:req.query.topics==='1'} : undefined;
     if (related && (!keyword || !cards?.topicsOnly)) throw new HttpError(400,'연관 키워드 검색 조건을 확인하세요.');
     const rows = await searchFiles(db,res.locals.user.space_id,q.trim(),null,0,folderId,cards,keyword,related);
     await addFolderSvnSummaries(db,res.locals.user.space_id,res.locals.user.id,rows.filter(item=>item.folder));
@@ -50,7 +52,7 @@ export function entryRoutes(db: pg.Pool, model?:string) {
     const {keyword} = parseDocumentFilters({keyword:req.query.keyword});
     if (!keyword) throw new HttpError(400,'핵심 키워드를 확인하세요.');
     const folderId = searchFolder(req.query.folderId);
-    const relations = await topicRelations(db,res.locals.user.space_id,keyword,folderId,model);
+    const relations = await topicRelations(db,res.locals.user.space_id,keyword,folderId,model());
     res.set('Cache-Control','private, no-store').json(relations);
   });
   r.get('/destinations/:id', async (req, res) => {
@@ -75,11 +77,16 @@ export function entryRoutes(db: pg.Pool, model?:string) {
         AND ${storageOwnedBy('doc_artcl.storage_id', '$1')} ORDER BY del_dt DESC,artcl_idntfr`,
       [res.locals.user.space_id],
     );
+    await addFolderSvnSummaries(db,res.locals.user.space_id,res.locals.user.id,rows.filter(item=>item.folder));
     res.json(rows);
+  });
+  r.get('/entries/:id/impact',async(req,res)=>{
+    const {linkedIds,...plan}=await folderImpact(db,res.locals.user,req.params.id);
+    res.set('Cache-Control','private, no-store').json(plan);
   });
   r.post('/entries/:id/:action', async (req, res) => {
     const { id, action } = req.params;
-    if (!['rename', 'move', 'trash', 'restore'].includes(action))
+    if (!['rename', 'move', 'trash', 'restore','disconnect'].includes(action))
       throw new HttpError(404, '지원하지 않는 작업입니다.');
     const u = res.locals.user;
     await transaction(db, async (client) => {
@@ -101,6 +108,7 @@ export async function changeEntry(
     parent?: unknown;
     expectedParent?: unknown;
     expectedName?: unknown;
+    impactToken?: unknown;
   },
 ) {
   const {
@@ -148,7 +156,10 @@ export async function changeEntry(
       'UPDATE doc_artcl SET up_artcl_idntfr=$2 WHERE artcl_idntfr=$1',
       [id, parent],
     );
+  } else if (action === 'disconnect') {
+    await confirmFolderAction(client,u,id,'disconnect',input.impactToken);
   } else if (action === 'trash') {
+    if(!item.file) await confirmFolderAction(client,u,id,'trash',input.impactToken);
     // Previously trashed children belong to a different restore operation.
     await client.query(
       `WITH RECURSIVE subtree(id) AS (

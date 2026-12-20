@@ -1,3 +1,5 @@
+import {LabelMarks} from './drive-labels';
+import {SvnMark,SvnOnlyLabel} from './svn-commit';
 import { DriveFolderIcon } from './drive-folder-icon';
 import { DocumentArt } from './document-art';
 import {
@@ -15,7 +17,7 @@ import {
 import { FileKeywords, useCatalogLabel } from './catalog-fields';
 import type { Folder } from './file-browser';
 
-type Entry = Folder['entries'][number];
+type Entry = Folder['entries'][number] & {svnLinked?:boolean};
 const columns = [
   { key: 'name', label: '이름', width: 290, min: 150 },
   { key: 'format', label: '형식', width: 74, min: 62 },
@@ -49,6 +51,14 @@ export function fileSize(bytes: number | null) {
 }
 
 export function fileType(entry: Entry) {
+  if('mimeType' in entry){
+    switch(entry.mimeType){
+      case 'application/vnd.google-apps.shortcut': return '바로가기';
+      case 'application/vnd.google-apps.document': return 'Docs';
+      case 'application/vnd.google-apps.spreadsheet': return 'Sheets';
+      case 'application/vnd.google-apps.presentation': return 'Slides';
+    }
+  }
   if (entry.folder) return '폴더';
   return entry.name.split('.').pop()?.toUpperCase() || '파일';
 }
@@ -58,7 +68,7 @@ export function FileTable<Row extends Entry>({
   sortKey,
   descending,
   writable,
-  selection, team=false, selectAll, thumbnailSrc, noteAction,
+  selection, team=false, selectAll, thumbnailSrc, noteAction, personalListing=false,
   sort,
   rowProps,
   open,
@@ -70,7 +80,7 @@ export function FileTable<Row extends Entry>({
   writable: boolean;
   thumbnailSrc?:(item:Row)=>string|undefined;
   noteAction?:(item: Row)=>ReactNode;
-  team?:boolean; selectAll?:ReactNode;
+  team?:boolean; selectAll?:ReactNode; personalListing?:boolean;
   selection?: (item: Row) => ReactNode;
   sort: (key: FileSortKey) => void;
   rowProps: (item: Row) => HTMLAttributes<HTMLElement>;
@@ -122,7 +132,7 @@ export function FileTable<Row extends Entry>({
   const compact = available > 0 &&
     available < fullTableWidth + actionsWidth + selectionWidth;
   const visibleColumns: readonly (typeof columns)[number][] =
-    team ? teamColumns : compact ? compactColumns : columns;
+    personalListing && available>0 && available<510 ? teamColumns.filter(c=>c.key==='name'||c.key==='size') : team ? teamColumns : compact ? compactColumns : columns;
   const minimum = visibleColumns.reduce(
     (sum, column) => sum + column.min,
     actionsWidth + selectionWidth,
@@ -278,7 +288,7 @@ export function FileTable<Row extends Entry>({
             const category = item.folder
               ? '—'
               : catalogLabel(item.document_type);
-            const detail = [fileType(item), item.folder ? null : category, item.project]
+            const detail = [fileType(item), item.folder || personalListing ? null : category, item.project]
               .filter(Boolean)
               .join(' · ');
             return (
@@ -292,14 +302,16 @@ export function FileTable<Row extends Entry>({
                       className="file-table-name"
                       data-folder={item.folder || undefined}
                     >
-                      <span className="file-table-thumb" data-svn={item.folder&&item.svn?true:undefined} aria-hidden="true">
+                      <span className="file-table-thumb" data-svn={item.folder&&(item.svn||item.svnLinked)?true:undefined} aria-hidden="true">
                         {item.folder ? <DriveFolderIcon /> : <DocumentArt name={item.name} src={cover}/>}
                       </span>
                       <span className="file-table-label">
                         <span className="file-table-title" title={item.name}>
+                          {!item.location && <SvnMark name={item.name} folder={item.folder}/>}
                           {item.name}
                         </span>
-                        {compact && (
+                        <LabelMarks item={item}/>
+                        {compact && (!team||!item.folder) && (
                           <span className="file-table-detail" title={detail}>
                             {detail}
                           </span>
@@ -326,7 +338,7 @@ export function FileTable<Row extends Entry>({
                     case 'category': return <td key={key} title={category}>{category}</td>;
                     case 'project': return <td key={key} title={item.project ?? undefined}>{item.project ?? '—'}</td>;
                     case 'size': return <td key={key} className="file-table-size" title={item.size == null ? undefined : item.size.toLocaleString('ko-KR')+' 바이트'}>{fileSize(item.size)}</td>;
-                    case 'date': return <td key={key}>{item.registered_at ? <time dateTime={item.registered_at} title={new Date(item.registered_at).toLocaleString('ko-KR')}>{new Date(item.registered_at).toLocaleDateString('ko-KR')}</time> : '—'}</td>;
+                    case 'date': return <td key={key}>{item.svnOnly?<SvnOnlyLabel/>:item.registered_at ? <time dateTime={item.registered_at} title={new Date(item.registered_at).toLocaleString('ko-KR')}>{new Date(item.registered_at).toLocaleDateString('ko-KR')}</time> : '—'}</td>;
                   }
                 })}
                 <td className="file-table-actions">{actions(item)}</td>

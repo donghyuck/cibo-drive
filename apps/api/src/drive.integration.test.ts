@@ -367,17 +367,29 @@ test('team approval, space access and original file lifecycle', async (t) => {
   );
   t.after(() => client.close());
   assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), [
+    'approve_google_svn_commit',
     'compare_documents',
     'connection_status',
     'get_comparison_covers',
     'get_file_metadata',
+    'get_google_svn_commit_status',
+    'get_label_context',
+    'get_mail_draft_status',
+    'get_workspace_permissions',
     'list_document_types',
     'list_file_versions',
     'list_folder',
+    'list_gitlab_projects',
+    'list_google_svn_bindings',
     'list_mail_accounts',
     'list_mail_folders',
+    'prepare_google_svn_commit',
+    'prepare_mail_draft',
     'read_file_text',
+    'read_gitlab_project',
     'read_mail',
+    'read_mail_attachment',
+    'review_google_svn_changes',
     'search_document_notes',
     'search_files',
     'search_mail',
@@ -1264,7 +1276,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal((await approve(writeConsent)).status,403);
   await grant('active','editor',true);
   assert.equal((await approve({...writeConsent,scope:writeConsent.scope+' documents:trash'})).status,403);
-  const writeAuth=await approve(writeConsent);
+  const writeAuth=await approve({...writeConsent,approveOriginals:true});
   const writeCode=new URL((await writeAuth.json()).redirect).searchParams.get('code')!;
   const writeCredentials=await (await redeem({code:writeCode})).json();
   assert.equal(writeCredentials.scope,writeConsent.scope);
@@ -1272,6 +1284,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
   await uploader.connect(new StreamableHTTPClientTransport(mcpEndpoint,{requestInit:{headers:{Authorization:'Bearer '+writeCredentials.access_token}}}));
   t.after(()=>uploader.close());
   assert.ok(!(await uploader.listTools()).tools.some(tool=>tool.name==='prepare_file_replacement'));
+  await db.query(`INSERT INTO ai_folder_policy(folder_id,space_id,mode,allow_create,allow_update,allow_delete)
+      SELECT artcl_idntfr,doc_space_idntfr,'work',true,true,true FROM doc_artcl
+      WHERE up_artcl_idntfr IS NULL AND doc_space_idntfr=1`);
   const makeFolder=async()=>await uploader.callTool({name:'create_folder',arguments:{name:'mcp-created'}});
   const created=await makeFolder();
   assert.ok(!created.isError,JSON.stringify(created.content));
@@ -1313,6 +1328,20 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal(stored.sha256,fileHash);
   assert.deepEqual(await (await put(payload)).json(),stored);
   assert.equal(await (await request('files/'+stored.id,member)).text(),payload);
+  const downloadArgs = {fileId:stored.id, revision:0};
+  assert.ok((await call('prepare_file_download',downloadArgs)).isError);
+  async function originalHeaders() {
+    const result = await uploader.callTool({name:'prepare_file_download',arguments:downloadArgs});
+    assert.ok(!result.isError);
+    assert.equal(result.structuredContent?.sha256,fileHash);
+    return {authorization:'Bearer '+result.structuredContent!.downloadToken};
+  }
+  const originalGrant = await originalHeaders();
+  assert.equal((await request('mcp-downloads','',{headers:{...originalGrant,origin:'https://other.invalid'}})).status,403);
+  assert.equal((await request('mcp-downloads','',{method:'HEAD',headers:originalGrant})).status,405);
+  assert.equal(await (await request('mcp-downloads','',{headers:originalGrant})).text(),payload);
+  assert.equal((await request('mcp-downloads','',{headers:originalGrant})).status,403);
+  const beforeRevoke = await originalHeaders();
   // A new upload in a different folder must not repeat the current MCP original.
   assert.equal((await upload('다른 이름.txt',payload)).status,409);
   const second=await uploader.callTool({name:'prepare_file_upload',arguments:{name:'second.txt',parentId:root,size:payload.length,sha256:fileHash}});
@@ -1336,6 +1365,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   await grant('active','editor',true);
   const writeGrant=(await (await request('mcp-tokens',member)).json()).find((row:{name:string})=>row.name.includes('쓰기'));
   assert.equal((await request('mcp-tokens/'+writeGrant.id,member,{method:'DELETE'})).status,204);
+  assert.equal((await request('mcp-downloads','',{headers:beforeRevoke})).status,403);
   assert.equal((await put(payload)).status,403);
   if (!env.CIBO_TEST_EMBED_URL) {
     const shelf = (

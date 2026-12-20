@@ -1,10 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  ArrowRightLeft,
-  Pencil,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { ArrowRightLeft, Pencil, Trash2, X } from 'lucide-react';
 import { api, post } from './drive-api';
 
 export type DriveItem = {
@@ -14,9 +9,20 @@ export type DriveItem = {
   location?: string[];
   parent_id?: string;
   trashed_at?: string;
+  svn?: { address?: string; canDisconnect?: boolean };
 };
-type Action = 'rename' | 'move' | 'trash' | 'restore';
+type Impact = {
+  files: number;
+  folders: number;
+  connections: number;
+  linked: boolean;
+  canDisconnect: boolean;
+  busy: boolean;
+  token: string;
+};
+type Action = 'rename' | 'move' | 'trash' | 'restore' | 'disconnect';
 const titles = {
+  disconnect: 'SVN 연결 해제',
   rename: '이름 변경',
   move: '이동',
   trash: '휴지통으로 이동',
@@ -32,7 +38,7 @@ export function EntryTools({
   changed,
 }: {
   item: DriveItem;
-  initialAction?: 'rename' | 'move' | 'trash';
+  initialAction?: Exclude<Action, 'restore'>;
   restore: boolean;
   moveFrom: string | null;
   close: () => void;
@@ -40,7 +46,7 @@ export function EntryTools({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [action, setAction] = useState<Action>(
-    restore ? 'restore' : initialAction ?? (moveFrom ? 'move' : 'rename'),
+    restore ? 'restore' : (initialAction ?? (moveFrom ? 'move' : 'rename')),
   );
   const [name, setName] = useState(item.name),
     [parent, setParent] = useState('');
@@ -68,8 +74,28 @@ export function EntryTools({
       alive = false;
     };
   }, [action, item.id]);
+  const check = item.folder && (action === 'trash' || action === 'disconnect');
+  const [impact, setImpact] = useState<Impact>();
+  useEffect(() => {
+    if (!check) return;
+    const controller = new AbortController();
+    setImpact(undefined);
+    api('entries/' + item.id + '/impact', { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted) setImpact(data);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e.message);
+      });
+    return () => controller.abort();
+  }, [check, item.id]);
+  const blocked =
+    check &&
+    (!impact ||
+      impact.busy ||
+      (action === 'disconnect' && !impact.canDisconnect));
   async function submit() {
-    if (busy) return;
+    if (busy || blocked) return;
     setBusy(true);
     setError('');
     try {
@@ -77,8 +103,8 @@ export function EntryTools({
         'entries/' + item.id + '/' + action,
         action === 'move'
           ? { parent, expectedParent: moveFrom ?? undefined }
-          : action === 'trash'
-            ? {}
+          : action === 'trash' || action === 'disconnect'
+            ? { impactToken: impact?.token }
             : { name },
       );
       changed(action);
@@ -106,11 +132,13 @@ export function EntryTools({
       >
         <header>
           <h2 id="entry-title">
-            {restore
-              ? '휴지통에서 복원'
-              : moveFrom
-                ? '폴더로 이동'
-                : '항목 관리'}
+            {action === 'disconnect'
+              ? titles.disconnect
+              : restore
+                ? '휴지통에서 복원'
+                : moveFrom
+                  ? '폴더로 이동'
+                  : '항목 관리'}
           </h2>
           <button
             className="icon"
@@ -123,8 +151,12 @@ export function EntryTools({
           </button>
         </header>
         <p className="item-context">{item.name}</p>
-        {!restore && !moveFrom && (
-          <div className="entry-actions segmented-control" role="group" aria-label="항목 관리 방식">
+        {!restore && !moveFrom && action !== 'disconnect' && (
+          <div
+            className="entry-actions segmented-control"
+            role="group"
+            aria-label="항목 관리 방식"
+          >
             {(['rename', 'move', 'trash'] as const).map((a) => (
               <button
                 type="button"
@@ -162,7 +194,8 @@ export function EntryTools({
         {action === 'move' && (
           <label>
             대상 폴더
-            <select className="form-select"
+            <select
+              className="form-select"
               required
               value={parent}
               onChange={(e) => setParent(e.target.value)}
@@ -178,7 +211,47 @@ export function EntryTools({
             </select>
           </label>
         )}
-        {action === 'trash' && (
+        {restore && item.svn && (
+          <p>
+            복원하면 기존 SVN 연결 설정을 다시 사용할 수 있습니다. 동기화는
+            자동으로 실행되지 않습니다.
+          </p>
+        )}
+        {check && !impact && !error && (
+          <p role="status">폴더와 SVN 연결을 확인하고 있습니다…</p>
+        )}
+        {check &&
+          impact &&
+          (impact.connections > 0 || action === 'disconnect') && (
+            <section className="svn-impact">
+              <strong>
+                {action === 'disconnect'
+                  ? '이 폴더의 SVN 연결을 해제할까요?'
+                  : impact.linked
+                    ? 'SVN에 연결된 폴더입니다.'
+                    : '하위에 SVN 연결 폴더가 있습니다.'}
+              </strong>
+              <p>
+                하위 폴더 {impact.folders.toLocaleString()}개 · 파일{' '}
+                {impact.files.toLocaleString()}개
+              </p>
+              <p>
+                {action === 'disconnect'
+                  ? '드라이브의 폴더와 파일, 버전은 유지됩니다. 이 폴더의 연결 설정과 동기화 기준만 삭제됩니다.'
+                  : `이 폴더와 하위 항목을 휴지통으로 이동합니다. 복원할 때까지 SVN 동기화가 중지되며 연결 설정은 유지됩니다.`}
+              </p>
+              <p>SVN 저장소의 원본은 변경되지 않습니다.</p>
+              {impact.busy && (
+                <p role="alert">
+                  진행 중이거나 결과가 확인되지 않은 커밋을 먼저 확인하세요.
+                </p>
+              )}
+              {action === 'disconnect' && !impact.canDisconnect && (
+                <p role="alert">연결 상태와 해제 권한을 다시 확인하세요.</p>
+              )}
+            </section>
+          )}
+        {action === 'trash' && (!item.folder || impact?.connections === 0) && (
           <p>
             {item.folder
               ? '이 폴더와 하위 항목을 휴지통으로 이동합니다.'
@@ -193,7 +266,9 @@ export function EntryTools({
           </button>
           <button
             className="primary"
-            disabled={busy || (action === 'move' ? !parent : !name.trim())}
+            disabled={
+              busy || blocked || (action === 'move' ? !parent : !name.trim())
+            }
           >
             {titles[action]}
           </button>

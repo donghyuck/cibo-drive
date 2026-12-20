@@ -1,8 +1,9 @@
+import {DriveHeader,type DriveActions} from '../app/drive-header';
 import type {ComponentProps, DOMAttributes, ReactNode} from 'react';
 import {WorkspaceHero} from '../app/workspace-hero';
 
-export function WorkspacePage({driveList=false,title, scene, breadcrumb, action, dragHandlers, children}:{
-  driveList?:boolean; title:string;
+export function WorkspacePage({driveList=false,driveActions,title, scene, breadcrumb, action, dragHandlers, children}:{
+  driveList?:boolean; driveActions?:DriveActions; title:string;
   scene:ComponentProps<typeof WorkspaceHero>['scene'];
   breadcrumb?:ReactNode;
   action?:ReactNode;
@@ -11,9 +12,7 @@ export function WorkspacePage({driveList=false,title, scene, breadcrumb, action,
 }) {
   if(driveList)return <section className="workspace personal-drive-page" data-team-documents="true" aria-label={title} {...dragHandlers}>
     <div className="workspace-flow"><div className="content">
-      <WorkspaceHero scene={scene} className="folder-top workspace-page-banner">
-        {breadcrumb}<div className="cover"><div className="heading"><h1 className="folder-heading">{title}</h1>{action}</div></div>
-      </WorkspaceHero>
+      <DriveHeader personal scene={scene} path={breadcrumb} heading={<h1 className="folder-heading">{title}</h1>} actions={driveActions}/>
       {children}
     </div></div>
   </section>;

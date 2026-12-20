@@ -18,8 +18,9 @@ import {
 } from './upload-policy.js';
 export const sha256 = (data: Buffer | string) =>
   createHash('sha256').update(data).digest('hex');
+export const documentExtensions = ['.pdf','.docx','.pptx','.txt','.md','.epub','.xlsx','.xlsm','.csv','.hwpx'];
 export function supportsDocumentText(name:string) {
-  return ['.pdf','.docx','.pptx','.txt','.md','.epub'].includes(extname(name).toLowerCase());
+  return documentExtensions.includes(extname(name).toLowerCase());
 }
 export function fileName(raw: unknown) {
   const name=nameOf(raw);
@@ -57,16 +58,17 @@ async function fingerprint(
 }
 
 // The caller holds the space lock until the object and its row are committed.
-async function rejectDuplicate(
+export async function rejectDuplicate(
   client: pg.PoolClient,
   settings: StorageSettings,
   space: number,
   checksum: string,
   size: number,
   exclude?: string,
+  ai = false,
 ) {
   const { rows } = await client.query<FingerprintRow & { name: string }>(
-    `SELECT artcl_idntfr id,artcl_nm name,storage_id,s3_objt_key,file_sha256,file_sz FROM doc_artcl
+    `SELECT artcl_idntfr id,${ai?"CASE WHEN ai_allowed($1,artcl_idntfr,'read') THEN artcl_nm END":"artcl_nm"} AS name,storage_id,s3_objt_key,file_sha256,file_sz FROM doc_artcl
      WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL
        AND artcl_idntfr IS DISTINCT FROM $4::uuid
        AND (file_sha256=$2 OR (file_sha256 IS NULL AND (file_sz=$3 OR file_sz IS NULL)))
@@ -77,7 +79,7 @@ async function rejectDuplicate(
     if ((await fingerprint(client, settings, candidate)) === checksum)
       throw new HttpError(
         409,
-        `같은 내용의 파일이 이미 있습니다: ${candidate.name}`,
+        candidate.name ? `같은 내용의 파일이 이미 있습니다: ${candidate.name}` : '파일을 저장할 수 없습니다.',
       );
   }
 }
@@ -264,6 +266,7 @@ export async function writeEntry(
         checksum!,
         bytes.length,
         replacement?.id,
+        !!reservation,
       );
     const { s3, bucket } = await storageFor(settings, storageId, client);
     storedKey = randomUUID();
@@ -310,6 +313,11 @@ export async function writeEntry(
       revision: replacement.revision + 1,
     };
   }
+  return registerNewEntry(client,user,parent,name,storageId,storedKey,size,checksum);
+}
+
+export async function registerNewEntry(client:pg.PoolClient,user:EntryUser,parent:string,name:string,
+  storageId:number,storedKey:string|null,size:number|null,checksum:string|null){
   const {
     rows: [row],
   } = await client.query(

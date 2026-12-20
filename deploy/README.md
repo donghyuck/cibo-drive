@@ -120,6 +120,7 @@ install -m 600 .env.example .env
 | SITE_DOMAIN | 프로토콜·경로를 제외한 도메인 |
 | API_IMAGE / WEB_IMAGE | 빌드한 태그 두 개. 예: `cibo-api:abc1234`, `cibo-web:abc1234` |
 | DATABASE_URL | 기존 서버의 전용 DB 접속 문자열 |
+| CIBO_GOOGLE_DRIVE_CLIENT_ID / CIBO_GOOGLE_DRIVE_CLIENT_SECRET | [개인 Google Drive 읽기 전용 연결](../docs/google-drive-phase1.md)용 OAuth 웹 클라이언트. 미설정 시 비활성 |
 | GOOGLE_CLIENT_ID / CIBO_MASTER_GOOGLE_SUB | Google 웹 클라이언트 ID와 최초 관리자 식별자 |
 | S3_BUCKET | 소문자 버킷 이름. 최초 실행 때 SeaweedFS가 생성 |
 | S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY | 이 배포만 사용하는 자격증명. 각각 `openssl rand -hex 16`, `openssl rand -hex 32`로 생성 가능 |

@@ -1,3 +1,4 @@
+import {LabelButton} from './drive-labels';
 import { useEffect, useRef } from 'react';
 import {
   ArrowDownToLine,
@@ -7,11 +8,12 @@ import {
   FolderOpen,
   Pencil,
   MessageCircleQuestion,
+  Unlink,
   Trash2,
 } from 'lucide-react';
 import type { DriveItem } from './entry-tools';
 
-export type FileAction = 'open' | 'question' | 'rename' | 'move' | 'trash';
+export type FileAction = 'open' | 'question' | 'rename' | 'move' | 'trash' | 'disconnect';
 export function FileActions({
   item,
   point,
@@ -76,6 +78,7 @@ export function FileActions({
         {item.folder ? <FolderOpen /> : <Eye />}
         {item.folder ? '폴더 열기' : '미리보기'}
       </button>
+      <LabelButton items={[item]} menu close={close}/>
       {details && <button onClick={()=>{details();close()}}><Info/>상세정보</button>}
       {share && !item.folder && <button onClick={()=>{share();close()}}><Share2/>외부 공유</button>}
       {copyLink && !item.folder && <button onClick={()=>{copyLink();close()}}><Link/>링크 복사</button>}
@@ -116,7 +119,10 @@ export function FileActions({
             <FolderInput />
             폴더로 이동
           </button>
-          <button className="trash-action" onClick={() => choose('trash')}>
+          {(item.svn?.address || item.svn?.canDisconnect) && (
+            <button onClick={() => choose('disconnect')}><Unlink />SVN 연결 해제</button>
+          )}
+          <button className="trash-action"  onClick={() => choose('trash')}>
             <Trash2 />
             휴지통으로 이동
           </button>

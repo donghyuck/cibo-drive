@@ -523,3 +523,147 @@
 @media (max-width: 590px) {
   .plugin-catalog-heading.workspace-hero { flex-wrap: wrap; }
 }
+
+
+.drive-shell .rail .storage-nav-list li>button>span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+
+.folder-links > header,.folder-link-buttons,.folder-link-picker nav {display:flex;align-items:center;gap:10px}
+.plugin-settings-section.folder-links > header {justify-content:space-between;margin-bottom:12px}
+.plugin-settings-section.folder-links h3 {margin:0}
+.folder-links h3 small,.folder-link-picker small {color:var(--muted);font-weight:500}
+.folder-links h3 small {margin-inline-start:6px}
+.plugin-settings-section.folder-links ul {gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.plugin-settings-section.folder-links li {padding:10px 12px;gap:6px}
+.folder-links li+li {border-top:1px solid var(--line)}
+.folder-links li .folder-link-name,.plugin-connect-dialog .folder-link-options button {display:flex;align-items:center;text-align:start;justify-content:flex-start;min-width:0;gap:10px;background:transparent;border:0;color:var(--ink);overflow-wrap:anywhere}
+.folder-links li .folder-link-name,.folder-link-options button span,.folder-link-buttons .primary {flex:1}
+.folder-links li .folder-link-name span,.folder-link-picker nav span,.folder-link-options button span {min-width:0;overflow-wrap:anywhere}
+.folder-links li .folder-link-name:hover,.plugin-connect-dialog .folder-link-options button:hover {background:var(--hover)}
+.plugin-connect-dialog:has(.folder-link-picker),.plugin-connect-dialog:has(.folder-link-current){width:min(30rem,calc(100% - 24px));padding:22px}
+.folder-link-current {overflow-wrap:anywhere}
+.folder-link-picker {display:grid;gap:10px;min-width:0}
+.folder-link-picker nav span {max-height:4.4em;overflow:auto}
+.folder-link-picker input {background:var(--canvas);color:var(--ink);border:1px solid var(--control-line);border-radius:20px;width:100%;height:36px;padding:0 14px}
+.folder-link-options {height:clamp(130px,33dvh,280px);overflow:auto;border:1px solid var(--line);border-radius:10px;padding:5px}
+.folder-link-options button {width:100%;padding:9px 10px}
+.folder-link-options svg {flex-shrink:0}
+.folder-link-options p {color:var(--muted);padding:12px;text-align:center}
+.folder-link-buttons {margin-top:16px}
+.folder-link-buttons button {min-height:38px}
+
+.plugin-connect-dialog:has(.folder-link-picker,.folder-link-current)>header {display:flex;justify-content:flex-start;gap:10px;margin-bottom:16px;padding:0 34px 0 0}
+.plugin-connect-dialog:has(.folder-link-picker,.folder-link-current) .plugin-connect-logo {width:36px;height:36px;margin:0;border-radius:10px}
+.plugin-connect-dialog .folder-link-current {margin:0 0 14px;line-height:1.55}
+.plugin-connect-dialog .folder-link-buttons button.primary {background:var(--accent);color:var(--canvas);font-weight:600}
+.plugin-settings-section.folder-links .personal-muted {margin-top:12px}
+.plugin-settings-section.folder-links > header>button {display:inline-flex;gap:5px;align-items:center}
+.design-preview-main .drive-connection-layout > .drive-connection-panel:not([hidden]):has(.personal-connection-management[open]) {max-height:calc(100dvh - 174px)}
+
+.plugin-catalog-page[data-connection-settings] .plugin-catalog-body:has(.folder-links) {margin-block-start:12px}
+.plugin-settings-section.folder-links .personal-muted {word-break:keep-all}
+.plugin-catalog-page .plugin-card .folder-links > p[role=status] {color:var(--ink);background:var(--active);margin-top:12px}
+.drive-connection-panel .personal-actions a {color:var(--ink);text-underline-offset:3px}
+
+.plugin-settings-section.svn-review-settings header {display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:12px}
+.plugin-settings-section.svn-review-settings h3 {margin:0}
+.svn-review-settings header span,.svn-review-settings>small {font-size:13px;color:var(--muted)}
+.plugin-settings-section.svn-review-settings ul {gap:0;border:1px solid var(--line);border-radius:12px}
+.plugin-settings-section.svn-review-settings li {padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr)}
+.svn-review-settings li+li {border-top:1px solid var(--line)}
+.svn-review-settings>small {display:block;margin-top:10px}
+.svn-review-settings .setting-switch-copy small {font-size:13px;overflow-wrap:anywhere}
+.review-access-copy {overflow-wrap:anywhere}
+.review-access-copy small {display:block;color:var(--muted)}
+.review-access-copy p {margin:10px 0 0;color:var(--muted)}
+
+.svn-review-settings .svn-review-switch.setting-switch-row {padding-block:0;border:0;gap:12px}
+.svn-review-settings .review-folder-name {display:flex;align-items:center;gap:8px}
+.svn-review-settings .setting-switch-copy small {padding-inline-start:27px}
+.svn-review-settings .svn-review-switch .setting-switch-copy {gap:3px}
+.plugin-connect-dialog:has(.svn-transfer-warning) {width:min(32rem,calc(100vw - 24px));padding:22px}
+.svn-transfer-warning {overflow-wrap:anywhere;line-height:1.5}
+.svn-transfer-warning h3 {font-size:1rem;margin:12px 0}
+.svn-transfer-warning ul {max-height:30dvh;overflow:auto;padding:0;list-style:none;border:1px solid var(--line);border-radius:10px}
+.svn-transfer-warning li {padding:10px 12px}
+.svn-transfer-warning li+li {border-top:1px solid var(--line)}
+.svn-transfer-warning small {display:block;color:var(--muted)}
+.google-connect-write {display:flex;align-items:center;gap:8px;text-align:start;margin:16px 0 10px;font-size:14px;color:var(--ink);cursor:pointer}
+.google-connect-write input[type=checkbox] {flex:none;width:17px;height:17px;min-height:0;margin:0;accent-color:var(--accent)}
+.plugin-connect-dialog:has(.google-commit-access) {width:min(460px,calc(100% - 24px))}
+.google-commit-access {display:grid;gap:10px;overflow-wrap:anywhere}
+.google-commit-access :is(p,small) {margin:0;color:var(--muted);font-size:13px;line-height:1.55}
+.google-commit-access [role=alert] {color:light-dark(#ac2841,#ff9a9a)}
+.google-commit-access .setting-switch-row {border-top:1px solid var(--line)}
+.svn-review-settings li .commit-access-link {justify-self:start;margin:8px 0 0 27px}
+dialog.folder-repository-status.outbound-mail {width:min(720px,calc(100vw - 32px));height:auto;gap:14px;overflow-wrap:anywhere}
+.outbound-mail header h2,.outbound-mail footer,.outbound-mail button,.outbound-mail .mail-confirm,.mail-drive-picker label {display:flex;align-items:center;gap:8px}
+.outbound-mail form:not([hidden]),.outbound-mail form>label,.outbound-mail dl,.mail-drive-picker[open]>div {display:grid;gap:8px}
+.outbound-mail form[hidden]{display:none}
+.outbound-mail form>label {font-size:14px;gap:4px}
+.outbound-mail form>label :is(input,textarea) {border:1px solid var(--control-line);border-radius:9px;background:var(--field);color:var(--ink);padding:9px;min-width:0;width:100%;box-sizing:border-box}
+.outbound-mail dl,.outbound-mail pre,.mail-drive-picker {padding:14px;background:var(--field);border-radius:12px;margin:0;flex:none}
+.outbound-mail pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.6;max-height:38vh;overflow:auto}
+.outbound-mail dl>div {display:grid;grid-template-columns:90px 1fr;gap:8px}
+.outbound-mail dd {margin:0}
+.outbound-mail dt,.outbound-mail small {color:var(--muted)}
+.outbound-mail footer {justify-content:flex-end;flex-wrap:wrap}
+.outbound-mail footer button {min-height:36px;padding:7px 16px}
+.outbound-mail [role=alert]{color:light-dark(#9d1531,#ffa1ac)}
+.mail-drive-picker>div {max-height:180px;overflow:auto;margin-top:10px}
+.mail-drive-picker summary {cursor:pointer}
+.mail-drive-picker button {background:none;border:none;justify-content:flex-start;text-align:start}
+
+.workspace dialog.folder-repository-status.outbound-mail {height:fit-content;max-height:calc(100dvh - 32px);text-align:start}
+.outbound-mail form>label select {padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink)}
+.outbound-mail form>small {display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.outbound-mail footer {margin:0;flex:none}
+.outbound-mail :is(pre,dd) {unicode-bidi:plaintext}
+.workspace dialog.folder-repository-status.outbound-mail {width:min(780px,calc(100vw - 24px));padding:0 22px 16px;gap:12px;max-height:calc(100dvh - 24px)}
+.outbound-mail>header {flex:none;display:flex;align-items:center;gap:8px;background:var(--surface);padding:16px 0 12px;border-bottom:1px solid var(--line)}
+.outbound-mail>header h2 {flex:1;min-width:0}
+.workspace .folder-repository-status.outbound-mail>header>.workspace-close {position:static;flex:none}
+.outbound-mail>header .mail-edit {padding:6px 12px;border-radius:18px;border:1px solid var(--control-line);background:var(--field);color:var(--ink)}
+.outbound-mail form fieldset {display:grid;gap:12px;border:none;margin:0;padding:0;min-width:0}
+.outbound-mail fieldset>label {display:grid;align-items:baseline;gap:8px;grid-template-columns:90px minmax(0,1fr);font-size:14px}
+.outbound-mail fieldset :is(input:not([type=checkbox]),textarea,select) {min-width:0;width:100%;box-sizing:border-box;border:1px solid var(--control-line);border-radius:9px;background:var(--field);color:var(--ink);padding:10px;font:inherit}
+.outbound-mail fieldset textarea {resize:vertical;line-height:1.55}
+.outbound-mail fieldset :is(input,textarea,select):focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+.outbound-mail .mail-drive-picker summary {display:flex;align-items:center;gap:8px;font-weight:600}
+.outbound-mail .mail-drive-picker summary::after {content:'+';margin-inline-start:auto}
+.outbound-mail .mail-drive-picker[open] summary::after {content:'−'}
+.outbound-mail .mail-drive-picker input[type=search] {margin:10px 0;border-radius:18px}
+.outbound-mail .mail-file {display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:10px;border:1px solid var(--line);min-width:0}
+.mail-file>span:nth-child(2) {flex:1;min-width:0;overflow-wrap:anywhere}
+.mail-file small {display:block;margin-top:3px}
+.mail-saved {display:inline-flex;align-items:center;gap:4px;color:var(--accent);margin-inline-end:6px}
+.outbound-mail footer {background:var(--surface);padding-block:12px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.outbound-mail .mail-confirm {padding-block:4px;font-size:14px}
+@media(max-width:540px){
+.workspace dialog.folder-repository-status.outbound-mail {padding-inline:14px}
+.outbound-mail fieldset>label {grid-template-columns:1fr;gap:5px}
+.outbound-mail dl>div {grid-template-columns:74px minmax(0,1fr)}
+.outbound-mail>header h2 {font-size:1rem}
+.outbound-mail>header .mail-edit {padding-inline:8px}
+}
+
+dialog.folder-repository-status.outbound-mail[open] {height:fit-content;max-height:calc(100dvh - 32px);padding:0 20px 16px;overflow:hidden}
+dialog.outbound-mail[open] form:not([hidden]) {display:flex;flex-direction:column;min-height:0;margin:0;padding:0;gap:12px;border:none}
+dialog.outbound-mail[open] form fieldset,.outbound-mail .mail-review-scroll {display:flex;flex-direction:column;min-height:0;gap:10px;overflow:auto;padding:3px 6px 4px 3px}
+dialog.outbound-mail[open] form fieldset>*,.outbound-mail .mail-review-scroll>* {flex:none;margin:0}
+dialog.outbound-mail[open] form fieldset>label {margin:0;padding:0;min-height:0;line-height:1.4;align-items:baseline}
+dialog.outbound-mail[open] form fieldset>label input {height:36px}
+.outbound-mail .mail-review-scroll pre {max-height:none;overflow:visible}
+.outbound-mail .mail-review-scroll dl {gap:10px}
+.outbound-mail .mail-review-scroll dl div:last-child {border-top:1px solid var(--line);padding-top:10px;font-weight:650}
+dialog.outbound-mail .mail-confirm {flex:none;margin:0}
+dialog.outbound-mail .mail-file>button {min-width:32px;height:32px;justify-content:center;padding:0}
+dialog.outbound-mail [role=alert] {margin:0;max-height:20vh;overflow:auto}
+@media(max-height:430px){dialog.folder-repository-status.outbound-mail[open] {overflow:auto}dialog.outbound-mail[open] form:not([hidden]),.outbound-mail .mail-review-scroll {flex:none}}
+
+.mybox-connect, .mybox-connect label, .mybox-permissions {display:grid;gap:12px;min-width:0}
+.mybox-connect input {width:100%}
+.mybox-connect a {text-decoration:underline;text-underline-offset:3px}
+.mybox-connect small,.mybox-permissions p {line-height:1.6;color:var(--muted)}
+.mybox-permissions fieldset {min-width:0;margin:0;padding:10px 16px;border:1px solid var(--line);border-radius:12px}
+.mybox-permissions legend {font-weight:600;padding:0 5px;overflow-wrap:anywhere}

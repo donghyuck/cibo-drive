@@ -1,3 +1,12 @@
+import {mybox} from './mybox.js';
+import {attachLabelIds} from './drive-labels.js';
+import {commitRequests} from './google-commit-request.js';
+import {googleCommits} from './google-commit.js';
+import {googleSyncTasks} from './google-sync-task.js';
+import {prepareRootTransfer} from './google-root-transfer.js';
+import {googleSyncStore} from './google-sync-store.js';
+import {googleSvnReview} from './google-svn-review.js';
+import {googleSvn} from './google-svn.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -8,6 +17,7 @@ import type { Settings } from './drive.js';
 import { HttpError, nameOf, transaction } from './drive-db.js';
 import { searchFiles } from './drive-reads.js';
 import { oneDrive, oneDrivePreviewLimit, oneDrivePreviewType, oneDriveToken, outsideOneDriveFolder, providerId, safeOneDriveUrl, type OneDriveItem } from './onedrive.js';
+import {googleDrive,googleId,googleToken,writeScope} from './google-drive.js';
 import { foldedName, recentPersonalUploadMatches, rememberPersonalUpload, rememberVerifiedUploadParents } from './personal-upload-search.js';
 import { openSecret, sealSecret } from '../../../scripts/recovery/storage.mjs';
 
@@ -25,7 +35,7 @@ type Actor = { id: string; space_id: number | null; status: string };
 type DriveRoot = { id: string; name: string };
 type PersonalMatch = { id: string; name: string; location: string[]; source: string; href: string };
 type Connection = {
-  id: string; account_id: string; provider: 'onedrive'; sealed_token: string;
+  id: string; account_id: string; provider: 'onedrive'|'google'; sealed_token: string;
   root_id: string | null; root_name: string | null; additional_roots: DriveRoot[];
 };
 const connectionFields = 'p.id,p.account_id,p.provider,p.sealed_token,p.root_id,p.root_name,p.additional_roots';
@@ -35,8 +45,8 @@ const publicConnection = (entry: Connection) => ({
   id: entry.id, provider: entry.provider, rootName: entry.root_name, configured: entry.root_id !== null,
   roots: selectedFolders(entry),
 });
-const tokenContext = (entry: Pick<Connection, 'id' | 'account_id'>) =>
-  JSON.stringify(['personal-drive', 'onedrive', entry.account_id, entry.id]);
+const tokenContext = (entry: Pick<Connection, 'id' | 'account_id'|'provider'>) =>
+  JSON.stringify(['personal-drive', entry.provider, entry.account_id, entry.id]);
 const publicItem = ({ id, name, folder, size, mimeType, createdAt, modifiedAt }: OneDriveItem) => ({
   id, name, folder, size, mimeType, createdAt, modifiedAt,
   preview: size !== null && size <= oneDrivePreviewLimit ? oneDrivePreviewType(mimeType) : null,
@@ -70,10 +80,24 @@ function limitProviderReads(max: number) {
 
 export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Request) => string) {
   const { db, origin } = settings;
+  const svn=googleSvn(settings);
+  const tasks=googleSyncTasks();
+  function taskScope(req:Request,entry:Pick<Connection,"id"|"account_id">,root:string,binding:string){
+    return {binding,drive:entry.id,account:entry.account_id,root,session:sessionDigest(req)};
+  }
+  async function checkBinding(entry:Pick<Connection,"id"|"account_id">,root:string,binding:string){
+    if(!z.uuid().safeParse(binding).success||!(await db.query(
+      'SELECT 1 FROM google_svn_binding WHERE id=$1 AND drive_id=$2 AND root_id=$3',
+      [binding,entry.id,root])).rowCount)throw new HttpError(404,'SVN 연결을 확인하세요.');
+  }
   const env = settings.serverEnv ?? process.env;
   const configured = env.CIBO_STORAGE_BINDING_MODE !== 'recovery' &&
     Boolean(env.CIBO_ONEDRIVE_CLIENT_ID && env.CIBO_ONEDRIVE_CLIENT_SECRET) &&
     /^[a-f0-9]{64}$/i.test(env.CIBO_STORAGE_MASTER_KEY ?? '');
+  const googleConfigured = env.CIBO_STORAGE_BINDING_MODE !== 'recovery' &&
+    Boolean(env.CIBO_GOOGLE_DRIVE_CLIENT_ID && env.CIBO_GOOGLE_DRIVE_CLIENT_SECRET) &&
+    /^[a-f0-9]{64}$/i.test(env.CIBO_STORAGE_MASTER_KEY ?? '');
+  const google=googleDrive(env.CIBO_GOOGLE_DRIVE_CLIENT_ID??'',env.CIBO_GOOGLE_DRIVE_CLIENT_SECRET??'',origin+callbackPath+'/google',settings.personalDriveFetch);
   const graph = oneDrive({
     clientId: env.CIBO_ONEDRIVE_CLIENT_ID ?? '',
     clientSecret: env.CIBO_ONEDRIVE_CLIENT_SECRET ?? '',
@@ -86,47 +110,62 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     path: callbackPath, secure: origin.startsWith('https:'), httpOnly: true, sameSite: 'lax' as const,
   };
   const actor = (res: Response) => res.locals.personalActor as Actor;
-  function requireProvider() {
+  function requireProvider(provider: Connection['provider']='onedrive') {
+    if(provider==='google'){
+      if(!googleConfigured)throw new HttpError(503,'Google Drive 연결을 사용할 수 없습니다.');
+      return;
+    }
     if (!configured) throw new HttpError(503, 'OneDrive 연결을 사용할 수 없습니다.');
   }
   const findId = (req: Request) => parse(connectionId, req.params.id, '저장소 연결을 확인하세요.');
   const itemId = (value: unknown) => parse(providerId, value, 'OneDrive 항목을 확인하세요.');
-  async function connection(account: Actor, id: string, tx?: PoolClient) {
+  async function connection(account: Pick<Actor,'id'>, id: string, tx?: PoolClient,provider:Connection['provider']='onedrive') {
     const { rows: [entry] } = await (tx ?? db).query<Connection>(
       `SELECT ${connectionFields} FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.id=$1 AND p.account_id=$2 AND a.acnt_stts_cd=$3` +
         (tx ? ' FOR UPDATE OF p FOR SHARE OF a' : ''),
       [id, account.id, 'active'],
     );
-    if (!entry) throw new HttpError(404, '개인 드라이브 연결을 찾을 수 없습니다.');
+    if (!entry||entry.provider!==provider) throw new HttpError(404, '개인 드라이브 연결을 찾을 수 없습니다.');
     return entry;
   }
   function selectedRoot(entry: Connection, value: unknown) {
     const roots = selectedFolders(entry);
     if (!roots.length) throw new HttpError(409, '먼저 개인 드라이브 폴더를 선택하세요.');
     if (value === undefined) return roots[0];
-    const id = itemId(value);
+    const id = entry.provider==='google'?googleId(value):itemId(value);
     const root = roots.find(folder => folder.id === id);
-    if (!root) throw new HttpError(404, '연결된 OneDrive 폴더를 찾을 수 없습니다.');
+    if (!root) throw new HttpError(404, '연결된 개인 폴더를 찾을 수 없습니다.');
     return root;
   }
   async function lockConnectedFolders(accountId: string, tx: PoolClient) {
     await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 857129))', [accountId]);
   }
-  async function changeFolders(user: Actor, id: string, update: (roots: DriveRoot[]) => DriveRoot[]) {
+  async function changeFolders(user: Actor, id: string, provider:Connection['provider'],
+    update: (roots: DriveRoot[]) => DriveRoot[], oldRoot?:string, confirmation?:unknown) {
+    let transfer:Awaited<ReturnType<typeof prepareRootTransfer>>|undefined;
+    if(provider==='google'&&oldRoot){
+      const original=await connection(user,id,undefined,'google');
+      const before=selectedFolders(original);
+      transfer=await prepareRootTransfer(db,id,user.id,oldRoot,before,update(before),async()=>
+        google.browser((await validDriveToken(original)).access,AbortSignal.timeout(30000)));
+    }
     return transaction(db, async (tx) => {
       await lockConnectedFolders(user.id, tx);
-      const entry = await connection(user, id, tx);
-      const [first, ...rest] = update(selectedFolders(entry));
+      const entry = await connection(user, id, tx,provider);
+      const current=selectedFolders(entry);
+      const [first, ...rest] = update(current);
+      const impact=await transfer?.(tx,current,confirmation);
+      if(impact&&'svnImpact' in impact)return impact;
       const { rows: [updated] } = await tx.query<Connection>(
         `UPDATE personal_drive_connection p SET root_id=$2,root_name=$3,additional_roots=$4
           WHERE p.id=$1 RETURNING ${connectionFields}`,
         [entry.id, first?.id ?? null, first?.name ?? null, JSON.stringify(rest)],
       );
-      return publicConnection(updated);
+      return {...publicConnection(updated),...impact};
     });
   }
   const accessToken = (entry: Connection) =>
-    oneDriveToken.parse(JSON.parse(z.string().parse(openSecret(env, tokenContext(entry), entry.sealed_token))));
+    (entry.provider==='google'?googleToken:oneDriveToken).parse(JSON.parse(z.string().parse(openSecret(env, tokenContext(entry), entry.sealed_token))));
   const expiresSoon = (expiresAt: number) => Date.now() + 60000 >= expiresAt;
   function hasWriteScope(token: ReturnType<typeof accessToken>) {
     // Older tokens were issued by the same Files.ReadWrite request without retaining the granted scope.
@@ -134,7 +173,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       /^(?:https:\/\/graph\.microsoft\.com\/)?Files\.ReadWrite(?:\.All)?$/i.test(value));
   }
   async function validDriveToken(entry: Connection) {
-    requireProvider();
+    requireProvider(entry.provider);
     const token = accessToken(entry);
     if (!expiresSoon(token.expiresAt)) return token;
     return transaction(db, async (tx) => {
@@ -145,7 +184,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       if (!locked) throw new HttpError(404, '개인 드라이브 연결을 찾을 수 없습니다.');
       const current = accessToken(locked);
       if (!expiresSoon(current.expiresAt)) return current;
-      const fresh = await graph.refresh(current.refresh);
+      const fresh = entry.provider==='google'?await google.refresh(current.refresh,current.scope===writeScope?writeScope:undefined):await graph.refresh(current.refresh);
       await tx.query('UPDATE personal_drive_connection SET sealed_token=$2 WHERE id=$1', [
         locked.id, sealSecret(env, tokenContext(locked), JSON.stringify(fresh)),
       ]);
@@ -210,16 +249,17 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     });
   }
 
-  callback.get('/', async (req, res) => {
+  callback.get(['/','/google'], async (req, res) => {
+    const provider = req.path==='/google'?'google':'onedrive';
     const state = stateValue.safeParse(req.query.state);
     const cookie = req.headers.cookie?.split(';').map(s => s.trim())
       .find(s => s.startsWith(stateCookie + '='))?.slice(stateCookie.length + 1);
-    const back = (status: string) => res.redirect(303, origin + '/?personalDrive=' + status);
-    if (!configured || !state.success || cookie !== state.data) return back('failed');
+    const back = (status: string) => res.redirect(303, origin + '/?personalDrive=' + status + (provider==='google'?'&driveProvider=google':''));
+    if (!(provider==='google'?googleConfigured:configured) || !state.success || cookie !== state.data) return back('failed');
     res.clearCookie(stateCookie, cookieOptions);
-    const { rows: [pending] } = await db.query<{ account_id: string; session_hash: string; verifier: string }>(
-      'DELETE FROM personal_drive_oauth WHERE state_hash=$1 AND expires_at>now() RETURNING account_id,session_hash,verifier',
-      [sha256(state.data)],
+    const { rows: [pending] } = await db.query<{ account_id: string; session_hash: string; verifier: string;upgrade_drive:string|null;request_write:boolean }>(
+      'DELETE FROM personal_drive_oauth WHERE state_hash=$1 AND provider=$2 AND expires_at>now() RETURNING account_id,session_hash,verifier,upgrade_drive,request_write',
+      [sha256(state.data),provider],
     );
     if (!pending) return back('failed');
     const active = await db.query(
@@ -231,25 +271,37 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const code = z.string().min(1).max(4096).safeParse(req.query.code);
     if (!code.success) return back('failed');
     try {
-      const token = await graph.exchange(code.data, pending.verifier);
-      const entry = { id: randomUUID(), account_id: pending.account_id };
+      const target=pending.upgrade_drive;
+      const token = provider==='google'?await google.exchange(code.data,pending.verifier,!!target||pending.request_write):await graph.exchange(code.data,pending.verifier);
+      if(target){
+        if(provider!=='google'||token.scope!==writeScope)return back('failed');
+        const prior=await connection({id:pending.account_id},target,undefined,'google');
+        const old=await validDriveToken(prior);
+        if(await google.identity(old.access)!==await google.identity(token.access))return back('failed');
+      }
+      const entry:Pick<Connection,'id'|'account_id'|'provider'> = { id: randomUUID(), account_id: pending.account_id,provider };
       await transaction(db, async (tx) => {
         const current = await tx.query(
           "SELECT 1 FROM lgn_ssn s JOIN user_acnt a USING(acnt_idntfr) WHERE s.ssn_tkn_sha256=$1 AND s.acnt_idntfr=$2 AND s.expry_dt>now() AND a.acnt_stts_cd='active' FOR UPDATE OF a FOR SHARE OF s",
           [pending.session_hash, pending.account_id],
         );
         if (!current.rowCount) throw new HttpError(403, '연결을 다시 시작하세요.');
+        if(target){
+          const locked=await connection({id:pending.account_id},target,tx,'google');
+          await tx.query('UPDATE personal_drive_connection SET sealed_token=$2 WHERE id=$1',[locked.id,sealSecret(env,tokenContext(locked),JSON.stringify(token))]);
+          return;
+        }
         const { rows: [row] } = await tx.query(
           'SELECT count(*)::int AS count FROM personal_drive_connection WHERE account_id=$1',
           [entry.account_id],
         );
         if (row.count >= connectionLimit) throw new HttpError(409, '연결 가능한 저장소 수를 초과했습니다.');
         await tx.query(
-          "INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token) VALUES($1,$2,'onedrive',$3)",
-          [entry.id, entry.account_id, sealSecret(env, tokenContext(entry), JSON.stringify(token))],
+          "INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token) VALUES($1,$2,$4,$3)",
+          [entry.id, entry.account_id, sealSecret(env, tokenContext(entry), JSON.stringify(token)),provider],
         );
       });
-      return back('connected');
+      return back(target?'connected-write':'connected');
     } catch {
       return back('failed');
     }
@@ -262,30 +314,345 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     next();
   });
 
+  const box=mybox(settings);
+  router.use('/mybox',box.router);
   const connections = async (user: Actor, tx?: PoolClient) => (await (tx ?? db).query<Connection>(
-    `SELECT ${connectionFields} FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.account_id=$1 AND a.acnt_stts_cd=$2 ORDER BY p.created_at,p.id`,
+    `SELECT ${connectionFields} FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.account_id=$1 AND a.acnt_stts_cd=$2 AND p.provider<>'mybox' ORDER BY p.created_at,p.id`,
     [user.id, 'active'],
   )).rows;
   router.get('/', async (_req, res) => {
-    res.json({ providers: [{ id: 'onedrive', configured }], connections: (await connections(actor(res))).map(publicConnection) });
+    const user=actor(res);
+    const boxes=box.enabled?(await db.query("SELECT * FROM personal_drive_connection WHERE account_id=$1 AND provider='mybox' ORDER BY created_at,id",[user.id])).rows.map(row=>box.present(row,user)):[];
+    res.json({ providers: [{ id: 'onedrive', configured }, {id:'google',configured:googleConfigured},{id:'mybox',configured:box.enabled}], connections: [...(await connections(user)).map(publicConnection),...boxes] });
   });
 
   router.post('/start', async (req, res) => {
-    if (req.body?.provider !== 'onedrive') throw new HttpError(400, '지원하는 플러그인을 선택하세요.');
-    requireProvider();
+    const provider=req.body?.provider;
+    if (provider !== 'onedrive' && provider !== 'google') throw new HttpError(400, '지원하는 플러그인을 선택하세요.');
+    requireProvider(provider);
     const user = actor(res);
-    if ((await connections(user)).length >= connectionLimit)
+    const upgrade=req.body?.upgradeDrive===undefined?null:parse(z.uuid(),req.body.upgradeDrive,'연결을 확인하세요.');
+    const requestWrite=provider==='google'&&(!!upgrade||req.body?.write===true);
+    if(upgrade){
+      if(provider!=='google')throw new HttpError(400,'Google Drive 연결을 확인하세요.');
+      const current=await connection(user,upgrade,undefined,'google');
+      if((await validDriveToken(current)).scope===writeScope){
+        res.json({alreadyWritable:true});
+        return;
+      }
+    }
+    if (!upgrade&&(await connections(user)).length >= connectionLimit)
       throw new HttpError(409, '개인 드라이브 연결은 최대 8개까지 추가할 수 있습니다.');
     const state = nonce(), verifier = nonce();
     await transaction(db, async (tx) => {
       await tx.query('DELETE FROM personal_drive_oauth WHERE expires_at<=now() OR session_hash=$1', [sessionDigest(req)]);
       await tx.query(
-        "INSERT INTO personal_drive_oauth VALUES($1,$2,$3,$4,now()+interval '10 minutes')",
-        [sha256(state), user.id, sessionDigest(req), verifier],
+        "INSERT INTO personal_drive_oauth(state_hash,account_id,session_hash,verifier,expires_at,provider,upgrade_drive,request_write) VALUES($1,$2,$3,$4,now()+interval '10 minutes',$5,$6,$7)",
+        [sha256(state), user.id, sessionDigest(req), verifier,provider,upgrade,requestWrite],
       );
     });
     res.cookie(stateCookie, state, { ...cookieOptions, maxAge: 600000 });
-    res.json({ url: graph.authorize(state, createHash('sha256').update(verifier).digest('base64url')) });
+    const challenge=createHash('sha256').update(verifier).digest('base64url');
+    res.json({ url: provider==='google'?google.authorize(state,challenge,requestWrite):graph.authorize(state,challenge) });
+  });
+
+  // Validate the provider target before acquiring the account lock. Never
+  // detach the old root until its replacement is validated and saved.
+  function saveRoot(user:Actor,entry:Connection,target:DriveRoot,replace:unknown,explicitAdd:boolean,confirmation?:unknown) {
+    const old=replace===undefined?undefined:entry.provider==='google'?googleId(replace):itemId(replace);
+    return changeFolders(user,entry.id,entry.provider,roots=>{
+      const index=roots.findIndex(r=>r.id===old);
+      if(old!==undefined&&index<0)throw new HttpError(409,'기존 폴더 연결이 변경되었습니다. 설정을 다시 열어 주세요.');
+      if(roots.some(r=>r.id===target.id)){
+        if(old!==undefined||explicitAdd)throw new HttpError(409,'이미 연결된 폴더입니다.');
+        return roots;
+      }
+      if(index>=0)return roots.map((r,i)=>i===index?target:r);
+      if(roots.length>=folderLimit)throw new HttpError(409,'연결당 최대 8개 폴더를 추가할 수 있습니다.');
+      if(entry.provider==='google'&&roots.length&&!explicitAdd)throw new HttpError(409,'폴더 추가 또는 변경을 선택하세요.');
+      return [...roots,target];
+    },old,confirmation);
+  }
+  function detachRoot(user:Actor,id:string,provider:Connection['provider'],root:string,confirmation?:unknown){
+    return changeFolders(user,id,provider,roots=>{
+      if(!roots.some(r=>r.id===root))throw new HttpError(404,'연결된 폴더를 찾을 수 없습니다.');
+      return roots.filter(r=>r.id!==root);
+    },root,confirmation);
+  }
+  // The picker only lists folders. Browsing files requires a connected root.
+  async function googleSession(req:Request,res:Response,timeout=20000) {
+    const user=actor(res),entry=await connection(user,findId(req),undefined,'google');
+    const token=await validDriveToken(entry);
+    const browser=google.browser(token.access,AbortSignal.timeout(timeout));
+    async function recheck(){
+      const latest=await connection(user,entry.id,undefined,'google');
+      if(JSON.stringify(selectedFolders(latest))!==JSON.stringify(selectedFolders(entry)))throw new HttpError(409,'연결 폴더가 변경됐습니다. 다시 열어 주세요.');
+    }
+    return {entry,browser,recheck,user,token};
+  }
+  async function createGoogleItem(req:Request,res:Response,upload:boolean){
+    const {entry,browser,token,recheck}=await googleSession(req,res,60000);
+    if(token.scope!==writeScope)throw new HttpError(403,'Google Drive 쓰기 권한이 필요합니다.');
+    const root=selectedRoot(entry,req.query.root).id;
+    const parent=googleId(upload?req.query.folder:req.body?.parent);
+    const name=nameOf(upload?req.query.name:req.body?.name);
+    if(upload&&(!Buffer.isBuffer(req.body)||!req.body.length))
+      throw new HttpError(400,'업로드할 파일을 선택하세요.');
+    const store=googleSyncStore(token.access,AbortSignal.timeout(60000),settings.personalDriveFetch);
+    await browser.requireWritableFolder(root,parent);
+    if(await store.find(parent,name))throw new HttpError(409,'같은 이름이 있습니다. 다른 이름을 사용하세요.');
+    await browser.requireWritableFolder(root,parent);
+    await recheck();
+    const saved=await store.create(parent,name,upload?req.body:undefined);
+    res.status(201).json({id:saved.id,name:saved.name});
+  }
+  router.post('/google/:id/folders',(req,res)=>createGoogleItem(req,res,false));
+  router.post('/google/:id/upload',express.raw({type:'application/octet-stream',limit:uploadLimit}),
+    (req,res)=>createGoogleItem(req,res,true));
+  async function changeGoogleFile(req:Request,res:Response,trash:boolean){
+    const {entry,browser,token,recheck}=await googleSession(req,res);
+    if(token.scope!==writeScope)throw new HttpError(403,'Google Drive 쓰기 권한이 필요합니다.');
+    const root=selectedRoot(entry,req.query.root).id;
+    const id=googleId(req.query.item);
+    const target=await browser.requireFileChange(root,id,trash);
+    const store=googleSyncStore(token.access,AbortSignal.timeout(20000),settings.personalDriveFetch);
+    const file=await store.get(id);
+    if(req.get('If-Match')!=='"'+target.version+'"' || file.version!==target.version ||
+       file.parents?.length!==1 || file.parents[0]!==target.parent)
+      throw new HttpError(409,'파일이 변경됐습니다. 새로고침 후 다시 선택하세요.');
+    const name=trash?undefined:nameOf(req.body?.name);
+    if(name && name!==file.name && await store.find(target.parent,name))
+      throw new HttpError(409,'같은 이름이 있습니다. 다른 이름을 사용하세요.');
+    await browser.requireFileChange(root,id,trash);
+    await recheck();
+    await store.changeFile(file,trash?{trashed:true}:{name:name!});
+    res.json({id});
+  }
+  router.post('/google/:id/file-change',(req,res)=>changeGoogleFile(req,res,false));
+  router.delete('/google/:id/file',(req,res)=>changeGoogleFile(req,res,true));
+  // On a revisit, signal verified folder access before loading the children.
+  // The leading whitespace keeps the response valid JSON even behind a buffering proxy.
+  async function folderResponse(req: Request, res: Response, load: (authorized: () => void) => Promise<object>) {
+    function authorized(){
+      if(req.get('X-Cibo-Folder-Preview') !== '1')return;
+      res.set({'Cache-Control':'private, no-store','X-Cibo-Folder-Access':'verified'}).type('application/json');
+      res.write(' ');
+    }
+    try {
+      const data=await load(authorized);
+      if(res.headersSent)res.end(JSON.stringify(data));
+      else res.json(data);
+    } catch(error){
+      if(!res.headersSent)throw error;
+      res.end(JSON.stringify({error:error instanceof HttpError?error.message:'폴더 목록을 다시 확인하세요.'}));
+    }
+  }
+  router.get(['/google/:id/folder','/google/:id/picker'],async(req,res)=>{
+    const {entry,browser,recheck,token}=await googleSession(req,res);
+    const selecting=req.path.endsWith('/picker')||(!entry.root_id&&req.query.root===undefined);
+    const root=selecting?await browser.root():selectedRoot(entry,req.query.root).id;
+    const folder=req.query.folder===undefined?root:googleId(req.query.folder);
+    const cursor=parse(z.string().min(1).max(4096).optional(),req.query.cursor,'페이지 위치를 확인하세요.');
+    const query=parse(z.string().trim().max(200),req.query.q??'','검색어를 확인하세요.');
+    await folderResponse(req,res,async authorized=>{
+    const result=await browser.folder(root,folder,selecting,cursor,query,selecting?undefined:authorized);
+    await recheck();
+    const binding=selecting?null:await svn.lookup({drive:entry.id,account:entry.account_id,root},result.trail.map(f=>f.id));
+    // A binding under another selected root must never expose its repository
+    // details here, but it still prevents an overlapping connection.
+    let svnBlocked=false;
+    if(!selecting&&!binding&&entry.additional_roots.length){
+      const other=await db.query('SELECT folder_id FROM google_svn_binding WHERE drive_id=$1 AND root_id<>$2',[entry.id,root]);
+      if(other.rows.length){
+        const chain=await browser.ancestry(await browser.root(),folder);
+        if(!chain.includes(root))throw new HttpError(409,'폴더 경로가 변경됐습니다. 다시 열어 주세요.');
+        svnBlocked=other.rows.some(row=>chain.includes(row.folder_id));
+      }
+    }
+    const folderIds=selecting?[]:result.entries.filter(item=>item.folder).map(item=>item.id);
+    const linked=new Set<string>();
+    if(folderIds.length){
+      const {rows}=await db.query(`SELECT b.folder_id FROM google_svn_binding b
+        JOIN personal_drive_connection d ON d.id=b.drive_id
+        JOIN personal_svn_connection s ON s.id=b.svn_id AND s.account_id=d.account_id
+        WHERE d.id=$1 AND d.account_id=$2 AND b.root_id=$3 AND b.folder_id=ANY($4::text[])`,
+        [entry.id,entry.account_id,root,folderIds]);
+      for(const row of rows)linked.add(row.folder_id);
+    }
+    const entries=result.entries.map(item=>item.folder&&linked.has(item.id)?{...item,svnLinked:true}:item);
+    if(!selecting)await attachLabelIds(db,actor(res).space_id,entries.filter(i=>i.available!==false),entry.id);
+    return {...result,entries,selecting,svnBlocked,syncWritable:token.scope===writeScope,parentId:result.trail.at(-2)?.id??null,svn:binding?{...binding,task:tasks.get(taskScope(req,entry,root,binding.id)),folderName:result.trail.find(f=>f.id===binding.folderId)?.name}:null};
+    });
+  });
+  router.post('/google/:id/svn',async(req,res)=>{
+    const {entry,browser,recheck}=await googleSession(req,res);
+    const root=selectedRoot(entry,req.query.root).id;
+    const result=await svn.link({drive:entry.id,account:entry.account_id,root},browser,googleId(req.query.folder),req.body);
+    await recheck();
+    res.status(201).json(result);
+  });
+  // Include disabled bindings as well. Listing must never grant or revoke access.
+  router.get('/google/:id/svn', async (req,res)=>{
+    const entry=await connection(actor(res),findId(req),undefined,'google');
+    const roots=new Map(selectedFolders(entry).map(r=>[r.id,r.name]));
+    const {rows}=await db.query<{
+      id:string;root:string;folderId:string;directory:string;address:string;grantLabel:string|null;
+    }>(`SELECT b.id,b.root_id AS root,b.folder_id AS "folderId",b.directory,s.address,
+               b.mcp_review_label AS "grantLabel"
+        FROM google_svn_binding b JOIN personal_svn_connection s ON s.id=b.svn_id
+        WHERE b.drive_id=$1 AND s.account_id=$2 AND b.root_id=ANY($3::text[])
+        ORDER BY b.root_id,b.directory,b.id`,[entry.id,entry.account_id,[...roots.keys()]]);
+    const nested=rows.filter(r=>r.folderId!==r.root);
+    const names=new Map<string,string>();
+    // Keep the revoke control available even if Google cannot resolve a name.
+    if(nested.length){
+      const token=await validDriveToken(entry).catch(()=>null);
+      if(token){
+        const signal=AbortSignal.timeout(5000);
+        const browser=google.browser(token.access,signal);
+        for(let i=0;i<nested.length&&!signal.aborted;i+=4){
+          await Promise.all(nested.slice(i,i+4).map(async r=>{
+            const name=await browser.folderLabel(r.root,r.folderId).catch(()=>null);
+            if(name)names.set(r.id,name);
+          }));
+        }
+      }
+    }
+    res.set('Cache-Control','private, no-store').json({bindings:rows.map(r=>({
+      id:r.id,root:r.root,rootName:roots.get(r.root),directory:r.directory,address:r.address,
+      folderName:r.folderId===r.root?roots.get(r.root):names.get(r.id)??r.grantLabel,
+      reviewEnabled:r.grantLabel!==null,
+    }))});
+  });
+  // Only the signed-in owner can grant access. Revocation works even when
+  // Google credentials have expired or the source folder is inaccessible.
+  router.post('/google/:id/svn/:binding/review-access',async(req,res)=>{
+    const user=actor(res), entry=await connection(user,findId(req),undefined,'google');
+    const root=selectedRoot(entry,req.query.root).id;
+    const id=parse(z.uuid(),req.params.binding,'연결을 확인하세요.');
+    const enabled=parse(z.boolean(),req.body?.enabled,'검토 권한을 확인하세요.');
+    const args=[entry.id,root,id];
+    const where='drive_id=$1 AND root_id=$2 AND id=$3';
+    let label:string|null=null;
+    if(enabled){
+      const {rows:[link]}=await db.query('SELECT folder_id FROM google_svn_binding WHERE '+where,args);
+      if(!link)throw new HttpError(404,'연결을 확인하세요.');
+      const browser=google.browser((await validDriveToken(entry)).access,AbortSignal.timeout(20000));
+      label=await browser.folderLabel(root,link.folder_id);
+    }
+    const result=await db.query('UPDATE google_svn_binding SET mcp_review_label=$4 WHERE '+where,[...args,label]);
+    if(!result.rowCount)throw new HttpError(404,'연결을 확인하세요.');
+    res.json({enabled});
+  });
+  const review = googleSvnReview(db,async(account,drive,root,id)=>{
+    const entry=await connection({id:account},drive,undefined,'google');
+    selectedRoot(entry,root);
+    const browser=google.browser((await validDriveToken(entry)).access,AbortSignal.timeout(90000));
+    return svn.compare({drive,account,root},browser,id,true);
+  });
+  router.post('/google/:id/svn/:binding/compare',async(req,res)=>{
+    const {entry,browser,recheck,token}=await googleSession(req,res,90000);
+    const root=selectedRoot(entry,req.query.root).id;
+    const result=await svn.compare({drive:entry.id,account:entry.account_id,root},browser,req.params.binding);
+    await recheck();
+    res.json({...result,writable:token.scope===writeScope});
+  });
+  router.post('/google/:id/svn/:binding/ignore',async(req,res)=>{
+    const entry=await connection(actor(res),findId(req),undefined,'google');
+    const root=selectedRoot(entry,req.query.root).id;
+    res.json(await svn.updateIgnore({drive:entry.id,account:entry.account_id,root},req.params.binding,req.body));
+  });
+  const commits=googleCommits(settings,settings.personalSvnRemote);
+  const proposals=commitRequests(settings.origin,commits,review.grant,async(scope,check)=>{
+    const entry=await connection({id:scope.account},scope.drive,undefined,'google');
+    selectedRoot(entry,scope.root);
+    const token=await validDriveToken(entry);
+    const signal=AbortSignal.timeout(180000);
+    return {scope,browser:google.browser(token.access,signal),store:googleSyncStore(token.access,signal,settings.personalDriveFetch),recheck:check};
+  });
+  router.get('/google-commit-requests/:requestId',async(req,res)=>{
+    res.set('Cache-Control','no-store').json(await proposals.inspect(actor(res).id,req.params.requestId));
+  });
+  router.post('/google-commit-requests/:requestId',async(req,res)=>{
+    const action=parse(z.enum(['approve','reject']),req.body?.action,'승인 여부를 확인하세요.');
+    res.json(await proposals.decide(actor(res).id,req.params.requestId,sessionDigest(req),action));
+  });
+  async function commitAccess(req: Request,res: Response) {
+    const entry=await connection(actor(res),findId(req),undefined,'google');
+    const root=selectedRoot(entry,req.query.root).id;
+    const id=parse(z.uuid(),req.params.binding,'SVN 연결을 확인하세요.');
+    const change=req.method==='POST'
+      ?parse(z.object({enabled:z.boolean(),version:z.string().regex(/^[a-f0-9]{64}$/)}).strict(),req.body,'커밋 설정을 다시 확인하세요.')
+      :undefined;
+    res.set('Cache-Control','private, no-store').json(await commits.permission(taskScope(req,entry,root,id),change));
+  }
+  router.get('/google/:id/svn/:binding/commit-access',commitAccess);
+  router.post('/google/:id/svn/:binding/commit-access',commitAccess);
+  router.get('/google/:id/svn/:binding/commit',async(req,res)=>{
+    const entry=await connection(actor(res),findId(req),undefined,'google');
+    const root=selectedRoot(entry,req.query.root).id;
+    await checkBinding(entry,root,req.params.binding);
+    res.json(await commits.status(taskScope(req,entry,root,req.params.binding)));
+  });
+  router.post('/google/:id/svn/:binding/commit/:action',async(req,res)=>{
+    const {entry,browser,token,recheck}=await googleSession(req,res,180000);
+    const root=selectedRoot(entry,req.query.root).id;
+    await checkBinding(entry,root,req.params.binding);
+    const scope=taskScope(req,entry,root,req.params.binding);
+    const store=googleSyncStore(token.access,AbortSignal.timeout(180000),settings.personalDriveFetch);
+    const ctx={scope,browser,store,recheck};
+    const action=req.params.action;
+    if(action==='preview')return res.json(await commits.preview(ctx,req.body));
+    if(!['approve','verify'].includes(action))throw new HttpError(404,'작업을 확인하세요.');
+    res.status(202).json(await commits.start(ctx,req.body,action==='verify'));
+  });
+  router.post('/google/:id/svn/:binding/apply',async(req,res)=>{
+    const {entry,browser,token}=await googleSession(req,res,180000);
+    const root=selectedRoot(entry,req.query.root).id;
+    const store=googleSyncStore(token.access,AbortSignal.timeout(180000),settings.personalDriveFetch);
+    const binding=req.params.binding,body=req.body;
+    const scope={drive:entry.id,account:entry.account_id,root};
+    const requestId=req.get('X-Cibo-Sync-Task');
+    if(requestId){
+      await checkBinding(entry,root,binding);
+      const task=tasks.start(taskScope(req,entry,root,binding),requestId,body,
+        report=>svn.apply(scope,browser,binding,store,token.scope===writeScope,body,report));
+      res.status(202).json({task});
+      return;
+    }
+    const results=await svn.apply(scope,browser,binding,store,token.scope===writeScope,body);
+    res.json({results});
+  });
+  router.get('/google/:id/svn/:binding/task',async(req,res)=>{
+    const entry=await connection(actor(res),findId(req),undefined,'google');
+    const root=selectedRoot(entry,req.query.root).id;
+    await checkBinding(entry,root,req.params.binding);
+    const task=tasks.get(taskScope(req,entry,root,req.params.binding));
+    res.json({task:task??null});
+  });
+  router.delete('/google/:id/svn/:binding',async(req,res)=>{
+    const entry=await connection(actor(res),findId(req),undefined,'google');
+    await svn.disconnect({drive:entry.id,account:entry.account_id,root:selectedRoot(entry,req.query.root).id},req.params.binding);
+    res.sendStatus(204);
+  });
+  function sendFolderChange(res:Response,result:Awaited<ReturnType<typeof changeFolders>>){
+    if('svnImpact' in result)return res.status(409).json({...result,error:'새 범위를 벗어나는 SVN 연결을 확인하세요.'});
+    return res.json(result);
+  }
+  router.post('/google/:id/root',async(req,res)=>{
+    const {user,entry,browser}=await googleSession(req,res);
+    const target=await browser.choose(googleId(req.body?.folder));
+    sendFolderChange(res,await saveRoot(user,entry,target,req.body?.replace,req.body?.add===true,req.body?.confirmSvn));
+  });
+  router.delete('/google/:id/root',async(req,res)=>{
+    sendFolderChange(res,await detachRoot(actor(res),findId(req),'google',googleId(req.query.root),req.body?.confirmSvn));
+  });
+  router.get('/google/:id/open',async(req,res)=>{
+    const {entry,browser,recheck}=await googleSession(req,res);
+    if(!entry.root_id)throw new HttpError(409,'먼저 연결할 폴더를 선택하세요.');
+    const url=await browser.open(selectedRoot(entry,req.query.root).id,googleId(req.query.item));
+    await recheck();
+    res.redirect(303,url);
   });
 
   router.get('/trash', async (req, res) => {
@@ -300,7 +667,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       JOIN user_acnt a ON a.acnt_idntfr=p.account_id
       CROSS JOIN LATERAL jsonb_to_recordset(p.recent_trash)
         AS t(item_id text,root_id text,name text,is_folder boolean,trashed_at timestamptz)
-      WHERE p.account_id=$1 AND a.acnt_stts_cd='active'
+      WHERE p.account_id=$1 AND p.provider='onedrive' AND a.acnt_stts_cd='active'
         AND (p.root_id=t.root_id OR p.additional_roots @> jsonb_build_array(jsonb_build_object('id',t.root_id)))
         AND t.trashed_at>now()-interval '30 days'
       ORDER BY t.trashed_at DESC,p.id,t.item_id LIMIT $2 OFFSET $3`, [user.id,pageSize+1,offset]);
@@ -338,7 +705,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const [registered, uploads] = await Promise.all([connections(user), recentPersonalUploadMatches(db, user.id, nameQuery)]);
     const scopedConnection=req.query.connection===undefined?undefined:parse(connectionId,req.query.connection,'연결을 확인하세요.');
     const scopedRoot=scopedConnection?itemId(req.query.root):undefined;
-    const personal = registered.filter(entry => entry.root_id !== null && (!scopedConnection || entry.id===scopedConnection));
+    const personal = registered.filter(entry => entry.provider==='onedrive' && entry.root_id !== null && (!scopedConnection || entry.id===scopedConnection));
     if(scopedConnection && !personal.length)throw new HttpError(404,'연결을 찾을 수 없습니다.');
     const failures: { source: string; reason: string }[] = [];
     const streaming = req.query.stream === '1';
@@ -510,7 +877,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
 
   async function connectedFolderAncestors(user: Actor, current: Connection, anchor: string, token: string, signal: AbortSignal, tx?: PoolClient) {
     const protectedIds = new Set([anchor]);
-    const roots = [current, ...(await connections(user, tx)).filter(entry=>entry.id !== current.id)]
+    const roots = [current, ...(await connections(user, tx)).filter(entry=>entry.provider==='onedrive' && entry.id !== current.id)]
       .flatMap(entry=> selectedFolders(entry).map(root=>({id:root.id, current:entry.id === current.id})));
     for (const root of roots) {
       let id: string | null = root.id;
@@ -545,20 +912,25 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const position = await scope(token, signal)(anchor, id);
     if (!position.folder) throw new HttpError(404, 'OneDrive 폴더를 찾을 수 없습니다.');
     const cursor = parse(z.string().min(1).max(2048).optional(), req.query.cursor, '페이지 위치를 확인하세요.');
+    await folderResponse(req,res,async authorized=>{
+    if(!selecting)authorized();
     const listed = await graph.list(token, id, cursor, signal);
     const entries = listed.entries.filter(item => usable(item) && item.parentId === id && (!selecting || item.folder));
     const protectedIds = !selecting && entries.some(item => item.folder && trashVersion(item))
       ? await connectedFolderAncestors(actor(res), entry, anchor, token, signal).catch(() => null)
       : null;
-    res.json({
+    const published=entries.map(item=>publicItem(item));
+    if(!selecting)await attachLabelIds(db,actor(res).space_id,published,entry.id);
+    return {
       current: publicItem(position), parentId: position.id === anchor ? null : position.parentId,
-      entries: entries.map(item => ({
-        ...publicItem(item),
+      entries: entries.map((item,index) => ({
+        ...published[index],
         trashVersion: !selecting && item.parentDriveId &&
           (!position.parentDriveId || position.parentDriveId === item.parentDriveId) &&
           (item.folder ? protectedIds && !protectedIds.has(item.id) : item.file) ? trashVersion(item) : null,
       })),
       cursor: listed.cursor,
+    };
     });
   });
 
@@ -570,16 +942,11 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const root = await graph.get(token, null, signal);
     const chosen = await scope(token, signal)(root.id, itemId(req.body?.folder));
     if (!chosen.folder) throw new HttpError(400, '연결할 폴더를 선택하세요.');
-    res.json(await changeFolders(user, entry.id, roots => {
-      if (roots.some(folder => folder.id === chosen.id)) return roots;
-      if (roots.length >= folderLimit) throw new HttpError(409, '계정당 OneDrive 폴더를 최대 8개까지 연결할 수 있습니다.');
-      return [...roots, { id: chosen.id, name: chosen.name }];
-    }));
+    res.json(await saveRoot(user,entry,{id:chosen.id,name:chosen.name},req.body?.replace,req.body?.add===true));
   });
 
   router.delete('/:id/root', async (req, res) => {
-    const id = itemId(req.query.root);
-    res.json(await changeFolders(actor(res), findId(req), roots => roots.filter(root => root.id !== id)));
+    res.json(await detachRoot(actor(res),findId(req),'onedrive',itemId(req.query.root)));
   });
 
   async function openedItem(req: Request, res: Response, requireWrite = false) {
@@ -777,5 +1144,47 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     if (!deleted.rowCount) throw new HttpError(404, '개인 드라이브 연결을 찾을 수 없습니다.');
     res.sendStatus(204);
   });
-  return { callback, router };
+  async function labelTrail(account:string,drive:string,root:string,id:string,provider:'google'|'onedrive'|'mybox',children?:string[]){
+    if(provider==='mybox')return box.labelTrail(account,drive,root,id,children);
+    const entry=await connection({id:account},drive,undefined,provider);
+    selectedRoot(entry,root);
+    const token=await validToken(entry);
+    const signal=AbortSignal.timeout(children?90000:15000);
+    let ids:string[];
+    if(provider==='google'){
+      const browser=google.browser(token,signal);
+      ids=await browser.labelTrail(root,googleId(id));
+      if(children){
+        const wanted=new Set(children);
+        let cursor:string|undefined;
+        do{
+          const page=await browser.folder(root,id,false,cursor);
+          for(const item of page.entries)if(item.available!==false)wanted.delete(item.id);
+          cursor=page.cursor??undefined;
+        }while(cursor&&wanted.size);
+        if(wanted.size)throw new HttpError(409,'선택 항목이 이동되었거나 접근할 수 없습니다.');
+      }
+    }else{
+      ids=[];
+      await scope(token,signal,async key=>{
+        const item=await graph.get(token,key,signal);
+        if(!item||item.id!==key)throw new HttpError(404,'연결 폴더에서 항목을 찾을 수 없습니다.');
+        ids.unshift(item.id);
+        return item;
+      })(root,itemId(id));
+      if(children){
+        const wanted=new Set(children);
+        let cursor:string|undefined;
+        do{
+          const page=await graph.list(token,id,cursor,signal);
+          for(const item of page.entries)if(usable(item)&&item.parentId===id)wanted.delete(item.id);
+          cursor=page.cursor??undefined;
+        }while(cursor&&wanted.size);
+        if(wanted.size)throw new HttpError(409,'선택 항목이 이동되었거나 접근할 수 없습니다.');
+      }
+    }
+    selectedRoot(await connection({id:account},drive,undefined,provider),root);
+    return ids;
+  }
+  return { callback, router, labelTrail, review:{...review,commits:proposals} };
 }

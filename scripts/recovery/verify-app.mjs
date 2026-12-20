@@ -70,7 +70,7 @@ export async function verifyApp(db, s3, bucket, manifest, resolveStorage) {
     const btn = (name) => page.getByRole('button', { name, exact: true });
     await page.locator('#desktop-sidebar summary[aria-label="계정 메뉴"]').click();
     await btn('설정').click();
-    await page.getByRole('navigation', { name: '설정 메뉴' }).getByRole('button', { name: 'AI 연결' }).click();
+    await page.getByRole('navigation', { name: '설정 메뉴' }).getByRole('button', { name: 'AI Agent 연결' }).click();
     await page.getByText('수동 토큰으로 연결', { exact: true }).click();
     await page.getByLabel('연결 이름').fill('복원 연습');
     await btn('읽기 전용 토큰 발급').click();

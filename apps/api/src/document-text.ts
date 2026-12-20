@@ -12,7 +12,8 @@ import {
 } from '@aws-sdk/client-s3';
 import type { Readable } from 'node:stream';
 import type pg from 'pg';
-import { catalogTopicModel, type CatalogTopicModel } from './catalog-topic-model.js';
+import {configuredInference} from './model-settings.js';
+import { type CatalogTopicModel } from './catalog-topic-model.js';
 import { catalogNext } from './document-catalog.js';
 import { transaction } from './drive-db.js';
 import { disposeReplacedObject } from './drive-create.js';
@@ -82,7 +83,7 @@ async function parse<T>(
   }
 }
 
-async function extractWithFallback(
+export async function extractWithFallback(
   read: (key: string) => Promise<Readable>,
   key: string,
   extension: string,
@@ -197,12 +198,19 @@ export async function runExtraction(
     return object.Body as Readable;
   }
   let topicModel: CatalogTopicModel | undefined;
-  try { topicModel = catalogTopicModel(process.env); }
-  catch { console.error('Topic model configuration is invalid'); }
+  let refreshAt=0;
+  async function inference(){
+    if(Date.now()>=refreshAt){
+      refreshAt=Date.now()+5000;
+      try{topicModel=await configuredInference(db,process.env)}
+      catch{topicModel=undefined;console.error('Topic model configuration is invalid')}
+    }
+    return topicModel;
+  }
   const jobs = [
     () => extractNext(db, read),
     () => rebuildPassages(db),
-    () => catalogNext(db,topicModel,signal, async (key,storageId,format,tx) => {
+    async () => catalogNext(db,await inference(),signal, async (key,storageId,format,tx) => {
       const stream = await read(key,storageId,tx);
       const result = await parse<{bibliography?: EmbeddedBibliography}>(stream,'.'+format,'--bibliography');
       if (!result.bibliography) throw new Error('Bibliography extraction failed');

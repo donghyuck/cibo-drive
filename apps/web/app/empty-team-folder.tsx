@@ -31,13 +31,14 @@ export function RepositoryPicker({folderId,saved,onSave,importing=false}:{folder
   const [step,setStep]=useState<1|2|3>(saved?3:1);
   const [path,setPath]=useState<string|null>(saved?.path??null);
   const [rights,setRights]=useState({create:saved?.create??false,update:saved?.update??false,delete:saved?.delete??false});
+  const [push,setPush]=useState(saved?.push??{create:false,update:false,delete:false});
   const [saving,setSaving]=useState(false);
   const [saveError,setSaveError]=useState('');
   async function persist(){
     if(!selected || path===null || saving)return;
     setSaving(true);setSaveError('');
     try{
-      const response=await api('personal-svn/folders/'+folderId+(importing?'/import':'/settings'),{method:importing?'POST':'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId:selected.id,path,...rights})});
+      const response=await api('personal-svn/folders/'+folderId+(importing?'/import':'/settings'),{method:importing?'POST':'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId:selected.id,path,...rights,push})});
       onSave(response.settings);
     }catch(reason){setSaveError((reason as Error).message)}finally{setSaving(false)}
   }
@@ -89,9 +90,15 @@ export function RepositoryPicker({folderId,saved,onSave,importing=false}:{folder
       {step===3&&<section><h3>{label('동기화 권한','Sync permissions')}</h3><p className="svn-path">{selected.address.replace(/\/$/,'')}/{path}</p>
         <p>{label('동기화할 때 허용할 작업을 선택하세요. 모두 끄면 모든 변경을 차단합니다.','Choose allowed sync operations. Turn all off to block all changes.')}</p>
         {importing&&<p>{label('현재 위치에 생성할 폴더','Folder to create here')} · <strong>{path?path.split('/').pop():repositoryName(selected.address)}</strong></p>}
-        <fieldset className="svn-rights" disabled={saving}><legend>{label('허용할 작업','Allowed operations')}</legend>
-        {(['create','update','delete'] as const).map((action,i)=><label key={action}><input type="checkbox" checked={rights[action]}
-          onChange={e=>setRights({...rights,[action]:e.target.checked})}/>{label(['생성','변경','삭제'][i],['Create','Update','Delete'][i])}</label>)}</fieldset></section>}
+        <div className="svn-direction-rights">
+          {[{title:label('SVN → 팀 드라이브 · 가져오기','SVN → Team Drive · Pull'),value:rights,change:setRights},
+            {title:label('팀 드라이브 → SVN · 커밋','Team Drive → SVN · Commit'),value:push,change:setPush}].map(({title,value,change})=>
+          <fieldset key={title} className="svn-rights" disabled={saving}><legend>{title}</legend>
+            {(['create','update','delete'] as const).map((action,i)=><label key={action}><input type="checkbox" checked={value[action]}
+              onChange={e=>change({...value,[action]:e.target.checked})}/>{label(['생성','변경','삭제'][i],['Create','Update','Delete'][i])}</label>)}
+          </fieldset>)}
+        </div>
+        <p>{label('커밋은 팀 편집자가 본인 SVN 계정으로 승인할 때만 실행됩니다. 이름 변경과 이동에는 생성·삭제 권한이 필요합니다.','Team editors approve commits with their own SVN accounts. Moves and renames require create and delete.')}</p></section>}
       {saveError&&<p role="alert">{saveError}</p>}
       <footer>{!saved&&step>1&&<button disabled={saving} type="button" onClick={()=>{setSaveError('');if(step===3)setStep(2);else setMenu('repo')}}>{label('이전','Back')}</button>}
         <button className="primary" type="button" disabled={saving||(step===2&&path===null)} onClick={()=>step===3?void persist():setStep(step===1?2:3)}>
@@ -105,8 +112,8 @@ export function ImportRepositoryDialog({folderId,close,complete}:{folderId:strin
   const ref=useRef<HTMLDialogElement>(null);
   const title=useId();
   useEffect(()=>{const dialog=ref.current;dialog?.showModal();return ()=>dialog?.close()},[]);
-  return <dialog ref={ref} className="folder-repository-status" aria-labelledby={title} onCancel={event=>{event.preventDefault();close()}}>
-    <header><h2 id={title}>{label('외부 저장소에서 가져오기','Import from external repository')}</h2>
+  return <dialog ref={ref} className="folder-repository-status svn-folder-link" aria-labelledby={title} onCancel={event=>{event.preventDefault();close()}}>
+    <header><h2 id={title}>{label('SVN 동기화 폴더 연결','Connect SVN sync folder')}</h2>
       <CloseButton autoFocus label={label('닫기','Close')} onClick={close}/></header>
     <RepositoryPicker folderId={folderId} saved={null} importing onSave={complete}/>
   </dialog>;
@@ -133,7 +140,7 @@ export function EmptyTeamFolder({upload,busy,folderId,empty,linked,updated}:{upd
   return <section className="empty empty-team-folder">
     {empty&&<span className="empty-icon" data-svn={connected||undefined} aria-hidden="true"><Folder/></span>}
     <h2>{connected?label('연결된 외부 저장소','Linked external repository'):empty?label('폴더가 비어 있습니다','This folder is empty'):label('외부 저장소 연결','External repository connection')}</h2>
-    <p>{connected?label('세부 정보에서 SVN 연결 설정과 동기화를 확인하세요.','Open Details for SVN settings and sync.'):empty&&label('파일을 여기에 끌어 놓거나 업로드하세요.','Drop files here or choose files to upload.')}</p>
+    <p>{connected?label('상단 SVN 상태에서 변경 내역을 검토하세요.','Review changes in the SVN status bar.'):empty&&label('파일을 여기에 끌어 놓거나 업로드하세요.','Drop files here or choose files to upload.')}</p>
     <div className="empty-folder-actions">
       <button type="button" className="primary" disabled={busy} onClick={upload}><Upload size={15} aria-hidden/>{label('파일 업로드','Upload files')}</button>
       {(!connected && saved===null) && <button type="button" aria-haspopup="dialog" aria-label={action} onClick={()=>{setOpen(true);dialog.current?.showModal()}}><Link2 size={15} aria-hidden/>{action}</button>}

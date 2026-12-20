@@ -1,5 +1,7 @@
+import {MyboxIcon} from './mybox';
+import {GoogleDriveLogo} from './google-drive-logo';
 import { LoadingImage } from './loading-image';
-import {OneDriveLogo} from '../design-preview/onedrive-logo';
+
 import {locations,designPreview} from '../design-preview/locations';
 import type {PersonalHomeRoot} from '../design-preview/drive-workspace';
 import type { StorageRoot } from './storage-settings';
@@ -229,19 +231,19 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
       if(floating) return <div key="personal-empty">
         <span className="ux-group">{label('개인 저장소','Personal storage')}</span>
         <button type="button" onClick={()=>{popup.current?.hidePopover();select(onPlugins);}}>
-          <OneDriveLogo/><span>{label('OneDrive 연결','Connect OneDrive')}</span>
+          <Cloud size={21}/><span>{label('저장소 연결','Connect storage')}</span>
         </button>
       </div>;
       return <details key="personal-empty" className="storage-nav-group" open>
         <summary><span>{label('개인 저장소','Personal storage')}</span><ChevronRight size={14} aria-hidden="true"/></summary>
         <div className="personal-storage-empty">
-          <OneDriveLogo/>
-          <strong>Microsoft OneDrive</strong>
-          <p>{label('OneDrive에 저장한 파일과 폴더를 시보에서 열어보세요.','Open your OneDrive files and folders in Cibo.')}</p>
+          <Cloud size={21}/>
+          <strong>{label('작업 폴더 연결','Connect a folder')}</strong>
+          <p>{label('Google Drive, OneDrive, MYBOX의 파일을 열어보세요.','Browse files in Google Drive, OneDrive or MYBOX.')}</p>
           <button type="button" onClick={()=>{
             if(floating) popup.current?.hidePopover();
             select(onPlugins);
-          }}>{label('OneDrive 연결','Connect OneDrive')}</button>
+          }}>{label('저장소 연결','Connect storage')}</button>
         </div>
       </details>;
     }
@@ -253,7 +255,7 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
               if (floating) popup.current?.hidePopover();
               select(() => onRoot(root.id));
             }}>
-            {personal ? <Cloud aria-hidden="true"/> : <Database aria-hidden="true"/>}
+            {personal ? 'provider' in root && root.provider==='mybox'?<MyboxIcon/>:'provider' in root && root.provider==='google'?<GoogleDriveLogo/>:<Cloud aria-hidden="true"/> : <Database aria-hidden="true"/>}
             <span>{root.name}</span>
             {floating && (view==='files' || view==='personal') && currentRoot===root.id && <Check className="drive-popover-check" aria-hidden="true"/>}
           </button>

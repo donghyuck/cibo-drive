@@ -9,7 +9,7 @@ import { questionEmbedding } from './question-embedding.js';
 import { timed, timedSync } from './mcp-timing.js';
 import type pg from 'pg';
 import type { EmbeddingProvider } from './embeddings.js';
-import { tree } from './drive-reads.js';
+import { aiTree, tree } from './drive-reads.js';
 import {
   previewLink,
   questionTerms,
@@ -165,7 +165,7 @@ export async function compareDocuments(
     rows: [page],
   } = await timed('database_search', () =>
     db.query(
-      tree +
+      (credential.kind==='mcp'?aiTree:tree) +
         `,
     permitted AS (${credential.kind === 'web' ? sessionAccess : tokenAccess('$5')}),
     scoped AS MATERIALIZED (
@@ -577,7 +577,7 @@ export async function comparisonCovers(
   includeImages = true,
 ) {
   const { rows } = await db.query(
-    tree +
+    aiTree +
       `,
     permitted AS (${tokenAccess('$4')})
     SELECT a.artcl_idntfr AS id,CASE WHEN $5::boolean THEN encode(t.thmb_img,'base64') END AS cover

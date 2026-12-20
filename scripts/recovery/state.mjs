@@ -42,7 +42,13 @@ export function pgEnv(connectionString) {
   };
 }
 export const tables = {
+  drive_label:'id',team_item_label:'item_id,label_id',
+  svn_commit_review:'id',document_note:'id',
+  ai_job:'id',ai_event:'id',ai_job_file:'job_id,file_id',
+  ai_folder_policy: 'folder_id',
+  ai_policy_history: 'id',
   object_storage: 'storage_id',
+  model_setting:'kind',
   embedding_secret: 'singleton',
   catalog_isbn_setting: 'singleton',
   svn_access_policy: 'singleton',
@@ -62,7 +68,10 @@ export const tables = {
 // Hash canonical per-row digests in primary-key order. Payloads, including
 // extracted text and thumbnail bytes, stay in PostgreSQL during comparison.
 export const optionalTables = new Set([
-  'embedding_secret', 'catalog_isbn_setting', 'svn_access_policy', 'object_storage', 'doc_cmp_sctn', 'doc_sctn_prefix', 'doc_type_def',
+  'drive_label','team_item_label',
+  'svn_commit_review','document_note',
+  'ai_folder_policy', 'ai_policy_history', 'ai_job','ai_event','ai_job_file',
+  'model_setting', 'embedding_secret', 'catalog_isbn_setting', 'svn_access_policy', 'object_storage', 'doc_cmp_sctn', 'doc_sctn_prefix', 'doc_type_def',
   'doc_artcl_ver', 'doc_sctn_idx', 'embed_use_stats',
 ]);
 

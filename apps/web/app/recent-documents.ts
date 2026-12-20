@@ -1,4 +1,4 @@
-export type RecentDocument = {id:string; name:string; path:string[]; size?:number|null; registered_at?:string|null; hasThumbnail?:boolean; personalPreview?:'pdf'|'image'|'docx'|null};
+export type RecentDocument = {id:string; name:string; path:string[]; size?:number|null; registered_at?:string|null; hasThumbnail?:boolean; personalPreview?:'pdf'|'image'|'docx'|'text'|null};
 export type AvailableRecentFile = {
   id:string; status:'available'; name:string; parent_id:string; location:string[]; ancestor_ids:string[];
   size:number|null; registered_at:string|null; hasThumbnail:boolean;

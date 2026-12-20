@@ -108,3 +108,38 @@ test('SVN pull compares DAV ETags with the actual GET header bytes for internati
   header='"42//readme.md"';
   assert.equal((await repo.read({...item,etag:'W/'+header})).toString(),'abc');
 });
+
+test('SVN revision checks reuse unchanged children and invalidate on repository or revision change',async()=>{
+  const base='https://svn.example.test/repo/';
+  let rev=1,uuid='01234567-1234-4321-1234-123456789abc',calls:string[]=[];
+  const repo=svnPullSource(base,'','','',async (url,init)=>{
+    calls.push(url.pathname);
+    assert.equal(init.method,'PROPFIND');
+    const row=(name:string,isDir:boolean,version:number)=>
+      '<D:response><D:href>'+url.pathname+name+'</D:href><D:propstat><D:prop><D:resourcetype>'+
+      (isDir?'<D:collection/>':'')+'</D:resourcetype><D:version-name>'+version+'</D:version-name><S:repository-uuid>'+uuid+'</S:repository-uuid><D:getetag>v'+version+'</D:getetag><D:getcontentlength>3</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>';
+    const version=url.pathname.endsWith('/b/')?1:rev;
+    return new Response('<D:multistatus xmlns:D="DAV:" xmlns:S="http://subversion.tigris.org/xmlns/dav/">'+row('',true,version)+
+      (url.pathname==='/repo/'?row('a/',true,rev)+row('b/',true,1):row('file',false,version))+'</D:multistatus>',{status:207});
+  });
+  const scan:import('./svn-pull-source.js').SvnScan={};
+  const children=await repo.list(true,true,false,{shallow:true});
+  assert.deepEqual(children.map(x=>x.path),['a','b']);
+  assert.deepEqual(calls,['/repo/']);
+  calls=[];
+  const first=await repo.list(false,true,true,scan);
+  assert.equal(calls.length,3);
+  calls=[];scan.previous=scan.next;
+  assert.deepEqual(await repo.list(false,true,true,scan),first);
+  assert.deepEqual(calls,['/repo/']);
+  calls=[];rev++;
+  const next=await repo.list(false,true,true,scan);
+  assert.deepEqual(calls,['/repo/','/repo/a/']);
+  assert.equal(next.find(x=>x.path==='a/file')?.etag,'v2');
+  calls=[];uuid='abcdefab-1234-4321-1234-123456789abc';
+  await repo.list(false,true,true,scan);
+  assert.equal(calls.length,3);
+  calls=[];uuid='';
+  await repo.list(false,true,true,scan);
+  assert.equal(calls.length,3);
+});

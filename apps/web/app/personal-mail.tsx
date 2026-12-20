@@ -1,3 +1,4 @@
+import {MailDialog} from './mail-approval';
 import { OperationNoticeContext } from './operation-toast';
 import { ContentSkeleton } from './content-skeleton';
 import { SettingSwitch } from './setting-switch';
@@ -11,6 +12,9 @@ type Connection = {
   provider: 'naver' | 'bizbee';
   address: string;
   mcpEnabled: boolean;
+  attachmentEnabled:boolean;
+  sendEnabled:boolean;
+  driveAttachmentEnabled:boolean;
 };
 const names = { naver: '네이버 메일', bizbee: 'Bizbee 메일' };
 const descriptions = {
@@ -46,12 +50,15 @@ export function PersonalMail({
 }) {
   const [catalog, setCatalog] = useState<{ configured: boolean; connections: Connection[] }>();
   const [provider, setProvider] = useState<Connection['provider']>();
+  const [compose,showCompose]=useState(false);
+  const [sending,setSending]=useState<Record<string,boolean>>({});
   const [confirmDisconnect, setConfirmDisconnect] = useState<string>();
   const notify = useContext(OperationNoticeContext);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
+    api(base+'/sending',{signal:controller.signal}).then(setSending).catch(()=>{});
     api(base, { signal: controller.signal })
       .then(setCatalog)
       .catch((e) => {
@@ -252,7 +259,46 @@ export function PersonalMail({
                 </button>
               )}
             </div>
-            <section className="plugin-settings-section"><h3>권한</h3>{permission}</section>
+            <section className="plugin-settings-section"><h3>권한</h3>{permission}
+              <SettingSwitch className="plugin-agent" label="첨부파일 읽기 허용"
+                description="이 계정에 연결된 MCP 앱에서 필요한 첨부 문서와 이미지를 읽을 수 있습니다. 팀 드라이브에는 저장하지 않습니다."
+                checked={connection.attachmentEnabled} disabled={busy||!connection.mcpEnabled}
+                onChange={e=>{
+                  const enabled=e.target.checked;
+                  void run(async()=>{
+                    const updated:Connection=await api(base+'/'+connection.id+'/attachments',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+                    setCatalog(current=>current&&({...current,connections:current.connections.map(c=>c.id===updated.id?updated:c)}));
+                    notify({message:enabled?'첨부파일 읽기를 허용했습니다.':'첨부파일 읽기를 차단했습니다.'});
+                  });
+                }}/>
+              <SettingSwitch className="plugin-agent" label="승인 후 메일 발송 허용"
+                description={!sending[connection.provider]?'발신 서버 설정이 필요합니다.':'이 계정의 초안을 만들고 본인이 웹에서 승인한 메일만 발송합니다.'}
+                checked={connection.sendEnabled} disabled={busy||(!connection.sendEnabled&&(!connection.mcpEnabled||!sending[connection.provider]))}
+                onChange={e=>{
+                  const enabled=e.target.checked;
+                  void run(async()=>{
+                    const updated:Connection=await api(base+'/'+connection.id+'/send',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+                    setCatalog(current=>current&&({...current,connections:current.connections.map(c=>c.id===updated.id?updated:c)}));
+                    notify({message:enabled?'승인 후 발송을 허용했습니다.':'메일 발송을 차단했습니다.'});
+                  });
+                }}/>
+              <SettingSwitch className="plugin-agent" label="AI Agent 팀 파일 첨부 요청 허용"
+                description="AI는 이 계정의 메일 초안에 팀 파일을 지정할 수 있습니다. 원본은 본인이 발송을 승인한 후 서버에서 첨부하며, AI에 원본 읽기 권한을 부여하지 않습니다."
+                checked={connection.driveAttachmentEnabled}
+                disabled={busy||!connection.sendEnabled}
+                onChange={e=>{
+                  const enabled=e.target.checked;
+                  void run(async()=>{
+                    const updated:Connection=await api(base+'/'+connection.id+'/drive-attachments',{
+                      method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})
+                    });
+                    setCatalog(current=>current&&({...current,connections:current.connections.map(c=>c.id===updated.id?updated:c)}));
+                    notify({message:enabled?'팀 파일 첨부 요청을 허용했습니다.':'팀 파일 첨부 요청을 차단했습니다. 기존 첨부 요청도 만료됩니다.'});
+                  });
+                }}/>
+              {connection.sendEnabled&&sending[connection.provider]&&<button type="button" onClick={()=>showCompose(true)}>새 메일 작성</button>}
+              {compose&&connection.sendEnabled&&<MailDialog connection={connection} close={()=>showCompose(false)}/>}
+            </section>
           </article>
           );
         })}

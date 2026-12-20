@@ -280,24 +280,24 @@
 .workspace[data-team-documents] .folder-top.workspace-hero:has(.td-create[open]){z-index:3}
 
 /* Native multi-select semantics, with the same circular control in each view. */
-.workspace[data-team-documents] :is(.catalog-selection-cell,.td-tile-pick) input[type=checkbox] {
+.workspace :is([data-team-documents] .catalog-selection-cell,[data-team-documents] .td-tile-pick,dialog.svn-unified) input[type=checkbox] {
   appearance:none;box-sizing:border-box;display:inline-grid;place-content:center;
   width:18px;height:18px;padding:0;margin:0;vertical-align:middle;
   border:1.5px solid var(--muted);border-radius:50%;background:var(--surface);color:var(--on-accent);cursor:pointer;
 }
-.workspace[data-team-documents] :is(.catalog-selection-cell,.td-tile-pick) input:is(:checked,:indeterminate) {
+.workspace :is([data-team-documents] .catalog-selection-cell,[data-team-documents] .td-tile-pick,dialog.svn-unified) input:is(:checked,:indeterminate) {
   background:var(--accent);border-color:var(--accent);
 }
-.workspace[data-team-documents] :is(.catalog-selection-cell,.td-tile-pick) input:checked::after {
+.workspace :is([data-team-documents] .catalog-selection-cell,[data-team-documents] .td-tile-pick,dialog.svn-unified) input:checked::after {
   content:'';width:8px;height:4px;border:solid currentColor;border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg);
 }
-.workspace[data-team-documents] .catalog-selection-cell input:indeterminate::after {
+.workspace :is([data-team-documents] .catalog-selection-cell,dialog.svn-unified) input:indeterminate::after {
   content:'';width:8px;border-bottom:2px solid currentColor;
 }
-.workspace[data-team-documents] :is(.catalog-selection-cell,.td-tile-pick) input:focus-visible {outline:2px solid var(--focus-ring);outline-offset:2px}
+.workspace :is([data-team-documents] .catalog-selection-cell,[data-team-documents] .td-tile-pick,dialog.svn-unified) input:focus-visible {outline:2px solid var(--focus-ring);outline-offset:2px}
 .workspace[data-team-documents] .file-table:has(input:indeterminate) thead input:indeterminate {opacity:1}
 @media(forced-colors:active){
-  .workspace[data-team-documents] :is(.catalog-selection-cell,.td-tile-pick) input:is(:checked,:indeterminate){forced-color-adjust:none;color:HighlightText;background:Highlight;border-color:Highlight}
+  .workspace :is([data-team-documents] .catalog-selection-cell,[data-team-documents] .td-tile-pick,dialog.svn-unified) input:is(:checked,:indeterminate){forced-color-adjust:none;color:HighlightText;background:Highlight;border-color:Highlight}
 }
 .workspace.recent-document-list {--td-panel:color-mix(in srgb,var(--canvas) 90%,var(--ink));min-height:0;padding:0}
 .drive-shell .recent-preview-host {display:contents}
@@ -712,3 +712,648 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 
 .svn-sync-dialog .sync-footer {align-items:center;gap:12px}
 .svn-sync-dialog .sync-footer progress {flex:1;min-width:0;accent-color:var(--accent)}
+
+.td-inspector .ai-folder fieldset {display:grid;gap:12px;border:0;margin:0;padding:8px 0 0;min-width:0}
+.td-inspector .ai-folder fieldset p {margin:0;color:var(--muted);line-height:1.55}
+.td-inspector .ai-folder select {display:block;margin-top:6px;width:100%;height:36px;border:1px solid var(--line);border-radius:9px;background:var(--field);color:var(--ink);padding:0 10px;font:inherit}
+.td-inspector .ai-rights {display:flex;flex-wrap:wrap;gap:12px}
+.td-inspector .ai-rights label {display:inline-flex;gap:5px;align-items:center}
+.td-inspector .ai-rights input {margin:0;accent-color:var(--accent)}
+.td-inspector .ai-folder button:enabled {background:var(--accent);color:var(--bg)}
+.td-inspector .ai-folder button:disabled {opacity:.5;cursor:default}
+
+.ai-history article,.ai-history form,.ai-confirm {padding:12px 0;border-top:1px solid var(--line)}
+.ai-history article strong,.ai-history article>div,.ai-history form,.ai-dialog header,.ai-dialog label {display:flex;gap:8px;align-items:center}
+.ai-history article>div,.ai-history form,.ai-dialog header {justify-content:space-between}
+.ai-history article>div {margin:8px 0}
+.ai-history small {display:block;color:var(--muted);margin:5px 0;overflow-wrap:anywhere}
+.ai-history article span {overflow-wrap:anywhere}
+.ai-history article button {font-size:12px;flex:none;padding-inline:8px}
+.ai-history .ai-confirm {flex-wrap:wrap}
+.ai-history input[type=number] {width:52px;padding:5px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink)}
+.ai-dialog {width:min(620px,94vw);max-height:84dvh;overflow:auto;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:16px;padding:22px}
+.ai-dialog::backdrop {background:#0008}
+.ai-dialog fieldset {border:1px solid var(--line);border-radius:10px;min-width:0;margin:10px 0}
+.ai-dialog label {padding:10px 0;flex-wrap:wrap}
+.ai-dialog code {overflow-wrap:anywhere;white-space:pre-wrap;padding:4px 8px;background:var(--field)}
+.ai-dialog header h2 {font-size:18px;margin:0}
+.ai-dialog header button {border-radius:50%;border:1px solid var(--line);background:transparent;color:inherit;display:grid;place-items:center;padding:7px}
+.svn-review select,.svn-review input:not([type=checkbox]) {flex:1;min-width:0;padding:8px;border-radius:8px;border:1px solid var(--line);color:var(--ink);background:var(--field)}
+.svn-review-list {max-height:42dvh;overflow:auto;margin:12px 0}
+.svn-review-list label {flex-wrap:nowrap;border-top:1px solid var(--line)}
+.svn-review-list span {flex:1;overflow-wrap:anywhere}
+.svn-review-list small {display:block;color:var(--muted)}
+.svn-review-list strong {font-size:13px;min-width:60px}
+.svn-review button:disabled {opacity:.5}
+
+/* SVN review stays aligned with the document toolbar in either theme. */
+.svn-bar,.svn-unified,.svn-mark {
+  --svn-blue:light-dark(#1855b7,#8cbaff);
+  --svn-teal:light-dark(#006f68,#5cd6c9);
+  --svn-warn:light-dark(#925000,#ffc26b);
+  --svn-red:light-dark(#ad3034,#ff9595);
+  --svn-green:light-dark(#16713b,#7bdf9d);
+}
+:is(.svn-bar,.svn-unified) [data-tone=receive],.svn-mark[data-tone=receive] {--tone:var(--svn-blue)}
+:is(.svn-bar,.svn-unified) [data-tone=send],.svn-mark[data-tone=send] {--tone:var(--svn-teal)}
+:is(.svn-bar,.svn-unified) [data-tone=check],.svn-mark[data-tone=check] {--tone:var(--svn-warn)}
+.svn-unified [data-tone=delete],.svn-mark[data-tone=delete] {--tone:var(--svn-red)}
+.svn-unified [data-tone=new] {--tone:var(--svn-green)}
+.workspace .svn-bar {
+ display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;width:100%;box-sizing:border-box;max-width:var(--preview-content-width,1120px);
+ margin:0 auto 14px;padding:9px 13px;background:var(--surface);border:1px solid var(--line);border-radius:13px;color:var(--ink);font-size:13px;
+}
+.workspace :is(.svn-bar,.svn-unified) button {
+ display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;font:inherit;font-weight:550;
+ color:inherit;background:transparent;border:1px solid var(--line);border-radius:9px;min-height:34px;height:auto;padding:6px 11px;cursor:pointer;
+}
+.workspace :is(.svn-bar,.svn-unified) button:disabled {opacity:.52;cursor:default}
+.workspace :is(.svn-bar,.svn-unified) button:enabled:hover {background:var(--active)}
+.workspace :is(.svn-bar,.svn-unified) button:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.svn-origin,.svn-controls,.svn-totals,.svn-unified header,.svn-unified header p,.svn-tabs,.svn-options,.svn-unified footer,.svn-row-name,.svn-options label,.svn-delete {
+ display:flex;align-items:center;gap:8px;min-width:0;
+}
+.svn-origin span {max-width:20ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.svn-origin svg {color:var(--svn-blue)}
+.svn-origin code,.svn-controls time {font-size:12px;color:var(--muted);white-space:nowrap}
+.svn-controls {margin-left:auto}
+.workspace .svn-bar button.svn-refresh,.workspace .svn-unified .svn-x {width:34px;padding:0;border-radius:50%;flex:none}
+.workspace .svn-bar button.svn-primary,.workspace .svn-unified button.svn-primary {background:var(--accent);border-color:transparent;color:var(--on-accent);font-weight:650;border-radius:20px;padding-inline:16px}
+.workspace :is(.svn-bar,.svn-unified) button.svn-primary:enabled:hover {background:var(--accent);filter:brightness(1.08)}
+.svn-totals {gap:3px;flex-wrap:wrap}
+.svn-totals>span {display:inline-flex;align-items:center;gap:6px;color:var(--tone,var(--svn-teal))}
+.svn-totals .svn-loading {color:var(--muted)}
+.workspace .svn-totals button {border-color:transparent;min-height:30px;padding:4px 7px;font-weight:500}
+.svn-totals button svg,.svn-tabs button svg {color:var(--tone)}
+.svn-totals b,.svn-tabs b,.workspace .svn-mark,.svn-kind {
+ font-weight:650;font-size:12px;display:inline-flex;justify-content:center;align-items:center;line-height:20px;min-width:20px;
+ padding:0 6px;border-radius:12px;color:var(--tone,var(--ink));background:color-mix(in srgb,var(--tone,var(--ink)) 12%,transparent);box-sizing:border-box;font-variant-numeric:tabular-nums
+}
+.svn-totals button[data-empty=true],.svn-totals button[data-empty=true] b,.svn-totals button[data-empty=true] svg {color:var(--muted);background:transparent}
+.workspace .svn-mark {vertical-align:middle;gap:2px;margin-inline-end:7px;font-size:11px;padding:1px 5px}
+.workspace .svn-mark svg {width:14px;height:14px;stroke-width:2.3;color:inherit}
+.svn-bar>small {flex-basis:100%}
+.workspace .svn-bar.compact {background:none;border:0;padding:6px 0;gap:6px}
+.svn-bar.compact :is(.svn-controls,.svn-totals) {width:100%;margin:0}
+.svn-bar.compact .svn-totals button {width:100%;justify-content:flex-start}
+.svn-bar.compact .svn-totals b {margin-left:auto}
+.svn-bar.compact time {display:none}
+.svn-bar.compact .svn-primary {flex:1}
+.workspace dialog.svn-unified {
+ box-sizing:border-box;width:min(960px,calc(100vw - 32px));max-width:none;height:min(680px,calc(100dvh - 36px));max-height:none;
+ background:var(--surface);border:1px solid var(--line);color:var(--ink);border-radius:18px;padding:22px;overflow:hidden;font-size:14px;
+ box-shadow:0 22px 80px #0004;margin:auto;
+}
+.workspace dialog.svn-unified[open]{display:flex;flex-direction:column;gap:14px}
+.svn-unified::backdrop {background:#060c1680;backdrop-filter:blur(3px)}
+.svn-unified header {justify-content:space-between;align-items:start}
+.svn-unified h2,.svn-unified p {margin:0}
+.svn-unified header h2 {font-size:18px;font-weight:700;margin:0 0 6px}
+.svn-unified header p,.svn-hint,.svn-unified footer>div {font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.svn-unified header p svg {flex:none}
+.svn-tabs {padding:3px;gap:2px;background:var(--field);border:1px solid var(--line);border-radius:24px;align-self:start}
+.workspace .svn-tabs button {border-radius:20px;border-color:transparent;padding-inline:15px}
+.workspace .svn-tabs button[aria-pressed=true] {background:color-mix(in srgb,var(--tone) 12%,var(--surface));color:var(--tone);border-color:color-mix(in srgb,var(--tone) 25%,transparent)}
+.svn-options {gap:12px 22px;flex-wrap:wrap;font-size:13px}
+.workspace .svn-unified label {display:flex;align-items:center;gap:6px;margin:0}
+.workspace .svn-unified input[type=checkbox] {min-height:0;flex:none}
+.workspace .svn-unified input[type=checkbox]:disabled {opacity:.5;cursor:not-allowed}
+.workspace .svn-unified :is(select,input[type=text]) {color:inherit;background:var(--field);border:1px solid var(--line);padding:6px 12px;border-radius:18px;min-width:0;height:36px;box-sizing:border-box;font:inherit}
+.svn-options input[type=text] {flex:auto}
+.svn-scroll {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;border-block:1px solid var(--line)}
+.svn-scroll table {width:max-content;min-width:100%;border-spacing:0;font-size:13px;table-layout:auto}
+.svn-scroll :is(th,td) {white-space:nowrap;text-align:left;padding:10px 9px;border-bottom:1px solid var(--line);vertical-align:middle}
+.svn-scroll th {position:sticky;top:0;background:var(--surface);z-index:2;font-weight:600;color:var(--muted)}
+.svn-scroll :is(th,td):first-child {width:22px;position:sticky;left:0;background:var(--surface);z-index:1}
+.svn-scroll th:first-child {z-index:3}
+.svn-scroll :is(th,td):nth-last-child(2) {width:88px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.svn-scroll :is(th,td):last-child {width:104px}
+.svn-scroll tr[data-selected] {background:color-mix(in srgb,var(--accent) 4%,transparent)}
+.svn-scroll tbody tr:hover {background:var(--active)}
+.svn-row-name small {display:block;color:var(--muted);margin-top:3px;font-size:12px}
+.svn-unified .svn-kind {padding:1px 9px}
+.svn-empty {flex:1;display:grid;place-content:center;justify-items:center;gap:10px;color:var(--muted)}
+.svn-empty svg {color:var(--svn-teal)}
+.svn-delete {color:var(--tone)}
+.svn-unified footer {flex-wrap:wrap;justify-content:flex-end}
+.svn-unified footer>div {margin-right:auto}
+@media(max-width:760px){
+ .workspace .svn-bar {gap:6px 10px;padding:9px}
+ .svn-bar .svn-totals {order:3;width:100%}
+ .workspace .svn-totals button {padding:2px 3px;font-size:12px;gap:3px}
+ .svn-controls time {display:none}
+ .workspace dialog.svn-unified {width:calc(100vw - 14px);height:calc(100dvh - 22px);padding:13px}
+ .workspace dialog.svn-unified[open]{gap:10px}
+ .svn-tabs {align-self:stretch;justify-content:space-between}
+ .workspace .svn-tabs button {font-size:12px;gap:3px;padding:4px 3px;flex:1}
+ .svn-tabs svg {display:none}
+ .svn-options {gap:9px}
+ .svn-options strong,.svn-unified footer>div {flex-basis:100%}
+ .svn-unified footer>div {font-size:12px}
+}
+@media(max-height:540px){.workspace dialog.svn-unified[open]{overflow:auto}.svn-scroll{min-height:140px}}
+
+
+.svn-scroll :is(td,th):last-child{position:sticky;right:0;background:var(--surface);z-index:1;border-inline-start:1px solid var(--line)}
+.svn-scroll th:last-child{z-index:3}
+.svn-scroll td:last-child{max-width:220px;white-space:normal}
+.svn-scroll .svn-kind {white-space:normal;overflow-wrap:anywhere}
+@media(min-width:760px){
+  .svn-scroll :is(td,th):last-child{box-sizing:border-box;width:160px;min-width:160px;max-width:160px}
+  .svn-scroll :is(th,td):nth-last-child(2){position:sticky;right:160px;background:var(--surface);border-inline-start:1px solid var(--line)}
+}
+@media(max-width:759px){
+  .svn-scroll :is(td,th):last-child{width:84px;min-width:84px;max-width:84px;padding-inline:4px}
+}
+
+/* SVN-only rows have no Drive ID, drag target or destructive actions. */
+.workspace .svn-only-label {display:inline-flex;align-items:center;gap:5px;color:light-dark(#215eaa,#9fc8ff);font-size:12px;font-weight:550;white-space:nowrap;vertical-align:middle}
+.workspace .svn-only-label svg {width:14px;height:14px}
+.workspace [data-svn-only] :is(.file-table-thumb,.file-icon) {opacity:.62}
+.workspace [data-svn-only] .file-table-title,.workspace [data-svn-only] .filename>span:first-child {color:var(--muted)}
+.workspace [data-svn-only] .file-table-thumb {outline:1px dashed var(--control-line);outline-offset:-2px;border-radius:9px}
+.workspace[data-team-documents] .items li[data-svn-only] {border:1px dashed var(--control-line);border-radius:12px}
+.workspace [data-svn-only] .filename .svn-only-label {margin-top:3px}
+.workspace .svn-marks {display:inline-flex;align-items:center;vertical-align:middle}
+.workspace .svn-full {border-radius:18px;border-color:var(--line)}
+.workspace .svn-plan {background:var(--field);border:1px solid var(--line);padding:10px 14px;border-radius:12px;overflow-wrap:anywhere;font-size:13px}
+.workspace .svn-plan p {margin:4px 0 0;color:var(--muted)}
+.workspace .svn-plan label {font-size:13px;margin-top:6px}
+.workspace .svn-plan .svn-delete {color:var(--svn-red);font-weight:600}
+.workspace .svn-browser nav,.workspace .svn-browser nav span {display:flex;flex-wrap:wrap;align-items:center;gap:5px;overflow-wrap:anywhere}
+.workspace .svn-browser nav button {border:0;padding:3px 6px;min-height:28px;color:var(--muted);white-space:normal;overflow-wrap:anywhere}
+.svn-browser-rows {flex:1;min-height:0;overflow:auto;border-block:1px solid var(--line)}
+.svn-browser-rows>div {display:flex;align-items:center;gap:12px;padding:8px;border-bottom:1px solid var(--line)}
+.workspace .svn-unified button.svn-browser-name {display:flex;min-width:0;flex:1;justify-content:flex-start;border:0;text-align:left;padding:6px;white-space:normal;overflow-wrap:anywhere}
+.svn-browser-name>span:nth-child(2){flex:1}
+.svn-browser-name small {display:block;color:var(--muted);font-size:12px}
+.svn-browser-name>svg {flex:none}
+@media(max-width:760px){
+ .workspace .svn-bar .svn-controls {gap:5px;flex-wrap:wrap}
+ .workspace .svn-bar .svn-controls button {font-size:12px;padding-inline:8px}
+ .workspace .svn-bar .svn-origin {width:100%}
+ .workspace .svn-bar .svn-origin span {max-width:65%;flex:1}
+ .workspace .svn-browser-rows>div{padding-inline:0;gap:5px}
+ .workspace .svn-unified footer .svn-primary {white-space:normal}
+}
+.svn-meter {border:1px solid var(--line);background:var(--field);padding:14px 16px;border-radius:13px;display:grid;gap:9px;font-variant-numeric:tabular-nums;min-width:0}
+.svn-meter-heading,.svn-meter-stage {display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;color:var(--muted);min-width:0}
+.svn-meter-heading strong {font-size:15px;display:inline-flex;align-items:center;gap:8px;color:var(--ink)}
+.svn-meter-heading b {color:var(--ink)}
+.svn-meter-heading svg {color:var(--accent);animation:svn-turn 1s linear infinite}
+.svn-meter-stage span:first-child {white-space:nowrap}
+.svn-meter-stage span:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;unicode-bidi:plaintext}
+.svn-meter progress {appearance:none;display:block;width:100%;height:7px;border:0;border-radius:8px;overflow:hidden;background:var(--line);accent-color:var(--accent)}
+.svn-meter progress::-webkit-progress-bar {background:var(--line)}
+.svn-meter progress::-webkit-progress-value {background:var(--accent);border-radius:8px}
+.svn-meter progress::-moz-progress-bar {background:var(--accent);border-radius:8px}
+.svn-meter progress:last-child::-webkit-progress-value {background:var(--svn-teal)}
+.svn-meter progress:indeterminate {background:linear-gradient(100deg,var(--line) 25%,var(--accent) 48%,var(--line) 70%);background-size:250% 100%;animation:svn-check 1.6s linear infinite}
+.svn-meter progress:indeterminate::-webkit-progress-bar {background:transparent}
+@keyframes svn-turn {to {transform:rotate(360deg)}}
+@keyframes svn-check {from{background-position:100% 0}to{background-position:-70% 0}}
+@media(max-width:600px){.svn-meter{padding:12px}.svn-meter-heading,.svn-meter-stage{font-size:12px;gap:6px}.svn-meter-heading {flex-wrap:wrap}.svn-meter-heading strong{font-size:14px}}
+@media(prefers-reduced-motion:reduce){.svn-meter progress:indeterminate,.svn-meter-heading svg {animation:none}}
+
+/* The status bar remains mounted while the review dialog is hidden. */
+.workspace .svn-bar.syncing {flex-wrap:wrap;gap:10px 18px;padding-block:12px}
+.svn-mini-progress {flex:1 1 300px;min-width:0;display:grid;gap:5px;color:var(--ink);font-variant-numeric:tabular-nums}
+.svn-mini-head,.svn-mini-step,.svn-mini-head strong {display:flex;align-items:center;gap:8px;min-width:0}
+.svn-mini-head {justify-content:space-between;flex-wrap:wrap}
+.svn-mini-head svg {color:var(--accent);animation:svn-turn 1s linear infinite}
+.svn-mini-step {color:var(--muted);font-size:12px}
+.svn-mini-step span:first-child,.svn-mini-head span {white-space:nowrap}
+.svn-mini-step span:nth-child(2) {flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.svn-mini-progress progress {display:block;width:100%;height:7px;border:0;border-radius:8px;overflow:hidden;background:var(--line);accent-color:var(--svn-teal);appearance:none}
+.svn-mini-progress progress::-webkit-progress-bar {background:var(--line)}
+.svn-mini-progress progress::-webkit-progress-value {background:var(--svn-teal);border-radius:8px}
+.svn-mini-progress progress::-moz-progress-bar {background:var(--svn-teal)}
+.workspace .svn-bar.syncing.compact .svn-mini-progress {flex-basis:100%}
+@media(max-width:760px) {
+ .workspace .svn-bar.syncing .svn-origin {width:auto;flex:1}
+ .workspace .svn-bar.syncing .svn-mini-progress {order:3;flex-basis:100%}
+}
+@media(prefers-reduced-motion:reduce){.svn-mini-head svg{animation:none}}
+
+/* Daytime controls must have their own surface over both ends of the artwork. */
+.shell[data-appearance=day] .workspace[data-team-documents] .content>.folder-top.workspace-hero .crumbs {
+  width:fit-content;max-width:100%;box-sizing:border-box;gap:4px;padding:3px 5px;
+  background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:18px;
+}
+.shell[data-appearance=day] .workspace[data-team-documents] .folder-top.workspace-hero .crumbs>span>button {
+  color:var(--ink);background:var(--surface);border-color:transparent;box-shadow:none;text-shadow:none;
+}
+.shell[data-appearance=day] .workspace[data-team-documents] .folder-top.workspace-hero .crumbs>span>button:is(:hover,:focus-visible,[aria-expanded=true]) {
+  background:var(--active);color:var(--ink);
+}
+.shell[data-appearance=day] .workspace[data-team-documents] .folder-top.workspace-hero .crumbs>span>svg {color:var(--muted)}
+.shell[data-appearance=day] .workspace .folder-top.workspace-hero .td-head-tools>button,
+.shell[data-appearance=day] .workspace .folder-top.workspace-hero .drive-connection-trigger {
+  background:var(--surface);border-color:var(--line);color:var(--ink);text-shadow:none;
+}
+.shell[data-appearance=day] .workspace .folder-top.workspace-hero .td-head-tools>button:is(:hover,:focus-visible),
+.shell[data-appearance=day] .workspace .folder-top.workspace-hero .drive-connection-trigger:is(:hover,:focus-visible) {background:var(--active)}
+.shell[data-appearance=day] .workspace :is(.svn-bar,.svn-unified,.svn-browser,.ai-dialog) {color:var(--ink)}
+.shell[data-appearance=day] .workspace :is(.svn-bar,.svn-unified,.ai-dialog) button:disabled {
+  opacity:1;background:var(--bar);color:var(--muted);border-color:var(--line);
+}
+.shell[data-appearance=day] .workspace .svn-unified input::placeholder {color:var(--placeholder);opacity:1}
+.shell[data-appearance=day] .workspace .svn-meter-heading svg,.shell[data-appearance=day] .workspace .svn-mini-head svg {color:var(--svn-blue)}
+
+.shell .svn-impact {margin-top:14px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--bar);color:var(--ink);line-height:1.6;overflow-wrap:anywhere}
+.shell .svn-impact p {margin:6px 0 0;color:var(--ink);font-size:14px}
+.shell .svn-impact strong {color:var(--ink);font-size:15px}
+.shell .svn-impact [role=alert] {font-weight:700}
+
+/* Common navigation and file tools for both kinds of drive. */
+.workspace[data-team-documents] .shared-drive-header .td-head-tools {align-items:center;gap:8px;flex-wrap:nowrap}
+.workspace[data-team-documents] .shared-drive-header .pd-tabs {flex:none;flex-wrap:nowrap;white-space:nowrap;background:var(--surface)}
+.shared-drive-header .drive-read-badge {display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;padding:5px 9px;font-size:12px;border-radius:18px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+.workspace[data-team-documents] .shared-drive-header .td-head-tools>.drive-connection-trigger {height:36px;width:36px;padding:0;flex:none}
+.workspace[data-team-documents] .shared-drive-header .td-create>summary {height:36px;white-space:nowrap;gap:4px}
+.workspace[data-team-documents] .drive-controls[data-filters-open=false]>.drive-filter-fields {display:none}
+.workspace[data-team-documents] .drive-controls[data-filters-open=true]>.drive-filter-fields {grid-row:auto;order:3;grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
+.workspace[data-team-documents] .drive-controls .drive-filter-fields select {max-width:100%}
+.workspace[data-team-documents] .content>.drive-controls.workspace-action-bar {margin-block-end:10px}
+.workspace[data-team-documents] .drive-controls .file-search-controls .plain-search-input {flex:1 1 115px;min-width:90px}
+@container team-documents (max-width:900px) {
+ .workspace[data-team-documents] .shared-drive-header :is(.td-create summary,.drive-knowledge) {width:36px;padding:0;justify-content:center}
+ .shared-drive-header :is(.td-create summary,.drive-knowledge)>span {display:none}
+}
+@container team-documents (max-width:720px) {
+ .workspace[data-team-documents] .content>.folder-top.shared-drive-header {display:grid;grid-template-columns:minmax(0,1fr);padding:8px 0 12px;gap:6px}
+ .workspace[data-team-documents] .content>.folder-top.shared-drive-header .cover,.workspace[data-team-documents] .content>.folder-top.shared-drive-header .heading,.workspace[data-team-documents] .shared-drive-header .td-head-tools {width:100%;max-width:100%;min-width:0}
+ .workspace[data-team-documents] .shared-drive-header .td-head-tools {gap:5px;flex:1 1 100%}
+ .workspace[data-team-documents] .shared-drive-header .td-head-tools>.pd-tabs {margin-inline-end:auto}
+ .workspace[data-team-documents] .shared-drive-header .td-head-tools>.drive-connection-trigger {margin-inline-start:0}
+ .workspace[data-team-documents] .shared-drive-header .pd-tabs button {padding-inline:8px}
+ .workspace[data-team-documents] .shared-drive-header .team-path-and-guide {gap:5px}
+ .workspace[data-team-documents] .shared-drive-header .drive-read-badge {padding:6px}
+ .shared-drive-header .drive-read-badge span {display:none}
+}
+@container team-documents (max-width:470px) {
+ .workspace[data-team-documents] .drive-controls .file-search-controls {gap:5px}
+ .workspace[data-team-documents] .drive-controls .file-search-controls .plain-search-input {flex:1 1 85px;min-width:74px;max-width:none}
+ .workspace[data-team-documents] .drive-controls .file-search-controls .drive-filter-toggle {width:36px;min-width:36px;padding:0;justify-content:center;position:relative}
+ .workspace[data-team-documents] .drive-controls .drive-filter-toggle>span:first-of-type {display:none}
+ .shared-drive-header~.drive-controls .drive-filter-count {position:absolute;right:-5px;top:-6px}
+ .workspace[data-team-documents] .shared-drive-header .pd-tabs button {font-size:12px;padding-inline:7px}
+ .workspace[data-team-documents] .drive-controls .file-search-controls .filters button {min-width:0;padding-inline:12px}
+ .workspace[data-team-documents] .shared-drive-header .td-head-tools :is(.drive-knowledge,.td-more-trigger,.td-create summary,.drive-connection-trigger) {width:32px;height:34px;min-height:34px}
+}
+@container team-documents (max-width:338px) {
+ .workspace[data-team-documents] .shared-drive-header .td-head-tools {flex-wrap:wrap}
+ .workspace[data-team-documents] .drive-controls .file-search-controls .filters button {padding-inline:9px;min-width:0}
+}
+
+/* Personal Drive uses the SVN review layout without mutation controls. */
+.workspace dialog.google-svn.link,.workspace dialog.google-svn.remove {width:min(540px,calc(100vw - 28px));height:min(520px,calc(100dvh - 38px));text-align:start;white-space:normal;overflow:auto}
+.workspace dialog.google-svn.remove {height:auto}
+.workspace dialog.google-svn.link select {flex:1;max-width:100%}
+.workspace dialog.google-svn .repository-picker {min-height:128px;margin-top:0}
+.workspace dialog.google-svn .svn-tree-row button {white-space:normal}
+.workspace dialog.google-svn .svn-folder-tree {flex:1}
+.workspace dialog.google-svn .svn-tabs {flex-wrap:wrap;border-radius:16px}
+.workspace dialog.google-svn .svn-options input {flex:1;min-width:110px;height:36px;padding:0 12px;border-radius:18px;background:var(--field);border:1px solid var(--line);color:var(--ink)}
+.workspace dialog.google-svn .svn-empty {padding:32px 10px}
+.workspace dialog.google-svn [data-tone=same] {--tone:var(--svn-green)}
+.workspace .google-svn-start>button {white-space:nowrap;height:36px}
+.workspace .google-svn-start>button svg {flex:none}
+.shell[data-appearance=day] .workspace .google-svn-start>button {background:var(--surface);color:var(--ink)}
+@container team-documents (max-width:720px) {
+ .workspace .google-svn-start>button span {display:none}
+ .workspace .google-svn-start>button {width:34px;padding:0}
+}
+
+.workspace dialog.google-svn .svn-scroll :is(td,th):last-child {width:auto;max-width:none;white-space:nowrap}
+.workspace dialog.google-svn .svn-scroll .svn-kind {white-space:nowrap}
+.workspace dialog.google-svn .svn-scroll :is(td,th):nth-child(3) {width:110px;color:var(--muted)}
+.workspace dialog.google-svn .svn-scroll .svn-empty {min-height:140px}
+@media(max-width:600px) {
+ .workspace dialog.google-svn .svn-scroll :is(td,th):last-child {position:static}
+ .workspace dialog.google-svn .svn-scroll :is(td,th):nth-child(3),.workspace dialog.google-svn .svn-scroll :is(td,th):nth-child(4) {display:none}
+ .workspace dialog.google-svn .svn-tabs {display:grid;grid-template-columns:1fr 1fr;width:100%;box-sizing:border-box}
+}
+
+/* Keep the active folder on its own line, with its parents above it. */
+.workspace[data-team-documents] .shared-drive-header .team-path-and-guide:has(.personal-path) {flex-wrap:nowrap;min-width:0}
+.workspace[data-team-documents] .shared-drive-header .drive-read-badge {flex:none}
+.workspace[data-team-documents] .content>.folder-top.workspace-hero .crumbs.personal-path {
+ min-width:0;box-sizing:border-box;gap:3px 6px;align-items:center;
+}
+.workspace .shared-drive-header .personal-path>span:has(>[aria-current]) {flex:1 0 100%;min-width:0;max-width:100%;padding-inline:10px;box-sizing:border-box}
+.workspace .shared-drive-header .personal-path>span:has(>[aria-current])>svg {display:none}
+.workspace[data-team-documents] .shared-drive-header .personal-path [aria-current=page] {
+ display:block;font-size:16px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;
+}
+@container team-documents (max-width:1000px) {
+ .shared-drive-header .team-path-and-guide:has(.personal-path) .drive-read-badge span {display:none}
+}
+@container team-documents (min-width:810px) and (max-width:880px) {
+ .workspace[data-team-documents] .content>.shared-drive-header~.drive-controls.workspace-action-bar {grid-template-columns:minmax(0,1fr) auto}
+ .workspace[data-team-documents] .shared-drive-header~.drive-controls .display {grid-column:2}
+}
+
+/* This dialog opens from inside the cover. Keep cover text and button styles out of the picker. */
+.workspace dialog.svn-unified.google-svn.link {
+ width:min(600px,calc(100vw - 24px));height:min(606px,calc(100dvh - 28px));padding:clamp(14px,3vw,22px);gap:12px;
+}
+.workspace dialog.google-svn.link :is(p,small):not([role=alert]) {color:var(--muted);line-height:1.5}
+.workspace dialog.google-svn.link>label {flex-direction:column;align-items:stretch;font-weight:600}
+.workspace dialog.google-svn.link select {flex:none;width:100%;min-width:0;text-overflow:ellipsis;font-weight:400;color:var(--ink)}
+.workspace dialog.google-svn.link .repository-picker {font-size:14px;gap:6px}
+.workspace dialog.google-svn.link .repository-picker>p {margin:auto;text-align:center}
+.workspace dialog.google-svn.link .svn-folder-tree {min-height:0;overscroll-behavior:contain}
+.workspace dialog.google-svn.link .svn-tree-row:hover {background:var(--hover)}
+.workspace dialog.google-svn.link .svn-tree-row[data-selected=true] {background:var(--active);font-weight:650}
+.workspace dialog.google-svn.link .repository-picker .svn-tree-row button {
+ background:transparent;border:none;box-shadow:none;color:var(--ink);min-height:34px;height:auto;padding:5px 7px;gap:8px;line-height:1.4;
+}
+.workspace dialog.google-svn.link .svn-tree-row button:first-child {width:32px;flex:none}
+.workspace dialog.google-svn.link .svn-tree-row svg {flex:none}
+.workspace dialog.google-svn.link .svn-tree-row .lucide-folder {fill:#ffda78;stroke:#b58221}
+.workspace dialog.google-svn.link .svn-tree-row .lucide-check {margin-inline-start:auto}
+.workspace dialog.google-svn.link .svn-selection {color:var(--ink);display:flex;align-items:baseline;gap:12px;font-size:13px}
+.workspace dialog.google-svn.link .svn-selection strong {flex:none}
+.workspace dialog.google-svn.link .svn-selection span {color:var(--muted);white-space:nowrap;overflow:auto;min-width:0}
+.workspace dialog.google-svn.link .svn-hint {border-top:1px solid var(--line);padding-top:12px;text-align:start}
+
+/* Google Drive SVN review permissions */
+.workspace .google-svn-controls {flex-wrap:wrap}
+.workspace .svn-review-switch.setting-switch-row {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;
+  min-width:0;width:100%;padding:0;border:0;
+}
+.workspace .svn-review-switch.compact-review {width:auto;gap:8px;margin-inline-end:5px}
+.workspace .svn-review-switch .setting-switch-copy > label {margin:0;color:var(--ink);font-weight:600;cursor:pointer}
+.workspace .svn-review-switch.compact-review .setting-switch-copy > small {
+  position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);
+}
+.workspace .svn-review-switch:has(input:disabled) label {cursor:default}
+.workspace .svn-settings-menu {
+  position:fixed;inset:auto;margin:0;padding:5px;border:1px solid var(--line);
+  border-radius:12px;background:var(--surface);color:var(--ink);box-shadow:0 6px 22px #0003;
+}
+.workspace .svn-settings-menu button {border:0}
+.workspace dialog.google-svn .svn-scroll :is(td,th):first-child {width:34px;text-align:center}
+.workspace dialog.google-svn .sync-item-icon {margin:auto}
+.workspace .google-svn-controls .review-access-copy {white-space:normal}
+@container team-documents (max-width:510px) {
+ .personal-file-list .file-table-entry-content > .svn-marks {flex-wrap:wrap;justify-content:end;gap:3px}
+}
+.workspace dialog.google-svn .sync-choices {flex:1;min-height:0;overflow:auto;overflow-wrap:anywhere}
+.workspace dialog.google-svn .sync-choices p {margin-bottom:12px;color:var(--muted)}
+.workspace dialog.google-svn .sync-choices>div {display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 0;border-block-start:1px solid var(--line)}
+.workspace dialog.google-svn .sync-choices small,.workspace dialog.google-svn .svn-scroll td small {display:block;color:var(--muted)}
+.workspace dialog.google-svn .sync-choices strong {min-width:7rem;max-width:48%;text-align:end}
+.workspace dialog.google-svn .sync-tools {display:flex;gap:6px;flex-wrap:wrap;margin-right:auto}
+.workspace dialog.google-svn.review footer {flex-wrap:wrap}
+.workspace dialog.google-svn.review .svn-scroll select {max-width:185px}
+@media(max-width:600px){.workspace dialog.google-svn .sync-tools {flex:1 0 100%}}
+.workspace .svn-settings-menu button {display:flex;width:100%;justify-content:flex-start}
+.workspace dialog.google-svn.ignore {width:min(560px,calc(100vw - 24px));height:auto;max-height:92dvh;overflow:auto}
+.workspace .sync-ignore {display:grid;gap:12px}
+.workspace .sync-ignore :is(small,p) {color:var(--muted);line-height:1.55}
+.workspace .sync-ignore textarea {width:100%;box-sizing:border-box;resize:vertical;min-height:165px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);font:inherit;line-height:1.6;padding:12px}
+.workspace dialog.google-svn .sync-exclude {margin-left:6px;color:var(--muted);font-size:12px}
+.workspace dialog.google-svn .svn-options {gap:8px}
+.workspace dialog.google-svn.ignore[open],.workspace dialog.google-svn.review[open]:not([data-step=choose]){
+  height:fit-content;max-height:90dvh;min-height:0;overflow:auto;width:min(620px,calc(100vw - 24px))
+}
+.workspace dialog.google-svn.review[open]:not([data-step=choose]) .sync-choices {flex:auto}
+.workspace dialog.google-svn button.svn-primary:enabled {color:var(--on-accent)}
+.workspace .svn-settings-menu:popover-open {display:grid;gap:4px}
+.workspace .google-svn.review .svn-scroll select {width:11rem}
+@media(max-width:600px){
+  .workspace dialog.google-svn.review .svn-scroll :is(th,td):last-child {position:static}
+  .workspace .google-svn.review .svn-scroll select {width:9rem}
+  .workspace .google-svn.review .svn-options small {flex:1 0 100%}
+}
+
+/* The review needs room for two source paths and the proposed action. */
+.workspace dialog.google-svn .svn-scroll[data-advice] :is(table,tbody){display:block;width:100%;min-width:0}
+.workspace dialog.google-svn .svn-scroll[data-advice] thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.workspace dialog.google-svn .svn-scroll[data-advice] tr {display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:5px 12px;padding:15px 6px;border-block-end:1px solid var(--line);align-items:start}
+.workspace dialog.google-svn .svn-scroll[data-advice] tr td {padding:0;position:static;white-space:normal;background:transparent;width:auto;max-width:none;min-width:0;border:none;overflow-wrap:anywhere}
+.workspace dialog.google-svn .svn-scroll[data-advice] td:first-child {grid-row:1/4;grid-column:1}
+.workspace dialog.google-svn .svn-scroll[data-advice] td:nth-child(2) {grid-column:2;grid-row:1;font-weight:600;line-height:1.5}
+.workspace dialog.google-svn .svn-scroll[data-advice] td:nth-child(2) small {font-size:13px;font-weight:500}
+.workspace dialog.google-svn .svn-scroll[data-advice] tr td:is(:nth-child(3),:nth-child(4)){display:inline-block;grid-column:2;grid-row:2;color:var(--muted);font-size:12px}
+.workspace dialog.google-svn .svn-scroll[data-advice] tr td:nth-child(3)::before {content:'Drive  '}
+.workspace dialog.google-svn .svn-scroll[data-advice] tr td:nth-child(4){margin-left:120px}
+.workspace dialog.google-svn .svn-scroll[data-advice] tr td:nth-child(4)::before {content:'SVN  '}
+.workspace dialog.google-svn .svn-scroll[data-advice] td:nth-child(5){grid-row:3;grid-column:2;display:flex;align-items:start;gap:6px;flex-direction:column-reverse}
+.workspace .sync-recommendation {line-height:1.55}
+.workspace .sync-recommendation strong {color:var(--ink);font-size:14px}
+.workspace .sync-recommendation small {font-size:13px}
+.workspace dialog.google-svn .svn-scroll[data-advice] td:nth-child(6){grid-column:3;grid-row:1/4;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;width:240px;align-self:center}
+.workspace dialog.google-svn .svn-scroll[data-advice] .sync-exclude{margin:0}
+.workspace dialog.google-svn .svn-scroll .select-advice {flex-basis:100%;background:var(--active);color:var(--ink)}
+.workspace dialog.google-svn .svn-scroll .select-advice[aria-pressed=true] {background:var(--accent);color:var(--on-accent)}
+@media(max-width:720px){
+ .workspace dialog.google-svn .svn-scroll[data-advice] tr {grid-template-columns:30px minmax(0,1fr);gap:6px 8px}
+ .workspace dialog.google-svn .svn-scroll[data-advice] tr td:nth-child(6){grid-column:1/-1;grid-row:4;width:100%;margin-top:4px}
+ .workspace dialog.google-svn .svn-scroll[data-advice] tr td:nth-child(6) select {flex:1;min-width:0;max-width:none}
+ .workspace dialog.google-svn .svn-scroll[data-advice] tr td:nth-child(4){margin-left:100px}
+}
+.workspace .svn-scroll[data-advice] .document-format-icon>span {white-space:nowrap;overflow-wrap:normal}
+.workspace .sync-advice-groups {display:flex;gap:6px;overflow-x:auto;flex:none}
+.workspace .sync-advice-groups button {border-radius:18px;font-size:12px;min-height:30px;padding:4px 11px}
+.workspace .sync-advice-groups button[aria-pressed=true] {background:var(--active);border-color:var(--control-line);font-weight:650}
+
+.workspace .google-task-notice {
+  display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex:1 0 100%;
+  border-top:1px solid var(--line);padding-top:8px;
+}
+.workspace .google-task-notice strong[role=status] {
+  display:inline-flex;gap:6px;align-items:center;background:none;
+  color:var(--tone,var(--ink));padding:0;margin:0;font-size:13px;
+}
+.google-task-notice time {color:var(--muted);font-size:12px}
+.workspace .google-task-notice button:first-of-type {margin-inline-start:auto}
+.workspace dialog.google-svn .sync-choices>.google-task-meter {
+  display:grid;padding:12px 0;border:0;gap:7px;justify-content:stretch;
+}
+.google-task-meter .svn-mini-head strong {max-width:none;min-width:0}
+.workspace .google-task-meter .svn-mini-step {justify-content:space-between}
+.workspace dialog.google-svn .sync-choices>.google-task-meter :is(.svn-mini-head,.svn-mini-step) {display:flex;min-width:0}
+
+.workspace .drive-commit {display:grid;gap:12px;margin-bottom:18px;min-width:0}
+.workspace .drive-commit .commit-list {max-height:36dvh;overflow:auto}
+.workspace .drive-commit .commit-list>div {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.workspace .drive-commit .commit-list label {display:flex;gap:10px;align-items:baseline;min-width:0}
+.workspace .drive-commit textarea {display:block;width:100%;margin-top:6px;padding:10px;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit}
+.workspace .drive-commit summary {cursor:pointer;padding:6px 0}
+.workspace .google-svn[data-step=staged] .sync-choices>div {flex-wrap:wrap;gap:8px}
+.workspace .google-svn[data-step=staged] .sync-choices>div>span {flex:1 1 180px}
+.workspace dialog.google-svn .drive-commit .commit-message {display:block;font-weight:600}
+.workspace dialog.google-svn .drive-commit .commit-message textarea {font-weight:400}
+.workspace dialog.google-svn .drive-commit:has(.commit-list) ~ :is(p,div) {display:none}
+.workspace .drive-commit .commit-tools {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.workspace .drive-commit .commit-tools strong {margin-right:auto;max-width:none;text-align:start}
+
+.workspace .personal-file-list button.direct-svn-commit {display:inline-flex;align-items:center;justify-content:center;flex:none;gap:4px;height:30px;padding:0 10px;border-radius:999px;background:color-mix(in srgb,var(--accent) 12%,transparent);border:1px solid var(--line);color:var(--ink);font-size:12px;white-space:nowrap}
+.workspace .personal-file-list button.direct-svn-commit:hover {border-color:var(--accent)}
+
+.workspace .personal-file-list button.svn-mark {min-width:30px;min-height:30px;height:auto;border:1px solid transparent;border-radius:999px;padding:3px 7px;margin:0 2px;cursor:pointer;color:var(--tone)}
+.workspace .personal-file-list button.svn-mark:is(:hover,:focus-visible) {border-color:var(--tone)}
+.workspace dialog.svn-change-notice[open] {width:min(480px,calc(100vw - 24px));height:fit-content;min-height:0;max-height:85dvh;overflow:auto}
+.svn-change-notice h2 {display:flex;align-items:center;gap:8px}
+.svn-change-notice h2 svg {color:var(--tone)}
+.svn-change-notice article {display:grid;gap:7px;padding:14px 0;border-top:1px solid var(--line);overflow-wrap:anywhere;line-height:1.55}
+.svn-change-notice article :is(small,p) {color:var(--muted);margin:0}
+.svn-change-notice article b {margin-top:6px;font-size:14px}
+
+.workspace dialog.agent-svn-request[open] {width:min(580px,calc(100vw - 24px));height:fit-content;max-height:90dvh;overflow:auto;overflow-wrap:anywhere}
+.agent-svn-request section {overflow:auto;max-height:38dvh;min-height:56px;border-bottom:1px solid var(--line)}
+.agent-svn-request section div {display:flex;align-items:baseline;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.agent-svn-request section b {flex:none;color:var(--svn-teal)}
+.agent-svn-message {white-space:pre-wrap;background:var(--field);border-radius:8px;padding:12px}
+
+.workspace dialog.google-svn .svn-scroll[data-receive] :is(th,td):first-child {width:76px;white-space:nowrap}
+.workspace dialog.google-svn .svn-scroll[data-receive] .sync-item-icon {display:inline-flex;vertical-align:middle;margin-left:6px}
+.workspace dialog.google-svn .svn-scroll[data-receive] tr[data-picked] td {background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
+
+/* A label describes an item and does not change its access permissions. */
+.workspace .drive-labels {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0 12px;min-width:0;color:var(--ink);font-size:13px}
+.drive-labels>strong {max-width:min(50%,320px);text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+:is(.drive-labels,.drive-label-marks,.label-details) [data-hue=teal] {--label-color:light-dark(#097774,#54d8ca)}
+:is(.drive-labels,.drive-label-marks,.label-details) [data-hue=green] {--label-color:light-dark(#287747,#7edb93)}
+:is(.drive-labels,.drive-label-marks,.label-details) [data-hue=blue] {--label-color:light-dark(#2461bc,#86bbff)}
+:is(.drive-labels,.drive-label-marks,.label-details) [data-hue=violet] {--label-color:light-dark(#7145bb,#c1a4ff)}
+:is(.drive-labels,.drive-label-marks,.label-details) [data-hue=amber] {--label-color:light-dark(#975610,#ffbf66)}
+:is(.drive-labels,.drive-label-marks,.label-details) [data-hue=rose] {--label-color:light-dark(#b6325e,#ffa0bf)}
+.workspace .drive-labels button {display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13px;min-height:32px;flex:none}
+.workspace.label-overlay,.workspace.label-overlay .drive-labels {display:contents}
+.workspace .drive-labels>.label-chip {background:none;padding:0;border:0;height:auto;min-height:0;max-width:100%}
+.workspace .drive-label-chip {display:inline-flex;align-items:center;gap:5px;background:color-mix(in srgb,var(--label-color) 11%,var(--surface));border:1px solid color-mix(in srgb,var(--label-color) 24%,var(--surface));color:var(--label-color);font-weight:600;font-size:12px;line-height:1.35;border-radius:99px;padding:3px 9px;max-width:100%;overflow-wrap:anywhere;white-space:normal;box-sizing:border-box}
+.workspace .drive-label-chip :is(i,svg) {flex:none}
+.workspace .drive-label-chip svg {width:12px;height:12px;color:inherit}
+.workspace .drive-label-marks {display:flex;flex-wrap:wrap;gap:4px;min-width:0;max-width:100%;align-self:start}
+.workspace .drive-label-marks .drive-label-chip {font-size:11px;padding:2px 7px}
+.workspace .grid .file-grid-card .drive-label-marks {grid-column:1/-1;grid-row:3;padding:3px 12px 9px;box-sizing:border-box}
+.workspace .grid .file-grid-card .drive-label-marks + .kind {grid-row:4;grid-column:1/-1}
+.workspace .grid .file-grid-card > button:has(.drive-label-marks) {grid-template-rows:auto auto auto 1fr}
+.workspace .grid .file-grid-card > button:has(.file-icon.folder) .filename {grid-column:1/-1;align-self:start;min-height:0;padding-bottom:9px}
+.workspace .grid .file-grid-card > button:has(.file-icon.folder) .filename:has(+ .drive-label-marks) {padding-bottom:2px}
+.workspace .label-details button[aria-label$="직접 지정 해제"] {padding:3px;margin-left:auto;height:24px;width:24px;min-height:0;border-radius:50%}
+.workspace .grid .file-grid-card:has(.drive-label-marks) .filename {min-height:0}
+.workspace .label-details {display:grid;gap:7px;padding:10px 0;border-block:1px solid var(--line)}
+.workspace .label-details>div {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.workspace .label-details>button {justify-self:start;display:inline-flex;align-items:center;gap:5px}
+.workspace .label-details small {color:var(--muted)}
+.drive-labels i,.drive-label-chip i {display:inline-block;width:8px;height:8px;flex:none;background:var(--label-color);border-radius:50%}
+.workspace .drive-labels dialog[open] {display:flex;flex-direction:column;gap:14px;border:1px solid var(--line);border-radius:18px;background:var(--surface);color:var(--ink);padding:20px;width:min(480px,calc(100vw - 28px));height:fit-content;max-height:88dvh;overflow:auto;box-sizing:border-box;margin:auto;box-shadow:0 22px 70px #0003;overflow-wrap:anywhere}
+.drive-labels dialog::backdrop {background:#090e1b80;backdrop-filter:blur(3px)}
+.drive-labels :is(header,footer,.label-tools,.label-list>div,.label-palette,.label-svn) {display:flex;align-items:center;gap:8px}
+.drive-labels header {justify-content:space-between;align-items:flex-start}
+.drive-labels dialog h2 {font-size:18px;margin:0 0 4px;font-weight:700}
+.drive-labels dialog :is(p,small) {display:block;color:var(--muted);font-size:12px;line-height:1.55;margin:0}
+.drive-labels dialog [role=alert] {color:light-dark(#a52b41,#ff93a6)}
+.drive-labels .label-svn {background:color-mix(in srgb,var(--accent) 8%,var(--surface));border-radius:10px;padding:10px 12px}
+.drive-labels .label-svn svg {flex:none}
+.drive-labels .label-list {min-height:65px;max-height:40dvh;overflow:auto}
+.drive-labels .label-list>div {padding:6px 0;border-bottom:1px solid var(--line)}
+.workspace .drive-labels .label-pick {flex:1;min-width:0;text-align:left;justify-content:start;gap:10px;white-space:normal;overflow-wrap:anywhere;border:0;background:transparent;height:auto;padding:8px;font-weight:600;color:var(--ink)}
+.workspace .drive-labels .label-pick:disabled {opacity:1;cursor:default}
+.workspace .drive-labels .label-pick:enabled:hover {background:color-mix(in srgb,var(--ink) 5%,var(--surface))}
+.drive-labels .label-pick svg {margin-left:auto;flex:none;color:var(--label-color)}
+.drive-labels .label-pick small {font-weight:400}
+.drive-labels form {display:grid;gap:14px}
+.drive-labels form label {display:grid;gap:6px}
+.workspace .drive-labels form input:not([type=checkbox]),.drive-labels .label-tools label {border:1px solid var(--control-line);border-radius:10px;background:var(--field);color:var(--ink);min-width:0;width:100%;height:36px;box-sizing:border-box;padding:0 10px}
+.drive-labels .label-tools label {display:flex;align-items:center;gap:8px;border-radius:99px;flex:1}
+.workspace .drive-labels .label-tools input {background:transparent;border:0;min-width:0;padding:0;flex:1;color:var(--ink);height:30px}
+.drive-labels .label-tools label:focus-within {outline:2px solid var(--focus-ring)}
+.workspace .drive-labels .label-palette button {width:32px;height:32px;padding:0;background:none;border-radius:50%;border-color:transparent}
+.drive-labels .label-palette i {height:21px;width:21px}
+.workspace .drive-labels .label-palette button[aria-pressed=true]{border-color:var(--label-color)}
+.drive-labels form .label-inherit {display:flex;align-items:center;gap:8px}
+.workspace .drive-labels form input[type=checkbox] {width:17px;height:17px;accent-color:var(--accent)}
+.drive-labels footer {justify-content:flex-end;flex-wrap:wrap}
+.drive-labels footer small {margin-right:auto}
+
+.repository-picker section:has(.svn-direction-rights) h3 {margin:4px 0 6px}
+.repository-picker section:has(.svn-direction-rights) p {margin:4px 0;line-height:1.45;font-size:13px;color:var(--muted)}
+.svn-direction-rights {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:10px;margin-block:12px}
+.workspace .svn-direction-rights .svn-rights label {margin:0;padding:2px 0;min-height:24px;cursor:pointer}
+.workspace .svn-direction-rights .svn-rights input {cursor:pointer}
+.svn-direction-rights .svn-rights {margin:0;min-width:0;border:1px solid var(--line);border-radius:12px;padding:10px 14px 14px}
+.svn-direction-rights legend {font-size:13px;color:var(--ink);font-weight:650;padding-inline:5px}
+.workspace button.team-svn-commit {display:inline-flex;align-items:center;gap:4px;border:1px solid var(--control-line);border-radius:99px;padding:0 10px;height:30px;min-height:0;font-size:12px;white-space:nowrap;color:var(--ink);background:color-mix(in srgb,var(--accent) 12%,var(--surface))}
+.workspace button.team-svn-commit:hover {border-color:var(--accent)}
+
+.workspace .ai-folder label.dot-read-setting {display:flex;align-items:center;gap:8px;font-size:13px;line-height:1.5}
+.workspace .ai-folder label.dot-read-setting input[type=checkbox] {flex:none;width:16px;height:16px;accent-color:var(--accent)}
+
+.gl-settings {display:grid;gap:16px;width:100%;min-width:0;padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);box-sizing:border-box;overflow-wrap:anywhere}
+.gl-settings :is(h3,p) {margin:0}
+.gl-settings h3 {font-size:15px}
+.gl-settings :is(form,.gl-line,.gl-tabs) {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.gl-settings .gl-line>:last-child {margin-inline-start:auto}
+.gl-settings :is(p,small) {color:var(--muted);font-size:13px}
+.gl-settings button {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:6px 12px;white-space:normal;text-align:left}
+.gl-settings input:not([role=switch]),.gl-settings select,.gl-plugin select {border:1px solid var(--control-line);border-radius:18px;height:36px;min-width:0;background:var(--field);color:var(--ink);padding-inline:12px}
+.gl-settings form input {flex:1 1 145px}
+.gl-settings .gl-tabs button {border-radius:20px}
+.gl-settings .gl-tabs button[aria-pressed=true],.gl-settings button[aria-checked=true] {color:var(--ink);background:color-mix(in srgb,var(--accent) 17%,var(--surface));border-color:var(--accent)}
+.gl-settings :is(.gl-project,.gl-explorer) {display:grid;min-width:0;gap:14px;border-top:1px solid var(--line);padding-top:16px}
+.gl-settings .gl-results {min-width:0;max-height:48vh;overflow:auto}
+.gl-settings .gl-results>div {padding:8px 0;border-bottom:1px solid var(--line)}
+.gl-settings .gl-hit {width:100%;justify-content:flex-start;border:0;background:transparent;gap:10px}
+.gl-settings .gl-hit:hover {background:var(--active)}
+.gl-settings .gl-hit small {display:block}
+.gl-settings .gl-hit svg:last-child {margin-inline-start:auto}
+.gl-settings pre {max-width:100%;padding:12px;color:var(--ink);background:var(--field);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.55}
+.gl-plugin [role=alert] {color:light-dark(#ac2841,#ff9a9a)}
+
+.gl-settings .gl-path {display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 220px}
+.gl-settings .gl-path svg {flex:none}
+.gl-settings .gl-label-picker {display:grid;gap:12px;padding:14px;background:var(--field);border-radius:12px;min-width:0}
+.gl-label-picker .gl-tabs {max-height:180px;overflow:auto}
+.gl-settings .gl-assigned button {background:var(--active);color:var(--ink)}
+.gl-settings .gl-line .setting-switch-row {flex:1 1 320px;min-width:0}
+.gl-settings .plugin-connect-dialog:has(.gl-explorer) {width:min(960px,calc(100% - 24px));height:min(760px,calc(100dvh - 32px));padding:20px}
+.gl-settings .gl-explorer {margin-top:16px;overflow-wrap:anywhere}
+.gl-settings .gl-explorer .gl-results {max-height:none}
+.gl-settings .gl-explorer .gl-hit span {min-width:0}
+.gl-settings .gl-explorer .gl-hit svg {flex:none}
+.gl-settings .gl-explorer pre {white-space:pre;overflow:auto;min-width:0}
+.gl-settings .gl-explorer .gl-results>div {min-width:0}
+.gl-settings .plugin-connect-dialog:has(.gl-explorer)>header {position:sticky;top:-20px;background:var(--surface);z-index:1;padding:10px 42px 10px 0;grid-template-columns:auto minmax(0,1fr);align-items:center;justify-items:start;text-align:start;gap:12px;margin:0}
+.gl-settings .gl-project .plugin-connect-logo {width:36px;border-radius:10px}
+.gl-settings .gl-project .plugin-connect-logo img {width:24px;height:24px}
+.gl-settings .gl-project .preview-close-button {inset-block-start:10px;inset-inline-end:0;padding:0}
+
+dialog.folder-repository-status.repo-files {width:min(1120px,calc(100vw - 32px));height:min(860px,calc(100dvh - 32px));gap:12px;overflow-wrap:anywhere}
+.repo-files :is(.repo-target,.repo-source,nav,footer,.repo-pages,.segmented-control) {display:flex;gap:8px;align-items:center}
+.repo-files .repo-source,.repo-files footer {flex-wrap:wrap}
+.repo-files .repo-target,.repo-files small {font-size:13px;color:var(--muted)}
+.repo-files .repo-target strong {color:var(--ink);flex:1}
+.repo-files .repo-source select {flex:1 1 220px;min-width:0;max-width:100%}
+.repo-files .repo-source .segmented-control {gap:0}
+.repo-files .repo-source button {display:inline-flex;gap:6px;align-items:center}
+.repo-files nav {overflow-x:auto;flex:none;gap:2px}
+.repo-files nav button {display:inline-flex;align-items:center;gap:4px;white-space:nowrap;border:none;background:none;padding:4px;color:var(--ink)}
+.repo-files nav button:disabled {opacity:1;font-weight:650}
+.repo-files .repo-entries {flex:1;min-height:140px;border:1px solid var(--line);border-radius:12px;overflow:auto}
+.repo-files .repo-entries p {text-align:center;padding:36px 0;color:var(--muted)}
+.repo-files .repo-entries .repo-row {margin:0;padding:9px 14px;box-sizing:border-box;display:flex;width:100%;align-items:center;justify-content:flex-start;text-align:left;gap:12px;min-height:48px;cursor:pointer;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);font-size:14px;white-space:normal}
+.repo-files .repo-row>span:not(.document-format-icon) {min-width:0;flex:1;overflow-wrap:anywhere}
+.repo-files .repo-row>span small {display:block;margin-top:4px}
+.repo-files .repo-row>:is(svg,input,.document-format-icon,small) {flex:none}
+.repo-files .repo-entries .repo-row:hover {background:var(--hover)}
+.repo-files .repo-entries .repo-row[data-selected=true] {background:var(--active)}
+.repo-files .repo-entries button.repo-row {padding-inline-start:44px}
+.repo-files footer {justify-content:space-between;border-top:1px solid var(--line);padding-top:12px}
+.repo-files .repo-pages {justify-content:center}
+.repo-files [role=alert] {white-space:pre-wrap;overflow:auto;max-height:100px;color:light-dark(#a92531,#ffadb5)}
+.workspace .repo-files input.catalog-select-file {appearance:none;border:1.5px solid var(--muted);border-radius:50%;width:19px;height:19px;background:transparent;display:grid;place-content:center;cursor:pointer}
+.workspace .repo-files input.catalog-select-file:checked {background:var(--accent);border-color:var(--accent)}
+.workspace .repo-files input.catalog-select-file:checked::after {content:"";width:9px;height:5px;border-left:2px solid var(--on-accent);border-bottom:2px solid var(--on-accent);transform:translateY(-1px) rotate(-45deg)}
+.workspace .repo-files input.catalog-select-file:disabled {cursor:not-allowed;opacity:.6}
+dialog.folder-repository-status.svn-folder-link {width:min(760px,calc(100vw - 32px));height:min(740px,calc(100dvh - 32px))}
+.repo-files .repo-search-row {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.repo-files .repo-search-row nav {flex:1 1 240px;min-width:0}
+.repo-files .repo-search-row input {flex:0 1 280px;min-width:0;width:100%;border-radius:20px;height:36px;border:1px solid var(--control-line);padding:0 14px;background:var(--field);color:var(--ink)}
+@media(max-width:600px){.repo-files .repo-search-row input {flex:1 1 100%}dialog.folder-repository-status.repo-files {padding:14px;gap:9px}}

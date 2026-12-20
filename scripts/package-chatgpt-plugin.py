@@ -42,7 +42,7 @@ manifest = {
     "author": {"name": meta["developerName"]},
     "apps": "./.app.json",
     "skills": "./skills/",
-    "interface": {**meta, "capabilities": ["문서 검색", "출처 확인"],
+    "interface": {**meta, "capabilities": ["문서 검색", "출처 확인", "AI 작업 폴더 파일 편집", "Google Drive와 SVN 변경 검토", "GitLab 프로젝트 조회", "개인 메일 첨부 읽기", "메일 발송 초안"],
                   "logo": "./" + asset, "composerIcon": "./" + asset,
                   "logoDark": "./" + asset, "composerIconDark": "./" + asset},
 }
@@ -51,7 +51,7 @@ with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
                          (".app.json", {"apps": {name: {"id": app_id}}})]:
         archive.writestr(path, json.dumps(config, ensure_ascii=False, indent=2) + "\n")
     archive.write(root / "plugin" / asset, asset)
-    for name in ("compare-evidence", "search-personal-mail"):
+    for name in ("compare-evidence", "search-personal-mail", "compare-mail-and-documents", "cibo-file-work", "gitlab-project", "mybox-files"):
         skill = Path("skills") / name
         for relative in ("SKILL.md", "agents/openai.yaml"):
             archive.write(root / "plugin" / skill / relative, (skill / relative).as_posix())

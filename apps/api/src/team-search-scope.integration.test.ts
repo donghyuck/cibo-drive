@@ -226,6 +226,21 @@ test('web and MCP keep cached question vectors, evidence, and indexing in the cu
     assert.equal(questions - before, 4, '팀의 반복 웹·MCP 질문은 벡터 캐시를 사용해야 합니다.');
     assert.equal(await (await web(context, 'files/' + docs[0].id)).text(), docs[0].body);
   }
+  // Cached vectors remain useful, but document access must change immediately.
+  const warmed = questions;
+  await db.query(`INSERT INTO ai_folder_policy(folder_id,space_id,mode,allow_create,allow_update,allow_delete)
+    VALUES($1,1,'blocked',false,false,false)`,[extraA.id]);
+  for (const compare of [false,true]) {
+    const result = await find(clientA,compare);
+    assertSources(flatten(result.structuredContent,compare),[docsA[0]]);
+    assert.ok(!JSON.stringify(result.content).includes(docsA[1].text));
+    const webResult = await web(a,'search/passages',{question,compare});
+    assertSources(flatten(await webResult.json(),compare),docsA);
+  }
+  await checkSearch(b,clientB,docsB);
+  await db.query('DELETE FROM ai_folder_policy WHERE folder_id=$1',[extraA.id]);
+  await checkSearch(a,clientA,docsA);
+  assert.equal(questions,warmed);
   async function submitQuestion(page: Page) {
     const input = page.getByLabel('내 문서에 질문하기');
     await input.fill(question);
@@ -277,8 +292,8 @@ test('web and MCP keep cached question vectors, evidence, and indexing in the cu
   await page.locator('#desktop-sidebar summary[aria-label="계정 메뉴"]').click();
   await page.getByRole('button', { name: '설정', exact: true }).click();
   await page.getByRole('navigation', { name: '설정 메뉴' })
-    .getByRole('button', { name: '색인 및 사용량', exact: true }).click();
-  assert.equal(await page.getByRole('button', { name: '시스템 색인 및 사용량', exact: true }).count(), 0);
+    .getByRole('button', { name: 'RAG 색인', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: '시스템 색인', exact: true }).count(), 0);
   const panel = page.locator('.index-operations');
   await panel.getByRole('region', { name: '전체 문서 색인 상태' }).waitFor();
   const roots = panel.getByRole('combobox', { name: '저장소 루트' });
@@ -291,6 +306,20 @@ test('web and MCP keep cached question vectors, evidence, and indexing in the cu
   assert.equal(await panel.getByText('proposal.md', { exact: true }).count(), 0);
   assert.equal(await panel.getByText('fixture-internal-detail', { exact: true }).count(), 0);
 
+  assert.equal(await panel.getByRole('button',{name:/재시도/}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'팀 색인',exact:true}).count(),0);
+  assert.equal((await web(a,'admin/indexing/usage')).status(),403);
+  const failureCard=panel.getByRole('button',{name:/^실패/});
+  await failureCard.click();
+  await panel.getByText('1–1 / 전체 1개').waitFor();
+  assert.equal(await panel.locator('.operation-index-rows li').count(),1);
+  await panel.getByText('a-index-failure.md',{exact:true}).waitFor();
+  await panel.getByRole('button',{name:/^완료/}).click();
+  await panel.getByText('a-index-failure.md',{exact:true}).waitFor({state:'hidden'});
+  assert.equal(await panel.locator('.operation-index-rows li').count(),1);
+  await panel.getByRole('button',{name:/^완료/}).click();
+  await panel.getByText('1–2 / 전체 2개').waitFor();
+  assert.equal((await web(a,'team/indexing?status=bogus')).status(),400);
   // Remove A's root access without touching the team membership or cached vector.
   await db.query('UPDATE object_storage SET owner_space_idntfr=2 WHERE storage_id=$1', [extraA.storageId]);
   const warm = questions;

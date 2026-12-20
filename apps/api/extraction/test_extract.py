@@ -21,6 +21,31 @@ def pdf(operations):
 
 
 class SourceTests(unittest.TestCase):
+    def test_mail_office_attachments(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as z:
+            z.writestr("Contents/section0.xml", "<section><p><run><t>제안 일정</t></run></p></section>")
+            z.writestr("xl/workbook.xml", '<workbook xmlns:r="rel"><sheets><sheet name="비용" r:id="one"/></sheets></workbook>')
+            z.writestr("xl/_rels/workbook.xml.rels", '<Relationships><Relationship Id="one" Target="worksheets/sheet1.xml"/></Relationships>')
+            z.writestr("xl/sharedStrings.xml", '<sst><si><t>단가</t></si></sst>')
+            z.writestr("xl/worksheets/sheet1.xml", '<worksheet><sheetData><row r="3"><c r="A3" t="s"><v>0</v></c><c r="B3"><f>1+1</f><v>2</v></c></row></sheetData></worksheet>')
+        self.assertEqual(extract(data.getvalue(), ".hwpx")["segments"][0]["text"], "제안 일정")
+        self.assertEqual(extract(data.getvalue(), ".xlsx")["segments"][0]["text"], "[비용] A3=단가 | B3=2")
+
+    def test_spreadsheet_indexing(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("xl/workbook.xml", '<workbook xmlns:r="rel"><sheets><sheet name="집계" r:id="a"/><sheet name="보안" state="hidden" r:id="b"/></sheets></workbook>')
+            z.writestr("xl/_rels/workbook.xml.rels", '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/></Relationships>')
+            z.writestr("xl/worksheets/a.xml", '<worksheet><cols><col min="2" max="2" hidden="1"/></cols><sheetData><row r="1"><c r="A1"><f>1+1</f><v>2</v></c><c r="B1"><v>private</v></c></row><row r="2" hidden="1"><c r="A2"><v>private</v></c></row></sheetData></worksheet>')
+            z.writestr("xl/vbaProject.bin", "never execute")
+        for ext in [".xlsx", ".xlsm"]:
+            self.assertEqual(extract(buf.getvalue(), ext)["segments"][0]["text"], "[집계] A1=2")
+            encrypted = bytes.fromhex("d0cf11e0a1b11ae1") + "EncryptionInfo EncryptedPackage".encode("utf-16le")
+            with self.assertRaisesRegex(DocumentError, "암호화"):
+                extract(encrypted, ext)
+        self.assertIn("단가", extract("단가,금액".encode("cp949"), ".csv")["segments"][0]["text"])
+
     def test_pdf_page_numbers_include_non_text_pages(self):
         graphic = b"0 0 100 100 re f"
         result = extract(pdf([graphic, b"BT /F1 12 Tf (page two) Tj ET"]), ".pdf")

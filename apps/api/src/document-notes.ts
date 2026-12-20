@@ -1,7 +1,7 @@
 import express from 'express';
 import type pg from 'pg';
 import { z } from 'zod';
-import { tree, noteMatch } from './drive-reads.js';
+import { aiTree, tree, noteMatch } from './drive-reads.js';
 import { HttpError } from './drive-db.js';
 import { cachedGoogleProfileImage } from './google-profile-image.js';
 
@@ -19,7 +19,7 @@ const inputSchema = z.object({
 const editSchema = inputSchema.extend({expectedUpdatedAt:z.iso.datetime()});
 
 export async function searchNotes(db:pg.Pool, space:number, question:string, limit:number, fileId?:string, folderId?:string) {
-  const {rows}=await db.query(tree+` SELECT ${noteFields} ${noteRows}
+  const {rows}=await db.query(aiTree+` SELECT ${noteFields} ${noteRows}
     AND ($3::uuid IS NULL OR d.file_id=$3) AND ($4::uuid IS NULL OR $4=ANY(f.ids))
     AND ${noteMatch('d','$2')} ORDER BY d.updated_at DESC,d.id LIMIT $5`,[space,question,fileId??null,folderId??null,limit]);
   return rows;

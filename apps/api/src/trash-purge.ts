@@ -135,7 +135,12 @@ export function purgeRoutes(
                 )
               ).rows.map((row) => row.artcl_nm)
             : null;
+        const links = await client.query(
+          'SELECT folder_id FROM svn_folder_policy WHERE space_id=$1 AND folder_id=ANY($2::uuid[]) ORDER BY folder_id FOR UPDATE',
+          [user.space_id,ids],
+        );
         const preview = {
+          svnConnections: links.rows.length,
           path,
           folders: entries.length - files.length,
           files: files.length,
@@ -153,6 +158,7 @@ export function purgeRoutes(
               id,
               path,
               entries,
+              links.rows,
               versions,
               coverage,
             ]),

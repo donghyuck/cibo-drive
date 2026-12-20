@@ -8,14 +8,14 @@ import { explanationConcept } from './chapter-concepts.js';
 import { epubSourceLabel } from './passages.js';
 import type pg from 'pg';
 import type { EmbeddingProvider } from './embeddings.js';
-import { tree } from './drive-reads.js';
+import { aiTree, tree } from './drive-reads.js';
 import { HttpError, transaction } from './drive-db.js';
 import { timed } from './mcp-timing.js';
 import { questionEmbedding } from './question-embedding.js';
 
 export const tokenAccess = (
-  parameter: '$1' | '$4' | '$5',
-) => `SELECT (t.wrt_aprv_yn AND m.team_role_cd IN ('admin','editor')) AS writable,t.edit_aprv_yn AS editable,t.trash_aprv_yn AS trashable,(t.oauth_clnt_id='cibo-chatgpt' AND t.frst_inq_dt IS NULL) AS first_chat_read,a.acnt_stts_cd AS status,t.doc_space_idntfr AS space,m.acnt_idntfr AS member
+  parameter: '$1' | '$2' | '$3' | '$4' | '$5',
+) => `SELECT t.oauth_clnt_id='cibo-chatgpt' AS chat_client,t.original_read_yn AS originals,(t.wrt_aprv_yn AND m.team_role_cd IN ('admin','editor')) AS writable,t.edit_aprv_yn AS editable,t.trash_aprv_yn AS trashable,(t.oauth_clnt_id='cibo-chatgpt' AND t.frst_inq_dt IS NULL) AS first_chat_read,a.acnt_stts_cd AS status,t.doc_space_idntfr AS space,m.acnt_idntfr AS member
       FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr)
       LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr
       WHERE t.tkn_sha256=${parameter} AND t.expry_dt>now() AND t.pkce_challenge IS NULL`;
@@ -120,7 +120,7 @@ export async function searchPassages(
   const access = credential.kind === 'mcp' ? tokenAccess('$5') : sessionAccess;
   const concept = explanationConcept(question);
   if (concept) {
-    const {rows} = await timed('concept_lookup', () => db.query(tree + `,
+    const {rows} = await timed('concept_lookup', () => db.query((credential.kind==='mcp'?aiTree:tree) + `,
       permitted AS (${access})
       SELECT f.artcl_idntfr AS "fileId", f.artcl_nm AS name, f.path, f.cn_ver_no AS revision,
         os.display_name AS root, 1 AS score, 1 AS "rankScore",
@@ -231,7 +231,7 @@ export async function searchPassages(
     transaction(db, async (client) => {
       await client.query("SET LOCAL statement_timeout = '8s'");
       return client.query(
-        tree +
+        (credential.kind==='mcp'?aiTree:tree) +
           `,
         permitted AS (${access}), eligible AS MATERIALIZED (
           SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path, t.cmp_sctn_ready,t.srch_sctn_list
