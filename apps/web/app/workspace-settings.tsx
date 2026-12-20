@@ -1,21 +1,23 @@
 import {CloseButton} from './workspace-buttons';
-import { Database, Languages, Tags, DatabaseBackup, ListChecks, Plug, SunMoon, UserRound, UsersRound } from 'lucide-react';
+import { ChartColumn, SlidersHorizontal, Database, Languages, Tags, DatabaseBackup, ListChecks, Plug, SunMoon, UserRound, UsersRound } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useDriveLocale } from './drive-language';
 
-export type SettingsPanel = 'plugins' | 'profile' | 'theme' | 'language' | 'mcp' | 'accounts' | 'document-types' | 'indexing' | 'storage' | 'team-storage' | 'team-indexing' | 'backup';
+export type SettingsPanel = 'plugins' | 'profile' | 'theme' | 'language' | 'mcp' | 'accounts' | 'document-types' | 'indexing' | 'storage' | 'team-storage' | 'backup' | 'usage' | 'models';
 const groups = [
   {label:['개인 설정','Personal settings'], items:[
     [['profile'],'계정','Account',UserRound],
     [['theme'],'테마 설정','Appearance',SunMoon],
     [['language'],'언어','Language',Languages],
-    [['mcp'],'AI 연결','AI connections',Plug],
+    [['mcp'],'AI Agent 연결','AI Agent connections',Plug],
   ]},
   {label:['운영관리','Administration'], items:[
     [['accounts'],'사용자 및 권한','Users and permissions',UsersRound],
     [['team-storage','storage'],'저장소','Storage',Database],
     [['document-types'],'자료 유형','Document types',Tags],
-    [['team-indexing','indexing'],'색인 및 사용량','Indexing and usage',ListChecks],
+    [['indexing'],'RAG 색인','RAG indexing',ListChecks],
+    [['usage'],'토큰 및 비용','Tokens and costs',ChartColumn],
+    [['models'],'AI 모델 설정','AI model settings',SlidersHorizontal],
     [['backup'],'백업 및 복구','Backup and recovery',DatabaseBackup],
   ]},
 ] as const;
@@ -23,8 +25,6 @@ const groups = [
 const scopeNames = {
   'team-storage': ['팀 저장소','Team storage'],
   storage: ['시스템 저장소','System storage'],
-  'team-indexing': ['팀 색인','Team indexing'],
-  indexing: ['시스템 색인 및 사용량','System indexing and usage'],
 } as const;
 
 export function WorkspaceSettings({panel, available, onSelect, onClose, children}: {

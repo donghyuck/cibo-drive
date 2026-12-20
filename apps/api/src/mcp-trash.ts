@@ -1,3 +1,5 @@
+import {track} from './ai-job-log.js';
+import { checkAiChange } from './ai-folders.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { writer } from './mcp-write.js';
@@ -13,6 +15,7 @@ async function inspect(
   action: Action,
   name?: string,
 ) {
+  await checkAiChange(client,space,id,action);
   // Only a live parent can receive a restored batch. Separately trashed children
   // stay outside both the displayed count and the underlying web mutation.
   const {
@@ -59,7 +62,7 @@ export async function listTrash(
     const user = await writer(c, hash, true, 'trash');
     const { rows } = await c.query(
       `SELECT artcl_idntfr AS id,artcl_nm AS name,s3_objt_key IS NULL AS folder,del_dt AS "trashedAt"
-      FROM doc_artcl WHERE doc_space_idntfr=$1 AND del_grp_idntfr=artcl_idntfr ORDER BY del_dt DESC,artcl_idntfr LIMIT $2 OFFSET $3`,
+      FROM doc_artcl WHERE doc_space_idntfr=$1 AND del_grp_idntfr=artcl_idntfr AND ai_allowed($1,artcl_idntfr,'read') ORDER BY del_dt DESC,artcl_idntfr LIMIT $2 OFFSET $3`,
       [user.space_id, limit + 1, offset],
     );
     return {
@@ -74,7 +77,7 @@ export async function previewTrash(
   hash: string,
   id: string,
   action: Action,
-  restoreName?: string,
+  restoreName?: string,jobId?:string,
 ) {
   if (action === 'trash' && restoreName !== undefined)
     throw new HttpError(400, '복원할 때만 새 이름을 지정할 수 있습니다.');
@@ -91,11 +94,11 @@ export async function previewTrash(
     );
     const confirmationId = randomUUID();
     await c.query(
-      `INSERT INTO mcp_trash_cfm(tkn_idntfr,cfm_idntfr,artcl_idntfr,job_type_cd,restore_nm,snapshot_hash,expry_dt)
-      VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes') ON CONFLICT(tkn_idntfr)
-      DO UPDATE SET cfm_idntfr=excluded.cfm_idntfr,artcl_idntfr=excluded.artcl_idntfr,job_type_cd=excluded.job_type_cd,
+      `INSERT INTO mcp_trash_cfm(tkn_idntfr,cfm_idntfr,artcl_idntfr,job_type_cd,restore_nm,snapshot_hash,job_id,expry_dt)
+      VALUES($1,$2,$3,$4,$5,$6,$7,now()+interval '5 minutes') ON CONFLICT(tkn_idntfr)
+      DO UPDATE SET job_id=excluded.job_id,cfm_idntfr=excluded.cfm_idntfr,artcl_idntfr=excluded.artcl_idntfr,job_type_cd=excluded.job_type_cd,
       restore_nm=excluded.restore_nm,snapshot_hash=excluded.snapshot_hash,expry_dt=excluded.expry_dt`,
-      [user.token_id, confirmationId, id, action, name ?? null, fingerprint],
+      [user.token_id, confirmationId, id, action, name ?? null, fingerprint,jobId??null],
     );
     return { id, action, ...preview, confirmationId, expiresInSeconds: 300 };
   });
@@ -134,6 +137,7 @@ export async function confirmTrash(
         409,
         '대상 경로나 하위 항목이 바뀌었습니다. 다시 확인하세요.',
       );
+    await track(c,user,plan.job_id);
     await changeEntry(c, user, id, action, {
       name: plan.restore_nm ?? undefined,
     });

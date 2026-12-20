@@ -1,0 +1,558 @@
+import express from 'express';
+import { randomUUID, createHash } from 'node:crypto';
+import { createTransport } from 'nodemailer';
+import { GetObjectCommand } from '@aws-sdk/client-s3';
+import { z } from 'zod';
+import { HttpError } from './drive-db.js';
+import type { Settings } from './drive.js';
+import { aiTree, tree } from './drive-reads.js';
+import { tokenAccess } from './evidence-search.js';
+import { storageFor } from './object-storage.js';
+import { openSecret } from '../../../scripts/recovery/storage.mjs';
+import { mailRead, mailContext, personalMail } from './personal-mail.js';
+
+const address = z.email().max(254);
+const recipients = z.array(address).max(30);
+const title = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .regex(/^[^\x00-\x1f\x7f]+$/);
+export const draftInput = z
+  .object({
+    connectionId: z.uuid(),
+    mode: z.enum(['new', 'reply', 'replyAll', 'forward']),
+    source: mailRead.omit({ connectionId: true }).strict().optional(),
+    to: recipients.default([]),
+    cc: recipients.default([]),
+    bcc: recipients.default([]),
+    subject: title.optional(),
+    body: z
+      .string()
+      .trim()
+      .min(1)
+      .max(8000)
+      .regex(/^[^\0]+$/),
+    fileIds: z.array(z.uuid()).max(10).default([]),
+  })
+  .strict();
+const editInput = z
+  .object({
+    nonce: z.uuid(),
+    to: recipients.min(1),
+    cc: recipients,
+    bcc: recipients,
+    subject: title,
+    body: z
+      .string()
+      .trim()
+      .min(1)
+      .max(48000)
+      .regex(/^[^\0]+$/),
+    fileIds: z.array(z.uuid()).max(10),
+  })
+  .strict();
+type Actor = { id: string; space_id: number; token?: string };
+type FileRef = {
+  id: string;
+  name: string;
+  path: string[];
+  size: number;
+  revision: number;
+  hash: string | null;
+  key: string;
+  storage: number;
+};
+type Mail = {
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  inReplyTo?: string;
+  references?: string;
+};
+type Draft = {
+  id: string;
+  nonce: string;
+  owner: Actor;
+  connection: string;
+  version: string;
+  attachmentVersion?: string;
+  edited?: boolean;
+  expires: number;
+  mode: string;
+  mail: Mail;
+  files: FileRef[];
+  state:
+    | 'pending'
+    | 'sending'
+    | 'accepted'
+    | 'partial'
+    | 'unknown'
+    | 'rejected'
+    | 'failed';
+  rejected?: string[];
+};
+const maxBytes = 16 * 1024 * 1024;
+const unavailable = () =>
+  new HttpError(404, '발송 요청을 찾을 수 없거나 만료되었습니다.');
+const changed = () =>
+  new HttpError(
+    409,
+    '연결 또는 첨부파일이 변경되었습니다. 새 초안을 만들어 주세요.',
+  );
+const invalid = () =>
+  new HttpError(400, '메일 주소, 제목, 본문과 원본 메일을 확인하세요.');
+const boxes = new WeakMap<Settings, ReturnType<typeof makeOutbox>>();
+export function outbox(settings: Settings) {
+  let box = boxes.get(settings);
+  if (!box) {
+    box = makeOutbox(settings);
+    boxes.set(settings, box);
+  }
+  return box;
+}
+export function smtpEndpoint(provider: string, env: NodeJS.ProcessEnv) {
+  const host =
+    provider === 'naver' ? 'smtp.naver.com' : env.CIBO_BIZBEE_SMTP_HOST?.trim();
+  const port =
+    provider === 'naver' ? 587 : Number(env.CIBO_BIZBEE_SMTP_PORT || 587);
+  if (!host || !/^[a-z0-9.-]+$/i.test(host) || ![465, 587].includes(port))
+    return;
+  return { host, port, secure: port === 465, requireTLS: true };
+}
+export type Delivery = {
+  mail: Mail;
+  attachments: { filename: string; content: Buffer }[];
+  messageId: string;
+  disableFileAccess: true;
+  disableUrlAccess: true;
+};
+export type Transport = (
+  config: NonNullable<ReturnType<typeof smtpEndpoint>> & {
+    auth: { user: string; pass: string };
+  },
+  payload: Delivery,
+) => Promise<{ accepted: string[]; rejected: string[] }>;
+// Keep Bcc addresses only in the delivery envelope, never in MIME headers.
+export function mailHeaders(mail: Mail) {
+  const { bcc, ...visible } = mail;
+  return {
+    ...visible,
+    envelope: { from: mail.from, to: [...mail.to, ...mail.cc, ...bcc] },
+  };
+}
+export const deliver: Transport = async (
+  config,
+  { mail, attachments, messageId },
+) => {
+  const client = createTransport({
+    ...config,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 60000,
+    disableFileAccess: true,
+    disableUrlAccess: true,
+    tls: { minVersion: 'TLSv1.2', rejectUnauthorized: true },
+  });
+  try {
+    const result = await client.sendMail({
+      ...mailHeaders(mail),
+      attachments,
+      messageId,
+      disableFileAccess: true,
+      disableUrlAccess: true,
+    });
+    return {
+      accepted: result.accepted.map(String),
+      rejected: result.rejected.map(String),
+    };
+  } finally {
+    client.close();
+  }
+};
+function makeOutbox(settings: Settings) {
+  const { db, serverEnv: env = process.env } = settings;
+  const drafts = new Map<string, Draft>();
+  const inbox = personalMail(settings);
+  let sending = false;
+  function expire() {
+    for (const [id, d] of drafts)
+      if (d.expires <= Date.now() && d.state !== 'sending') drafts.delete(id);
+  }
+  async function account(actor: Actor, id: string, files: boolean) {
+    if (actor.token) {
+      const {
+        rows: [grant],
+      } = await db.query(
+        'SELECT * FROM (' +
+          tokenAccess('$1') +
+          ") a WHERE a.status='active' AND a.member=$2 AND a.space=$3",
+        [actor.token, actor.id, actor.space_id],
+      );
+      if (!grant) throw unavailable();
+    }
+    const {
+      rows: [row],
+    } = await db.query(
+      `SELECT p.* FROM personal_mail_connection p
+     JOIN user_acnt a ON a.acnt_idntfr=p.account_id` +
+        " JOIN doc_space_acs_authrt m ON m.acnt_idntfr=p.account_id WHERE p.id=$1 AND p.account_id=$2 AND m.doc_space_idntfr=$3 AND a.acnt_stts_cd='active' AND p.mcp_enabled AND p.send_enabled",
+      [id, actor.id, actor.space_id],
+    );
+    if (!row)
+      throw new HttpError(403, '메일 연결 설정에서 승인 후 발송을 허용하세요.');
+    if (actor.token && files && !row.drive_attachment_enabled)
+      throw new HttpError(
+        403,
+        '메일 연결 설정에서 AI Agent 팀 파일 첨부 요청을 허용하세요. 원본 읽기 권한은 필요하지 않습니다.',
+      );
+    if (!smtpEndpoint(row.provider, env))
+      throw new HttpError(503, '비즈비 발신 서버 설정이 필요합니다.');
+    return row;
+  }
+  async function files(actor: Actor, ids: string[]) {
+    if (!ids.length) return [];
+    const { rows } = await db.query<FileRef>(
+      (actor.token ? aiTree : tree) +
+        ` SELECT artcl_idntfr id,artcl_nm name,path,file_sz::float8 size,cn_ver_no revision,
+    file_sha256 hash,s3_objt_key key,storage_id storage FROM tree WHERE artcl_idntfr=ANY($2::uuid[]) AND s3_objt_key IS NOT NULL ORDER BY artcl_idntfr`,
+      [actor.space_id, ids],
+    );
+    if (
+      rows.length !== ids.length ||
+      rows.some(
+        (f) => !Number.isSafeInteger(f.size) || /[\x00-\x1f\x7f]/.test(f.name),
+      )
+    )
+      throw changed();
+    if (rows.reduce((n, f) => n + f.size, 0) > maxBytes)
+      throw new HttpError(413, '첨부파일 합계는 16 MiB까지 허용됩니다.');
+    return rows;
+  }
+  async function prepare(actor: Actor, input: z.infer<typeof draftInput>) {
+    expire();
+    const { mode, source, connectionId, fileIds } = input;
+    const reply = mode === 'reply' || mode === 'replyAll';
+    if (
+      (mode === 'new') === !!source ||
+      (!reply && !input.to.length) ||
+      (mode === 'new' && !input.subject) ||
+      (reply && (input.to.length || input.cc.length || input.bcc.length))
+    )
+      throw invalid();
+    const sender = await account(actor, connectionId, !!fileIds.length);
+    let { to, cc, bcc, subject, body: text } = input;
+    let inReplyTo: string | undefined;
+    if (source) {
+      const original = await inbox.read(
+        actor.id,
+        { ...source, connectionId },
+        true,
+      );
+      const subjectBase = original.subject
+        .replace(/[\x00-\x1f\x7f]/g, ' ')
+        .replace(/^(re|fw|fwd):\s*/i, '');
+      subject ??= (reply ? 'Re: ' : 'Fwd: ') + subjectBase;
+      if (reply) {
+        const seen = new Set([sender.address.toLowerCase()]);
+        function unique(values: unknown[]) {
+          const list: string[] = [];
+          for (const v of values) {
+            const parsed = address.safeParse(v);
+            if (!parsed.success) throw invalid();
+            const k = parsed.data.toLowerCase();
+            if (seen.has(k)) continue;
+            list.push(parsed.data);
+            seen.add(k);
+          }
+          return list;
+        }
+        to = unique(original.replyTo.length ? original.replyTo : original.from);
+        if (mode === 'replyAll') cc = unique([...original.to, ...original.cc]);
+        if (!to.length && cc.length) to = [cc.shift()!];
+        if (
+          original.messageId &&
+          /^<[^<>\s\x00-\x1f]{1,500}>$/.test(original.messageId)
+        )
+          inReplyTo = original.messageId;
+      } else {
+        if (original.truncated)
+          throw new HttpError(409, '원문이 잘려 있어 전달할 수 없습니다.');
+        text +=
+          '\n\n---- 전달된 메일 ----\n보낸 사람: ' +
+          original.from.join(', ') +
+          '\n날짜: ' +
+          String(original.date ?? '') +
+          '\n제목: ' +
+          original.subject +
+          '\n\n' +
+          original.text;
+      }
+    }
+    const all = [...to, ...cc, ...bcc].map((s) => s.toLowerCase());
+    if (
+      !to.length ||
+      all.length > 30 ||
+      new Set(all).size !== all.length ||
+      !title.safeParse(subject).success
+    )
+      throw invalid();
+    const refs = await files(actor, fileIds);
+    if (
+      drafts.size >= 100 ||
+      [...drafts.values()].filter(
+        (d) => d.owner.id === actor.id && d.state === 'pending',
+      ).length >= 10
+    )
+      throw new HttpError(429, '대기 중인 초안을 먼저 정리하세요.');
+    const id = randomUUID(),
+      expires = Date.now() + 15 * 60000;
+    const d: Draft = {
+      id,
+      nonce: randomUUID(),
+      owner: actor,
+      connection: connectionId,
+      version: sender.send_version,
+      attachmentVersion:
+        actor.token && refs.length
+          ? sender.drive_attachment_version
+          : undefined,
+      expires,
+      mode,
+      state: 'pending',
+      files: refs,
+      mail: {
+        from: sender.address,
+        to,
+        cc,
+        bcc,
+        subject: subject!,
+        text,
+        ...(inReplyTo && { inReplyTo, references: inReplyTo }),
+      },
+    };
+    drafts.set(id, d);
+    setTimeout(expire, 15 * 60000 + 100).unref();
+    return {
+      id,
+      state: d.state,
+      approvalUrl: new URL('/?mailReview=' + id, settings.origin).href,
+      expiresAt: new Date(expires).toISOString(),
+      to,
+      cc,
+      bcc,
+      subject,
+      files: refs.map((f) => ({
+        name: f.name,
+        size: f.size,
+        revision: f.revision,
+      })),
+    };
+  }
+  function find(actor: Actor, id: string) {
+    expire();
+    const d = drafts.get(id);
+    if (
+      !d ||
+      actor.id !== d.owner.id ||
+      actor.space_id !== d.owner.space_id ||
+      (actor.token && actor.token !== d.owner.token)
+    )
+      throw unavailable();
+    return d;
+  }
+  const state = (d: Draft) => ({
+    id: d.id,
+    state: d.state,
+    rejected: d.rejected,
+  });
+  const router = express.Router();
+  const user = (res: express.Response): Actor => ({
+    id: res.locals.user.id,
+    space_id: res.locals.user.space_id,
+  });
+  router.post('/', async (req, res) => {
+    const input = draftInput.safeParse(req.body);
+    if (!input.success) throw invalid();
+    res.status(201).json(await prepare(user(res), input.data));
+  });
+  // Resolve metadata only. The server reads bytes exclusively after the user confirms.
+  async function checkDraft(d: Draft) {
+    const owner = await account(d.owner, d.connection, !!d.files.length);
+    const refs = await files(
+      d.owner,
+      d.files.map((f) => f.id),
+    );
+    if (
+      d.expires <= Date.now() ||
+      owner.send_version !== d.version ||
+      (d.owner.token &&
+        d.files.length &&
+        owner.drive_attachment_version !== d.attachmentVersion) ||
+      owner.address !== d.mail.from ||
+      JSON.stringify(refs) !== JSON.stringify(d.files)
+    )
+      throw changed();
+    return owner;
+  }
+  function review(d: Draft) {
+    return {
+      ...state(d),
+      mode: d.mode,
+      nonce: d.nonce,
+      mail: d.mail,
+      edited: !!d.edited,
+      expiresAt: new Date(d.expires).toISOString(),
+      files: d.files.map(({ id, path, size, revision }) => ({
+        id,
+        path,
+        size,
+        revision,
+      })),
+    };
+  }
+  router.get('/:id', async (req, res) => {
+    const d = find(user(res), req.params.id);
+    if (d.state !== 'pending') return res.json(state(d));
+    await checkDraft(d);
+    res.json(d.state === 'pending' ? review(d) : state(d));
+  });
+  // Browser-only edit. Keep the same owner, sender, thread, request ID and deadline.
+  router.patch('/:id', async (req, res) => {
+    const d = find(user(res), req.params.id);
+    const parsed = editInput.safeParse(req.body);
+    if (!parsed.success) throw invalid();
+    const { nonce, to, cc, bcc, subject, body, fileIds } = parsed.data;
+    const assertCurrent = () => {
+      if (d.state !== 'pending' || d.nonce !== nonce || d.expires <= Date.now())
+        throw new HttpError(
+          409,
+          '초안이 변경되었거나 만료되었습니다. 최신 상태를 확인하세요.',
+        );
+    };
+    assertCurrent();
+    const addresses = [...to, ...cc, ...bcc].map((a) => a.toLowerCase());
+    if (addresses.length > 30 || new Set(addresses).size !== addresses.length)
+      throw new HttpError(
+        400,
+        '중복 주소를 제거하고 수신자를 30명 이내로 지정하세요.',
+      );
+    const refs = await files(d.owner, fileIds);
+    const owner = await account(
+      d.owner,
+      d.connection,
+      !!(fileIds.length || d.files.length),
+    );
+    if (
+      owner.send_version !== d.version ||
+      owner.address !== d.mail.from ||
+      (d.attachmentVersion &&
+        owner.drive_attachment_version !== d.attachmentVersion)
+    )
+      throw changed();
+    for (const ref of refs) {
+      const old = d.files.find((f) => f.id === ref.id);
+      if (old && JSON.stringify(old) !== JSON.stringify(ref)) throw changed();
+    }
+    // A concurrent edit, cancellation or approval may have won while checking access.
+    assertCurrent();
+    d.mail = { ...d.mail, to, cc, bcc, subject, text: body };
+    d.files = refs;
+    d.attachmentVersion =
+      d.owner.token && refs.length ? owner.drive_attachment_version : undefined;
+    d.edited = true;
+    d.nonce = randomUUID();
+    res.json(review(d));
+  });
+  router.post('/:id', async (req, res) => {
+    const d = find(user(res), req.params.id);
+    if (d.state !== 'pending') return res.json(state(d));
+    if (req.body?.nonce !== d.nonce) throw unavailable();
+    if (req.body.action === 'reject') {
+      d.state = 'rejected';
+      return res.json(state(d));
+    }
+    if (req.body.action !== 'send' || req.body.confirm !== true)
+      throw invalid();
+    if (sending)
+      throw new HttpError(
+        409,
+        '다른 메일을 발송 중입니다. 잠시 후 확인하세요.',
+      );
+    sending = true;
+    d.state = 'sending';
+    try {
+      await checkDraft(d);
+      const attachments = [];
+      for (const f of d.files) {
+        const { s3, bucket } = await storageFor(settings, f.storage);
+        const obj = await s3.send(
+          new GetObjectCommand({ Bucket: bucket, Key: f.key }),
+          { abortSignal: AbortSignal.timeout(60000) },
+        );
+        if (!obj.Body || obj.ContentLength !== f.size) {
+          if (obj.Body && 'destroy' in obj.Body) obj.Body.destroy();
+          throw changed();
+        }
+        const content = Buffer.from(await obj.Body.transformToByteArray());
+        if (
+          content.length !== f.size ||
+          (f.hash &&
+            createHash('sha256').update(content).digest('hex') !== f.hash)
+        )
+          throw changed();
+        attachments.push({ filename: f.name, content });
+      }
+      const row = await checkDraft(d);
+      const config = smtpEndpoint(row.provider, env)!;
+      const pass = z
+        .string()
+        .parse(openSecret(env, mailContext(row), row.sealed_password));
+      try {
+        const result = await (settings.mailTransport ?? deliver)(
+          { ...config, auth: { user: row.address, pass } },
+          {
+            mail: d.mail,
+            attachments,
+            messageId:
+              '<' + d.id + '@' + new URL(settings.origin).hostname + '>',
+            disableFileAccess: true,
+            disableUrlAccess: true,
+          },
+        );
+        d.rejected = result.rejected;
+        d.state = result.accepted.length
+          ? result.rejected.length
+            ? 'partial'
+            : 'accepted'
+          : 'failed';
+      } catch (e) {
+        d.state =
+          e instanceof Error &&
+          'code' in e &&
+          ['EAUTH', 'EENVELOPE'].includes(String(e.code))
+            ? 'failed'
+            : 'unknown';
+      }
+      res.json(state(d));
+    } catch (e) {
+      d.state = 'failed';
+      throw e;
+    } finally {
+      sending = false;
+    }
+  });
+  return {
+    router,
+    prepare,
+    status: async (actor: Actor, id: string) => {
+      const d = find(actor, id);
+      await account(actor, d.connection, false);
+      return { id: d.id, state: d.state, edited: !!d.edited };
+    },
+  };
+}

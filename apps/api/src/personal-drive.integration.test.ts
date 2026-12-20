@@ -1,3 +1,4 @@
+import {checkUploadBatch} from './upload-batch.fixture.test.js';
 import { Readable } from 'node:stream';
 import { ImapFlow } from 'imapflow';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -282,7 +283,9 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     return {source:rawMail,envelope:actualEnvelope};
   });
   const mockBodyDownload=t.mock.method(ImapFlow.prototype,'download',async(uid,part,options)=>{
-    assert.equal(uid,7);assert.equal(part,'1');assert.equal(options.uid,true);
+    assert.equal(uid,7);assert.equal(options.uid,true);
+    if(part==='2')return {content:Readable.from([Buffer.from('첨부 내역 원문')])};
+    assert.equal(part,'1');
     return {content:Readable.from([Buffer.from('<p>첨부가 큰 메일의 본문</p>')])};
   });
   const mailUrl=origin+'/api/personal-mail';
@@ -304,7 +307,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByText('네이버 메일에 연결했습니다.',{exact:true}).waitFor();
   await page.getByRole('button',{name:/^네이버 메일 .* 설정$/}).click();
   async function verifyDisconnectAlignment() {
-    const disconnectActions=page.getByRole('button',{name:'삭제',exact:true});
+    const disconnectActions=page.getByRole('button',{name:/^(삭제|계정 연결 해제)$/});
     await disconnectActions.first().waitFor();
     const originalViewport=page.viewportSize()!;
     for (const width of [1440,420]) {
@@ -372,12 +375,48 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     assert.equal(large.isError,undefined);
     assert.match((large.structuredContent as {text:string}).text,/첨부가 큰 메일의 본문/);
     assert.deepEqual((large.structuredContent as {attachments:string[]}).attachments,['내역.txt']);
+    const file=(large.structuredContent as any).attachmentFiles[0];
+    const readAttachment=(override={})=>mailClient.callTool({name:'read_mail_attachment',arguments:{...readZero,attachmentId:file.attachmentId,...override}});
+    assert.equal((await readAttachment()).isError,true);
+    const attachmentSwitch=page.getByRole('switch',{name:'첨부파일 읽기 허용'});
+    await attachmentSwitch.click();
+    await attachmentSwitch.and(page.locator(':enabled:checked')).waitFor();
+    assert.equal((await readAttachment({attachmentId:'0'.repeat(64)})).isError,true);
+    assert.equal((await readAttachment({messageRef:'0'.repeat(64)})).isError,true);
+    const attachment=await readAttachment();
+    assert.equal(attachment.isError,undefined,JSON.stringify(attachment.structuredContent));
+    assert.equal((attachment.structuredContent as any).sections[0].text,'첨부 내역 원문');
+    withAttachment=false;
+    rawMail=Buffer.from('Content-Type: multipart/mixed; boundary="abc"\r\n\r\n--abc\r\nContent-Type: text/plain\r\n\r\nbody\r\n--abc\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="test.docx"\r\nContent-Transfer-Encoding: base64\r\n\r\n'+docx.toString('base64')+'\r\n--abc--\r\n');
+    const fallbackRead=await mailClient.callTool({name:'read_mail',arguments:readZero});
+    const office=await readAttachment({attachmentId:(fallbackRead.structuredContent as any).attachmentFiles[0].attachmentId});
+    assert.ok((office.structuredContent as any).sections[0].text);
+    await attachmentSwitch.click();
+    await attachmentSwitch.and(page.locator(':enabled:not(:checked)')).waitFor();
+    assert.equal((await readAttachment()).isError,true);
     withAttachment=false;
     mailUidValidity=12n;
     await toggle.click();
     await toggle.and(page.locator(':enabled:not(:checked)')).waitFor();
     assert.equal((await list()).length,0);
     assert.equal((await mailClient.callTool({name:'read_mail',arguments:args})).isError,true);
+    const biz=await (await owner.request.post(mailUrl,{headers:originHeader,data:{provider:'bizbee',address:'owner@example.test',password:'fixture-only'}})).json();
+    const patch=(path:string,enabled:boolean)=>owner.request.patch(mailUrl+'/'+biz.id+path,{headers:originHeader,data:{enabled}});
+    assert.equal((await patch('/attachments',true)).status(),403);
+    assert.equal((await patch('',true)).status(),200);
+    assert.equal((await patch('/attachments',true)).status(),200);
+    const bizArgs={...args,connectionId:biz.id};
+    rawMail=Buffer.from('Content-Type: multipart/mixed; boundary="xyz"\r\n\r\n'+['first','second'].map(v=>'--xyz\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename="same.txt"\r\n\r\n'+v+'\r\n').join('')+'--xyz--\r\n');
+    const bizMsg=await mailClient.callTool({name:'read_mail',arguments:bizArgs});
+    const ids=(bizMsg.structuredContent as any).attachmentFiles.map((f:any)=>f.attachmentId);
+    assert.equal(ids.length,2);
+    assert.notEqual(ids[0],ids[1]);
+    const readBiz=()=>mailClient.callTool({name:'read_mail_attachment',arguments:{...bizArgs,attachmentId:ids[1]}});
+    assert.equal((await readBiz()).structuredContent?.sections[0].text,'second');
+    assert.equal((await patch('',false)).status(),200);
+    assert.equal((await patch('',true)).status(),200);
+    assert.equal((await readBiz()).isError,true);
+    await owner.request.delete(mailUrl+'/'+biz.id,{headers:originHeader});
   } finally {await mailClient.close()}
   await page.getByRole('button',{name:'삭제',exact:true}).click();
   await page.getByRole('button',{name:'삭제 확인',exact:true}).click();
@@ -404,8 +443,27 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('button', { name:'문서', exact:true }).click();
   await page.getByRole('button', { name:'이 폴더 연결', exact:true }).click();
   await page.getByRole('button', { name:'budget-personal.txt',exact:true }).waitFor();
+  await page.getByRole('button',{name:'하위 폴더',exact:true}).click();
+  await page.getByRole('button',{name:'budget-provider-only.txt',exact:true}).waitFor();
+  await page.locator('.personal-path .td-drive-trigger').click();
+  const revisit=page.waitForResponse(r=>r.url().includes('/folder?')&&r.request().headers()['x-cibo-folder-preview']==='1',{timeout:5000});
+  await page.getByRole('option',{name:/OneDrive · 문서/}).click();
+  assert.equal((await revisit).headers()['x-cibo-folder-access'],'verified');
+  await page.getByRole('button',{name:'budget-personal.txt',exact:true}).waitFor();
   await db.query('ALTER TABLE personal_drive_connection DROP COLUMN additional_roots, DROP COLUMN recent_uploads, DROP COLUMN recent_trash');
   await migrate(db);
+  const labelApi=origin+'/api/labels';
+  const tag=await (await owner.request.post(labelApi,{headers:{Origin:origin},data:{label:{name:'개발',color:'green',description:'',aliases:[],inherit:true}}})).json();
+  const labelScope='?provider=onedrive&drive='+id+'&root=chosen&item=';
+  const assigned=await owner.request.put(labelApi+'/assignment'+labelScope+'nested',{headers:{Origin:origin},data:{id:tag.id,revision:1,assigned:true}});
+  assert.equal(assigned.status(),200,await assigned.text());
+  assert.equal((await (await owner.request.get(labelApi+labelScope+'provider-only')).json()).labels[0].inherited,true);
+  assert.equal((await owner.request.get(labelApi+labelScope+'wrong-ancestor')).status(),404);
+  const multi=await owner.request.post(labelApi+'/batch'+labelScope+'chosen',{headers:{Origin:origin},data:{items:['inside','nested'],labels:[{id:tag.id,revision:1}]}});
+  assert.equal(multi.status(),200,await multi.text());
+  assert.equal((await multi.json()).added,1);
+  assert.equal((await owner.request.delete(labelApi+'/'+tag.id,{headers:{Origin:origin},data:{revision:1}})).status(),200);
+  assert.equal((await db.query('SELECT count(*)::int n FROM personal_item_label')).rows[0].n,0);
   const opened = await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=inside', { maxRedirects:0 });
   assert.equal(opened.status(), 303);
   assert.equal(opened.headers().location,'https://onedrive.live.com/?id=inside');
@@ -421,7 +479,11 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.deepEqual(await download.body(),docx);
   const outside = await owner.request.get(origin + '/api/personal-drives/' + id + '/open?item=excluded', { maxRedirects:0 });
   assert.equal(outside.status(), 404);
+  const forbiddenPreview = await owner.request.get(origin + '/api/personal-drives/' + id + '/folder?root=chosen&folder=other',{headers:{'X-Cibo-Folder-Preview':'1'}});
+  assert.equal(forbiddenPreview.status(),404);
+  assert.equal(forbiddenPreview.headers()['x-cibo-folder-access'],undefined);
 
+  await checkUploadBatch(page, '파일 업로드', 'personal-drives/' + id + '/upload');
   await page.getByLabel('파일 업로드').setInputFiles({ name:'uploaded.txt', mimeType:'text/plain', buffer:Buffer.from('fixture upload') });
   const failedUpload = page.getByRole('alert').filter({hasText:'업로드 실패'});
   await failedUpload.getByText('파일 · uploaded.txt').waitFor();
@@ -472,7 +534,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByRole('option',{name:/문서/}).click();
   const scopes=page.getByRole('combobox',{name:'파일 검색 범위'});
   assert.equal(await scopes.count(),0);
-  const scopeToggle=page.getByRole('button',{name:'검색 범위',exact:true});
+  const scopeToggle=page.getByRole('button',{name:'검색 필터',exact:true});
   await scopeToggle.click();await scopes.waitFor();await scopeToggle.click();
   const nameButton=page.getByRole('button',{name:'budget-personal.txt',exact:true});
   assert.equal(await nameButton.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
@@ -486,7 +548,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
 
   const newFolder = page.getByRole('button',{name:'새 폴더',exact:true});
   const connectionButton = page.getByRole('button',{name:'연결 정보',exact:true});
-  await page.locator('.pd-tabs + .td-create summary').click();
+  await page.locator('.pd-tabs ~ .td-create summary').click();
   await newFolder.waitFor();
   assert.ok((await newFolder.boundingBox())!.x < (await connectionButton.boundingBox())!.x);
   await newFolder.click();
@@ -515,7 +577,7 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   const photo=page.getByRole('button',{name:'budget-photo.png',exact:true});
   await photo.click();
   const photoDialog=page.getByRole('dialog',{name:'budget-photo.png 미리보기'});
-  await photoDialog.getByRole('img',{name:'budget-photo.png'}).waitFor();
+  await photoDialog.getByRole('img',{name:'budget-photo.png'}).evaluate(image => (image as HTMLImageElement).decode());
   assert.equal(await photoDialog.evaluate(el=>el.clientWidth),page.viewportSize()?.width);
   await photoDialog.getByRole('button',{name:'미리보기 닫기'}).click();
   await page.route(url => url.pathname === '/api/personal-drives/' + id + '/preview' && url.searchParams.get('item') === 'second-file',
@@ -775,8 +837,21 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await nav.getByRole('button', {name:'플러그인', exact:true}).click();
   await page.getByRole('button', {name:'내 연결',exact:true}).click();
   await page.getByRole('button',{name:/^OneDrive · 문서 .* 설정$/}).click();
-  await page.getByRole('button', {name:'삭제',exact:true}).click();
-  await page.getByRole('button', {name:'삭제 확인',exact:true}).click();
+  const settingsButton=(name:string)=>page.getByRole('button',{name,exact:true});
+  const linkDialog=page.getByRole('dialog');
+  const chooseRoot=(name:string)=>linkDialog.getByRole('button',{name,exact:true}).click();
+  await settingsButton('폴더 추가').click();
+  await chooseRoot('보관');await chooseRoot('이 폴더 연결');
+  await settingsButton('보관 연결 변경').click();
+  await chooseRoot('범위 밖');await chooseRoot('이 폴더로 변경');
+  await settingsButton('범위 밖 연결 해제').waitFor();
+  if(process.env.GDRIVE_SCREENSHOTS)await page.screenshot({path:process.env.GDRIVE_SCREENSHOTS+'/onedrive-settings.png'});
+  await settingsButton('범위 밖 연결 해제').click();await chooseRoot('해제 확인');
+  await settingsButton('범위 밖 연결 해제').waitFor({state:'hidden'});
+  assert.equal((await owner.request.get(origin+'/api/personal-drives/'+id+'/folder?root=chosen')).status(),200);
+  assert.equal((await owner.request.get(origin+'/api/personal-drives/'+id+'/folder?root=other')).status(),404);
+  await settingsButton('계정 연결 해제').click();
+  await settingsButton('계정 해제 확인').click();
   await page.getByText('연결된 OneDrive 계정이 없습니다.',{exact:true}).waitFor();
   await nav.getByRole('button',{name:'OneDrive · 문서',exact:true}).waitFor({state:'hidden'});
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/folder')).status(), 404);

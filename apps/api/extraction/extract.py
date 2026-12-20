@@ -165,11 +165,88 @@ def pptx_slides(data):
             yield "page", number, "\n".join(lines)
 
 
+def office_attachment(data, extension):
+    # Never load external relationships, execute formulas, or expand archives on disk.
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        remaining = MAX_INPUT
+
+        def xml(path):
+            nonlocal remaining
+            info = archive.getinfo(path)
+            remaining -= info.file_size
+            if remaining < 0 or info.file_size > MAX_XML:
+                raise DocumentError("첨부 문서의 압축 해제 범위를 초과했습니다.")
+            return ET.fromstring(archive.read(info), forbid_dtd=True)
+
+        if extension == ".hwpx":
+            sections = sorted(
+                (int(m[1]), name) for name in archive.namelist()
+                if (m := re.fullmatch(r"Contents/section([0-9]+)\.xml", name))
+            )
+            number = 0
+            for _, name in sections:
+                for para in xml(name).iterfind(".//{*}p"):
+                    number += 1
+                    yield "paragraph", number, "".join(t.text or "" for t in para.findall("./{*}run/{*}t"))
+            return
+
+        def string(node):
+            return "".join(t.text or "" for t in node.findall(".//{*}t"))
+
+        strings = []
+        if "xl/sharedStrings.xml" in archive.namelist():
+            strings = [string(n) for n in xml("xl/sharedStrings.xml").findall("{*}si")]
+        targets = {}
+        for rel in xml("xl/_rels/workbook.xml.rels"):
+            target = rel.get("Target", "").removeprefix("/xl/")
+            if rel.get("TargetMode", "Internal") == "Internal" and re.fullmatch(r"worksheets/[^/\\]+\.xml", target):
+                targets[rel.get("Id")] = "xl/" + target
+        for sheet in xml("xl/workbook.xml").findall("./{*}sheets/{*}sheet"):
+            rid = next((v for k, v in sheet.attrib.items() if k.endswith("}id")), None)
+            if sheet.get("state", "visible") != "visible" or rid not in targets:
+                continue
+            worksheet = xml(targets[rid])
+            hidden = [(int(col.get("min")), int(col.get("max")))
+                      for col in worksheet.findall("./{*}cols/{*}col")
+                      if col.get("hidden") in ("1", "true")]
+            for row in worksheet.findall("./{*}sheetData/{*}row"):
+                if row.get("hidden") in ("1", "true"):
+                    continue
+                fields = []
+                for cell in row.findall("{*}c"):
+                    if hidden:
+                        column = 0
+                        for char in cell.get("r", ""):
+                            if not "A" <= char <= "Z":
+                                break
+                            column = column * 26 + ord(char) - 64
+                        if any(low <= column <= high for low, high in hidden):
+                            continue
+                    value = cell.findtext("{*}v") or ""
+                    if cell.get("t") == "s":
+                        value = strings[int(value)]
+                    elif cell.get("t") == "inlineStr":
+                        value = string(cell)
+                    if value:
+                        fields.append(cell.get("r", "") + "=" + value)
+                if fields:
+                    yield "line", int(row.get("r", "1")), "[" + sheet.get("name", "") + "] " + " | ".join(fields)
+
+
 def locations(data, extension, use_pypdf=False):
     if extension == ".epub":
         yield from chapters(data)
     elif extension == ".pdf":
         yield from (pypdf_locations(data) if use_pypdf else pdfium_locations(data))
+    elif extension in (".xlsx", ".xlsm", ".hwpx"):
+        if data.startswith(bytes.fromhex("d0cf11e0a1b11ae1")) and all(
+            field.encode("utf-16le") in data for field in ("EncryptedPackage", "EncryptionInfo")
+        ):
+            raise DocumentError("암호화된 문서입니다.")
+        with zipfile.ZipFile(io.BytesIO(data)) as container:
+            if any(entry.flag_bits & 1 for entry in container.infolist()):
+                raise DocumentError("암호화된 문서입니다.")
+        yield from office_attachment(data, extension)
     elif extension == ".pptx":
         yield from pptx_slides(data)
     elif extension == ".docx":
@@ -198,7 +275,7 @@ def locations(data, extension, use_pypdf=False):
                 elif node.tag in (namespace + "br", namespace + "cr"):
                     parts.append("\n")
             yield "paragraph", number, "".join(parts)
-    elif extension in (".txt", ".md"):
+    elif extension in (".txt", ".md", ".csv"):
         encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
         try:
             text = data.decode(encoding)

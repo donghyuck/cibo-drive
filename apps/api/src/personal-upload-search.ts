@@ -47,7 +47,7 @@ export async function recentPersonalUploadMatches(db: Pool, accountId: string, n
       JOIN user_acnt account ON account.acnt_idntfr=p.account_id AND account.acnt_stts_cd='active'
       CROSS JOIN LATERAL jsonb_to_recordset(p.recent_uploads)
         AS upload(root_id text, item_id text, folded_name text, uploaded_at timestamptz, parent_id text)
-      WHERE p.account_id=$1 AND upload.uploaded_at > statement_timestamp() - interval '7 days'
+      WHERE p.account_id=$1 AND p.provider='onedrive' AND upload.uploaded_at > statement_timestamp() - interval '7 days'
         AND strpos(upload.folded_name, $2) > 0
         AND (upload.root_id=p.root_id OR p.additional_roots @> jsonb_build_array(jsonb_build_object('id', upload.root_id)))
     ) matches WHERE rank <= 20 ORDER BY connection_id, root_id, rank`, [accountId, nameQuery]);

@@ -8,8 +8,10 @@ type Connection = {
   name: string;
   expires_at: string;
   oauth?: boolean;
+  originals?: boolean;
 };
 export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; spaceId: number | null }) {
+  const [approveOriginals, setApproveOriginals] = useState(false);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [name, setName] = useState(''),
     [secret, setSecret] = useState(''),
@@ -45,7 +47,7 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
   }
   return (
     <section className="admin mcp-connections">
-      <h1>MCP 연결</h1>
+      <h1>AI Agent 연결</h1>
       <p>
         MCP를 지원하는 앱에서 내 문서 공간을 검색하고 파일 본문과 출처를 읽을 수
         있습니다.
@@ -56,7 +58,7 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
       <details className="mcp-help">
         <summary>폴더 생성 및 파일 업로드 승인</summary>
         <p>편집자와 관리자는 별도 OAuth 연결에서 <code>documents:read documents:write</code>를 요청한 뒤 쓰기 동의란을 선택하세요. 기존 읽기 연결은 계속 사용할 수 있습니다.</p>
-        <p>쓰기 연결은 아래 목록에서 개별 해제할 수 있습니다. 업로드에는 원본 파일을 읽어 HTTPS로 전송할 수 있는 클라이언트가 필요합니다.</p>
+        <p>원본이 필요하면 연결 승인 시 원본 다운로드를 허용하세요. 모든 형식의 파일을 주고받으려면 HTTPS로 직접 다운로드·업로드할 수 있는 앱이 필요합니다.</p>
       </details>
       <details className="mcp-help">
         <summary>ChatGPT · Claude · Gemini CLI 연결</summary>
@@ -146,11 +148,12 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
                   void action(async () => {
                     const result = await post('mcp-tokens', {
                       spaceId,
-                      name: name.trim(),
+                      name: name.trim(), approveOriginals,
                     });
                     setSecret(result.token);
                     setSecretId(result.id);
                     setName('');
+                    setApproveOriginals(false);
                     await refresh();
                   });
                 }}
@@ -165,6 +168,7 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
                     onChange={(e) => setName(e.target.value)}
                   />
                 </label>
+                <label><input type="checkbox" checked={approveOriginals} onChange={e => setApproveOriginals(e.target.checked)} />팀 문서의 원본 파일 다운로드 허용 (모든 형식)</label>
                 <button className="primary" disabled={busy || !name.trim()}>
                   읽기 전용 토큰 발급
                 </button>
@@ -262,7 +266,7 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
               <div>
                 <strong>{c.name}</strong>
                 <small>
-                  {c.oauth ? '브라우저 로그인' : '수동 토큰'} ·{' '}
+                  {c.oauth ? '브라우저 로그인' : '수동 토큰'}{c.originals && ' · 원본 다운로드 허용'} ·{' '}
                   {new Date(c.expires_at).toLocaleDateString('ko-KR')}{' '}
                   {c.oauth ? '미사용 시 만료' : '만료'}
                 </small>

@@ -24,6 +24,18 @@ function address(value: string) {
   catch { throw new HttpError(400, '계정 정보나 쿼리 문자열이 없는 HTTPS SVN 주소를 입력하세요.'); }
 }
 
+export async function personalSvnCredentials({db,serverEnv=process.env}:Pick<Settings,'db'|'serverEnv'>,id:string, account:string) {
+    const { rows: [row] } = await db.query<Connection>(
+      'SELECT ' + fields + ', sealed_password FROM personal_svn_connection WHERE id=$1 AND account_id=$2',
+      [id, account],
+    );
+    if (!row) throw new HttpError(404, 'SVN 연결을 찾을 수 없습니다.');
+    let password: string;
+    try { password = z.string().parse(openSecret(serverEnv, context(account, row), row.sealed_password)); }
+    catch { throw new HttpError(503, '저장된 SVN 인증 정보를 열 수 없습니다. 연결을 다시 등록하세요.'); }
+    return {row,password};
+  }
+
 export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|'serverEnv'>, readDirectories = listSvnDirectories) {
   const configured = /^[a-f0-9]{64}$/i.test(serverEnv.CIBO_STORAGE_MASTER_KEY ?? '');
   const read = createSvnHistory();
@@ -75,17 +87,7 @@ export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|
     if (!rows.length) throw new HttpError(409, '이미 연결된 SVN 경로와 계정입니다.');
     res.status(201).json(rows[0]);
   });
-  async function credentials(id:string, account:string) {
-    const { rows: [row] } = await db.query<Connection>(
-      'SELECT ' + fields + ', sealed_password FROM personal_svn_connection WHERE id=$1 AND account_id=$2',
-      [id, account],
-    );
-    if (!row) throw new HttpError(404, 'SVN 연결을 찾을 수 없습니다.');
-    let password: string;
-    try { password = z.string().parse(openSecret(serverEnv, context(account, row), row.sealed_password)); }
-    catch { throw new HttpError(503, '저장된 SVN 인증 정보를 열 수 없습니다. 연결을 다시 등록하세요.'); }
-    return {row,password};
-  }
+  const credentials=(id:string,account:string)=>personalSvnCredentials({db,serverEnv},id,account);
   router.get('/:id/directories',async(req,res)=>{
     requireConfig();
     const id=connectionId(req.params.id),account=owner(res);
@@ -97,7 +99,7 @@ export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|
       throw new HttpError(404,'SVN 연결이 해제되었습니다.');
     res.json({path,directories});
   });
-  const policyInput=z.object({connectionId:z.uuid(),path:z.string().max(2048),create:z.boolean(),update:z.boolean(),delete:z.boolean()}).strict();
+  const policyInput=z.object({connectionId:z.uuid(),path:z.string().max(2048),create:z.boolean(),update:z.boolean(),delete:z.boolean(),push:z.object({create:z.boolean(),update:z.boolean(),delete:z.boolean()}).strict().optional()}).strict();
   function team(res:express.Response):number {
     const user=res.locals.user;
     if(!user.space_id||!['editor','admin'].includes(user.role))throw new HttpError(403,'팀 폴더 편집 권한이 필요합니다.');
@@ -106,7 +108,8 @@ export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|
   router.get('/folders/:folderId/settings',async(req,res)=>{
     const space=team(res),id=connectionId(req.params.folderId);
     await folder(db,id,space);
-    const {rows}=await db.query(`SELECT p.connection_id AS "connectionId",p.directory AS path,c.address,p.allow_create AS create,p.allow_update AS update,p.allow_delete AS delete
+    const {rows}=await db.query(`SELECT p.connection_id AS "connectionId",p.directory AS path,c.address,p.allow_create AS create,p.allow_update AS update,p.allow_delete AS delete,
+      jsonb_build_object('create',p.push_create,'update',p.push_update,'delete',p.push_delete) AS push
       FROM svn_folder_policy p JOIN personal_svn_connection c ON c.id=p.connection_id
       WHERE p.folder_id=$1 AND p.space_id=$2 AND c.account_id=$3`,[id,space,owner(res)]);
     res.json({settings:rows[0]??null});
@@ -119,6 +122,8 @@ export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|
     const input=parsed.data;
     const {row,password}=await credentials(input.connectionId,account);
     await folder(db,destination,space);
+    if(input.push&&Object.values(input.push).some(Boolean)&&!(serverEnv.CIBO_SVN_COMMIT_ORIGINS??'').split(',').includes(new URL(row.address).origin))
+      throw new HttpError(403,'서버에서 허용한 SVN 주소만 커밋 권한을 설정할 수 있습니다.');
     const before=await db.query('SELECT connection_id,directory FROM svn_folder_policy WHERE folder_id=$1 AND space_id=$2',[destination,space]);
     const checkTarget=(existing:{connection_id:string;directory:string}|undefined)=>{
       if(!existing)return;
@@ -157,8 +162,13 @@ export function personalSvn({ db, serverEnv = process.env }: Pick<Settings,'db'|
         throw new HttpError(409,'다른 연결이 설정된 폴더입니다.');
       if(!existing.rowCount && (await client.query('SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL LIMIT 1',[id])).rowCount)
         throw new HttpError(409,'최초 연결은 빈 폴더에서 설정하세요.');
-      await client.query(`INSERT INTO svn_folder_policy(folder_id,space_id,connection_id,directory,allow_create,allow_update,allow_delete)
-        VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(folder_id) DO UPDATE SET allow_create=excluded.allow_create,allow_update=excluded.allow_update,allow_delete=excluded.allow_delete`,[id,space,input.connectionId,input.path,input.create,input.update,input.delete]);
+      if((await client.query("SELECT 1 FROM svn_commit_review WHERE folder_id=$1 AND status IN ('running','uncertain')",[id])).rowCount)
+        throw new HttpError(409,'진행 중인 커밋의 결과를 먼저 확인하세요.');
+      await client.query(`INSERT INTO svn_folder_policy(folder_id,space_id,connection_id,directory,allow_create,allow_update,allow_delete,push_create,push_update,push_delete)
+        VALUES($1,$2,$3,$4,$5,$6,$7,coalesce($8,false),coalesce($9,false),coalesce($10,false))
+        ON CONFLICT(folder_id) DO UPDATE SET allow_create=excluded.allow_create,allow_update=excluded.allow_update,allow_delete=excluded.allow_delete,
+        push_create=coalesce($8,svn_folder_policy.push_create),push_update=coalesce($9,svn_folder_policy.push_update),push_delete=coalesce($10,svn_folder_policy.push_delete)`,
+        [id,space,input.connectionId,input.path,input.create,input.update,input.delete,input.push?.create,input.push?.update,input.push?.delete]);
       return id;
     });
     res.status(importChild?201:200).json({folderId,settings:{...input,address:row.address}});

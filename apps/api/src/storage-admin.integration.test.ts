@@ -1,3 +1,4 @@
+import {checkUploadBatch} from './upload-batch.fixture.test.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { once } from 'node:events';
@@ -522,6 +523,7 @@ test(
       .getByRole('heading', { name: root.name, level: 1, exact: true })
       .waitFor();
     await page.getByRole('status', { name: '폴더를 불러오는 중…' }).waitFor({ state: 'hidden' });
+    await checkUploadBatch(page, '업로드할 파일', 'files');
     const upload = page.waitForResponse(
       (r) =>
         r.request().method() === 'POST' &&
@@ -608,6 +610,9 @@ test(
         .waitFor();
       await original.close();
 
+      await db.query(`INSERT INTO ai_folder_policy(folder_id,space_id,mode,allow_create,allow_update,allow_delete)
+      SELECT artcl_idntfr,doc_space_idntfr,'work',true,true,true FROM doc_artcl
+      WHERE up_artcl_idntfr IS NULL AND doc_space_idntfr=1`);
       async function reserve(name: string, text: string, parentId?: string) {
         const ticket = await mcp.callTool({
           name: 'prepare_file_upload',

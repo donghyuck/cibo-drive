@@ -51,6 +51,8 @@ export function embeddingKeyAdmin(db: pg.Pool, env: NodeJS.ProcessEnv) {
   });
   router.post('/', async (req, res) => {
     requireMasterKey(env);
+    if((await db.query("SELECT 1 FROM model_setting WHERE kind='embedding'")).rowCount)
+      throw new HttpError(409,'AI 모델 설정에서 임베딩 키를 변경하세요.');
     const key = req.body?.key;
     if (model !== 'text-embedding-3-small' || dimensions !== 1536)
       throw new HttpError(409, '서버의 임베딩 모델과 차원을 확인하세요.');

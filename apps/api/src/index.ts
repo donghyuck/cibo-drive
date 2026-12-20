@@ -1,13 +1,13 @@
-import { currentEmbeddingKey } from './embedding-key.js';
-import { recordUsage } from './embedding-usage.js';
+import {configuredEmbeddings} from './model-settings.js';
+
 import { oauthDiscovery } from './mcp-oauth.js';
-import { embeddingProvider, startIndexing } from './embeddings.js';
+import { startIndexing } from './embeddings.js';
 import { fillMissingFileSizes } from './file-sizes.js';
 import pg from 'pg';
 import { runExtraction } from './document-text.js';
 import { objectStorage } from './object-storage.js';
 import { migrate } from './database.js';
-import { driveRouter, googleVerifier } from './drive.js';
+import { driveRouter, googleVerifier, type Settings } from './drive.js';
 import { createApp } from './app.js';
 
 const enableLocalMcp = process.env.CIBO_ENABLE_LOCAL_MCP === 'true';
@@ -32,23 +32,16 @@ if (process.env.DATABASE_URL) {
   );
   const origin = env.CIBO_WEB_ORIGIN ?? 'http://127.0.0.1:3000';
   app.use('/.well-known', oauthDiscovery(origin));
-  const provider = embeddingProvider(env, (usage) => recordUsage(db, usage), currentEmbeddingKey(db,env));
-  if (provider) startIndexing(db, provider);
+  const settings:Settings={
+    db,...storage,origin,clientId:env.GOOGLE_CLIENT_ID??'',backupDirectory:env.CIBO_BACKUP_SETTINGS_DIR,
+    masterSubject:env.CIBO_MASTER_GOOGLE_SUB??'',verify:googleVerifier(env.GOOGLE_CLIENT_ID??''),
+  };
+  try{settings.embeddings=await configuredEmbeddings(db,env)}
+  catch{console.error('Embedding configuration is invalid. Indexing paused.')}
+  startIndexing(db,()=>settings.embeddings);
   if (env.CIBO_INLINE_EXTRACTION !== 'false')
     void runExtraction(db, storage, { ref: false });
-  app.use(
-    '/api',
-    driveRouter({
-      embeddings: provider,
-      db,
-      ...storage,
-      origin,
-      clientId: env.GOOGLE_CLIENT_ID ?? '',
-      backupDirectory: env.CIBO_BACKUP_SETTINGS_DIR,
-      masterSubject: env.CIBO_MASTER_GOOGLE_SUB ?? '',
-      verify: googleVerifier(env.GOOGLE_CLIENT_ID ?? ''),
-    }),
-  );
+  app.use('/api',driveRouter(settings));
 } else {
   app.use('/api', (_req, res) =>
     res.status(503).json({ error: '데이터베이스 설정이 필요합니다.' }),

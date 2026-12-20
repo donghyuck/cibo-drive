@@ -1,0 +1,4 @@
+interface:
+  display_name: "메일과 팀 문서 대조"
+  short_description: "메일 본문 및 첨부의 요청과 팀 문서의 관련 조항을 대조하고 출처를 표시합니다."
+  default_prompt: "$compare-mail-and-documents 스킬로 메일에서 받은 검수 요청이 팀 문서에 반영됐는지 확인하고 두 출처를 표시해줘."

@@ -1,0 +1,271 @@
+import { DriveFolderIcon } from './drive-folder-icon';
+import { useEffect, useState } from 'react';
+import { GitBranch } from 'lucide-react';
+import { api, post } from './drive-api';
+import { useDriveLocale } from './drive-language';
+import { SettingSwitch } from './setting-switch';
+import { PluginConnectDialog } from './plugin-directory';
+
+type Binding = {
+  id: string;
+  root: string;
+  rootName: string;
+  folderName: string | null;
+  directory: string;
+  address: string;
+  reviewEnabled: boolean;
+};
+
+export function GoogleReviewSwitch({
+  path,
+  root,
+  id,
+  name,
+  enabled,
+  changed,
+  inherited = false,
+  detail,
+}: {
+  path: string;
+  root: string;
+  id: string;
+  name: string;
+  enabled: boolean;
+  changed: (enabled: boolean) => void;
+  inherited?: boolean;
+  detail?: string;
+}) {
+  const { label } = useDriveLocale();
+  const [confirm, setConfirm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const title = label('에이전트 검토', 'Agent review');
+  async function save(next: boolean) {
+    if (inherited || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const result = await post(
+        path + '/svn/' + id + '/review-access?' + new URLSearchParams({ root }),
+        { enabled: next },
+      );
+      changed(result.enabled);
+      setConfirm(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  function close() {
+    if (!saving) {
+      setConfirm(false);
+      setError('');
+    }
+  }
+  return (
+    <>
+      <SettingSwitch
+        className={'svn-review-switch' + (detail ? '' : ' compact-review')}
+        label={
+          detail ? (
+            <span className="review-folder-name">
+              <DriveFolderIcon size={19} />
+              {name}
+            </span>
+          ) : (
+            title
+          )
+        }
+        description={
+          detail ??
+          (inherited
+            ? label('상위 폴더에서 관리', 'Managed by parent folder')
+            : name)
+        }
+        aria-label={detail ? name + ' · ' + title : title}
+        aria-busy={saving}
+        checked={enabled}
+        disabled={inherited || saving}
+        onChange={(event) => {
+          if (event.target.checked) {
+            setError('');
+            setConfirm(true);
+          } else void save(false);
+        }}
+      />
+      {!confirm && error && <small role="alert">{error}</small>}
+      {confirm && (
+        <PluginConnectDialog
+          title={label('에이전트 검토 허용', 'Allow agent review')}
+          icon={<GitBranch size={18} />}
+          busy={saving}
+          onClose={close}
+        >
+          <div className="folder-link-current review-access-copy">
+            <strong>{name}</strong>
+            {detail && <small>{detail}</small>}
+            <p>
+              {label(
+                '내 계정의 모든 Cibo Drive MCP 연결에서 이 폴더와 하위 항목의 경로, 변경 상태와 사유를 조회할 수 있습니다. 파일 본문은 전달하지 않습니다. 커밋이 허용된 연결에서는 에이전트가 승인 링크를 만들 수 있으며, 본인이 웹에서 승인해야 SVN으로 전송됩니다.',
+                'All Cibo Drive MCP connections on your account can review paths, changes and reasons in this folder and its subfolders. No file contents are shared. For enabled repositories, an agent can request a commit. Only your approval on this site starts submission.',
+              )}
+            </p>
+          </div>
+          {error && <p role="alert">{error}</p>}
+          <footer className="folder-link-buttons">
+            <button type="button" disabled={saving} onClick={close}>
+              {label('취소', 'Cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              className="primary"
+              onClick={() => void save(true)}
+            >
+              {label('검토 허용', 'Allow review')}
+            </button>
+          </footer>
+        </PluginConnectDialog>
+      )}
+    </>
+  );
+}
+
+export function GoogleReviewSettings({ path }: { path: string }) {
+  const { label } = useDriveLocale();
+  const [access,setAccess]=useState<Binding>();
+  const [bindings, setBindings] = useState<Binding[]>();
+  const [retry, setRetry] = useState(0);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    setError('');
+    api(path + '/svn', { signal: controller.signal })
+      .then((result) => {
+        if (!controller.signal.aborted) setBindings(result.bindings);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e.message);
+      });
+    return () => controller.abort();
+  }, [path, retry]);
+  if (bindings?.length === 0) return null;
+  return (
+    <section className="plugin-settings-section svn-review-settings">
+      {access&&<GoogleCommitAccess path={path} root={access.root} id={access.id}
+        name={access.folderName??access.rootName} close={()=>setAccess(undefined)} changed={()=>setRetry(n=>n+1)}/>}
+      <header>
+        <h3>{label('SVN 연결 폴더', 'SVN folders')}</h3>
+        <span>{label('에이전트 검토', 'Agent review')}</span>
+      </header>
+      {error ? (
+        <p role="alert">
+          {error}{' '}
+          <button type="button" onClick={() => setRetry((n) => n + 1)}>
+            {label('다시 시도', 'Retry')}
+          </button>
+        </p>
+      ) : !bindings ? (
+        <small>{label('연결 폴더 확인 중…', 'Checking linked folders…')}</small>
+      ) : (
+        <ul>
+          {bindings.map((b) => (
+            <li key={b.id}>
+              <GoogleReviewSwitch
+                path={path}
+                root={b.root}
+                id={b.id}
+                enabled={b.reviewEnabled}
+                name={
+                  b.folderName ??
+                  label('폴더 이름 확인 불가', 'Folder name unavailable')
+                }
+                detail={
+                  (b.rootName === b.folderName ? '' : b.rootName + ' · ') +
+                  [b.address.replace(/\/$/, ''), b.directory]
+                    .filter(Boolean)
+                    .join('/')
+                }
+                changed={(value) =>
+                  setBindings((old) =>
+                    old?.map((item) =>
+                      item.id === b.id
+                        ? { ...item, reviewEnabled: value }
+                        : item,
+                    ),
+                  )
+                }
+              />
+              <button className="commit-access-link" type="button" onClick={()=>setAccess(b)}>SVN 커밋 권한</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <small>
+        {label(
+          '허용한 폴더와 하위 항목의 변경 사항만 검토합니다. 해제해도 SVN 연결은 유지됩니다.',
+          'Review changes in allowed folders and their subfolders only. Turning off review keeps the SVN connection.',
+        )}
+      </small>
+    </section>
+  );
+}
+
+type CommitAccess = {
+  enabled: boolean;
+  version: string;
+  author: string;
+  address: string;
+  directory: string;
+};
+
+export function GoogleCommitAccess({path,root,id,name,close,changed}:{
+  path:string;root:string;id:string;name:string;close:()=>void;changed:()=>void;
+}) {
+  const url=path+'/svn/'+id+'/commit-access?'+new URLSearchParams({root});
+  const [data,setData]=useState<CommitAccess>();
+  const [enabled,toggle]=useState(false);
+  const [saving,setSaving]=useState(false);
+  const [error,fail]=useState('');
+  const [attempt,retry]=useState(0);
+  useEffect(()=>{
+    const controller=new AbortController();
+    fail('');
+    setData(undefined);
+    api(url,{signal:controller.signal}).then((value:CommitAccess)=>{
+      if(!controller.signal.aborted){setData(value);toggle(value.enabled)}
+    }).catch(e=>{if(!controller.signal.aborted)fail(e.message)});
+    return ()=>controller.abort();
+  },[url,attempt]);
+  async function save(){
+    if(!data || saving || data.enabled===enabled)return;
+    setSaving(true);
+    try{
+      await post(url,{enabled,version:data.version});
+      close();
+      changed();
+    }catch(e){fail((e as Error).message);setSaving(false)}
+  }
+  return <PluginConnectDialog title="SVN 커밋 권한" icon={<GitBranch size={24}/>} busy={saving} onClose={close}>
+    <div className="google-commit-access">
+      <strong>{name}</strong>
+      {data && <>
+        <small>{[data.address.replace(/\/$/,''),data.directory].filter(Boolean).join('/')}</small>
+        <small>SVN 계정 · {data.author}</small>
+        <SettingSwitch label="이 프로젝트의 SVN 커밋 허용" checked={enabled}
+          description="연결된 폴더와 모든 하위 폴더에 적용됩니다."
+          disabled={saving||!!error} onChange={e=>toggle(e.target.checked)}/>
+        <p>직접 승인한 변경만 내 SVN 계정으로 전송합니다. 에이전트 조회와 SVN에서 받기는 별도로 관리합니다.</p>
+      </>}
+      {!data&&!error&&<p role="status">SVN 저장소 확인 중…</p>}
+      {error&&<p role="alert">{error}</p>}
+      <footer className="folder-link-buttons">
+        <button type="button" disabled={saving} onClick={close}>취소</button>
+        {error?<button type="button" onClick={()=>retry(n=>n+1)}>다시 확인</button>:
+        <button type="button" className="primary" disabled={!data||enabled===data.enabled||saving}
+          onClick={()=>void save()}>{saving?'저장 중…':'권한 저장'}</button>}
+      </footer>
+    </div>
+  </PluginConnectDialog>
+}

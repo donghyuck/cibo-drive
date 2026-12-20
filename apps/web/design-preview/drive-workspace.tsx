@@ -4,6 +4,7 @@ import {runUploadDemo,waitForPreview} from './upload-demo';
 import {UploadProgressButton} from '../app/upload-progress-button';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {api,filePreviewUrl,uploadFile} from '../app/drive-api';
+import {uploadBatch,type UploadIssue,type UploadStep} from '../app/upload-batch';
 import {UploadFeedback} from '../app/upload-feedback';
 import {RecentDocumentTable} from '../app/recent-document-table';
 import {recentDocuments,type AvailableRecentFile} from '../app/recent-documents';
@@ -18,7 +19,7 @@ import type {StorageRoot} from '../app/storage-settings';
 import docs from './documents.json';
 import {designPreview,locations,makeLocation,markRecent,originFor,pathFor,recentIds,save,saved,sourceUrl} from './locations';
 
-export type PersonalHomeRoot = {id:string; connectionId:string; folderId:string; name:string};
+export type PersonalHomeRoot = {provider?:'google'|'onedrive'|'mybox';id:string; connectionId:string; folderId:string; name:string};
 type HomeHit = FolderPath & {id:string; name:string; folder?:boolean; href?:string};
 
 export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,personalRoots=[],recentScope,onOpenRecent}:{
@@ -29,6 +30,8 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
   const dialog=useRef<HTMLDialogElement>(null);
   const [destination,setDestination]=useState('');
   const [queuedFiles,setQueuedFiles]=useState<File[]>([]);
+  const [step,setStep]=useState<UploadStep>();
+  const [issues,setIssues]=useState<UploadIssue[]>([]);
   const [uploading,setUploading]=useState(false);
   const [slowDemo,setSlowDemo]=useState(false);
   const [uploadProgress,setUploadProgress]=useState<number>();
@@ -42,7 +45,7 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
   const term=query.trim().toLocaleLowerCase();
   const connected = designPreview ? locations().filter(location => roots.some(root => root.id === location.id)) : [
     ...roots.map(root=>({...root,personal:false,agent:false})),
-    ...personalRoots.map(root=>makeLocation(root.id,root.name,'OneDrive',true,false)),
+    ...personalRoots.map(root=>makeLocation(root.id,root.name,root.provider==='mybox'?'MYBOX':root.provider==='google'?'Google Drive':'OneDrive',true,false)),
   ];
   const [liveHits,setLiveHits]=useState<HomeHit[]>([]);
   const [searchError,setSearchError]=useState('');
@@ -68,7 +71,7 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
         }
         await Promise.all([
           roots.length ? collect('팀 드라이브', api('search?' + q,{signal})) : undefined,
-          personalRoots.length ? collect('OneDrive', api('personal-drives/search?' + new URLSearchParams({q:term.slice(0,200)}),{signal})
+          personalRoots.some(root=>(root.provider??'onedrive')==='onedrive') ? collect('OneDrive', api('personal-drives/search?' + new URLSearchParams({q:term.slice(0,200)}),{signal})
             .then((response:{results:HomeHit[]; failures:{source:string;reason:string}[]}) => {
               if (!signal.aborted && response.failures.length)
                 setSearchError(previous => [previous,...response.failures.map(failure=>failure.source + ' · ' + failure.reason)].filter(Boolean).join(' / '));
@@ -82,7 +85,7 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
       }
     },250);
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[term,roots.length,personalRoots.length]);
+  },[term,roots.length,personalRoots.length,personalRoots.some(root=>(root.provider??'onedrive')==='onedrive')]);
   const [liveRecent]=useState(()=>recentScope ? recentDocuments(recentScope) : []);
 
   const groups = [
@@ -100,31 +103,38 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
     if(dialog.current?.open) return;
     setDestination('');dialog.current?.showModal();
   }
-  const canUpload=connected.some(row=>row.personal || writable);
+  const acceptsUpload=(row:{personal:boolean;provider:string|null})=>row.personal?row.provider!=='Google Drive':writable;
+  const canUpload=connected.some(acceptsUpload);
   const fileDrop=useFileDrop(canUpload && !uploading, chooseUpload);
   async function upload(files:File[]) {
-    const target = connected.find(row=>row.id===destination && (writable || row.personal));
+    const target = connected.find(row=>row.id===destination && acceptsUpload(row));
     if(!target || !files.length || uploadLock.current) return;
     setQueuedFiles(files);
     uploadLock.current=true;
-    setUploading(true);setError('');setUploadProgress(undefined);
+    setUploading(true);setIssues([]);setStep(undefined);setError('');setUploadProgress(undefined);
     try {
       const personal = personalRoots.find(row=>row.id===destination);
       const limit = designPreview ? 64 : personal ? 16 : (await api('upload-policy')).limitMiB;
       if(designPreview && slowDemo) await runUploadDemo(setUploadProgress);
       let searchDelayed = false;
-      for(const [index,file] of files.entries()) {
+      const failed = await uploadBatch(files,setStep,async file => {
         if (!designPreview) setUploadProgress(undefined);
         if(file.size>limit*1024*1024) throw new Error(`파일당 최대 ${limit} MiB까지 올릴 수 있습니다.`);
         const query = personal ? new URLSearchParams({name:file.name,folder:personal.folderId,root:personal.folderId})
           : new URLSearchParams({parent:destination,name:file.name});
-        const path = personal ? 'personal-drives/' + personal.connectionId + '/upload?' + query : 'files?' + query;
+        const path = personal ? 'personal-drives/' + (personal.provider==='mybox'?'mybox/':'') + personal.connectionId + '/upload?' + query : 'files?' + query;
         if(designPreview) await api(path,{method:'POST',body:file});
         else {
           const uploaded = await uploadFile(path,file,setUploadProgress);
           if (uploaded?.immediatelySearchable === false) searchDelayed = true;
         }
-        setQueuedFiles(files.slice(index+1));
+      });
+      setQueuedFiles(failed.map(issue=>issue.file));
+      if (failed.length) {
+        setIssues(failed);
+        setError(failed[0].message);
+        if(failed.length < files.length) notify({message:(files.length-failed.length)+'개 파일을 업로드했습니다.'});
+        return;
       }
       if(designPreview && slowDemo) {
         setUploadProgress(100);
@@ -155,7 +165,7 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
             <StorageProviderIcon provider={row.provider}/>
             <div className="drive-overview-identity">
               <button type="button" className="drive-overview-open" onClick={()=>onRoot(row.id)}>{row.name}<ChevronRight size={16}/></button>
-              <small>{group.personal ? 'Microsoft OneDrive' : storageProvider(row.provider).name}</small>
+              <small>{group.personal ? row.provider==='MYBOX'?'NAVER MYBOX':row.provider==='Google Drive'?'Google Drive':'Microsoft OneDrive' : storageProvider(row.provider).name}</small>
               {designPreview && <StorageUsage capacity={sampleStorageCapacity[row.id]} scope={group.personal ? 'Microsoft 계정 용량 · 샘플' : 'Cibo 관리 파일 · 샘플'}/>}
             </div>
             <button type="button" className="drive-overview-pin" aria-pressed={pins.includes(row.id)} aria-label={row.name+' 즐겨찾기'} onClick={()=>toggle(row.id)}><Pin size={16}/></button>
@@ -180,7 +190,7 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
       </>}
     <dialog className="ux-dialog" ref={dialog} aria-labelledby="home-upload-title" onCancel={event=>{if(uploadLock.current)event.preventDefault();}}><h2 id="home-upload-title">업로드 위치 선택</h2>
     {!!queuedFiles.length && <p>{queuedFiles.length}개 파일 · {queuedFiles[0].name}{queuedFiles.length>1 ? ' 외 ' + (queuedFiles.length-1) + '개' : ''}</p>}
-    {groups.map(group=><section key={group.title}><h3>{group.title}</h3>{group.rows.filter(row=>row.personal || writable).map(row=><div className="ux-row" key={row.id}>
+    {groups.map(group=><section key={group.title}><h3>{group.title}</h3>{group.rows.filter(acceptsUpload).map(row=><div className="ux-row" key={row.id}>
       <button type="button" disabled={uploading || Boolean(error)} aria-pressed={destination===row.id} onClick={()=>setDestination(row.id)}>{group.personal?<Cloud/>:<Database/>}{row.name}{destination===row.id&&<Check/>}</button>
     </div>)}</section>)}
     {designPreview && <><p>프리뷰에서는 파일 이름과 크기만 이 브라우저에 기록합니다.</p>
@@ -195,8 +205,8 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
       event.target.value='';
       void upload(files);
     }}/>
-    {!designPreview && <UploadFeedback failure={error && queuedFiles[0] ? {
-      file:queuedFiles[0],target:connected.find(row=>row.id===destination)?.name ?? '',message:error,
+    {!designPreview && <UploadFeedback step={step} failure={error && queuedFiles[0] ? {
+      issues:issues.length ? issues : queuedFiles.map(file=>({file,message:error})),target:connected.find(row=>row.id===destination)?.name ?? '',
     } : null} progress={uploadProgress} busy={uploading} retry={()=>void upload(queuedFiles)} dismiss={()=>setError('')}/>}
     {designPreview && error && <p role="alert">{error}</p>}
     <footer>

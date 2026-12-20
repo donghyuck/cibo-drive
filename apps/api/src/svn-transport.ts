@@ -58,7 +58,7 @@ export async function requestSvnHistory(
       method: options.method ?? 'REPORT',
       hostname: destination,
       port: url.port || 443,
-      path: url.pathname,
+      path: url.pathname + url.search,
       servername: isIP(hostname) ? undefined : hostname,
       rejectUnauthorized: true,
       checkServerIdentity: (_name, cert) => checkServerIdentity(hostname, cert),
@@ -77,7 +77,7 @@ export async function requestSvnHistory(
         reject(new HttpError(502, 'SVN 서버가 지원하지 않는 압축 형식으로 응답했습니다.'));
         return;
       }
-      resolve(new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, { status, headers:response.headers.etag?{etag:response.headers.etag}:{} }));
+      resolve(new Response(Readable.toWeb(response,{strategy:{highWaterMark:262144,size:chunk=>chunk.byteLength}}) as ReadableStream<Uint8Array>, { status, headers:{...(response.headers['content-length']?{'content-length':response.headers['content-length']}:{}),...(response.headers.etag?{etag:response.headers.etag}:{}),...(typeof response.headers['x-next-page']==='string'?{'x-next-page':response.headers['x-next-page']}:{})} }));
     });
     upstream.once('error', reject);
     upstream.end(options.body);

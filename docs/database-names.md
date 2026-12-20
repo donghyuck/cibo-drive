@@ -78,3 +78,50 @@
 | `doc_artcl_txt.catalog_auto_yn` | 새 원본의 분류·키워드 자동 처리 여부 |
 | `doc_artcl_txt.catalog_req_yn` | 운영자가 요청한 선택 재처리 여부 |
 | `doc_artcl_txt.catalog_fail_rsn` | 분류·키워드 처리 실패 사유 |
+
+## MCP 원본 다운로드 (049)
+
+| 물리명 | 의미 |
+| --- | --- |
+| `mcp_acs_tkn.original_read_yn` | 연결별 원본 파일 다운로드 동의 여부. 기본값은 거부 |
+| `mcp_download_request.ticket_hash` | 일회용 다운로드 토큰의 SHA-256 |
+| `token_id`, `file_id` | 권한을 확인할 연결 및 원본 파일 식별자 |
+| `revision`, `storage_id`, `object_key` | 발급 당시 파일 버전, 저장소 및 객체 키 |
+| `expires_at` | 다운로드 승인 만료 시각 |
+
+다운로드 요청 데이터는 백업 대상에서 제외한다. 연결 또는 파일을 영구 삭제하면 관련 요청도 삭제한다.
+
+## AI 작업 폴더 (050)
+
+| 물리명 | 의미 |
+| --- | --- |
+| `ai_folder_policy.folder_id`, `space_id` | 폴더와 소속 팀. 정책이 없으면 상위 정책을 상속 |
+| `mode` | 작업 시작점(work), 하위 제한(limit), 접근 차단(blocked) |
+| `allow_create`, `allow_update`, `allow_delete` | 상위 정책 및 연결 권한과 함께 적용할 허용 범위 |
+| `manager_id`, `delegated` | 하위 정책 담당자와 위임을 통해 설정된 정책 여부 |
+| `version` | 동시 변경 충돌을 검출하는 정책 버전 UUID |
+| `ai_policy_history` | 팀, 폴더, 변경자, 변경 시각과 정책 변경 전후 JSON |
+
+두 테이블은 복구 대상이다. AI 접근 검사는 현재 경로와 저장소 소유권을 조회한다. 상위 폴더 이동 후 이전 경로의 권한을 재사용하지 않는다.
+
+## MCP 파일 재작업 (051)
+
+| 물리명 | 의미 |
+| --- | --- |
+| `mcp_upld_req.base_sha256` | AI가 실제로 편집한 기준 원본의 SHA-256. 값이 있을 때만 최신본 재적용 |
+| `mcp_upld_req.fallback_name` | 자동으로 합칠 수 없을 때 생성할 별도 수정본 이름 |
+| `mcp_upld_req.saved_result` | 동일 전송 재시도 시 반환할 저장 결과. 파일 저장과 같은 트랜잭션에서 확정 |
+
+업로드 요청은 단기 데이터이고 백업에서 제외한다. 장기 버전 이력에는 기존 `doc_artcl_ver`와 `chg_hstry`를 사용한다.
+
+## AI 작업 이력과 SVN 검토 (052~053)
+
+| 물리명 | 의미 |
+| --- | --- |
+| `doc_space.history_count` | 팀별 이전 버전 보관 수 |
+| `ai_job` | 팀·작업자·클라이언트·제목과 유효 시간 |
+| `ai_job_file` | 작업별 파일 기준 버전과 재작업 횟수 |
+| `ai_event` | 파일 변경 전후 상태, 복원 및 SVN 리비전 |
+| `mcp_upld_req.conflict_id`, `conflict`, `conflict_bytes` | 전송 예약에 묶인 한시적 검토 대상과 수정본 |
+| `svn_commit_review` | 승인 대상 경로와 메시지, 승인자, 처리 상태, 원격 리비전 |
+| `svn_folder_policy.repository_uuid` | 커밋 시 확인한 저장소 고유 식별자 |

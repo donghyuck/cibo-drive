@@ -1,5 +1,9 @@
 'use client';
+import {ModelSettings} from './model-settings';
 
+import {MailApprovalLink} from './mail-approval';
+import {GoogleApprovalLink} from './google-commit-approval';
+import {ReviewLink} from './ai-history';
 import { SettingSwitch } from './setting-switch';
 import { LoadingImage } from './loading-image';
 import { DriveLocale, LanguageSettings, useDriveLanguage } from './drive-language';
@@ -11,11 +15,11 @@ import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './dr
 import { ArrowUpRight, X } from 'lucide-react';
 import { CatalogTypes, type CatalogTypeDefinition } from './catalog-fields';
 import { DocumentTypeSettings } from './document-type-settings';
-import { StorageSettings, EmbeddingKeySettings, type StorageRoot } from './storage-settings';
+import { StorageSettings, type StorageRoot } from './storage-settings';
 import { BackupAlert } from './backup-alert';
 import { UploadSettings } from './upload-settings';
 import { BackupSettings } from './backup-settings';
-import { IndexOperations } from './index-operations';
+import { IndexOperations, ModelUsage } from './index-operations';
 import { McpConnections } from './mcp-connections';
 import { Sidebar, type WorkspaceView } from './sidebar';
 import { WorkspaceSettings, type SettingsPanel } from './workspace-settings';
@@ -233,11 +237,14 @@ export default function Drive() {
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState('');
   const [workspace, setWorkspace] = useState<WorkspaceView>('files');
-  const [connectionNotice, setConnectionNotice] = useState<'connected' | 'denied' | 'failed' | null>(null);
+  const [googleNotice,setGoogleNotice]=useState(false);
+  const [connectionNotice, setConnectionNotice] = useState<'connected' | 'connected-write' | 'denied' | 'failed' | null>(null);
   useEffect(() => {
     const url = new URL(location.href);
     const outcome = url.searchParams.get('personalDrive');
-    if (outcome === 'connected' || outcome === 'denied' || outcome === 'failed') {
+    if (outcome === 'connected' || outcome === 'connected-write' || outcome === 'denied' || outcome === 'failed') {
+      setGoogleNotice(url.searchParams.get('driveProvider')==='google');
+      url.searchParams.delete('driveProvider');
       setConnectionNotice(outcome);
       setWorkspace('plugins');
       url.searchParams.delete('personalDrive');
@@ -253,7 +260,7 @@ export default function Drive() {
   const updatePersonalRoots = useCallback((connections: Connection[]) => {
     if (!personalOwner) return;
     setPersonalHome({ownerId:personalOwner, roots:connections.flatMap(connection => connection.roots.map(root => ({
-      id:connection.id + ':' + root.id, connectionId:connection.id, folderId:root.id, name:'OneDrive · ' + root.name,
+      id:connection.id + ':' + root.id, connectionId:connection.id, folderId:root.id, provider:connection.provider, name:(connection.provider==='mybox'?'MYBOX · ':connection.provider==='google'?'Google Drive · ':'OneDrive · ') + root.name,
     })))});
   }, [personalOwner]);
   useEffect(() => {
@@ -283,9 +290,9 @@ export default function Drive() {
     }).catch(()=>{});
     return ()=>controller.abort();
   },[canSearch,canManage,accountId]);
-  const canOpenSetting = (key:SettingsPanel) => key==='plugins' ? designPreview : key === 'team-storage' || key === 'team-indexing' ? canManageTeam
-    : key === 'indexing' ? canViewIndex
-    : key === 'accounts' || key === 'backup' || key === 'storage' || key === 'document-types' ? canManage : Boolean(user);
+  const canOpenSetting = (key:SettingsPanel) => key==='plugins' ? designPreview : key === 'team-storage' ? canManageTeam
+    : key === 'indexing' ? canManageTeam || canViewIndex : key === 'usage' ? canViewIndex
+    : key === 'models' || key === 'accounts' || key === 'backup' || key === 'storage' || key === 'document-types' ? canManage : Boolean(user);
   const settingsPanel = settings && canOpenSetting(settings) ? settings : settings ? 'profile' : null;
   const showDriveHome = driveHome && workspace === 'files' && user?.status === 'active' &&
     (typeof window === 'undefined' || !new URLSearchParams(window.location.search).has('file'));
@@ -298,6 +305,7 @@ export default function Drive() {
   const [approveTrash,setApproveTrash] = useState(false);
   const wantsEdit = oauthRequest?.scope?.split(' ').includes('documents:edit') ?? false;
   const [approveEdit,setApproveEdit] = useState(false);
+  const [approveOriginals,setApproveOriginals] = useState(false);
   const [approveWrite,setApproveWrite] = useState(false);
   const [approving, setApproving] = useState(false);
   useEffect(() => {
@@ -434,6 +442,9 @@ export default function Drive() {
           setPreviewNotice(null);
         })} />}
       <main className="design-preview-main">
+      {user?.space_id&&<ReviewLink/>}
+      {user?.status==='active'&&!designPreview&&<MailApprovalLink key={user.id+':'+user.space_id}/>}
+      {user?.status==='active'&&!designPreview&&<GoogleApprovalLink key={user.id}/>}
         {sessionChecked && !readingQuery && canManage && user &&
           <BackupAlert key={user.id} accountId={user.id} visible={!settingsPanel} onOpen={() => setSettings('backup')} />}
         {sessionChecked && process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
@@ -477,6 +488,7 @@ export default function Drive() {
               승인 후 돌아갈 주소는 <code>{oauthRequest.redirect_uri}</code>입니다.
               연결은 MCP 연결 화면에서 해제할 수 있습니다.
             </p>
+             <label><input type="checkbox" checked={approveOriginals} onChange={e => setApproveOriginals(e.target.checked)} />팀 문서의 원본 파일 다운로드 허용 (모든 형식)</label>
              {wantsTrash && <label><input type="checkbox" checked={approveTrash} onChange={e => setApproveTrash(e.target.checked)} disabled={user.role === 'viewer'} />파일과 폴더의 휴지통 이동 및 복원을 허용합니다.</label>}
              {wantsEdit && <label><input type="checkbox" checked={approveEdit} onChange={e => setApproveEdit(e.target.checked)} disabled={user.role === 'viewer'} />기존 파일·폴더의 이름 변경과 이동, 파일 원본 교체를 허용합니다.</label>}
              {wantsWrite && <label><input type="checkbox" checked={approveWrite} onChange={e => setApproveWrite(e.target.checked)} disabled={user.role === 'viewer'} />이 앱의 폴더 생성과 파일 업로드를 허용합니다.</label>}
@@ -495,7 +507,7 @@ export default function Drive() {
                       try {
                         const { redirect } = await post('oauth/approve', {
                           ...oauthRequest,
-                          approve, approveWrite, approveEdit, approveTrash, spaceId:user.space_id,
+                          approve, approveOriginals, approveWrite, approveEdit, approveTrash, spaceId:user.space_id,
                         });
                         location.replace(redirect);
                       } finally {
@@ -528,12 +540,13 @@ export default function Drive() {
             {settingsPanel === 'theme' && <ThemeSettings />}
             {settingsPanel === 'language' && <LanguageSettings />}
             {settingsPanel === 'mcp' && designPreview && <AgentScopePreview/>}
-            {settingsPanel === 'mcp' && <McpConnections canIssue={canSearch} spaceId={user.space_id} />}
+            {settingsPanel === 'mcp' && <McpConnections key={user.space_id} canIssue={canSearch} spaceId={user.space_id} />}
             {settingsPanel === 'storage' && (designPreview ? <LocationSettings personal={false} changed={refreshRoots}/> : <StorageSettings onRootsChanged={refreshRoots} />)}
             {settingsPanel === 'team-storage' && (designPreview ? <LocationSettings personal={false} changed={refreshRoots}/> : <StorageSettings team onRootsChanged={refreshRoots} />)}
             {settingsPanel === 'backup' && <BackupSettings />}
-            {settingsPanel === 'indexing' && <><IndexOperations /><EmbeddingKeySettings /></>}
-            {settingsPanel === 'team-indexing' && <IndexOperations key={user.space_id} team />}
+            {settingsPanel === 'indexing' && <IndexOperations key={user.space_id+':'+canViewIndex} canRetry={canViewIndex} />}
+            {settingsPanel === 'usage' && <ModelUsage key={user.space_id}/>}
+            {settingsPanel === 'models' && <ModelSettings/>}
             {settingsPanel === 'document-types' && <DocumentTypeSettings onSaved={setCatalogTypes} />}
             {settingsPanel === 'accounts' && <section className="admin account-settings">
               <h2>{label('사용자 및 권한','Users and permissions')}</h2>
@@ -575,7 +588,7 @@ export default function Drive() {
                 setRecentPreview(file);
               }}/>}
             {!designPreview && user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
-              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} active={!settingsPanel} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} onConnections={updatePersonalRoots} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
+              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} active={!settingsPanel} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} googleNotice={googleNotice} onConnections={updatePersonalRoots} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
               : !designPreview && workspace === 'trash' && !canTrash && user.status === 'active' ?
                 <PersonalTrashPage onBack={() => {setDriveHome(true);setWorkspace('files');}} />
               : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout

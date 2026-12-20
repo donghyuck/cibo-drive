@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cibo Drive 파일 작업"
+  short_description: "Dot에서 팀 문서 원본을 읽고 개선본을 저장하거나 SVN 커밋 승인을 요청합니다"
+  default_prompt: "$cibo-file-work 로 주간회의록을 찾아 WBS와 변경내역에 반영하고 결과를 알려줘."

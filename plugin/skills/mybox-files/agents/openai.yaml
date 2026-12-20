@@ -1,0 +1,4 @@
+interface:
+  display_name: "네이버 MYBOX 파일 작업"
+  short_description: "허용된 폴더에서 자료를 찾고 원본을 보존하며 새 파일을 저장합니다"
+  default_prompt: "$mybox-files 로 네이버 MYBOX의 연결 폴더와 작업 권한을 확인해줘."

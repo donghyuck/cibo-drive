@@ -7,6 +7,8 @@ const sessionRoutes = new Set([
   'teams/active',
 ]);
 
+export function currentTeam(){return expectedTeam}
+
 export function expectTeam(space: number | null) {
   expectedTeam = space;
 }
@@ -20,13 +22,12 @@ export async function apiResponse(path: string, init?: RequestInit) {
     ...init,
     headers,
   });
-  if (!res.ok)
-    throw Object.assign(
-      new Error(
-        (await res.json().catch(() => ({}))).error ?? '요청에 실패했습니다.',
-      ),
-      { status: res.status },
-    );
+  if (!res.ok) {
+    const body=await res.json().catch(()=>({}));
+    throw Object.assign(new Error(body.error ?? '요청에 실패했습니다.'), {
+      status:res.status, svnImpact:body.svnImpact,
+    });
+  }
   return res;
 }
 export async function api(path: string, init?: RequestInit) {

@@ -1,3 +1,13 @@
+import {transfers} from './mybox-transfer.js';
+import {outbox,smtpEndpoint,type Transport} from './mail-outbox.js';
+import { modelSettings } from './model-settings.js';
+import {repositoryImport} from './repository-import.js';
+import {gitlabRoutes} from './gitlab.js';
+import {driveLabels,attachLabelIds} from './drive-labels.js';
+import { aiJobs } from './ai-jobs.js';
+import { aiFolderRoutes } from './ai-folders.js';
+import { consumeDownload } from './mcp-download.js';
+import {svnPush} from './svn-push.js';
 import {svnFolderPull} from './svn-folder-pull.js';
 import {addFolderSvnSummaries} from './folder-svn-summary.js';
 import { documentNotes } from './document-notes.js';
@@ -62,7 +72,12 @@ export interface Settings extends StorageSettings {
   backupDirectory?: string;
   serverEnv?: NodeJS.ProcessEnv;
   makeStorageTarget?: typeof storageTarget;
+  mailTransport?: Transport;
+  gitlabRead?: typeof import('./gitlab.js').gitlabRead;
   personalDriveFetch?: typeof fetch;
+  personalSvnRemote?: typeof import('./svn-commit.js').svnRemote;
+  personalSvnSource?: typeof import('./svn-pull-source.js').svnPullSource;
+  personalSvnDirectories?: typeof import('./svn-directories.js').listSvnDirectories;
   verify: (credential: string) => Promise<Identity>;
 }
 export function googleVerifier(clientId: string) {
@@ -97,8 +112,20 @@ export function driveRouter(settings: Settings) {
   const router = express.Router();
   const personal = personalDriveRoutes(settings, digest);
   router.use('/oauth', oauthProtocolRoutes(settings));
+  router.get('/mcp-downloads', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (req.method !== 'GET') return res.set('Allow', 'GET').sendStatus(405);
+    if (req.headers.origin !== undefined && req.headers.origin !== origin) return res.sendStatus(403);
+    const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '');
+    if (!match) return res.sendStatus(401);
+    const file = await consumeDownload(settings, match[1]);
+    const stream = await original(file);
+    res.attachment(file.name).type('application/octet-stream').set('X-Content-Type-Options', 'nosniff');
+    await pipeline(stream, res);
+  });
+  router.use('/mybox-transfer',transfers(settings).router);
   router.use('/mcp-uploads',uploadEndpoint(settings));
-  router.use('/mcp', mcpEndpoint(settings));
+  router.use('/mcp', mcpEndpoint(settings, personal.review));
   const cookie = {
     httpOnly: true,
     secure: origin.startsWith('https:'),
@@ -111,6 +138,9 @@ export function driveRouter(settings: Settings) {
       return res.sendStatus(403);
     next();
   });
+  router.use('/svn-folder-sync/:id/apply',express.json({limit:'80kb'}));
+  router.use(['/personal-drives/google/:id/svn/:binding/apply','/personal-drives/google/:id/svn/:binding/ignore'],express.json({limit:'768kb'}));
+  router.use('/mail-drafts', express.json({limit:'256kb'}));
   router.use(express.json({ limit: '16kb' }));
   const shares = teamShares(db,original);
   router.use('/shared', shares.guest);
@@ -186,9 +216,11 @@ export function driveRouter(settings: Settings) {
   });
   router.use('/oauth', oauthConsentRoutes(settings));
   router.use('/personal-drives', personal.router);
+  router.use('/mail-drafts',outbox(settings).router);
+  router.get('/personal-mail/sending',(_req,res)=>res.json({naver:true,bizbee:!!smtpEndpoint('bizbee',settings.serverEnv??process.env)}));
   router.use('/personal-mail', personalMail(settings).router);
   router.use('/svn-folder-sync',svnFolderPull(settings,digest));
-  router.use('/personal-svn', personalSvn(settings));
+  router.use('/personal-svn', personalSvn(settings,settings.personalSvnDirectories));
   router.use('/mcp-tokens', tokenRoutes(db));
   router.get('/me', async (_req, res) => {
     const user = res.locals.user;
@@ -277,6 +309,7 @@ export function driveRouter(settings: Settings) {
     );
     res.json({ limitMiB: limit });
   });
+  router.use('/admin/models',modelSettings(settings));
   router.use('/admin/embedding-key', embeddingKeyAdmin(db,settings.serverEnv ?? process.env));
   router.use('/admin/storage', storageAdmin(settings));
   router.use('/team/storage', storageAdmin(settings, (req, res) => {
@@ -374,6 +407,11 @@ export function driveRouter(settings: Settings) {
       throw new HttpError(403, '문서 공간 권한이 필요합니다.');
     next();
   });
+  router.use('/gitlab',gitlabRoutes(settings));
+  router.use('/labels',driveLabels(db,personal.labelTrail));
+  router.use('/svn-commit',svnPush(settings));
+  router.use('/ai-jobs',aiJobs(settings));
+  router.use('/ai-folders',aiFolderRoutes(db));
   router.get('/storage-roots', async (_req,res) => res.json(await storageRoots(db,res.locals.user.space_id)));
   router.get('/question-status', async (req,res) => {
     const {id,space_id:space} = res.locals.user;
@@ -450,11 +488,25 @@ export function driveRouter(settings: Settings) {
   });
   router.use(shares.manage);
   router.use(documentNotes(db));
-  router.use(entryRoutes(db,settings.embeddings?.model));
+  router.use(entryRoutes(db,()=>settings.embeddings?.model));
   router.get('/folder', async (req, res) => {
     const space = res.locals.user.space_id;
     const folder = await listFolder(db, space, req.query.id, null, 0, true, settings.embeddings?.model);
+    await attachLabelIds(db,space,folder.entries);
     await addFolderSvnSummaries(db,space,res.locals.user.id,[folder.current,...folder.entries.filter(item=>item.folder)]);
+    if(!folder.current.svn && folder.current.parent_id){
+      const {rows:[ancestor]}=await db.query(`WITH RECURSIVE chain AS (
+        SELECT artcl_idntfr,up_artcl_idntfr,artcl_nm,ARRAY[artcl_nm] AS path FROM doc_artcl
+          WHERE artcl_idntfr=$2 AND doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND ${storageOwnedBy('doc_artcl.storage_id','$1')}
+        UNION ALL SELECT a.artcl_idntfr,a.up_artcl_idntfr,a.artcl_nm,a.artcl_nm||c.path FROM chain c
+        JOIN doc_artcl a ON a.artcl_idntfr=c.up_artcl_idntfr WHERE a.doc_space_idntfr=$1 AND a.del_grp_idntfr IS NULL AND ${storageOwnedBy('a.storage_id','$1')})
+        SELECT artcl_idntfr AS id,artcl_nm AS name,array_to_string(path[2:],'/') AS prefix FROM chain
+        JOIN svn_folder_policy p ON p.folder_id=artcl_idntfr AND p.space_id=$1 ORDER BY cardinality(path) LIMIT 1`,[space,folder.current.id]);
+      if(ancestor){
+        await addFolderSvnSummaries(db,space,res.locals.user.id,[ancestor]);
+        if(ancestor.svn)folder.current.svnAncestor=ancestor;
+      }
+    }
     res.set('Cache-Control','private, no-store');
     res.json({ ...folder, ...(!req.query.id && {roots:await storageRoots(db,space)}), uploadLimitMiB: await uploadLimit(db, space) });
   });
@@ -463,6 +515,7 @@ export function driveRouter(settings: Settings) {
     const parent = await folder(db, req.body?.parent, res.locals.user.space_id);
     res.status(201).json(await createEntry(settings,res.locals.user,parent.id,name,null));
   });
+  router.use('/repository-import',repositoryImport(settings));
   router.post('/files', uploadBody(db), async(req,res)=>{
     const name=fileName(req.query.name);
     if (!Buffer.isBuffer(req.body)) throw new HttpError(400,'원본 파일이 필요합니다.');

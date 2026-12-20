@@ -43,7 +43,24 @@ export function previewApi(path: string, init?: RequestInit) {
   const method = init?.method ?? 'GET';
   const roots = locations();
   const extra = saved<Folder['entries']>('uploads',[]);
-  if (route === 'admin/indexing' && method === 'GET') return {...indexing,isbnEnrichment:saved('isbn-enrichment',true)};
+  if(route==='admin/indexing/usage')return {usage:indexing.usage};
+  if(route==='admin/models')return {
+    embedding:saved('model-embedding',{enabled:true,configured:true,revision:0,model:'sample-embedding',dimensions:768,inputRate:null,outputRate:null,provider:'preview'}),
+    inference:saved('model-inference',{enabled:false,configured:false,revision:0,model:'sample-chat',dimensions:0,inputRate:null,outputRate:null,provider:'preview'}),
+    isbnEnrichment:saved('isbn-enrichment',true)
+  };
+  if(method==='POST'&&['admin/models/embedding','admin/models/inference'].includes(route)){
+    const {model,dimensions,inputRate,outputRate,enabled,revision}=JSON.parse(String(init?.body));
+    const value={model,dimensions,inputRate,outputRate,enabled,revision:revision+1,configured:true,provider:'preview'};
+    save('model-'+route.split('/').pop(),value);
+    return value;
+  }
+  if ((route==='admin/indexing'||route==='team/indexing')&&method==='GET'){
+    const offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||50);
+    const statuses=url.searchParams.get('status')?.split(',');
+    const filtered=indexing.entries.filter(item=>!statuses||statuses.includes(item.status));
+    return {...indexing,entries:filtered.slice(offset,offset+limit),nextOffset:offset+limit<filtered.length?offset+limit:null,isbnEnrichment:saved('isbn-enrichment',true)};
+  }
   if (route === 'admin/indexing/isbn-enrichment' && method === 'POST') {
     const {enabled} = JSON.parse(String(init?.body));
     save('isbn-enrichment',enabled);

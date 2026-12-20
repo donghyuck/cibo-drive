@@ -40,7 +40,7 @@ export function DriveConnectionLayout({connection,permissions,management,childre
         <dl>
           <dt>드라이브</dt><dd>{connection.name}</dd>
           <dt>유형</dt><dd>{connection.personal ? '개인 드라이브' : '팀 드라이브'}</dd>
-          <dt>서비스</dt><dd className="drive-connection-provider"><StorageProviderIcon provider={connection.provider}/>{connection.personal ? 'Microsoft OneDrive' : storageProvider(connection.provider).name}</dd>
+          <dt>서비스</dt><dd className="drive-connection-provider"><StorageProviderIcon provider={connection.provider}/>{connection.provider==='OneDrive' ? 'Microsoft OneDrive' : storageProvider(connection.provider).name}</dd>
         </dl>
       </details>
       {designPreview && <details open><summary>저장소 용량</summary>

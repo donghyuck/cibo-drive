@@ -1,0 +1,617 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { ImapFlow } from "imapflow";
+import { createTransport } from "nodemailer";
+import { simpleParser } from "mailparser";
+import { DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { mailHeaders, smtpEndpoint, type Transport } from "./mail-outbox.js";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import pg from "pg";
+import { chromium } from "playwright-core";
+import { migrate } from "./database.js";
+import { driveRouter } from "./drive.js";
+import { objectStorage } from "./object-storage.js";
+
+test(
+  "Mail outbox: user-only approval, reply, forward, version checks and no repeated send",
+  { timeout: 60000 },
+  async (t) => {
+    const connectionString = process.env.DATABASE_URL!;
+    for (const value of [connectionString, process.env.S3_ENDPOINT!])
+      assert.ok(["localhost", "127.0.0.1"].includes(new URL(value).hostname));
+    const schema = "outbox_" + randomUUID().replaceAll("-", "");
+    const admin = new pg.Pool({ connectionString });
+    await admin.query("CREATE SCHEMA " + schema);
+    const db = new pg.Pool({
+      connectionString,
+      options: "-c search_path=" + schema,
+    });
+    t.after(async () => {
+      await db.end();
+      await admin.query("DROP SCHEMA " + schema + " CASCADE");
+      await admin.end();
+    });
+    await migrate(db);
+    await migrate(db);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      CIBO_STORAGE_BINDING_MODE: "managed",
+      CIBO_STORAGE_MASTER_KEY: "c".repeat(64),
+      CIBO_GITLAB_ORIGINS: "https://gitlab.example.test",
+      CIBO_GOOGLE_DRIVE_CLIENT_SECRET: "fixture-secret",
+    };
+    const storage = objectStorage(env, db);
+    t.after(() => storage.closeStorage());
+    const app = express(),
+      server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+
+    env.CIBO_BIZBEE_SMTP_HOST = "smtp.example.test";
+    assert.equal(smtpEndpoint("bizbee", {}), undefined);
+    let originalReads = 0;
+    storage.s3.middlewareStack.add(
+      (next, ctx) => async (args) => {
+        if (ctx.commandName === "GetObjectCommand") originalReads++;
+        return next(args);
+      },
+      { step: "initialize", name: "countReads" },
+    );
+    const deliveries: Buffer[] = [];
+    const mockTransport: Transport = async (config, payload) => {
+      assert.equal(config.requireTLS, true);
+      assert.equal(
+        config.host,
+        payload.mail.from.endsWith("@naver.com")
+          ? "smtp.naver.com"
+          : "smtp.example.test",
+      );
+      const fixture = createTransport({
+        streamTransport: true,
+        buffer: true,
+        keepBcc: false,
+      });
+      const response = await fixture.sendMail({
+        ...mailHeaders(payload.mail),
+        messageId: payload.messageId,
+        attachments: payload.attachments,
+      });
+      if (payload.mail.bcc.length)
+        assert.ok(response.envelope.to.includes("bcc@example.test"));
+      deliveries.push(response.message as Buffer);
+      if (payload.mail.subject === "lost") throw Error("no acknowledgement");
+      if (payload.mail.subject === "partial")
+        return {
+          accepted: ["one@example.test"],
+          rejected: ["two@example.test"],
+        };
+      return { accepted: payload.mail.to, rejected: [] };
+    };
+    t.mock.method(ImapFlow.prototype, "connect", async () => {});
+    t.mock.method(ImapFlow.prototype, "close", () => {});
+    t.mock.method(
+      ImapFlow.prototype,
+      "getMailboxLock",
+      async function (
+        this: ImapFlow,
+        _folder: string,
+        options: { readOnly: boolean },
+      ) {
+        assert.ok(options.readOnly);
+        Object.assign(this, { mailbox: { uidValidity: 11n } });
+        return { release() {} };
+      },
+    );
+    t.mock.method(ImapFlow.prototype, "fetchOne", async () => ({
+      size: 200,
+      source: Buffer.from("Content-Type: text/plain\r\n\r\nOriginal text"),
+      envelope: {
+        messageId: "<fixture@example.test>",
+        subject: "Report",
+        from: [{ address: "other@example.test" }],
+        replyTo: [{ address: "reply@example.test" }],
+        to: [
+          { address: "owner@example.test" },
+          { address: "team@example.test" },
+        ],
+        cc: [
+          { address: "TEAM@example.test" },
+          { address: "boss@example.test" },
+        ],
+      },
+    }));
+    app.use(
+      "/api",
+      driveRouter({
+        ...storage,
+        db,
+        origin,
+        serverEnv: env,
+        clientId: "test",
+        masterSubject: "owner",
+        mailTransport: mockTransport,
+        verify: async (subject) => ({
+          subject,
+          email: subject + "@example.test",
+        }),
+      }),
+    );
+    app.use(express.static("apps/web/out"));
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const owner = await browser.newContext(),
+      other = await browser.newContext();
+    const headers = { Origin: origin };
+    for (const [context, subject] of [
+      [owner, "owner"],
+      [other, "other"],
+    ] as const) {
+      assert.equal(
+        (
+          await context.request.post(origin + "/api/login", {
+            headers,
+            data: { credential: subject },
+          })
+        ).status(),
+        204,
+      );
+    }
+    await db.query(
+      "UPDATE user_acnt SET acnt_stts_cd='active' WHERE oidc_subject='other'",
+    );
+    await db.query(
+      "INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,'admin' FROM user_acnt WHERE oidc_subject='owner' ON CONFLICT DO NOTHING",
+    );
+
+    await db.query(
+      "INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,'editor' FROM user_acnt WHERE oidc_subject='other' ON CONFLICT DO NOTHING",
+    );
+    for (const c of [owner, other])
+      await c.request.post(origin + "/api/teams/active", {
+        headers,
+        data: { spaceId: 1 },
+      });
+    const api = origin + "/api/";
+    const post = (path: string, data: object) =>
+      owner.request.post(api + path, { headers, data });
+    const token = (
+      await (
+        await post("mcp-tokens", {
+          name: "outbox-test",
+          approveOriginals: false,
+        })
+      ).json()
+    ).token;
+    const client = new Client({ name: "mail-test", version: "1" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(api + "mcp"), {
+        requestInit: { headers: { Authorization: "Bearer " + token } },
+      }),
+    );
+    t.after(() => client.close());
+    const call = (args: object) =>
+      client.callTool({ name: "prepare_mail_draft", arguments: args });
+    const root = (
+      await db.query(
+        "select artcl_idntfr from doc_artcl where up_artcl_idntfr is null limit 1",
+      )
+    ).rows[0].artcl_idntfr;
+    const upload = await owner.request.post(
+      api + "files?parent=" + root + "&name=report.txt",
+      {
+        headers: { ...headers, "Content-Type": "application/octet-stream" },
+        data: Buffer.from("attachment test"),
+      },
+    );
+    assert.equal(upload.status(), 201);
+    const id = (await upload.json()).id;
+    const key = (
+      await db.query(
+        "select s3_objt_key from doc_artcl where artcl_idntfr=$1",
+        [id],
+      )
+    ).rows[0].s3_objt_key;
+    t.after(async () => {
+      await storage.s3.send(
+        new DeleteObjectCommand({ Bucket: storage.bucket, Key: key }),
+      );
+    });
+    const extra = await owner.request.post(
+      api + "files?parent=" + root + "&name=updated.txt",
+      {
+        headers: { ...headers, "Content-Type": "application/octet-stream" },
+        data: Buffer.from("updated attachment"),
+      },
+    );
+    assert.equal(extra.status(), 201);
+    const extraId = (await extra.json()).id;
+    const extraKey = (
+      await db.query(
+        "select s3_objt_key from doc_artcl where artcl_idntfr=$1",
+        [extraId],
+      )
+    ).rows[0].s3_objt_key;
+    t.after(async () => {
+      await storage.s3.send(
+        new DeleteObjectCommand({ Bucket: storage.bucket, Key: extraKey }),
+      );
+    });
+    const page = await owner.newPage();
+    const shot = async (name: string) => {
+      if (process.env.MODEL_SHOTS)
+        await page.screenshot({
+          path: process.env.MODEL_SHOTS + "/" + name + ".png",
+        });
+    };
+    const clientErrors: string[] = [];
+    page.on("pageerror", (e) => clientErrors.push(e.name));
+    page.setDefaultTimeout(6000);
+    await page.route("https://**", (r) => r.abort());
+    const newMail = {
+      mode: "new",
+      to: ["one@example.test"],
+      subject: "Proposal",
+      body: "Fixture body",
+      fileIds: [id],
+    };
+    const source = { folder: "INBOX", uid: 7, uidValidity: "11" };
+    for (const provider of ["bizbee", "naver"]) {
+      const address =
+        provider === "naver" ? "owner@naver.com" : "owner@example.test";
+      const connectionId = (
+        await (
+          await post("personal-mail", {
+            provider,
+            address,
+            password: "fixture-only",
+          })
+        ).json()
+      ).id;
+      const patch = (suffix: string, enabled: boolean) =>
+        owner.request.patch(api + "personal-mail/" + connectionId + suffix, {
+          headers,
+          data: { enabled },
+        });
+      const args = { ...newMail, connectionId };
+      assert.equal((await call(args)).isError, true);
+      assert.equal((await patch("", true)).status(), 200);
+      assert.equal((await patch("/drive-attachments", true)).status(), 403);
+      assert.equal((await patch("/send", true)).status(), 200);
+      const initialReads = originalReads;
+      assert.equal((await call(args)).isError, true);
+      assert.ok(!(await call({ ...args, fileIds: [] })).isError);
+      assert.equal(
+        (
+          await other.request.patch(
+            api + "personal-mail/" + connectionId + "/drive-attachments",
+            { headers, data: { enabled: true } },
+          )
+        ).status(),
+        403,
+      );
+      if (provider === "naver") {
+        await page.goto(origin);
+        await page
+          .locator("#desktop-sidebar")
+          .getByRole("button", { name: "플러그인", exact: true })
+          .click();
+        await page
+          .getByRole("button", { name: "내 연결", exact: true })
+          .click();
+        await page
+          .getByRole("button", { name: /^네이버 메일 .* 설정$/ })
+          .click();
+        const grant = page.getByRole("switch", {
+          name: "AI Agent 팀 파일 첨부 요청 허용",
+        });
+        assert.equal(await grant.isChecked(), false);
+        await grant.click();
+        await grant.and(page.locator(":enabled:checked")).waitFor();
+        assert.equal(
+          await page
+            .getByRole("switch", { name: "첨부파일 읽기 허용", exact: true })
+            .isChecked(),
+          false,
+        );
+        if (process.env.MODEL_SHOTS)
+          await page.screenshot({
+            path: process.env.MODEL_SHOTS + "/attachment-setting.png",
+          });
+      } else
+        assert.equal((await patch("/drive-attachments", true)).status(), 200);
+      const accounts = (
+        await client.callTool({ name: "list_mail_accounts", arguments: {} })
+      ).structuredContent as any;
+      assert.ok(
+        accounts.connections.find((c: any) => c.id === connectionId)
+          .driveAttachmentEnabled,
+      );
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      assert.ok(
+        !names.includes("prepare_file_download") &&
+          !names.includes("get_original_file"),
+      );
+      await db.query(
+        "INSERT INTO ai_folder_policy(folder_id,space_id,mode,allow_create,allow_update,allow_delete) VALUES ($1,1,'blocked',false,false,false)",
+        [root],
+      );
+      assert.equal((await call(args)).isError, true);
+      await db.query("DELETE FROM ai_folder_policy WHERE folder_id=$1", [root]);
+      assert.ok(
+        (await call({ ...args, subject: "Title\r\nBcc: a@example.test" }))
+          .isError,
+      );
+      const before = deliveries.length;
+      const proposal = await call(args);
+      assert.ok(!proposal.isError, JSON.stringify(proposal.structuredContent));
+      const draft = proposal.structuredContent as any;
+      assert.equal(draft.nonce, undefined);
+      assert.ok(!JSON.stringify(draft).includes("attachment test"));
+      assert.ok(!JSON.stringify(draft).includes(key));
+      const url = "mail-drafts/" + draft.id;
+      assert.equal((await other.request.get(api + url)).status(), 404);
+      assert.equal(
+        (await post(url, { action: "send", confirm: true })).status(),
+        404,
+      );
+      const inspect = async (id: string) =>
+        (await owner.request.get(api + "mail-drafts/" + id)).json();
+      const first = await inspect(draft.id);
+      const badEdit = {
+        nonce: first.nonce,
+        to: ["two@example.test"],
+        cc: [],
+        bcc: [],
+        subject: "test",
+        body: "test",
+        fileIds: [],
+      };
+      assert.equal(
+        (
+          await other.request.patch(api + url, { headers, data: badEdit })
+        ).status(),
+        404,
+      );
+      assert.equal(
+        (
+          await owner.request.patch(api + url, {
+            headers,
+            data: { ...badEdit, from: "fake@example.test" },
+          })
+        ).status(),
+        400,
+      );
+      assert.equal(
+        (
+          await owner.request.patch(api + url, {
+            headers,
+            data: { ...badEdit, fileIds: [randomUUID()] },
+          })
+        ).status(),
+        409,
+      );
+      await page.goto(draft.approvalUrl);
+      await page.getByText("Fixture body", { exact: true }).waitFor();
+      const submit = page.getByRole("button", { name: "승인하고 발송" });
+      assert.ok(await submit.isDisabled());
+      assert.equal(deliveries.length, before);
+      assert.equal(originalReads, initialReads);
+      await page.getByRole("checkbox", { name: /수신자와 본문/ }).check();
+      if (process.env.MODEL_SHOTS)
+        await page.screenshot({
+          path: process.env.MODEL_SHOTS + "/mail-" + provider + ".png",
+        });
+      const button = (name: string) =>
+        page.getByRole("button", { name, exact: true });
+      await button("수정하기").click();
+      const edit = page.getByRole("dialog", { name: "메일 초안 수정" });
+      await edit.getByLabel("제목").fill("변경 취소 시험");
+      await button("수정 취소").click();
+      await page.getByText("Proposal", { exact: true }).waitFor();
+      assert.ok(await submit.isDisabled());
+      await button("수정하기").click();
+      await edit
+        .getByLabel("받는 사람", { exact: true })
+        .fill("new@example.test");
+      await edit.getByLabel("참조", { exact: true }).fill("cc@example.test");
+      await edit
+        .getByLabel("숨은 참조", { exact: true })
+        .fill("bcc@example.test");
+      await edit.getByLabel("제목").fill("제안서 수정본 검토 요청");
+      await edit.getByLabel("본문").fill(`안녕하세요.
+
+요청하신 수정본을 첨부합니다. 검토 후 회신 부탁드립니다.`);
+      await button("report.txt 첨부 해제").click();
+      await edit.locator("summary").click();
+      await edit.locator(".mail-drive-picker button").first().click();
+      await edit.getByRole("checkbox", { name: /updated.txt/ }).check();
+      await edit.locator("summary").click();
+      await edit.locator("fieldset").evaluate((el) => (el.scrollTop = 0));
+      await shot("editing");
+      await page.setViewportSize({ width: 390, height: 820 });
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      assert.ok(
+        await button("저장 후 검토").evaluate(
+          (el) => el.getBoundingClientRect().bottom <= innerHeight,
+        ),
+      );
+      await shot("mobile");
+      assert.ok(
+        await edit.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      );
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await button("저장 후 검토").click();
+      await page.getByText("수정됨", { exact: true }).waitFor();
+      assert.equal(originalReads, initialReads);
+      assert.ok(await submit.isDisabled());
+      const updated = await inspect(draft.id);
+      assert.notEqual(first.nonce, updated.nonce);
+      assert.equal(first.expiresAt, updated.expiresAt);
+      assert.deepEqual(
+        updated.files.map((f: any) => f.id),
+        [extraId],
+      );
+      assert.deepEqual(updated.mail.bcc, ["bcc@example.test"]);
+      assert.deepEqual(updated.mail.cc, ["cc@example.test"]);
+      assert.deepEqual(updated.mail.to, ["new@example.test"]);
+      assert.equal(
+        (
+          await owner.request.patch(api + url, { headers, data: badEdit })
+        ).status(),
+        409,
+      );
+      assert.equal(
+        (
+          await post(url, { action: "send", confirm: true, nonce: first.nonce })
+        ).status(),
+        404,
+      );
+      assert.equal(deliveries.length, before);
+      await page.reload();
+      await page
+        .getByText("제안서 수정본 검토 요청", { exact: true })
+        .waitFor();
+      await shot("edited-review");
+      await page.getByRole("checkbox", { name: /수신자와 본문/ }).check();
+      await submit.click();
+      await page.getByText(/발신 서버가 메일을 접수/).waitFor();
+      const approval = { action: "send", nonce: updated.nonce, confirm: true };
+      assert.equal(
+        (await (await post(url, approval)).json()).state,
+        "accepted",
+      );
+      assert.equal(deliveries.length, before + 1);
+      assert.equal(originalReads, initialReads + 1);
+      const parsed = await simpleParser(deliveries.at(-1)!);
+      assert.equal(parsed.from?.value[0].address, address);
+      assert.equal(
+        parsed.attachments[0].content.toString(),
+        "updated attachment",
+      );
+      assert.equal(parsed.subject, "제안서 수정본 검토 요청");
+      assert.match(parsed.text!, /회신 부탁드립니다/);
+      assert.equal(parsed.attachments.length, 1);
+      assert.equal(parsed.bcc, undefined);
+      const status = await client.callTool({
+        name: "get_mail_draft_status",
+        arguments: { id: draft.id },
+      });
+      assert.equal(status.structuredContent?.state, "accepted");
+      if (provider === "naver") continue;
+      const prepare = async (data: object) => {
+        const result = await call({ connectionId, body: "Comment", ...data });
+        assert.ok(!result.isError, JSON.stringify(result.structuredContent));
+        return inspect(String(result.structuredContent?.id));
+      };
+      const decide = (d: any, action = "send") =>
+        post("mail-drafts/" + d.id, { ...approval, action, nonce: d.nonce });
+      const revoked = await prepare(newMail);
+      const readsBefore = originalReads;
+      await patch("/drive-attachments", false);
+      assert.equal(
+        (await owner.request.get(api + "mail-drafts/" + revoked.id)).status(),
+        403,
+      );
+      await patch("/drive-attachments", true);
+      assert.equal((await decide(revoked)).status(), 409);
+      assert.equal(originalReads, readsBefore);
+      const reply = await prepare({ mode: "reply", source });
+      assert.deepEqual(reply.mail.to, ["reply@example.test"]);
+      assert.deepEqual(reply.mail.cc, []);
+      assert.equal(reply.mail.inReplyTo, "<fixture@example.test>");
+      const editReply = await owner.request.patch(
+        api + "mail-drafts/" + reply.id,
+        {
+          headers,
+          data: { ...badEdit, nonce: reply.nonce, subject: "RE: revised" },
+        },
+      );
+      assert.ok(editReply.ok());
+      const editedReply = await editReply.json();
+      assert.equal(editedReply.mode, "reply");
+      assert.equal(editedReply.mail.inReplyTo, reply.mail.inReplyTo);
+      assert.equal(editedReply.mail.subject, "RE: revised");
+      await decide(editedReply, "reject");
+      await decide(reply);
+      const all = await prepare({ mode: "replyAll", source });
+      assert.deepEqual(all.mail.cc, ["team@example.test", "boss@example.test"]);
+      const forward = await prepare({
+        mode: "forward",
+        source,
+        to: ["to@example.test"],
+      });
+      assert.match(forward.mail.text, /Original text/);
+      assert.equal(forward.mail.inReplyTo, undefined);
+      const stale = await prepare(newMail);
+      await db.query(
+        "UPDATE doc_artcl SET cn_ver_no=cn_ver_no+1 WHERE artcl_idntfr=$1",
+        [id],
+      );
+      assert.equal((await decide(stale)).status(), 409);
+      assert.equal(deliveries.length, before + 1);
+      const lost = await prepare({ ...newMail, subject: "lost" });
+      await Promise.all([decide(lost), decide(lost)]);
+      assert.equal((await inspect(lost.id)).state, "unknown");
+      assert.equal(deliveries.length, before + 2);
+      const partial = await prepare({
+        ...newMail,
+        subject: "partial",
+        cc: ["two@example.test"],
+      });
+      assert.equal((await (await decide(partial)).json()).state, "partial");
+      await patch("/send", false);
+      await patch("/send", true);
+      assert.equal((await decide(forward)).status(), 409);
+      assert.equal((await call(args)).isError, true);
+      assert.equal(deliveries.length, before + 3);
+    }
+    const attempts = deliveries.length;
+    await page.goto(origin);
+    await page.locator(".drive-overview-open").first().click();
+    await page
+      .getByRole("checkbox", { name: "report.txt 선택", exact: true })
+      .check();
+    await page
+      .getByRole("button", { name: "메일로 보내기", exact: true })
+      .click();
+    const form = page.getByRole("dialog", { name: "새 메일 작성" });
+    await form
+      .getByLabel("보내는 사람")
+      .selectOption({ label: "owner@naver.com" });
+    await form.getByLabel("받는 사람").fill("fixture@example.test");
+    await form.getByLabel("제목").fill("파일 첨부 확인");
+    await form.getByLabel("본문").fill("팀 자료를 첨부합니다.");
+    await form.getByRole("button", { name: "발송 전 확인" }).click();
+    const review = page.getByRole("dialog", { name: "메일 발송 검토" });
+    await review
+      .getByText(/report.txt/)
+      .filter({ visible: true })
+      .waitFor();
+    await review.getByRole("button", { name: "수정하기" }).click();
+    const editing = page.getByRole("dialog", { name: "메일 초안 수정" });
+    assert.equal(
+      await editing.getByLabel("제목").inputValue(),
+      "파일 첨부 확인",
+    );
+    await editing.getByRole("button", { name: "저장 후 검토" }).click();
+    await review.getByRole("button", { name: "요청 취소" }).click();
+    await review.getByText("발송 요청을 취소했습니다.").waitFor();
+    assert.equal(deliveries.length, attempts);
+    assert.deepEqual(clientErrors, []);
+  },
+);

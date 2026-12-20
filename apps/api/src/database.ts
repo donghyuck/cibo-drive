@@ -259,7 +259,47 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/047-svn-folder-policy.sql', import.meta.url), 'utf8'));
     if (!(await client.query("SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='svn_folder_policy' AND column_name='sync_baseline'")).rowCount)
       await client.query(await readFile(new URL('../migrations/048-svn-pull-baseline.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.mcp_download_request') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/049-mcp-originals.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.ai_folder_policy') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/050-ai-folder-policy.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='mcp_upld_req'::regclass AND attname='base_sha256' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/051-mcp-rework.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.ai_job') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/052-ai-jobs.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.svn_commit_review') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/053-svn-commit.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='personal_drive_oauth'::regclass AND attname='provider' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/054-google-drive.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.google_svn_binding') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/055-google-svn.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='google_svn_binding'::regclass AND attname='mcp_review_label' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/056-google-svn-review.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='google_svn_binding'::regclass AND attname='sync_state' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/057-google-selection.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='personal_drive_oauth'::regclass AND attname='request_write' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/058-google-initial-scope.sql', import.meta.url),'utf8'));
     // Preserve account IDs, memberships and history from earlier M1 builds.
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='google_svn_binding'::regclass AND attname='commit_log' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/059-google-commit.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.drive_label') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/060-drive-labels.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='svn_folder_policy'::regclass AND attname='push_create' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/061-team-svn-push.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='ai_folder_policy'::regclass AND attname='chatgpt_reader' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/062-dot-originals.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.gitlab_connection') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/063-gitlab.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='personal_mail_connection'::regclass AND attname='attachment_enabled' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/064-mail-attachments.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.model_setting') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/065-model-settings.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='personal_mail_connection'::regclass AND attname='send_enabled' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/066-mail-send.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='personal_mail_connection'::regclass AND attname='drive_attachment_enabled' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/067-mail-drive-attachments.sql', import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='personal_drive_connection'::regclass AND attname='mybox_revision' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/068-mybox.sql',import.meta.url),'utf8'));
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);
     await client.query('COMMIT');

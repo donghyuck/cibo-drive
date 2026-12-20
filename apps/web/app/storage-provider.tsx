@@ -1,3 +1,5 @@
+import {MyboxIcon} from './mybox';
+import {GoogleDriveLogo} from './google-drive-logo';
 import { Database } from 'lucide-react';
 import { OneDriveLogo } from '../design-preview/onedrive-logo';
 
@@ -16,6 +18,6 @@ export function StorageProviderIcon({ provider }: { provider: string | null }) {
   return <span className="storage-provider-icon" data-provider={provider} aria-hidden="true">
     {provider === 'oci' ? <span className="storage-oracle-mark" /> :
       provider === 'naver' ? <strong>N</strong> :
-      provider === 'OneDrive' ? <OneDriveLogo /> : <Database size={19} />}
+      provider === 'MYBOX'?<MyboxIcon/>:provider === 'Google Drive' ? <GoogleDriveLogo/> : provider === 'OneDrive' ? <OneDriveLogo /> : <Database size={19} />}
   </span>;
 }

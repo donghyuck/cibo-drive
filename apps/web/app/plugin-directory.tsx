@@ -17,6 +17,9 @@ const categories = [
 
 export const directoryProviders = [
   { id: 'onedrive', category: 'storage', terms: 'Microsoft OneDrive 원드라이브 저장소 파일' },
+  { id: 'mybox', category: 'storage', terms:'NAVER MYBOX 네이버 마이박스 MBox 저장소 파일' },
+  { id: 'google', category: 'storage', terms: 'Google Drive 구글 드라이브 구글드라이브 저장소 파일' },
+  { id: 'gitlab', category: 'version', terms:'GitLab 깃랩 Git 리포지토리 소스 코드 이슈 버전 관리' },
   { id: 'svn', category: 'version', terms: 'Apache Subversion SVN 서브버전 리포지토리 버전 관리 경로 색인' },
   { id: 'naver', category: 'mail', terms: 'Naver 네이버 메일 이메일' },
   { id: 'bizbee', category: 'mail', terms: 'Bizbee 비즈비 메일 이메일' },

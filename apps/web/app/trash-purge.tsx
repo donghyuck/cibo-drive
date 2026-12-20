@@ -4,6 +4,7 @@ import { post } from './drive-api';
 
 type Preview = {
   path: string[] | null;
+  svnConnections: number;
   folders: number;
   files: number;
   versions: number;
@@ -67,6 +68,10 @@ export function TrashPurge({
       {!plan && !error && <LoadingStatus>삭제 범위를 확인하는 중…</LoadingStatus>}
       {plan && (
         <>
+          {plan.svnConnections > 0 && <div className="svn-impact">
+            <strong>SVN 연결 {plan.svnConnections}개가 영구 해제됩니다.</strong>
+            <p>드라이브의 폴더와 파일, 보관 버전 및 연결 설정이 삭제됩니다. SVN 원본은 그대로 유지됩니다.</p>
+          </div>}
           {plan.path && <p>{plan.path.join(' / ')}</p>}
           <p>
             폴더 {plan.folders}개 · 파일 {plan.files}개 · 과거 버전{' '}
@@ -89,7 +94,7 @@ export function TrashPurge({
             따라 유지됩니다.
           </p>
           <button disabled={busy} onClick={() => void confirm()}>
-            {busy ? '처리 중…' : '삭제 확정'}
+            {busy ? '처리 중…' : plan.svnConnections ? '영구 삭제' : '삭제 확정'}
           </button>
         </>
       )}

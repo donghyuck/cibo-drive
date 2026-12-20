@@ -117,7 +117,6 @@ export function PersonalSvn({ active, tab, onConnected, onBrowse, onManage, sett
   }
 
   return <section aria-label="Apache Subversion" className="personal-svn plugin-directory-group">
-    {!settingsId && <header><h2>{tab === 'browse' ? label('버전 관리', 'Version control') : label('연결된 버전 관리', 'Connected version control')}</h2></header>}
     {!editing && (busy ? <LoadingStatus>{busy}</LoadingStatus> : notice && <p role="status">{notice}</p>)}
     {error && !editing && <p role="alert">{error}</p>}
     {!catalog && !error && <ContentSkeleton layout="plugins" label={label('SVN 연결을 불러오는 중…', 'Loading SVN connections…')} />}

@@ -712,9 +712,9 @@ test(
     await limitField.fill('35');
     await button(owner, '한도 저장').click();
     await owner.getByText('파일당 업로드 한도를 35 MiB로 저장했습니다.').waitFor();
-    await setting(owner,'색인 및 사용량');
-    const systemScope = button(owner,'시스템 색인 및 사용량');
-    if (await systemScope.isVisible()) await systemScope.click();
+    await setting(owner,'RAG 색인');
+    const systemScope = button(owner,'시스템 색인');
+    assert.equal(await systemScope.count(),0);
     await editor.getByRole('button',{name:'첫 질문',exact:true}).click();
     await guide.getByText('문서 처리가 실패했습니다. 관리자에게 재처리를 요청하세요.').waitFor();
     await owner.getByText('Embedding HTTP 429', { exact: true }).waitFor();
@@ -725,8 +725,9 @@ test(
     await button(owner, '새로고침').click();
     await owner.getByText(/색인 완료/).waitFor();
     await owner.getByRole('region',{name:'전체 문서 색인 상태'}).getByText('완료',{exact:true}).waitFor();
-    await owner.getByRole('region',{name:'용도별 요청'}).getByText('문서 색인',{exact:true}).waitFor();
-    await owner.getByRole('region',{name:'용도별 추정 비용 (USD)'}).getByText('문서 색인',{exact:true}).waitFor();
+    await setting(owner,'토큰 및 비용');
+    await owner.getByRole('region',{name:'용도별 토큰'}).getByText('문서 색인 임베딩',{exact:true}).waitFor();
+    await owner.getByRole('region',{name:'용도별 추정 비용 (USD)'}).getByText('문서 색인 임베딩',{exact:true}).waitFor();
     const modelFilter=owner.getByLabel('모델 필터');
     await modelFilter.locator('option').nth(1).waitFor({state:'attached'});
     await modelFilter.selectOption({index:1});
@@ -777,8 +778,8 @@ test(
     const pickerHeight=await availability.evaluate(el=>el.getBoundingClientRect().height);
     await availability.getByRole('button',{name:'trunk',exact:true}).click();
     await availability.getByRole('button',{name:'다음',exact:true}).click();
-    await availability.getByLabel('생성',{exact:true}).check();
-    assert.equal(await availability.getByLabel('삭제',{exact:true}).isChecked(),false);
+    await availability.getByRole('group',{name:/SVN → 팀 드라이브/}).getByLabel('생성',{exact:true}).check();
+    assert.equal(await availability.getByRole('group',{name:/SVN → 팀 드라이브/}).getByLabel('삭제',{exact:true}).isChecked(),false);
     assert.equal(await availability.evaluate(el=>el.getBoundingClientRect().height),pickerHeight);
     await availability.getByRole('button',{name:'닫기',exact:true}).click();
     const folderArt = folderSearch.locator('.folder-top.workspace-hero [data-scene="drive"] img');
@@ -802,7 +803,7 @@ test(
       assert.ok((await listIcon.boundingBox())!.width>=27);
       await button(editor,'격자 보기').click();
     }
-    await setting(editor,'AI 연결');
+    await setting(editor,'AI Agent 연결');
     const connectLink = editor.getByRole('link', { name: 'ChatGPT에서 연결' });
     assert.equal(
       await connectLink.getAttribute('href'),
@@ -1254,6 +1255,15 @@ test(
       .getByText(bytes.toString(), { exact: true })
       .waitFor();
     await editor.locator('.workspace-reader').getByRole('button',{name:/돌아가기/}).click();
+    const recentDrive=await editor.context().newPage();
+    await recentDrive.goto(origin);
+    await openTeamDrive(recentDrive);
+    await button(recentDrive,'최근 열어본 파일').click();
+    await button(recentDrive,renamed+' 미리보기').waitFor();
+    assert.equal(await recentDrive.locator('.td-create').count(),0);
+    await button(recentDrive,'내 파일').click();
+    await recentDrive.locator('.td-create summary').waitFor();
+    await recentDrive.close();
     const recentHome=await editor.context().newPage();
     await recentHome.goto(origin);
     const recentTable=recentHome.getByRole('table',{name:'최근 문서'});
@@ -1326,6 +1336,12 @@ test(
       .getByRole('button', { name: '복원', exact: true })
       .click();
     await trashPage.getByText('휴지통이 비어 있습니다.').waitFor();
+    const toolbar=await trashPage.locator('.trash-toolbar').boundingBox();
+    const hero=await trashPage.locator('.trash-heading').boundingBox();
+    const empty=await trashPage.locator('.trash-empty').boundingBox();
+    assert.ok(hero && toolbar && empty && toolbar.y>=hero.y+hero.height && empty.y>=toolbar.y+toolbar.height);
+    await trashPage.getByRole('button',{name:'휴지통 새로고침'}).click();
+    await trashPage.getByText('휴지통이 비어 있습니다.').waitFor();
     await trashPage.getByRole('button',{name:'드라이브로 돌아가기'}).click();
     await editor.getByRole('heading',{name:destination,exact:true}).waitFor();
     await accessible();
@@ -1352,6 +1368,9 @@ test(
       ),
     );
     const rootId = (await read('list_folder')).folder.id;
+    await db.query(`INSERT INTO ai_folder_policy(folder_id,space_id,mode,allow_create,allow_update,allow_delete)
+      SELECT artcl_idntfr,doc_space_idntfr,'work',true,true,true FROM doc_artcl
+      WHERE up_artcl_idntfr IS NULL AND doc_space_idntfr=1`);
     const container = (await editCall('create_folder', { name: '이관' })).id;
     await editCall('rename_entry', {
       id: folderId,
@@ -1434,7 +1453,9 @@ test(
         });
         assert.ok(layout.fits,`${scene} header overflow at ${width}px`);
         const searchEntry = scene==='netConnect' || scene==='keywordArchive';
-        const expected = searchEntry ? (width===1400 ? 38 : 30) : overlap;
+        // Trash has a standalone toolbar below the artwork.
+        const expected = scene==='trash' ? (width===1400 ? -22 : -16)
+          : searchEntry ? (width===1400 ? 38 : 30) : overlap;
         assert.ok(Math.abs(layout.overlap-expected)<(scene==='driveHome' ? 6 : 1),`${scene} at ${width}px: ${layout.overlap}px`);
         if (searchEntry || scene==='driveHome' || scene==='plugins')
           assert.ok(layout.height<=(width===1400 ? 140 : 110),`${scene} banner at ${width}px: ${layout.height}px`);
@@ -2128,13 +2149,9 @@ test(
       }
       const unknown = summary.usage.find((r: any) => r.model === 'unreported');
       assert.deepEqual([unknown.unknown, unknown.priced], ['1', '0']);
-      await setting(owner,'색인 및 사용량');
-      const systemScope = button(owner,'시스템 색인 및 사용량');
-      if (await systemScope.isVisible()) await systemScope.click();
-      await owner
-        .getByRole('region', { name: '임베딩 사용량' })
-        .locator('dl').filter({hasText:'비용 미산정'}).filter({hasText:'1건'})
-        .waitFor();
+      await setting(owner,'토큰 및 비용');
+      await owner.getByRole('region',{name:'모델별 토큰 및 비용'})
+        .locator('li').filter({hasText:'unreported'}).filter({hasText:'미산정'}).waitFor();
     }
     const duplicateBytes = Buffer.from('중복 교체 독립 원본');
     const otherOriginal = await owner.request.post(origin+'/api/files?'+new URLSearchParams({parent:rootId,name:'중복 교체 시험.txt'}),{

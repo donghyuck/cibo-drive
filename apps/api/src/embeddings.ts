@@ -49,7 +49,7 @@ export function embeddingProvider(
             'Content-Type': 'application/json',
             ...(key && { Authorization: 'Bearer ' + key }),
           },
-          body: JSON.stringify({ input, model, encoding_format: 'float' }),
+          body: JSON.stringify({ input, model, encoding_format: 'float', ...(isOpenAI && model.startsWith('text-embedding-3-')?{dimensions}:{}) }),
         });
         if (!res.ok) throw new Error('Embedding HTTP ' + res.status);
         return res.json();
@@ -180,11 +180,12 @@ export async function retryIndex(db: pg.Pool, id: string, space?: number) {
   return result.rowCount === 1;
 }
 
-export function startIndexing(db: pg.Pool, provider: EmbeddingProvider) {
+export function startIndexing(db: pg.Pool, current: ()=>EmbeddingProvider|undefined) {
   async function tick() {
     let more = false;
     try {
-      more = await indexNext(db, provider);
+      const provider=current();
+      if(provider)more = await indexNext(db, provider);
     } catch {
       console.error('Embedding queue unavailable');
     }

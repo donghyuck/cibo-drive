@@ -20,13 +20,6 @@ type Store = {
   configurationSource: 'database' | 'environment' | 'recovery';
   canImportEnvironment: boolean;
 };
-type Embedding = {
-  model: string | null;
-  provider: string;
-  dimensions: number;
-  configured: boolean;
-  editable: boolean;
-};
 export type StorageRoot = {
   id: string;
   storageId: number;
@@ -515,82 +508,6 @@ export function StorageSettings({
           );
         })}
       </div>
-    </section>
-  );
-}
-
-export function EmbeddingKeySettings() {
-  const { label } = useDriveLocale();
-  const [info, setInfo] = useState<Embedding | null>(null),
-    [message, setMessage] = useState(''),
-    [busy, setBusy] = useState(false);
-  useEffect(() => {
-    void api('admin/embedding-key')
-      .then(setInfo)
-      .catch((e) => setMessage(e.message));
-  }, []);
-  return (
-    <section className="admin storage-settings">
-      <h2>{label('임베딩 API 키', 'Embedding API key')}</h2>
-      {info?.model && (
-        <p>
-          {info.provider} · {info.model} · {info.dimensions.toLocaleString()}{' '}
-          {label('차원', 'dimensions')}
-        </p>
-      )}
-      {info?.editable && (
-        <form
-          className="storage-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const form = e.currentTarget;
-            setBusy(true);
-            setMessage('');
-            try {
-              await post('admin/embedding-key', {
-                key: new FormData(form).get('key'),
-              });
-              form.reset();
-              setInfo({ ...info, configured: true });
-              setMessage(
-                label(
-                  '새 키를 검증하고 적용했습니다.',
-                  'New key verified and applied.',
-                ),
-              );
-            } catch (err) {
-              setMessage((err as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <label>
-            {label('새 API 키', 'New API key')}
-            <input
-              type="password"
-              name="key"
-              autoComplete="new-password"
-              required
-              maxLength={2048}
-            />
-          </label>
-          <button disabled={busy}>
-            {info.configured
-              ? label('검증 후 키 교체', 'Verify and rotate key')
-              : label('검증 후 키 등록', 'Verify and register key')}
-          </button>
-        </form>
-      )}
-      {info && !info.editable && (
-        <p>
-          {label(
-            '서버에서 text-embedding-3-small과 1,536차원을 설정하면 키를 관리할 수 있습니다.',
-            'Configure text-embedding-3-small with 1,536 dimensions on the server to manage keys.',
-          )}
-        </p>
-      )}
-      {message && <p role="status">{message}</p>}
     </section>
   );
 }

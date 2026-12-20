@@ -34,13 +34,16 @@ export async function pruneHistory(
   fileId: string,
   byteLimit = 1024 ** 3,
 ) {
+  const unpinned=`NOT EXISTS (SELECT FROM ai_job_file p JOIN ai_job j ON j.id=p.job_id
+    WHERE p.file_id=doc_artcl_ver.artcl_idntfr AND p.base_version=doc_artcl_ver.cn_ver_no
+      AND j.active_until>now() AND j.closed_at IS NULL AND j.explicit_job)`;
   await client.query(
     `
     WITH excess AS (
       SELECT cn_ver_no FROM doc_artcl_ver WHERE artcl_idntfr=$1
-      ORDER BY cn_ver_no DESC OFFSET 3
+      ORDER BY cn_ver_no DESC OFFSET (SELECT history_count FROM doc_space JOIN doc_artcl USING(doc_space_idntfr) WHERE artcl_idntfr=$1)
     ), removed AS (
-      DELETE FROM doc_artcl_ver WHERE artcl_idntfr=$1 AND cn_ver_no IN (SELECT cn_ver_no FROM excess)
+      DELETE FROM doc_artcl_ver WHERE artcl_idntfr=$1 AND cn_ver_no IN (SELECT cn_ver_no FROM excess) AND ${unpinned}
       RETURNING storage_id,s3_objt_key
     ) INSERT INTO objt_del_wait(storage_id,s3_objt_key) SELECT storage_id,s3_objt_key::text FROM removed`,
     [fileId],
@@ -50,7 +53,7 @@ export async function pruneHistory(
     WITH newest AS (
       SELECT bckp_sn, sum(file_sz) OVER (ORDER BY bckp_sn DESC) AS used FROM doc_artcl_ver
     ), removed AS (
-      DELETE FROM doc_artcl_ver WHERE bckp_sn IN (SELECT bckp_sn FROM newest WHERE used > $1)
+      DELETE FROM doc_artcl_ver WHERE bckp_sn IN (SELECT bckp_sn FROM newest WHERE used > $1) AND ${unpinned}
       RETURNING storage_id,s3_objt_key
     ) INSERT INTO objt_del_wait(storage_id,s3_objt_key) SELECT storage_id,s3_objt_key::text FROM removed`,
     [byteLimit],
@@ -80,12 +83,13 @@ export async function listFileVersions(
   db: pg.Pool,
   space: number,
   fileId: string,
+  ai=false,
 ) {
   const { rows } = await db.query(
     `
     WITH file AS (
       SELECT * FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2
-      AND s3_objt_key IS NOT NULL AND del_grp_idntfr IS NULL
+      AND s3_objt_key IS NOT NULL AND del_grp_idntfr IS NULL ${ai?"AND ai_allowed($2,$1,'read')":''}
       AND ${storageOwnedBy('doc_artcl.storage_id', '$2')}
     ), versions AS (
       SELECT cn_ver_no AS revision, file_sz::float8 AS size,file_sha256 AS sha256,

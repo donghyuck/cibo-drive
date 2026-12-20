@@ -21,6 +21,7 @@ jobs:
           cache: npm
       - run: python3 -m venv apps/api/extraction/.venv && apps/api/extraction/.venv/bin/pip install -r apps/api/extraction/requirements.txt
       - run: apps/api/extraction/.venv/bin/python apps/api/extraction/test_extract.py
+      - run: apps/api/extraction/.venv/bin/python apps/api/extraction/test_rework.py
       - run: python3 scripts/package-chatgpt-plugin.py --output "$RUNNER_TEMP/plugin.zip" && unzip -t "$RUNNER_TEMP/plugin.zip"
       - run: npm ci
       - run: npm run typecheck
@@ -36,14 +37,23 @@ jobs:
             sleep 2
           done
           exit 1
+      - run: node --env-file=.env --import tsx --test apps/api/src/ai-folders.integration.test.ts
       - run: npm run test:drive
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: 1
           CIBO_STATIC_EXPORT: 'true'
       - run: npm run test:acceptance
+      - run: node --env-file=.env --import tsx --test apps/api/src/svn-review.integration.test.ts
       - name: Verify storage registration and root activation
         run: node --env-file=.env --import tsx --test apps/api/src/storage-admin.integration.test.ts
+      - name: Verify isolated SVN commits, conflicts and lost responses
+        run: |
+          if ! command -v svnmucc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y subversion
+          fi
+          node --env-file=.env --import tsx --test apps/api/src/svn-push.integration.test.ts
       - name: Verify SVN folder policy ownership and persistence
         run: node --env-file=.env --import tsx --test apps/api/src/svn-folder-policy.integration.test.ts
       - name: Verify team membership and legacy OCI access
@@ -55,4 +65,4 @@ jobs:
       - name: Verify team search scope, cache, and indexing status
         run: node --env-file=.env --import tsx --test apps/api/src/team-search-scope.integration.test.ts
       - name: Verify personal drive plugin and cross-storage search
-        run: node --env-file=.env --import tsx --test apps/api/src/personal-drive.integration.test.ts
+        run: node --env-file=.env --import tsx --test --test-concurrency=1 apps/api/src/personal-drive.integration.test.ts apps/api/src/google-drive.integration.test.ts apps/api/src/mybox.integration.test.ts
