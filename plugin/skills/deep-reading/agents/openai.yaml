@@ -1,0 +1,4 @@
+interface:
+  display_name: "긴 문서 정독"
+  short_description: "긴 문서를 구간별로 읽고 핵심 주장과 예외의 위치를 표시합니다"
+  default_prompt: "$deep-reading 스킬로 이 책의 첫 장을 끝까지 읽고 논지를 정리해 줘."
