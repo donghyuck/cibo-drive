@@ -1,0 +1,4 @@
+interface:
+  display_name: "주제로 지식 찾기"
+  short_description: "파일명을 몰라도 질문으로 팀 자료를 찾고 원문 위치와 링크를 확인합니다"
+  default_prompt: "$search-knowledge 스킬로 긴급 변경 승인 담당자와 예외 조건을 찾아 원문 링크와 함께 알려줘."

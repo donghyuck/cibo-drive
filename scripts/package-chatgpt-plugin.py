@@ -51,7 +51,11 @@ with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
                          (".app.json", {"apps": {name: {"id": app_id}}})]:
         archive.writestr(path, json.dumps(config, ensure_ascii=False, indent=2) + "\n")
     archive.write(root / "plugin" / asset, asset)
-    for name in ("compare-evidence", "search-personal-mail", "compare-mail-and-documents", "cibo-file-work", "gitlab-project", "mybox-files"):
+    for name in (
+        "search-knowledge", "deep-reading", "explore-knowledge", "compare-evidence",
+        "search-personal-mail", "compare-mail-and-documents", "trace-history",
+        "organize-knowledge", "cibo-file-work", "gitlab-project", "mybox-files",
+    ):
         skill = Path("skills") / name
         for relative in ("SKILL.md", "agents/openai.yaml"):
             archive.write(root / "plugin" / skill / relative, (skill / relative).as_posix())

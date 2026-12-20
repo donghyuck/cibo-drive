@@ -1,0 +1,4 @@
+interface:
+  display_name: "변경 이력 대조"
+  short_description: "요청과 문서 개정 및 코드 변경을 날짜와 근거에 따라 대조합니다"
+  default_prompt: "$trace-history 스킬로 요구사항 변경 요청이 문서와 GitLab에 반영됐는지 확인해 줘."
