@@ -7,10 +7,11 @@ import { HttpError, transaction } from './drive-db.js';
 const clients = {
   'cibo-codex': 'Codex',
   'cibo-chatgpt': 'ChatGPT',
+  'cibo-knowledge': 'Cibo Knowledge',
   'cibo-claude': 'Claude',
   'cibo-gemini': 'Gemini CLI',
 } as const;
-const clientId = z.enum(['cibo-codex', 'cibo-chatgpt', 'cibo-claude', 'cibo-gemini']);
+const clientId = z.enum(['cibo-codex', 'cibo-chatgpt', 'cibo-knowledge', 'cibo-claude', 'cibo-gemini']);
 const scope = 'documents:read';
 const writeScope = 'documents:write';
 const editScope = 'documents:edit';
@@ -25,18 +26,19 @@ function validScopes(value: unknown) {
 const secret = () => randomBytes(32).toString('base64url');
 const sha256 = (value: string) =>
   createHash('sha256').update(value).digest('hex');
-const resourceUrl = (origin: string) => origin + '/api/mcp';
-const resourceMetadata = (origin: string) =>
-  origin + '/.well-known/oauth-protected-resource/api/mcp';
+const resourceUrl = (origin: string, knowledge = false) =>
+  origin + (knowledge ? '/api/knowledge-mcp' : '/api/mcp');
+const resourceMetadata = (origin: string, knowledge: boolean) =>
+  origin + '/.well-known/oauth-protected-resource' + new URL(resourceUrl(origin, knowledge)).pathname;
 
-export function oauthChallenge(origin: string) {
-  return `Bearer realm="cibo-drive", resource_metadata="${resourceMetadata(origin)}", scope="${scope}"`;
+export function oauthChallenge(origin: string, knowledge = false) {
+  return `Bearer realm="cibo-drive", resource_metadata="${resourceMetadata(origin, knowledge)}", scope="${scope}"`;
 }
 
-export function accessDigest(token: string, origin: string) {
+export function accessDigest(token: string, origin: string, knowledge = false) {
   return sha256(
     token.startsWith('cibo_oauth_')
-      ? resourceUrl(origin) + '\n' + token
+      ? resourceUrl(origin, knowledge) + '\n' + token
       : token,
   );
 }
@@ -52,6 +54,14 @@ export function oauthDiscovery(origin: string) {
         scopes_supported: scopes,
         bearer_methods_supported: ['header'],
       }),
+  );
+  router.get('/oauth-protected-resource/api/knowledge-mcp', (_, res) =>
+    res.json({
+      resource: resourceUrl(origin, true),
+      authorization_servers: [origin],
+      scopes_supported: [scope],
+      bearer_methods_supported: ['header'],
+    }),
   );
   router.get('/oauth-authorization-server', (_, res) =>
     res.json({
@@ -81,7 +91,7 @@ const authorizeRequest = z.object({
 });
 
 function validCallback(id: keyof typeof clients, redirectUri: string, origin: string) {
-  if (id === 'cibo-chatgpt') return redirectUri === 'https://chatgpt.com/connector_platform_oauth_redirect';
+  if (id === 'cibo-chatgpt' || id === 'cibo-knowledge') return redirectUri === 'https://chatgpt.com/connector_platform_oauth_redirect';
   if (id === 'cibo-claude') return redirectUri === 'https://claude.ai/api/mcp/auth_callback';
   if (id === 'cibo-gemini') return /^http:\/\/localhost:[1-9]\d{0,4}\/oauth\/callback$/.test(redirectUri);
   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/callback(?:\/[A-Za-z0-9_-]{12})?$/.test(redirectUri)) return false;
@@ -101,7 +111,8 @@ function authorization(input: unknown, origin: string) {
     !request.success ||
     !validCallback(request.data.client_id, request.data.redirect_uri, origin) ||
     (request.data.resource !== undefined &&
-      request.data.resource !== resourceUrl(origin))
+      request.data.resource !== resourceUrl(origin, request.data.client_id === 'cibo-knowledge')) ||
+    (request.data.client_id === 'cibo-knowledge' && (request.data.scope ?? scope) !== scope)
   )
     throw new HttpError(400, 'Codex의 OAuth 요청 주소와 설정을 확인하세요.');
   return request.data;
@@ -126,9 +137,10 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
       const body = req.body ?? {};
       if (!clientId.safeParse(body.client_id).success)
         return res.status(400).json({ error: 'invalid_client' });
-      if (body.resource !== undefined && body.resource !== resourceUrl(origin))
+      const knowledge = body.client_id === 'cibo-knowledge';
+      if (body.resource !== undefined && body.resource !== resourceUrl(origin, knowledge))
         return res.status(400).json({ error: 'invalid_target' });
-      if (body.scope !== undefined && !validScopes(body.scope))
+      if (body.scope !== undefined && (!validScopes(body.scope) || (knowledge && body.scope !== scope)))
         return res.status(400).json({ error: 'invalid_scope' });
       const refresh = body.grant_type === 'refresh_token';
       if (!refresh && body.grant_type !== 'authorization_code')
@@ -160,8 +172,8 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
         RETURNING t.tkn_idntfr,t.wrt_aprv_yn,t.edit_aprv_yn,t.trash_aprv_yn`,
           [
             proofHash,
-            resourceUrl(origin),
-            accessDigest(accessToken, origin),
+            resourceUrl(origin, knowledge),
+            accessDigest(accessToken, origin, knowledge),
             sha256(refreshToken),
             ...(refresh
               ? []
@@ -193,7 +205,7 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
               `DELETE FROM mcp_acs_tkn t USING mcp_rfrsh_tkn_hstry h
                 WHERE h.rfrsh_tkn_sha256=$1 AND t.tkn_idntfr=h.tkn_idntfr
                   AND t.oauth_rsrc_url=$2 AND t.oauth_clnt_id=$3 AND t.rfrsh_expry_dt>now()`,
-              [proofHash, resourceUrl(origin), body.client_id],
+              [proofHash, resourceUrl(origin, knowledge), body.client_id],
             );
           }
         }
@@ -266,12 +278,12 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
           user.id,
           user.space_id,
           sha256(code),
-          resourceUrl(origin),
+          resourceUrl(origin, request.client_id === 'cibo-knowledge'),
           request.redirect_uri,
           request.code_challenge,
           request.client_id,
           clients[request.client_id] + (trash ? ' · 휴지통 관리' : edit ? ' · 파일 편집' : write ? ' · 읽기 및 쓰기' : ' · 브라우저 로그인'),
-          write, edit, trash, req.body.approveOriginals === true,
+          write, edit, trash, request.client_id !== 'cibo-knowledge' && req.body.approveOriginals === true,
         ],
       );
     });

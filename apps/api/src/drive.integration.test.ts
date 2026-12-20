@@ -267,6 +267,29 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal((await request('mcp-tokens/' + chatConnection.id, master, {method:'DELETE'})).status, 404);
   assert.equal((await request('mcp-tokens/' + chatConnection.id, member, {method:'DELETE'})).status, 204);
   assert.equal((await redeem({...chatgpt, grant_type:'refresh_token', refresh_token:chatRefresh})).status, 400);
+  const knowledge = {
+    ...chatgpt, client_id: 'cibo-knowledge', resource: origin + '/api/knowledge-mcp',
+  };
+  assert.equal((await approve({...knowledge, scope: 'documents:read documents:write'})).status, 400);
+  assert.equal((await approve({...knowledge, resource: authorization.resource})).status, 400);
+  const accepted = await approve(knowledge);
+  assert.equal(accepted.status, 200);
+  const knowledgeCode = new URL((await accepted.json()).redirect).searchParams.get('code')!;
+  const issuedKnowledge = await redeem({...knowledge, code: knowledgeCode});
+  assert.equal(issuedKnowledge.status, 200);
+  const knowledgeToken = (await issuedKnowledge.json()).access_token;
+  const requestInit = {headers: {Authorization: 'Bearer ' + knowledgeToken}};
+  assert.equal((await request('mcp', '', requestInit)).status, 401);
+  const reader = new Client({name: 'knowledge-test', version: '1'});
+  await reader.connect(new StreamableHTTPClientTransport(new URL('knowledge-mcp', base), {requestInit}));
+  assert.deepEqual((await reader.listTools()).tools.map(tool => tool.name).sort(),
+    ['read_file_text', 'search_files', 'search_passages']);
+  await reader.close();
+  const knowledgeConnection = (await (await request('mcp-tokens', member)).json()).find(
+    (item: {name: string}) => item.name.startsWith('Cibo Knowledge'),
+  );
+  assert.equal((await request('mcp-tokens/' + knowledgeConnection.id, member, {method:'DELETE'})).status, 204);
+  assert.equal((await request('knowledge-mcp', '', requestInit)).status, 401);
   const redeemed = await redeem();
   assert.equal(redeemed.status, 200);
   const oauth = await redeemed.json();
