@@ -195,11 +195,14 @@ export async function searchPassages(
   const keywordParam = nativeCosine ? '$17' : '$19';
   const folderParam = nativeCosine ? '$18' : '$20';
   const supportMaterialization = supportTerms ? 'MATERIALIZED' : 'NOT MATERIALIZED';
-  const storedPrefix = spaceSearch ? 'i.prefix' : 'i.emb_vctr[1:cardinality($14::real[])]';
+  // File and range searches rank all matching passages, but can still use
+  // the trigger-maintained prefix. Checking cardinality on full vectors can
+  // force a sequential scan and detoast embeddings from unrelated files.
+  const storedPrefix = coarseVector ? 'i.prefix' : 'i.emb_vctr[1:cardinality($14::real[])]';
   const prefixScore = nativeCosine
     ? `SELECT nullif(1 - (${storedPrefix}::public.vector OPERATOR(public.<=>) ($14::real[])::public.vector), 'NaN'::float8) AS sim`
     : `SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$17::float8,0) AS sim
-       FROM unnest(i.emb_vctr[1:cardinality($14::real[])],$14::real[]) AS v(x,y)`;
+       FROM unnest(${storedPrefix},$14::real[]) AS v(x,y)`;
   const fullScore = nativeCosine
     ? `SELECT nullif(1 - (i.emb_vctr::public.vector OPERATOR(public.<=>) ($2::real[])::public.vector), 'NaN'::float8) AS score`
     : `SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$16::float8,0) AS score
@@ -271,8 +274,8 @@ export async function searchPassages(
           ) terms
         ), shortlist AS MATERIALIZED (
           SELECT p.artcl_idntfr,p.cn_ver_no,p.artcl_nm,p.path,p.sctn_sn,p.passage,${supportTerms ? 'p.body' : 'NULL::text AS body'},p.matches,p.identifier_boost
-          FROM lexical p JOIN ${spaceSearch ? 'doc_sctn_prefix' : 'doc_sctn_idx'} i USING(artcl_idntfr,sctn_sn)
-          WHERE ${spaceSearch ? 'i.dims' : 'cardinality(i.emb_vctr)'}=cardinality($2::real[])
+          FROM lexical p JOIN ${coarseVector ? 'doc_sctn_prefix' : 'doc_sctn_idx'} i USING(artcl_idntfr,sctn_sn)
+          WHERE ${coarseVector ? 'i.dims' : 'cardinality(i.emb_vctr)'}=cardinality($2::real[])
           ORDER BY CASE WHEN $14::real[] IS NOT NULL AND p.total>$15 THEN
             coalesce((
               SELECT coalesce(0.7*sim + p.matches,sim) FROM (
