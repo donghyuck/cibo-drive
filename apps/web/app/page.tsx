@@ -11,6 +11,7 @@ import { OperationNoticeContext, OperationToast, type OperationNotice } from './
 import { EditButton } from './workspace-buttons';
 import { ContentSkeleton } from './content-skeleton';
 import { LoadingStatus } from './loading-status';
+import { WorkspaceHero } from './workspace-hero';
 import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './drive-theme';
 import { ArrowUpRight, X } from 'lucide-react';
 import { CatalogTypes, type CatalogTypeDefinition } from './catalog-fields';
@@ -602,6 +603,16 @@ export default function Drive() {
               writable={user.role !== 'viewer'} mode={workspace as 'files' | 'keywords' | 'evidence' | 'trash'} onMode={setWorkspace} onSelectRoot={id=>void act(()=>selectRoot(id))}
               onRootChange={setBrowsedRoot} roots={roots}
               active={!settingsPanel && !showDriveHome} uploadLimit={uploadLimit} />}</DriveConnectionLayout></div>
+            : !showDriveHome && user.status === 'pending' ? <section className="welcome approval-welcome" aria-labelledby="approval-title">
+                <WorkspaceHero scene="approval" className="approval-banner">
+                  <h1 id="approval-title">{label('관리자 승인 대기','Awaiting administrator approval')}</h1>
+                </WorkspaceHero>
+                <div className="approval-details">
+                  <p>{label('로그인이 완료되었습니다. 관리자가 계정을 승인하고 팀 문서 공간 접근 권한을 부여하면 Cibo Drive를 이용할 수 있습니다.','You are signed in. Once an administrator approves your account and grants team workspace access, you can use Cibo Drive.')}</p>
+                  <p>{label('승인되면 아래 버튼으로 상태를 확인하세요. 도움이 필요하면 팀 관리자에게 문의해 주세요.','When you receive approval, use the button below to check your status. Contact your team administrator if you need help.')}</p>
+                  <button onClick={() => void act(refresh)}>{label('승인 상태 확인','Check approval status')}</button>
+                </div>
+              </section>
             : !showDriveHome && <section className="welcome">
                 <h1>팀 문서 공간</h1>
                 <p>{user.status === 'pending' ? '관리자 승인을 기다리고 있습니다.' :

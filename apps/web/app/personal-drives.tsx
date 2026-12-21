@@ -267,7 +267,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   const title = mode === 'personal' ? label('개인 저장소','Personal storage') : label('통합 검색','Search across storage');
   return (
     <section className="personal-workspace" aria-labelledby="personal-workspace-title">
-      <WorkspaceHero className="personal-heading" scene={mode==='personal'?'personal':'netConnect'}>
+      <WorkspaceHero className="personal-heading" scene={mode==='personal'?'personal':'storageSearch'}>
         <h1 id="personal-workspace-title">{title}</h1>
         {mode === 'personal' && !active && (
           <button type="button" onClick={() => onMode('plugins')}>
