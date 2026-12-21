@@ -41,8 +41,42 @@
 .landing-shell {
   display: flex;
   flex-direction: column;
-  background: var(--canvas);
+  min-height: 100dvh;
+  background: linear-gradient(110deg, #0a0b0de0, #11131999 65%, #0a0b0d99),
+    url('/login-ink-city.webp') center / cover no-repeat;
+  color: #f5f5f1;
 }
+.design-preview-shell.landing-shell > .design-preview-main { background: transparent; }
+.landing-shell .drive-masthead,
+.landing-shell .drive-landing h1,
+.landing-shell .drive-landing > p { color: #f5f5f1; }
+.design-preview-shell.landing-shell :is(.drive-landing > a, .service-links a) { color: #e7e7df; }
+.design-preview-shell.landing-shell :is(.drive-landing > a, .service-links a):hover {
+  color: #fff; background: #ffffff18;
+}
+.welcome.approval-welcome {
+  width: min(100%, 740px);
+  max-width: none;
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.approval-welcome .approval-banner {
+  display: flex;
+  align-items: flex-end;
+  position: relative;
+  isolation: isolate;
+  min-height: clamp(155px, 20vw, 230px);
+  padding: 28px;
+  color: #fff;
+  overflow: hidden;
+}
+.approval-welcome .approval-banner .workspace-hero-backdrop::after {
+  background: linear-gradient(90deg, #0a0b0dc4, #0a0b0d38), linear-gradient(0deg, #0a0b0db3, transparent);
+}
+.approval-details { padding: clamp(20px, 4vw, 32px); line-height: 1.75; }
 .landing-shell .drive-masthead {
   background: transparent;
   border: 0;
@@ -1312,6 +1346,15 @@ dialog.preview::backdrop {
 .personal-heading {
   justify-content: space-between;
   margin-bottom: 22px;
+}
+.personal-heading.workspace-hero {
+  position: relative;
+  isolation: isolate;
+  min-height: clamp(140px, 16vw, 210px);
+  padding: clamp(18px, 3vw, 32px);
+  border-radius: 12px;
+  overflow: hidden;
+  color: #f5f5f1;
 }
 .personal-heading h1, .personal-folder-bar h2 { margin: 0; }
 .personal-heading h1 { font-size: clamp(24px, 4vw, 34px); }
