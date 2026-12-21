@@ -301,6 +301,7 @@ export default function Drive() {
     string,
     string
   > | null>(null);
+  const knowledgeConnection = oauthRequest?.client_id === 'cibo-knowledge';
   const wantsWrite = oauthRequest?.scope?.split(' ').includes('documents:write') ?? false;
   const wantsTrash = oauthRequest?.scope?.split(' ').includes('documents:trash') ?? false;
   const [approveTrash,setApproveTrash] = useState(false);
@@ -480,7 +481,7 @@ export default function Drive() {
             <p role="alert">문서 공간 접근 권한이 필요합니다.</p>
         ) : user && oauthRequest ? (
           <section className="welcome">
-            <h1>{({'cibo-chatgpt':'ChatGPT','cibo-claude':'Claude','cibo-gemini':'Gemini CLI','cibo-codex':'Codex'} as Record<string,string>)[oauthRequest.client_id] || 'MCP 앱'} {wantsWrite ? '읽기 및 쓰기' : '읽기'} 권한 승인</h1>
+            <h1>{({'cibo-chatgpt':'ChatGPT','cibo-knowledge':'Cibo Knowledge','cibo-claude':'Claude','cibo-gemini':'Gemini CLI','cibo-codex':'Codex'} as Record<string,string>)[oauthRequest.client_id] || 'MCP 앱'} {wantsWrite ? '읽기 및 쓰기' : '읽기'} 권한 승인</h1>
             <p>
               {user.email} 계정의 {user.teams?.find(team=>team.id===user.space_id)?.name ?? '팀 문서 공간'} 검색과 본문 읽기를
               허용합니다.
@@ -489,7 +490,7 @@ export default function Drive() {
               승인 후 돌아갈 주소는 <code>{oauthRequest.redirect_uri}</code>입니다.
               연결은 MCP 연결 화면에서 해제할 수 있습니다.
             </p>
-             <label><input type="checkbox" checked={approveOriginals} onChange={e => setApproveOriginals(e.target.checked)} />팀 문서의 원본 파일 다운로드 허용 (모든 형식)</label>
+             {knowledgeConnection ? <p>Cibo Knowledge는 파일명 검색, 본문 검색 및 텍스트 읽기 권한만 사용합니다.</p> : <label><input type="checkbox" checked={approveOriginals} onChange={e => setApproveOriginals(e.target.checked)} />팀 문서의 원본 파일 다운로드 허용 (모든 형식)</label>}
              {wantsTrash && <label><input type="checkbox" checked={approveTrash} onChange={e => setApproveTrash(e.target.checked)} disabled={user.role === 'viewer'} />파일과 폴더의 휴지통 이동 및 복원을 허용합니다.</label>}
              {wantsEdit && <label><input type="checkbox" checked={approveEdit} onChange={e => setApproveEdit(e.target.checked)} disabled={user.role === 'viewer'} />기존 파일·폴더의 이름 변경과 이동, 파일 원본 교체를 허용합니다.</label>}
              {wantsWrite && <label><input type="checkbox" checked={approveWrite} onChange={e => setApproveWrite(e.target.checked)} disabled={user.role === 'viewer'} />이 앱의 폴더 생성과 파일 업로드를 허용합니다.</label>}
@@ -508,7 +509,7 @@ export default function Drive() {
                       try {
                         const { redirect } = await post('oauth/approve', {
                           ...oauthRequest,
-                          approve, approveOriginals, approveWrite, approveEdit, approveTrash, spaceId:user.space_id,
+                          approve, approveOriginals: !knowledgeConnection && approveOriginals, approveWrite, approveEdit, approveTrash, spaceId:user.space_id,
                         });
                         location.replace(redirect);
                       } finally {

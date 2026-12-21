@@ -259,7 +259,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const code = new URL((await chatConsent.json()).redirect).searchParams.get('code')!;
   const chatTokens = await redeem({ ...chatgpt, code });
   assert.equal(chatTokens.status, 200);
-  const chatRefresh = (await chatTokens.json()).refresh_token;
+  const chatIssued = await chatTokens.json();
+  const chatRefresh = chatIssued.refresh_token;
+  assert.equal((await request('knowledge-mcp', '', {headers: {Authorization: 'Bearer ' + chatIssued.access_token}})).status, 401);
   assert.equal((await redeem({grant_type:'refresh_token', refresh_token:chatRefresh})).status, 400);
   const chatConnection = (await (await request('mcp-tokens', member)).json()).find(
     (item: {name:string}) => item.name.startsWith('ChatGPT'),
@@ -267,6 +269,48 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal((await request('mcp-tokens/' + chatConnection.id, master, {method:'DELETE'})).status, 404);
   assert.equal((await request('mcp-tokens/' + chatConnection.id, member, {method:'DELETE'})).status, 204);
   assert.equal((await redeem({...chatgpt, grant_type:'refresh_token', refresh_token:chatRefresh})).status, 400);
+  const knowledge = {
+    ...chatgpt, client_id: 'cibo-knowledge', resource: origin + '/api/knowledge-mcp',
+  };
+  assert.equal((await approve({...knowledge, scope: 'documents:read documents:write'})).status, 400);
+  assert.equal((await approve({...knowledge, resource: authorization.resource})).status, 400);
+  const accepted = await approve({...knowledge, approveOriginals: true});
+  assert.equal(accepted.status, 200);
+  const knowledgeCode = new URL((await accepted.json()).redirect).searchParams.get('code')!;
+  const issuedKnowledge = await redeem({...knowledge, code: knowledgeCode});
+  assert.equal(issuedKnowledge.status, 200);
+  const knowledgeIssued = await issuedKnowledge.json();
+  const knowledgeToken = knowledgeIssued.access_token;
+  assert.equal(knowledgeIssued.scope, 'documents:read');
+  assert.equal((await redeem({...chatgpt, grant_type: 'refresh_token', refresh_token: knowledgeIssued.refresh_token})).status, 400);
+  const requestInit = {headers: {Authorization: 'Bearer ' + knowledgeToken}};
+  assert.equal((await request('mcp', '', requestInit)).status, 401);
+  const reader = new Client({name: 'knowledge-test', version: '1'});
+  await reader.connect(new StreamableHTTPClientTransport(new URL('knowledge-mcp', base), {requestInit}));
+  assert.deepEqual((await reader.listTools()).tools.map(tool => tool.name).sort(),
+    ['read_file_text', 'search_files', 'search_passages']);
+  const knowledgeSearch = await reader.callTool({name: 'search_files', arguments: {query: 'knowledge-test-no-match'}});
+  assert.notEqual(knowledgeSearch.isError, true);
+  const knowledgeWrite = await reader.callTool({name: 'create_folder', arguments: {name: 'forbidden'}});
+  assert.equal(knowledgeWrite.isError, true);
+  await reader.close();
+  const knowledgeConnection = (await (await request('mcp-tokens', member)).json()).find(
+    (item: {name: string}) => item.name.startsWith('Cibo Knowledge'),
+  );
+  assert.equal(knowledgeConnection.originals, false);
+  await grant('active', 'editor', false);
+  assert.equal((await request('knowledge-mcp', '', requestInit)).status, 403);
+  assert.equal((await redeem({...knowledge, grant_type: 'refresh_token', refresh_token: knowledgeIssued.refresh_token})).status, 400);
+  await grant('active', 'editor', true);
+  const refreshedKnowledge = await redeem({...knowledge, grant_type: 'refresh_token', refresh_token: knowledgeIssued.refresh_token});
+  assert.equal(refreshedKnowledge.status, 200);
+  const refreshedKnowledgeToken = (await refreshedKnowledge.json()).access_token;
+  const refreshedInit = {headers: {Authorization: 'Bearer ' + refreshedKnowledgeToken}};
+  assert.equal((await request('knowledge-mcp', '', refreshedInit)).status, 405);
+  assert.equal((await request('mcp', '', refreshedInit)).status, 401);
+  assert.equal((await request('mcp-tokens/' + knowledgeConnection.id, member, {method:'DELETE'})).status, 204);
+  assert.equal((await request('knowledge-mcp', '', refreshedInit)).status, 401);
+  assert.equal((await request('knowledge-mcp', '', requestInit)).status, 401);
   const redeemed = await redeem();
   assert.equal(redeemed.status, 200);
   const oauth = await redeemed.json();
@@ -329,6 +373,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const issued = await issue.json();
   const mcpEndpoint = new URL('mcp', base);
   const headers = { Authorization: 'Bearer ' + issued.token };
+  assert.equal((await request('knowledge-mcp', '', {headers})).status, 401);
   const mcpStatus = async (extra: Record<string, string> = {}) =>
     (
       await fetch(mcpEndpoint, {

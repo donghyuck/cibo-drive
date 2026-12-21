@@ -126,6 +126,7 @@ export function driveRouter(settings: Settings) {
   router.use('/mybox-transfer',transfers(settings).router);
   router.use('/mcp-uploads',uploadEndpoint(settings));
   router.use('/mcp', mcpEndpoint(settings, personal.review));
+  router.use('/knowledge-mcp', mcpEndpoint(settings, personal.review, true));
   const cookie = {
     httpOnly: true,
     secure: origin.startsWith('https:'),
