@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 
 type Phase =
   | 'authentication'
@@ -19,6 +20,7 @@ type Trace = {
   benchmarkRequestId?: string;
   vectorCache?: 'hit' | 'miss';
   resultReady?: number;
+  evidence?: Array<{fileHash: string; citationHash: string; textHash: string}>;
 };
 export const mcpTrace = new AsyncLocalStorage<Trace>();
 
@@ -46,4 +48,16 @@ export async function timed<T>(phase: Phase, fn: () => Promise<T>): Promise<T> {
     trace.stages[phase] =
       (trace.stages[phase] ?? 0) + performance.now() - started;
   }
+}
+
+// Trace the evidence sent in the MCP result without logging titles, text, URLs, or tokens.
+export function recordMcpEvidence(items: {fileId: string; previewUrl: string; text: string}[]) {
+  const trace = mcpTrace.getStore();
+  if (!trace) return;
+  const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+  trace.evidence = items.filter(item => item.text.length > 0).map(item => ({
+    fileHash: digest(item.fileId),
+    citationHash: digest(item.previewUrl),
+    textHash: digest(item.text),
+  }));
 }

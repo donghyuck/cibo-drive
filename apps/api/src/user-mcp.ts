@@ -14,7 +14,7 @@ import { storageRoots } from './storage-admin.js';
 import { storageFor } from './object-storage.js';
 import { catalogType, currentCatalog } from './document-catalog.js';
 import { documentTypeCode, listCatalogTypes, normalizeKeyword } from './catalog-types.js';
-import { mcpTrace, timed, timedSync, traceEnabled } from './mcp-timing.js';
+import { mcpTrace, recordMcpEvidence, timed, timedSync, traceEnabled } from './mcp-timing.js';
 import { compareDocuments, comparisonTable, comparisonCovers, compactComparison } from './compare-documents.js';
 import { bookCardsHtml, bookCardsMime, bookCardsUri } from './book-cards.js';
 import {listFileVersions} from './file-versions.js';
@@ -592,9 +592,11 @@ function userServer(
           if(args.responseMode==='compact') {
             const compact=timedSync('response_encoding',()=>compactComparison(value,args.offset));
             summary=compact.summary;
+            if (trace) recordMcpEvidence(compact.data.books.flatMap(book => book.evidence.map(hit => ({fileId:book.fileId, ...hit}))));
             return compact.data;
           }
           summary=timedSync('response_encoding',()=>comparisonTable(value));
+          if (trace) recordMcpEvidence(value.books.flatMap(book => book.evidence.map(hit => ({fileId:book.fileId, ...hit}))));
           return value;
         },()=>summary);
         if(trace) trace.resultReady=performance.now();
@@ -782,6 +784,7 @@ function registerKnowledgeTools(
             folderId,
           );
           if (result.results.length) await recordChatRead();
+          if (trace) recordMcpEvidence(result.results);
           return result;
         }),
     );
@@ -809,12 +812,20 @@ function registerKnowledgeTools(
     },
     ({ fileId, offset, limit, range }) =>
       tool(async () => {
+        const trace = mcpTrace.getStore();
+        if (trace) trace.tool = knowledge ? 'knowledge.read_file_text' : 'read_file_text';
         const page = await readText(db, space, fileId, offset, limit, range,true);
         if (page.segments.length) await recordChatRead();
         const remaining = Math.max(
           0,
           page.total - offset - page.segments.length,
         );
+        const citations = page.segments.map((segment: {text: string}, i: number) =>
+          previewLink(origin, fileId, page.firstSegment + offset + i, 0,
+            Array.from(segment.text).length, page.revision, /\.md$/i.test(page.name)));
+        if (trace) recordMcpEvidence(page.segments.map((segment: {text: string}, i: number) => ({
+          fileId, previewUrl: citations[i], text: segment.text,
+        })));
         return {
           ...page,
           range: range ?? null,
@@ -840,17 +851,7 @@ function registerKnowledgeTools(
                   : remaining
                     ? '동일한 범위와 nextOffset으로 이어 읽으세요.'
                     : null,
-          citations: page.segments.map((segment: { text: string }, i: number) =>
-            previewLink(
-              origin,
-              fileId,
-              page.firstSegment + offset + i,
-              0,
-              Array.from(segment.text).length,
-              page.revision,
-              /\.md$/i.test(page.name),
-            ),
-          ),
+          citations,
         };
       }),
   );
@@ -872,7 +873,7 @@ export function mcpEndpoint(settings: Settings, review: Review, knowledge = fals
       if(trace.resultReady!==undefined) trace.stages.transport_after_tool=performance.now()-trace.resultReady;
       console.info(JSON.stringify({event:'mcp_timing',tool:trace.tool,status:res.statusCode,
         ms:performance.now()-trace.start,stages:trace.stages,bytes:bodyBytes,
-        vectorCache:trace.vectorCache,requestId:trace.benchmarkRequestId}));
+        vectorCache:trace.vectorCache,requestId:trace.benchmarkRequestId,evidence:trace.evidence}));
     });
     mcpTrace.run(trace,next);
   });
