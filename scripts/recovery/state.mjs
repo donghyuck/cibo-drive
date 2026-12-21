@@ -57,6 +57,7 @@ export const tables = {
   user_acnt: 'acnt_idntfr',
   doc_space: 'doc_space_idntfr',
   doc_space_acs_authrt: 'acnt_idntfr,doc_space_idntfr',
+  team_drive_permission: 'account_id,space_id,storage_id',
   doc_type_def: 'doc_type_cd',
   doc_artcl: 'artcl_idntfr',
   doc_artcl_ver: 'artcl_idntfr,cn_ver_no',
@@ -68,7 +69,7 @@ export const tables = {
 // Hash canonical per-row digests in primary-key order. Payloads, including
 // extracted text and thumbnail bytes, stay in PostgreSQL during comparison.
 export const optionalTables = new Set([
-  'drive_label','team_item_label',
+  'drive_label','team_item_label','team_drive_permission',
   'svn_commit_review','document_note',
   'ai_folder_policy', 'ai_policy_history', 'ai_job','ai_event','ai_job_file',
   'model_setting', 'embedding_secret', 'catalog_isbn_setting', 'svn_access_policy', 'object_storage', 'doc_cmp_sctn', 'doc_sctn_prefix', 'doc_type_def',

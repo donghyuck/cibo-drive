@@ -76,9 +76,17 @@ async function binding(
   const {
     rows: [row],
   } = await db.query(
-    `SELECT p.directory,p.push_create,p.push_update,p.push_delete,p.allow_create,p.allow_update,p.allow_delete,p.connection_id AS binding_id,p.repository_uuid,p.sync_baseline,
+    `SELECT p.directory,
+ p.push_create AND drive_root_allowed($2,$3,root.storage_id,'create') AS push_create,
+ p.push_update AND drive_root_allowed($2,$3,root.storage_id,'update') AS push_update,
+ p.push_delete AND drive_root_allowed($2,$3,root.storage_id,'delete') AS push_delete,
+ p.allow_create AND drive_root_allowed($2,$3,root.storage_id,'create') AS allow_create,
+ p.allow_update AND drive_root_allowed($2,$3,root.storage_id,'update') AS allow_update,
+ p.allow_delete AND drive_root_allowed($2,$3,root.storage_id,'delete') AS allow_delete,
+ p.connection_id AS binding_id,p.repository_uuid,p.sync_baseline,
  own.address,own.username,own.id AS connection_id,own.sealed_password
- FROM svn_folder_policy p JOIN personal_svn_connection source ON p.connection_id=source.id
+ FROM svn_folder_policy p JOIN doc_artcl root ON root.artcl_idntfr=p.folder_id AND root.doc_space_idntfr=p.space_id
+ JOIN personal_svn_connection source ON p.connection_id=source.id
  JOIN personal_svn_connection own ON own.address=source.address AND own.id=$4 AND own.account_id=$2
  JOIN doc_space_acs_authrt m ON m.acnt_idntfr=$2 AND m.doc_space_idntfr=p.space_id
  JOIN user_acnt a ON a.acnt_idntfr=m.acnt_idntfr
@@ -359,6 +367,7 @@ export function svnPush(
       .safeParse(req.body?.message);
     if (!message.success) throw new HttpError(400, '커밋 메시지를 입력하세요.');
     const link = await binding(db, u, folder, conn);
+    if (!enabled(link)) throw new HttpError(403,'이 드라이브에 SVN 커밋 권한이 없습니다.');
     const remote = await provider(u, link).snapshot();
     let changes = plan(await local(db, u, folder, link), link, remote);
     if (req.body.itemIds !== undefined) {

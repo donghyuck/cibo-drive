@@ -1,3 +1,4 @@
+import { requireRootPermission } from './root-access.js';
 import { requireStorageWrite, storageOwnedBy, storageFor, type StorageSettings } from './object-storage.js';
 import { archiveOriginal, measureOriginal } from './file-versions.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -165,6 +166,7 @@ export async function writeEntry(
   if (existing && (existing.doc_space_idntfr !== user.space_id || !existing.owned))
     throw new HttpError(404, '대상 파일을 찾을 수 없습니다.');
   const storageId = existing?.storage_id ?? live.rows[0].storage_id;
+  await requireRootPermission(client,user,storageId,replacement ? 'update' : 'create');
   if (bytes !== null || replacement)
     await requireStorageWrite(client, storageId, user.space_id, reservation);
   if (replacement) {

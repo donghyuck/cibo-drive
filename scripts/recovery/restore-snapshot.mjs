@@ -59,6 +59,17 @@ export async function restoreSnapshot(dir, m, db, url, resolveStorage) {
     "SELECT tablename FROM pg_tables WHERE schemaname='public'",
   );
   assert.equal(tables.length, 0, 'Restore requires an empty database');
+  if (m.state.team_drive_permission) {
+    await db.query(`DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='cibo_drive_scoped') THEN
+        CREATE ROLE cibo_drive_scoped NOLOGIN NOSUPERUSER NOBYPASSRLS;
+      END IF;
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='cibo_drive_scoped' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) THEN
+        RAISE EXCEPTION 'Invalid scoped database role';
+      END IF;
+      EXECUTE format('GRANT cibo_drive_scoped TO %I',current_user);
+    END $$`);
+  }
   await command(
     'pg_restore',
     [
@@ -72,6 +83,9 @@ export async function restoreSnapshot(dir, m, db, url, resolveStorage) {
     ],
     pgEnv(url),
   );
+  if (m.state.team_drive_permission) {
+    await db.query('GRANT USAGE ON SCHEMA public TO cibo_drive_scoped; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO cibo_drive_scoped; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO cibo_drive_scoped; REVOKE INSERT, UPDATE, DELETE ON public.team_drive_permission FROM cibo_drive_scoped');
+  }
   const restored = await metadata(db);
   assert.deepEqual(restored, m.state);
   assert.equal(

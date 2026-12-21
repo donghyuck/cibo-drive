@@ -98,7 +98,7 @@ export async function consumeDownload({ db }: Settings, token: string) {
     SELECT f.storage_id, f.s3_objt_key AS object_key, f.artcl_nm AS name, s.display_name AS storage_name
     FROM tree f JOIN object_storage s USING(storage_id)
     WHERE f.artcl_idntfr=$2 AND f.cn_ver_no=$3 AND f.storage_id=$4 AND f.s3_objt_key=$5
-      AND EXISTS (SELECT 1 ${active} AND t.tkn_idntfr=$6)`,
+      AND EXISTS (SELECT 1 ${active} AND t.tkn_idntfr=$6 AND drive_root_allowed(t.acnt_idntfr,t.doc_space_idntfr,f.storage_id,'read'))`,
     [
       ticket.space,
       ticket.file_id,

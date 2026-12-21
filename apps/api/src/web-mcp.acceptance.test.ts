@@ -395,6 +395,15 @@ test(
       await form.getByLabel('상태').selectOption(status);
       await form.getByLabel('역할').selectOption(role);
       await form.getByLabel('공간 접근').setChecked(access);
+      if (access) {
+        const permissions=form.locator('.account-drive-permissions');
+        const roots=permissions.locator('tbody tr');
+        for (const root of await roots.all()) {
+          const controls=root.getByRole('checkbox');
+          await controls.nth(0).check();
+          for (const index of [1,2,3]) await controls.nth(index).setChecked(role!=='viewer');
+        }
+      }
       const [response] = await Promise.all([
         owner.waitForResponse(
           (r) =>

@@ -281,6 +281,8 @@ test('existing file links and retained versions survive storage migration and al
     "INSERT INTO personal_drive_oauth VALUES($1,$2,'fixture-session','fixture-verifier',now()+interval '10 minutes')",
     [hash('fixture state'), user],
   );
+  await src.db.query('UPDATE doc_space_acs_authrt SET root_acl_enabled=true WHERE acnt_idntfr=$1 AND doc_space_idntfr=1',[user]);
+  await src.db.query('INSERT INTO team_drive_permission(account_id,space_id,storage_id,can_read,can_create,can_update,can_delete) VALUES($1,1,1,true,true,true,true),($1,1,2,true,true,true,true),($1,1,3,true,false,false,false)',[user]);
   await backup(3);
 
   for (const { dir, m } of snapshots) {
@@ -297,6 +299,9 @@ test('existing file links and retained versions survive storage migration and al
     };
     await restoreSnapshot(dir, m, restored.db, restored.url, resolveStorage);
     await migrate(restored.db);
+    const {rows:grants}=await restored.db.query('SELECT storage_id,can_read,can_create,can_update,can_delete FROM team_drive_permission ORDER BY storage_id');
+    assert.deepEqual(grants,m.version===3?[{storage_id:1,can_read:true,can_create:true,can_update:true,can_delete:true},{storage_id:2,can_read:true,can_create:true,can_update:true,can_delete:true},{storage_id:3,can_read:true,can_create:false,can_update:false,can_delete:false}]:[]);
+    assert.equal((await restored.db.query('SELECT root_acl_enabled FROM doc_space_acs_authrt WHERE acnt_idntfr=$1',[user])).rows[0].root_acl_enabled,m.version===3);
     assert.deepEqual(
       (await restored.db.query('SELECT (SELECT count(*)::int FROM personal_drive_connection) AS connections, (SELECT count(*)::int FROM personal_drive_oauth) AS pending')).rows,
       [{ connections: 0, pending: 0 }],

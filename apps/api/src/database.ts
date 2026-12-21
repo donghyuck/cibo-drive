@@ -300,6 +300,10 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/067-mail-drive-attachments.sql', import.meta.url),'utf8'));
     if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='personal_drive_connection'::regclass AND attname='mybox_revision' AND NOT attisdropped")).rowCount)
       await client.query(await readFile(new URL('../migrations/068-mybox.sql',import.meta.url),'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.team_drive_permission') AS tab")).rows[0].tab) {
+      await client.query('SELECT pg_advisory_xact_lock(73041, 16)');
+      await client.query(await readFile(new URL('../migrations/069-team-drive-permissions.sql',import.meta.url),'utf8'));
+    }
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);
     await client.query('COMMIT');

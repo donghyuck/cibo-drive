@@ -138,17 +138,20 @@ function assertAvailableName(
     throw new HttpError(409, '사용 중인 저장소 이름입니다.');
 }
 
-export async function storageRoots(db: pg.Pool, space: number, ai=false) {
+export async function storageRoots(db: pg.Pool, space: number, ai=false, actor?:string) {
   return (
     await db.query(
       `SELECT a.artcl_idntfr AS id,a.storage_id AS "storageId",s.display_name AS name,a.artcl_nm AS "folderName",
       coalesce(s.provider,CASE WHEN s.storage_id=1 THEN 'oci' END) AS provider,s.writes_paused AS "writesPaused"
+      ${actor ? `,jsonb_build_object('read',drive_root_allowed($2,$1,a.storage_id,'read'),
+        'create',drive_root_allowed($2,$1,a.storage_id,'create'),'update',drive_root_allowed($2,$1,a.storage_id,'update'),
+        'delete',drive_root_allowed($2,$1,a.storage_id,'delete')) AS permissions` : ''}
     FROM doc_artcl a JOIN object_storage s USING(storage_id)
     WHERE a.doc_space_idntfr=$1 AND s.owner_space_idntfr=$1
       AND a.up_artcl_idntfr IS NULL AND a.del_grp_idntfr IS NULL
     ${ai?"AND ai_allowed($1,a.artcl_idntfr,'read')":''}
     ORDER BY a.storage_id`,
-      [space],
+      actor ? [space,actor] : [space],
     )
   ).rows;
 }

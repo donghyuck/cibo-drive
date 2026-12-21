@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { scopeRootTransaction } from './root-access.js';
 export class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -25,6 +26,7 @@ export async function transaction<T>(
   const client = await db.connect();
   try {
     await client.query('BEGIN');
+    await scopeRootTransaction(client);
     const value = await work(client);
     await client.query('COMMIT');
     return value;

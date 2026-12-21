@@ -1,3 +1,4 @@
+import { requireScopedEntryPermission } from './root-access.js';
 import express from 'express';
 import type pg from 'pg';
 import { z } from 'zod';
@@ -11,6 +12,7 @@ export async function requireAi(
   id: string,
   op: Op,
 ) {
+  await requireScopedEntryPermission(c,id,op);
   const {
     rows: [row],
   } = await c.query('SELECT ai_allowed($1,$2,$3) AS ok', [space, id, op]);
@@ -95,7 +97,7 @@ export function aiFolderRoutes(db: pg.Pool) {
         rows: [item],
       } = await c.query(
         tree +
-          ` SELECT ids FROM tree WHERE artcl_idntfr=$2 AND s3_objt_key IS NULL`,
+          ` SELECT ids,storage_id FROM tree WHERE artcl_idntfr=$2 AND s3_objt_key IS NULL`,
         [space, folder],
       );
       if (!item) throw new HttpError(404, '폴더를 찾을 수 없습니다.');
@@ -113,7 +115,9 @@ export function aiFolderRoutes(db: pg.Pool) {
         root?.manager_id === id &&
         (!own || own.delegated) &&
         !blocked;
-      const allowed = (op: Op) =>
+      const {rows:[drive]}=await c.query(`SELECT drive_root_allowed($1,$2,$3,'create') AS create,
+         drive_root_allowed($1,$2,$3,'update') AS update,drive_root_allowed($1,$2,$3,'delete') AS delete`,[id,space,item.storage_id]);
+      const allowed = (op: Op) => drive[op] &&
         !blocked && parents.every((r) => r['allow_' + op]);
       if (!save) {
         const managers = admin
@@ -127,7 +131,7 @@ export function aiFolderRoutes(db: pg.Pool) {
           : [];
         return {
           admin,
-          canManage: admin || delegated,
+          canManage: drive.update && (admin || delegated),
           managers,
           blocked,
           within: !!root,
@@ -147,7 +151,7 @@ export function aiFolderRoutes(db: pg.Pool) {
           },
         };
       }
-      if (!admin && !delegated)
+      if (!drive.update || (!admin && !delegated))
         throw new HttpError(
           403,
           '팀 관리자 또는 위임된 담당자만 변경할 수 있습니다.',

@@ -1,3 +1,4 @@
+import { rootScopedPool, withRootAccess, requireEntryRootPermission } from './root-access.js';
 import {transfers} from './mybox-transfer.js';
 import {outbox,smtpEndpoint,type Transport} from './mail-outbox.js';
 import { modelSettings } from './model-settings.js';
@@ -30,7 +31,7 @@ import {uploadEndpoint} from './mcp-write.js';
 import { indexOperations } from './index-operations.js';
 import { personalDriveRoutes } from './personal-drives.js';
 import { oauthProtocolRoutes, oauthConsentRoutes } from './mcp-oauth.js';
-import { HttpError, nameOf, transaction } from './drive-db.js';
+import { HttpError, lockSpace, nameOf, transaction } from './drive-db.js';
 import { bibliographyCandidates, catalogRefreshStatus, requestCatalogRefresh, fileInfo, recentFileStates, listFolder, folder, readText, bookContents, tree } from './drive-reads.js';
 import { searchPassages, previewLink } from './evidence-search.js';
 import { mcpEndpoint, tokenRoutes } from './user-mcp.js';
@@ -108,6 +109,7 @@ function hash(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }
 export function driveRouter(settings: Settings) {
+  settings = {...settings, db: rootScopedPool(settings.db)};
   const { db, origin, masterSubject, clientId } = settings;
   const router = express.Router();
   const personal = personalDriveRoutes(settings, digest);
@@ -201,7 +203,7 @@ export function driveRouter(settings: Settings) {
       )
       SELECT a.acnt_idntfr AS id,a.user_eml_addr AS email,a.acnt_stts_cd AS status,
         coalesce(m.team_role_cd,a.role_cd) AS role,a.role_cd AS service_role,a.oidc_subject AS subject,
-        s.prfl_img_url AS picture,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge
+        s.prfl_img_url AS picture,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,m.root_acl_enabled
       FROM user_acnt a JOIN lgn_ssn s ON s.acnt_idntfr=a.acnt_idntfr
       LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr
         AND m.doc_space_idntfr=coalesce((SELECT active_space_idntfr FROM pinned),s.active_space_idntfr)
@@ -213,7 +215,8 @@ export function driveRouter(settings: Settings) {
     if (expectedTeam !== undefined && expectedTeam !== String(rows[0].space_id ?? 0))
       throw new HttpError(403, '현재 팀이 변경됐거나 접근 권한이 없습니다. 화면을 새로고침하세요.');
     res.locals.user = rows[0];
-    next();
+    if (req.path.startsWith('/admin/') && !req.path.startsWith('/admin/catalog/')) return next();
+    return withRootAccess(rows[0], next);
   });
   router.use('/oauth', oauthConsentRoutes(settings));
   router.use('/personal-drives', personal.router);
@@ -285,7 +288,9 @@ export function driveRouter(settings: Settings) {
     if (!space) throw new HttpError(403,'문서 공간 권한이 필요합니다.');
     const parsed = z.array(z.uuid()).min(1).max(30).safeParse(req.body?.fileIds);
     if (!parsed.success) throw new HttpError(400,'재처리할 문서를 1~30개 선택하세요.');
-    res.status(202).json(await requestCatalogRefresh(db,space,[...new Set(parsed.data)]));
+    const ids=[...new Set(parsed.data)];
+    for (const id of ids) await requireEntryRootPermission(db,res.locals.user,id,'update');
+    res.status(202).json(await requestCatalogRefresh(db,space,ids));
   });
   router.get('/admin/catalog/reprocess',async (req,res) => {
     const space = res.locals.user.space_id;
@@ -340,13 +345,28 @@ export function driveRouter(settings: Settings) {
   router.use('/team/indexing', indexOperations(settings, digest));
   router.get('/admin/accounts', async (_req, res) => {
     const { rows } = await db.query(
-      'SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,oidc_subject=$1 AS master FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.default_yn ORDER BY user_eml_addr',
+      `SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,
+        m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,oidc_subject=$1 AS master,
+        coalesce(m.root_acl_enabled,false) AS "rootAclEnabled",
+        coalesce((SELECT jsonb_agg(jsonb_build_object('storageId',s.storage_id,'name',s.display_name,'provider',s.provider,
+          'read',CASE WHEN m.root_acl_enabled THEN coalesce(p.can_read,false) ELSE m.acnt_idntfr IS NOT NULL END,
+          'create',CASE WHEN m.root_acl_enabled THEN coalesce(p.can_create,false) ELSE coalesce(m.team_role_cd IN ('admin','editor'),false) END,
+          'update',CASE WHEN m.root_acl_enabled THEN coalesce(p.can_update,false) ELSE coalesce(m.team_role_cd IN ('admin','editor'),false) END,
+          'delete',CASE WHEN m.root_acl_enabled THEN coalesce(p.can_delete,false) ELSE coalesce(m.team_role_cd IN ('admin','editor'),false) END
+        ) ORDER BY s.storage_id) FROM object_storage s JOIN doc_artcl root ON root.storage_id=s.storage_id
+          AND root.doc_space_idntfr=s.owner_space_idntfr AND root.up_artcl_idntfr IS NULL AND root.del_grp_idntfr IS NULL
+          LEFT JOIN team_drive_permission p ON p.account_id=a.acnt_idntfr AND p.space_id=s.owner_space_idntfr AND p.storage_id=s.storage_id
+          WHERE s.owner_space_idntfr=coalesce(m.doc_space_idntfr,1)), '[]'::jsonb) AS "drivePermissions"
+        FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.default_yn ORDER BY user_eml_addr`,
       [masterSubject],
     );
     res.json(rows);
   });
   router.post('/admin/accounts/:id', async (req, res) => {
-    const { status, role, access, purge } = req.body ?? {};
+    const { status, role, access, purge, drivePermissions } = req.body ?? {};
+    const grants = z.array(z.object({storageId:z.number().int().positive(),read:z.boolean(),create:z.boolean(),update:z.boolean(),delete:z.boolean()}).strict().refine(g=>g.read||!(g.create||g.update||g.delete))).max(256).optional().safeParse(drivePermissions);
+    if (!grants.success || (grants.data && new Set(grants.data.map(g=>g.storageId)).size!==grants.data.length))
+      throw new HttpError(400,'팀 드라이브별 권한을 확인하세요.');
     if (
       !['active', 'pending', 'suspended'].includes(status) ||
       !['admin', 'editor', 'viewer'].includes(role) ||
@@ -354,8 +374,13 @@ export function driveRouter(settings: Settings) {
     )
       throw new HttpError(400, '계정 설정을 확인하세요.');
     await transaction(db, async (client) => {
+      const {rows:[membership]}=await client.query(`SELECT m.doc_space_idntfr AS space,m.root_acl_enabled AS scoped,
+        coalesce((SELECT bool_or(p.can_create OR p.can_update OR p.can_delete) FROM team_drive_permission p WHERE p.account_id=m.acnt_idntfr AND p.space_id=m.doc_space_idntfr),false) AS has_write
+        FROM doc_space_acs_authrt m WHERE acnt_idntfr=$1 AND default_yn`,[req.params.id]);
+      const team=membership?.space??1;
+      await lockSpace(client,team);
       const account = await client.query(
-        'SELECT oidc_subject AS subject FROM user_acnt WHERE acnt_idntfr=$1 FOR UPDATE',
+        'SELECT oidc_subject AS subject,acnt_stts_cd AS status FROM user_acnt WHERE acnt_idntfr=$1 FOR UPDATE',
         [req.params.id],
       );
       if (!account.rowCount)
@@ -368,6 +393,9 @@ export function driveRouter(settings: Settings) {
           400,
           '마스터 관리자 계정은 활성 관리자여야 합니다.',
         );
+      const explicit = grants.data ?? (!membership && account.rows[0].subject!==masterSubject ? [] : undefined);
+      const hasScopedWrite = explicit ? explicit.some(g=>g.create||g.update||g.delete) : membership?.scoped ? membership.has_write : undefined;
+      const teamRole = role==='admin' || hasScopedWrite===undefined ? role : hasScopedWrite?'editor':'viewer';
       await client.query(
         'UPDATE user_acnt SET acnt_stts_cd=$1,role_cd=$2 WHERE acnt_idntfr=$3',
         [status, role, req.params.id],
@@ -378,7 +406,7 @@ export function driveRouter(settings: Settings) {
              trash_purge_yn=CASE WHEN doc_space_idntfr=1
                THEN coalesce($2,trash_purge_yn) ELSE trash_purge_yn END
            WHERE acnt_idntfr=$1 AND default_yn`,
-          [req.params.id, purge ?? null, role],
+          [req.params.id, purge ?? null, teamRole],
         );
         if (!previous.rowCount)
           await client.query(
@@ -387,8 +415,21 @@ export function driveRouter(settings: Settings) {
              ON CONFLICT (acnt_idntfr,doc_space_idntfr) DO UPDATE
              SET default_yn=true,team_role_cd=excluded.team_role_cd,
                  trash_purge_yn=coalesce($2,doc_space_acs_authrt.trash_purge_yn)`,
-            [req.params.id, purge ?? null, role],
+            [req.params.id, purge ?? null, teamRole],
           );
+        if (explicit) {
+          for (const grant of explicit) {
+            const active = await client.query(`SELECT 1 FROM object_storage s JOIN doc_artcl root ON root.storage_id=s.storage_id
+              AND root.doc_space_idntfr=s.owner_space_idntfr AND root.up_artcl_idntfr IS NULL AND root.del_grp_idntfr IS NULL
+              WHERE s.storage_id=$1 AND s.owner_space_idntfr=$2`,[grant.storageId,team]);
+            if (!active.rowCount) throw new HttpError(400,'소속 팀의 활성 드라이브만 지정할 수 있습니다.');
+          }
+          await client.query('UPDATE doc_space_acs_authrt SET root_acl_enabled=true WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2',[req.params.id,team]);
+          await client.query('DELETE FROM team_drive_permission WHERE account_id=$1 AND space_id=$2',[req.params.id,team]);
+          for (const grant of explicit.filter(g=>g.read))
+            await client.query(`INSERT INTO team_drive_permission(account_id,space_id,storage_id,can_read,can_create,can_update,can_delete)
+              VALUES($1,$2,$3,$4,$5,$6,$7)`,[req.params.id,team,grant.storageId,grant.read,grant.create,grant.update,grant.delete]);
+        }
       } else {
         await client.query(
           'DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND default_yn',
@@ -413,7 +454,7 @@ export function driveRouter(settings: Settings) {
   router.use('/svn-commit',svnPush(settings));
   router.use('/ai-jobs',aiJobs(settings));
   router.use('/ai-folders',aiFolderRoutes(db));
-  router.get('/storage-roots', async (_req,res) => res.json(await storageRoots(db,res.locals.user.space_id)));
+  router.get('/storage-roots', async (_req,res) => {const u=res.locals.user;res.json(await storageRoots(db,u.space_id,false,u.root_acl_enabled?u.id:undefined));});
   router.get('/question-status', async (req,res) => {
     const {id,space_id:space} = res.locals.user;
     const file = req.query.file;
@@ -509,7 +550,12 @@ export function driveRouter(settings: Settings) {
       }
     }
     res.set('Cache-Control','private, no-store');
-    res.json({ ...folder, ...(!req.query.id && {roots:await storageRoots(db,space)}), uploadLimitMiB: await uploadLimit(db, space) });
+    const actor=res.locals.user;
+    const permissions=actor.root_acl_enabled ? (await db.query(`SELECT
+      drive_root_allowed($3,$2,storage_id,'read') AS read,drive_root_allowed($3,$2,storage_id,'create') AS create,
+      drive_root_allowed($3,$2,storage_id,'update') AS update,drive_root_allowed($3,$2,storage_id,'delete') AS delete
+      FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2`,[folder.current.id,space,actor.id])).rows[0] : undefined;
+    res.json({ ...folder, ...(permissions&&{permissions}), ...(!req.query.id && {roots:await storageRoots(db,space,false,actor.root_acl_enabled?actor.id:undefined)}), uploadLimitMiB: await uploadLimit(db, space) });
   });
   router.post('/folders', async (req, res) => {
     const name = nameOf(req.body?.name);
@@ -584,6 +630,7 @@ export function driveRouter(settings: Settings) {
   router.post('/files/:id/catalog',async(req,res)=>{
     const user=res.locals.user;
     if(user.role!=='admin')throw new HttpError(403,'자료 분류는 관리자만 변경할 수 있습니다.');
+    await requireEntryRootPermission(db,user,req.params.id,'update');
     if (!req.body || !Object.hasOwn(req.body, 'documentType') || !Object.hasOwn(req.body, 'project'))
       throw new HttpError(400, '자료 유형과 프로젝트를 함께 지정하세요.');
     const {documentType,project}=parseDocumentFilters({
@@ -731,7 +778,9 @@ export function driveRouter(settings: Settings) {
     const status =
       error instanceof HttpError
         ? error.status
-        : error.code === '23505'
+        : error.code === '42501'
+          ? 403
+          : error.code === '23505'
           ? 409
           : error.code === '22P02'
             ? 400
@@ -748,7 +797,9 @@ export function driveRouter(settings: Settings) {
       error:
         error instanceof HttpError
           ? error.message
-          : status === 409
+          : status === 403
+            ? '이 팀 드라이브에서 해당 작업 권한이 없습니다.'
+            : status === 409
             ? '같은 이름이 있습니다.'
             : status === 413
               ? '요청 크기가 허용 한도를 초과했습니다.'

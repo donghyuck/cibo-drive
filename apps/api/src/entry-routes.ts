@@ -1,3 +1,4 @@
+import { requireRootPermission } from './root-access.js';
 import {folderImpact,confirmFolderAction} from './svn-folder-lifecycle.js';
 import {addFolderSvnSummaries} from './folder-svn-summary.js';
 import express from 'express';
@@ -121,6 +122,7 @@ export async function changeEntry(
   );
   if (!item || (action === 'restore' ? item.batch !== id : item.batch !== null))
     throw new HttpError(404, '항목을 찾을 수 없습니다.');
+  await requireRootPermission(client,u,item.storage_id,action==='trash'?'delete':'update');
   if (!item.parent)
     throw new HttpError(400, '문서 공간의 루트는 변경할 수 없습니다.');
   if (
@@ -148,6 +150,7 @@ export async function changeEntry(
       [u.space_id, parent, id],
     );
     if (!dest) throw new HttpError(404, '대상 폴더를 찾을 수 없습니다.');
+    await requireRootPermission(client,u,dest.storage_id,'create');
     if (dest.storage_id !== item.storage_id)
       throw new HttpError(409, '저장소 간 이동은 지원하지 않습니다.');
     if (dest.cycle)

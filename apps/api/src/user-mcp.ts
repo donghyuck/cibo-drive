@@ -1,3 +1,4 @@
+import { withRootAccess } from './root-access.js';
 import {transfers,uploadTicket,downloadTicket} from './mybox-transfer.js';
 import {mybox,browseBox,readBox,createBox} from './mybox.js';
 import {outbox,draftInput} from './mail-outbox.js';
@@ -146,11 +147,12 @@ async function tool(
   } catch (error) {
     const missing = error instanceof HttpError && error.status === 404;
     const duplicate = error instanceof Error && 'code' in error && error.code === '23505';
+    const denied = error instanceof Error && 'code' in error && error.code === '42501';
     const conflict = duplicate || (error instanceof HttpError && error.status === 409);
     const detail = {
       code: conflict ? 'CONFLICT' : missing ? 'NOT_FOUND' : 'READ_FAILED',
       message:
-        duplicate ? '해당 폴더에 같은 이름의 항목이 있습니다.' : error instanceof HttpError ? error.message : '요청을 처리할 수 없습니다.',
+        denied ? '이 팀 드라이브에서 해당 작업 권한이 없습니다.' : duplicate ? '해당 폴더에 같은 이름의 항목이 있습니다.' : error instanceof HttpError ? error.message : '요청을 처리할 수 없습니다.',
       nextAction: conflict ? '현재 경로·이름·버전을 다시 확인하세요.' : missing
         ? '현재 계정에서 파일을 다시 검색하세요.'
         : 'connection_status로 연결과 색인을 확인한 뒤 다시 시도하세요.',
@@ -906,7 +908,7 @@ export function mcpEndpoint(settings: Settings, review: Review, knowledge = fals
     res.locals.mcpWritable = row.writable;
     res.locals.mcpTrashable = row.writable && row.trashable;
     res.locals.mcpEditable = row.writable && row.editable;
-    next();
+    return withRootAccess({id:row.member,space_id:row.space,root_acl_enabled:row.root_acl_enabled}, next);
   });
   r.post('/', express.json({ limit: '32kb' }), async (req, res, next) => {
     const trace = mcpTrace.getStore();

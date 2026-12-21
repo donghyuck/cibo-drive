@@ -1,3 +1,4 @@
+import { requireRootPermission, withRootAccess } from './root-access.js';
 import { jobFor, track } from './ai-job-log.js';
 import { extname } from 'node:path';
 import { saveWithRework } from './mcp-rework.js';
@@ -186,6 +187,7 @@ export async function prepareUpload(
       replacement?.fileId ?? parentId,
       replacement ? 'update' : 'create',
     );
+    await requireRootPermission(c,user,storageId,replacement?'update':'create');
     const generation = await requireStorageWrite(c, storageId, user.space_id);
     await c.query('DELETE FROM mcp_upld_req WHERE expry_dt<=now()');
     if (
@@ -249,9 +251,9 @@ export function uploadEndpoint(settings: Settings) {
       if (!ticket) return res.sendStatus(401);
       const digest = sha256(ticket[1]);
       const query =
-        'SELECT t.acnt_idntfr AS id,t.doc_space_idntfr AS space_id,t.tkn_idntfr AS token_id,u.job_id,u.up_artcl_idntfr,u.artcl_nm,u.file_sz,u.file_sha256,u.repl_artcl_idntfr,u.prev_ver_no,u.base_sha256,u.fallback_name,u.storage_id,u.write_generation' +
+        'SELECT t.acnt_idntfr AS id,t.doc_space_idntfr AS space_id,t.tkn_idntfr AS token_id,u.job_id,u.up_artcl_idntfr,u.artcl_nm,u.file_sz,u.file_sha256,u.repl_artcl_idntfr,u.prev_ver_no,u.base_sha256,u.fallback_name,u.storage_id,u.write_generation,m.root_acl_enabled' +
         writable(true) +
-        ' AND (u.repl_artcl_idntfr IS NULL OR t.edit_aprv_yn) AND (u.base_sha256 IS NULL OR t.original_read_yn) AND u.req_sha256=$1 AND u.expry_dt>now()';
+        ' AND (u.repl_artcl_idntfr IS NULL OR t.edit_aprv_yn) AND (u.base_sha256 IS NULL OR t.original_read_yn) AND u.req_sha256=$1 AND u.expry_dt>now() AND drive_root_allowed(t.acnt_idntfr,t.doc_space_idntfr,u.storage_id,CASE WHEN u.repl_artcl_idntfr IS NULL THEN \'create\' ELSE \'update\' END)';
       const item = (await settings.db.query(query, [digest])).rows[0];
       if (!item) return res.sendStatus(403);
       res.locals.item = item;
@@ -269,7 +271,7 @@ export function uploadEndpoint(settings: Settings) {
           item.repl_artcl_idntfr ? 'update' : 'create',
         );
       };
-      next();
+      return withRootAccess(item,next);
     },
     uploadBody(settings.db),
     async (req, res) => {
