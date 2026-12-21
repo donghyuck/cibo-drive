@@ -126,3 +126,12 @@ ALTER TABLE mcp_upld_req ENABLE ROW LEVEL SECURITY;
 CREATE POLICY scoped_upload_ticket ON mcp_upld_req TO cibo_drive_scoped
   USING (EXISTS (SELECT 1 FROM doc_artcl a WHERE a.artcl_idntfr=mcp_upld_req.up_artcl_idntfr))
   WITH CHECK (EXISTS (SELECT 1 FROM doc_artcl a WHERE a.artcl_idntfr=mcp_upld_req.up_artcl_idntfr));
+
+-- A retained version has its own storage identity; check both the parent file
+-- and the original storage in case a later migration introduces cross-root moves.
+DROP POLICY scoped_document ON doc_artcl_ver;
+CREATE POLICY scoped_version ON doc_artcl_ver TO cibo_drive_scoped
+  USING (EXISTS (SELECT 1 FROM doc_artcl a WHERE a.artcl_idntfr=doc_artcl_ver.artcl_idntfr
+    AND scoped_drive_allowed(a.doc_space_idntfr,doc_artcl_ver.storage_id,'read')))
+  WITH CHECK (EXISTS (SELECT 1 FROM doc_artcl a WHERE a.artcl_idntfr=doc_artcl_ver.artcl_idntfr
+    AND scoped_drive_allowed(a.doc_space_idntfr,doc_artcl_ver.storage_id,'read')));

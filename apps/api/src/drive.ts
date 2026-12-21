@@ -374,10 +374,8 @@ export function driveRouter(settings: Settings) {
     )
       throw new HttpError(400, '계정 설정을 확인하세요.');
     await transaction(db, async (client) => {
-      const {rows:[membership]}=await client.query(`SELECT m.doc_space_idntfr AS space,m.root_acl_enabled AS scoped,
-        coalesce((SELECT bool_or(p.can_create OR p.can_update OR p.can_delete) FROM team_drive_permission p WHERE p.account_id=m.acnt_idntfr AND p.space_id=m.doc_space_idntfr),false) AS has_write
-        FROM doc_space_acs_authrt m WHERE acnt_idntfr=$1 AND default_yn`,[req.params.id]);
-      const team=membership?.space??1;
+      const {rows:[initial]}=await client.query('SELECT doc_space_idntfr AS space FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND default_yn',[req.params.id]);
+      const team=initial?.space??1;
       await lockSpace(client,team);
       const account = await client.query(
         'SELECT oidc_subject AS subject,acnt_stts_cd AS status FROM user_acnt WHERE acnt_idntfr=$1 FOR UPDATE',
@@ -385,6 +383,10 @@ export function driveRouter(settings: Settings) {
       );
       if (!account.rowCount)
         throw new HttpError(404, '계정을 찾을 수 없습니다.');
+      const {rows:[membership]}=await client.query(`SELECT m.doc_space_idntfr AS space,m.root_acl_enabled AS scoped,
+        coalesce((SELECT bool_or(p.can_create OR p.can_update OR p.can_delete) FROM team_drive_permission p WHERE p.account_id=m.acnt_idntfr AND p.space_id=m.doc_space_idntfr),false) AS has_write
+        FROM doc_space_acs_authrt m WHERE acnt_idntfr=$1 AND default_yn`,[req.params.id]);
+      if ((membership?.space??1)!==team) throw new HttpError(409,'기본 팀이 변경됐습니다. 화면을 새로고침하세요.');
       if (
         account.rows[0].subject === masterSubject &&
         (status !== 'active' || role !== 'admin')
