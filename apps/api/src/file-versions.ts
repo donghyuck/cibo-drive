@@ -1,3 +1,4 @@
+import { isRootScopedRequest, scopeRootTransaction } from './root-access.js';
 import { HttpError } from './drive-db.js';
 import { storageOwnedBy } from './object-storage.js';
 import type pg from 'pg';
@@ -48,6 +49,10 @@ export async function pruneHistory(
     ) INSERT INTO objt_del_wait(storage_id,s3_objt_key) SELECT storage_id,s3_objt_key::text FROM removed`,
     [fileId],
   );
+  // Space-wide version retention is a backend invariant: an authorized file
+  // replacement must not change the global eviction threshold due to row visibility.
+  const scoped=isRootScopedRequest();
+  if (scoped) await client.query('SET LOCAL ROLE NONE');
   await client.query(
     `
     WITH newest AS (
@@ -58,6 +63,7 @@ export async function pruneHistory(
     ) INSERT INTO objt_del_wait(storage_id,s3_objt_key) SELECT storage_id,s3_objt_key::text FROM removed`,
     [byteLimit],
   );
+  if (scoped) await scopeRootTransaction(client);
 }
 
 export async function archiveOriginal(client: pg.PoolClient, fileId: string) {

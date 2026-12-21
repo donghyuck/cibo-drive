@@ -91,10 +91,10 @@ async function info(db: DB, space: number, hash: string, id: string) {
     aiTree +
       ` SELECT f.artcl_idntfr id,f.up_artcl_idntfr parent,f.artcl_nm name,f.cn_ver_no revision,
     f.file_sha256 hash,f.file_sz::float8 size,f.s3_objt_key AS key,f.storage_id,
-    auth.writable AND NOT s.writes_paused AND ai_allowed($1,f.artcl_idntfr,'create') AS create_ok,
-    auth.editable AND auth.writable AND NOT s.writes_paused AND ai_allowed($1,f.artcl_idntfr,'update') AS update_ok,
-    auth.trashable AND auth.writable AND NOT s.writes_paused AND ai_allowed($1,f.artcl_idntfr,'delete') AS delete_ok,
-    auth.originals OR (coalesce(auth.chat_client,false) AND auth.writable AND auth.editable AND ai_allowed($1,f.artcl_idntfr,'update')
+    auth.writable AND NOT s.writes_paused AND ai_allowed($1,f.artcl_idntfr,'create') AND drive_root_allowed(auth.member,$1,f.storage_id,'create') AS create_ok,
+    auth.editable AND auth.writable AND NOT s.writes_paused AND ai_allowed($1,f.artcl_idntfr,'update') AND drive_root_allowed(auth.member,$1,f.storage_id,'update') AS update_ok,
+    auth.trashable AND auth.writable AND NOT s.writes_paused AND ai_allowed($1,f.artcl_idntfr,'delete') AND drive_root_allowed(auth.member,$1,f.storage_id,'delete') AS delete_ok,
+    auth.originals OR (coalesce(auth.chat_client,false) AND auth.writable AND auth.editable AND ai_allowed($1,f.artcl_idntfr,'update') AND drive_root_allowed(auth.member,$1,f.storage_id,'update')
     AND EXISTS(SELECT 1 FROM ai_folder_policy p JOIN doc_space_acs_authrt m ON m.acnt_idntfr=p.chatgpt_reader AND m.doc_space_idntfr=p.space_id
     WHERE p.space_id=$1 AND p.folder_id=ANY(f.ids) AND p.mode='work' AND p.chatgpt_reader=auth.member AND m.team_role_cd='admin')) AS original_ok
     FROM tree f JOIN object_storage s USING(storage_id)

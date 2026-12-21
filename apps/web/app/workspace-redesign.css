@@ -1964,3 +1964,12 @@ img[data-image-state="loading"] {
 .settings-content :is(.index-check,.index-batch) input[type=checkbox] {width:18px;height:18px;margin:0;flex:none;accent-color:var(--accent)}
 .settings-content .index-check strong {min-width:0;overflow-wrap:anywhere}
 @media(min-width:1100px){.settings-content .index-status-cards {grid-template-columns:repeat(5,minmax(0,1fr))}}
+
+.account-drive-permissions {min-width:0;width:100%}
+.account-drive-permissions h4 {margin:0 0 6px}
+.account-drive-permissions p {font-size:.84rem;color:var(--muted);margin:0 0 8px}
+.account-drive-permissions .account-list {min-width:0;width:100%}
+.account-drive-permissions th,.account-drive-permissions td {padding:7px 5px;text-align:center;white-space:normal}
+.account-drive-permissions th:first-child {text-align:start;overflow-wrap:anywhere}
+.account-drive-permissions th small {display:block;color:var(--muted);font-weight:400}
+.account-drive-permissions input {margin:0}

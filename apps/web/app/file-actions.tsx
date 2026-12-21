@@ -18,12 +18,14 @@ export function FileActions({
   item,
   point,
   writable,
+  updateAllowed=writable,createAllowed=writable,deleteAllowed=writable,
   close,
   choose, details, copyLink, share,
 }: {
   item: DriveItem;
   point: { x: number; y: number };
   writable: boolean;
+  updateAllowed?:boolean;createAllowed?:boolean;deleteAllowed?:boolean;
   details?:()=>void;
   copyLink?:()=>void;
   share?:()=>void;
@@ -108,24 +110,24 @@ export function FileActions({
           원본 다운로드
         </a>
       )}
-      {writable && (
+      {(updateAllowed||deleteAllowed) && (
         <>
           <hr />
-          <button onClick={() => choose('rename')}>
+          {updateAllowed&&<button onClick={() => choose('rename')}>
             <Pencil />
             이름 변경
-          </button>
-          <button onClick={() => choose('move')}>
+          </button>}
+          {updateAllowed&&createAllowed&&<button onClick={() => choose('move')}>
             <FolderInput />
             폴더로 이동
-          </button>
-          {(item.svn?.address || item.svn?.canDisconnect) && (
+          </button>}
+          {updateAllowed&&(item.svn?.address || item.svn?.canDisconnect) && (
             <button onClick={() => choose('disconnect')}><Unlink />SVN 연결 해제</button>
           )}
-          <button className="trash-action"  onClick={() => choose('trash')}>
+          {deleteAllowed&&<button className="trash-action"  onClick={() => choose('trash')}>
             <Trash2 />
             휴지통으로 이동
-          </button>
+          </button>}
         </>
       )}
     </dialog>

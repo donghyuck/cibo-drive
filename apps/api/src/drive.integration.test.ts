@@ -172,12 +172,13 @@ test('team approval, space access and original file lifecycle', async (t) => {
     (await post('mcp-tokens', member, { name: 'pending' })).status,
     403,
   );
-  const grant = async (status: string, role: string, access: boolean) =>
-    assert.equal(
-      (await post('admin/accounts/' + me.id, master, { status, role, access }))
-        .status,
-      204,
-    );
+  const grant = async (status: string, role: string, access: boolean) => {
+    const current=await db.query('SELECT root_acl_enabled FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND default_yn',[me.id]);
+    const roots=access&&(!current.rowCount||current.rows[0].root_acl_enabled) ? (await db.query('SELECT storage_id FROM doc_artcl WHERE doc_space_idntfr=1 AND up_artcl_idntfr IS NULL AND del_grp_idntfr IS NULL')).rows : undefined;
+    const drivePermissions=roots?.map(root=>({storageId:root.storage_id,read:true,create:role!=='viewer',update:role!=='viewer',delete:role!=='viewer'}));
+    assert.equal((await post('admin/accounts/' + me.id, master, {status,role,access,...(drivePermissions&&{drivePermissions})})).status,204);
+  };
+  await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) VALUES($1,1,'editor')",[me.id]);
   await grant('active', 'editor', true);
   const verifier = 'a'.repeat(64);
   const legacyCallback = createHash('sha256')

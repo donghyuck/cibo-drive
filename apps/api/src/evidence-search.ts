@@ -15,7 +15,7 @@ import { questionEmbedding } from './question-embedding.js';
 
 export const tokenAccess = (
   parameter: '$1' | '$2' | '$3' | '$4' | '$5',
-) => `SELECT t.oauth_clnt_id='cibo-chatgpt' AS chat_client,t.original_read_yn AS originals,(t.wrt_aprv_yn AND m.team_role_cd IN ('admin','editor')) AS writable,t.edit_aprv_yn AS editable,t.trash_aprv_yn AS trashable,(t.oauth_clnt_id='cibo-chatgpt' AND t.frst_inq_dt IS NULL) AS first_chat_read,a.acnt_stts_cd AS status,t.doc_space_idntfr AS space,m.acnt_idntfr AS member
+) => `SELECT t.oauth_clnt_id='cibo-chatgpt' AS chat_client,t.original_read_yn AS originals,(t.wrt_aprv_yn AND m.team_role_cd IN ('admin','editor')) AS writable,t.edit_aprv_yn AS editable,t.trash_aprv_yn AS trashable,(t.oauth_clnt_id='cibo-chatgpt' AND t.frst_inq_dt IS NULL) AS first_chat_read,a.acnt_stts_cd AS status,t.doc_space_idntfr AS space,m.acnt_idntfr AS member,m.root_acl_enabled
       FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr)
       LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr
       WHERE t.tkn_sha256=${parameter} AND t.expry_dt>now() AND t.pkce_challenge IS NULL`;

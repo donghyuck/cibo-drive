@@ -43,6 +43,7 @@ import {designPreview,folders,locations,saved} from '../design-preview/locations
 
 type Role = 'admin' | 'editor' | 'viewer';
 type Status = 'pending' | 'active' | 'suspended';
+type DrivePermission = {storageId:number;name:string;provider:string|null;read:boolean;create:boolean;update:boolean;delete:boolean};
 type Account = {
   id: string;
   email: string;
@@ -54,6 +55,8 @@ type Account = {
   space_id: number | null;
   master?: boolean;
   purge?: boolean;
+  rootAclEnabled?: boolean;
+  drivePermissions?: DrivePermission[];
 };
 type Google = {
   accounts: {
@@ -87,10 +90,14 @@ function AccountForm({
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  function setDrivePermission(storageId:number, key:'read'|'create'|'update'|'delete', enabled:boolean) {
+    set(current=>({...current,rootAclEnabled:true,drivePermissions:current.drivePermissions?.map(root=>root.storageId!==storageId ? root :
+      {...root,[key]:enabled,...(key==='read'&&!enabled?{create:false,update:false,delete:false}:{})})}));
+  }
   return (
     <tr>
       <th scope="row">{account.email}</th>
-      <td>{accountRoles[account.role]}</td>
+      <td>{account.rootAclEnabled && account.role!=='admin' ? '드라이브별 권한' : accountRoles[account.role]}</td>
       <td><span className="account-status" data-status={account.status}>{accountStatuses[account.status]}</span></td>
       <td>{account.space_id ? '허용' : '미허용'}</td>
       <td>
@@ -147,7 +154,24 @@ function AccountForm({
           checked={!!a.space_id}
           onChange={(e) => set({ ...a, space_id: e.target.checked ? 1 : null })}
       />
-      <SettingSwitch label="휴지통 비우기 권한" description="휴지통에서 파일과 폴더를 영구 삭제할 수 있습니다."
+      {!!a.space_id && a.drivePermissions && <section className="account-drive-permissions">
+        <h4>팀 드라이브별 권한</h4>
+        <p>읽기 권한을 허용한 드라이브에서 생성·수정·삭제를 개별 설정합니다.</p>
+        <div className="account-list-scroll">
+          <table className="account-list">
+            <thead><tr><th>팀 드라이브</th><th>읽기</th><th>생성</th><th>수정</th><th>삭제</th></tr></thead>
+            <tbody>{a.drivePermissions.map(root=><tr key={root.storageId}>
+              <th scope="row">{root.name}<small>{root.provider}</small></th>
+              {(['read','create','update','delete'] as const).map((key,index)=><td key={key}>
+                <input type="checkbox" aria-label={root.name+' '+['읽기','생성','수정','삭제'][index]}
+                  checked={root[key]} disabled={key!=='read'&&!root.read}
+                  onChange={event=>setDrivePermission(root.storageId,key,event.target.checked)}/>
+              </td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </section>}
+      <SettingSwitch label="휴지통 비우기 권한"  description="휴지통에서 파일과 폴더를 영구 삭제할 수 있습니다."
         disabled={!a.space_id || a.role === 'admin'}
         checked={!!a.space_id && (a.role === 'admin' || !!a.purge)}
         onChange={e=>set({...a,purge:e.target.checked})}/>
@@ -565,7 +589,8 @@ export default function Drive() {
                     </tr></thead>
                     <tbody>{accounts.map(account => <AccountForm key={account.id} account={account} save={async next => {
                       await post('admin/accounts/'+next.id,{status:next.status,role:next.role,access:!!next.space_id,
-                        purge:next.role !== 'admin' && !!next.purge});
+                        purge:next.role !== 'admin' && !!next.purge,
+                        ...((next.rootAclEnabled || !account.space_id) && next.space_id && {drivePermissions:next.drivePermissions?.map(({storageId,read,create,update,delete:remove})=>({storageId,read,create,update,delete:remove}))??[]})});
                       await refresh(true);
                     }} />)}</tbody>
                   </table>

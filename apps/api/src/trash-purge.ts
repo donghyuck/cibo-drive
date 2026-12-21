@@ -1,3 +1,4 @@
+import { requireRootPermission } from './root-access.js';
 import { objectIdentity, storageOwnedBy } from './object-storage.js';
 import { Router } from 'express';
 import { createHmac, randomBytes } from 'node:crypto';
@@ -98,6 +99,8 @@ export function purgeRoutes(
           AND ($2::uuid IS NULL OR del_grp_idntfr=$2) ORDER BY artcl_idntfr FOR UPDATE`,
           [user.space_id, id ?? null],
         );
+        for (const storageId of new Set(entries.map(e=>e.storage_id)))
+          await requireRootPermission(client,user,storageId,'purge');
         const ids = entries.map((e) => e.id);
         if (!ids.length)
           throw new HttpError(409, '휴지통 항목이 바뀌었습니다.');

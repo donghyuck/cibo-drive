@@ -5,6 +5,7 @@ import { api, post } from './drive-api';
 export type DriveItem = {
   id: string;
   name: string;
+  ancestor_ids?: string[];
   folder: boolean;
   location?: string[];
   parent_id?: string;

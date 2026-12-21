@@ -12,7 +12,7 @@ import { DocumentArt } from './document-art';
 import {CloseButton} from './workspace-buttons';
 import {UploadProgressButton,type UploadState} from './upload-progress-button';
 import { useDriveLocale } from './drive-language';
-import type { StorageRoot } from './storage-settings';
+import type { StorageRoot, RootPermissions } from './storage-settings';
 import { ListFileInformation, listFileInfoId } from './file-information';
 import { ContentSkeleton } from './content-skeleton';
 import { KeywordExplorer } from './keyword-explorer';
@@ -64,6 +64,7 @@ function folderAncestors(path?: FolderPath): Folder['current'][] | undefined {
 
 export type FolderSvnSummary = {push?:{create:boolean;update:boolean;delete:boolean};canDisconnect?:boolean;repository:string;address?:string;path:string;create:boolean;update:boolean;delete:boolean};
 export type Folder = FolderPath & {
+  permissions?:RootPermissions;
   uploadLimitMiB: number;
   current: { id: string; name: string; parent_id: string | null; svnAncestor?:{id:string;name:string;prefix:string;svn:FolderSvnSummary}; svn?:FolderSvnSummary };
   entries: {
@@ -99,7 +100,7 @@ export function FileBrowser({
   accountId,
   canPurge,
   canClassify,
-  writable,
+  writable: teamWritable,
   mode,
   onMode,
   onSelectRoot,
@@ -127,6 +128,12 @@ export function FileBrowser({
 }) {
   const {label} = useDriveLocale();
   const [folder, setFolder] = useState(initial);
+  const createAllowed=teamWritable && (folder.permissions?.create??true);
+  const updateAllowed=teamWritable && (folder.permissions?.update??true);
+  const deleteAllowed=teamWritable && (folder.permissions?.delete??true);
+  const writable=createAllowed||updateAllowed||deleteAllowed;
+  const permissionsFor=(item:DriveItem)=>roots.find(root=>root.id===item.ancestor_ids?.[0])?.permissions??folder.permissions;
+  const allowItem=(item:DriveItem,operation:'create'|'update'|'delete')=>teamWritable&&(permissionsFor(item)?.[operation]??true);
   useEffect(() => {
     if (uploadLimit !== undefined) setFolder(previous=>({...previous,uploadLimitMiB:uploadLimit}));
   },[uploadLimit]);
@@ -219,7 +226,7 @@ export function FileBrowser({
       .catch(e=>{if(!signal.aborted)setRecentState({key:recentKey,files:[],error:e.message})});
     return ()=>controller.abort();
   },[active,recent,recentKey,folder,recentScope]);
-  const uploadAllowed = writable && !roots.find(root=>root.id===trail[0]?.id)?.writesPaused;
+  const uploadAllowed = createAllowed && !roots.find(root=>root.id===trail[0]?.id)?.writesPaused;
   const [details,setDetails]=useState(false);
   const [detailsTab,setDetailsTab]=useState<'info'|'notes'>('info');
   const [inspectedId,setInspectedId]=useState<string>();
@@ -854,7 +861,7 @@ export function FileBrowser({
                   {writable && !linked && !folderLoading && !recent && !searchQuery && <button type="button" disabled={busy} onClick={()=>{moreActions.close();setImportParent(current.id)}}><Link2 size={16}/>{label('SVN 동기화 폴더 연결','Connect SVN sync folder')}</button>}
                   {canClassify&&<button type="button" disabled={requesting || requested.length>0} onClick={()=>{moreActions.close();setShowBatch(true)}}>형식별 서지 재처리</button>}
                 </div></>}
-              </>,create:writable&&<>
+              </>,create:createAllowed&&<>
                 <button disabled={folderLoading} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setName('');setError('');dialog.current?.showModal();}}><FolderPlus size={16}/>{label('새 폴더','New folder')}</button>
                 <button disabled={!uploadAllowed || busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');picker.current?.click();}}><Upload size={16}/>{label('파일 올리기','Upload files')}</button>
                 {!linked && !folderLoading && !designPreview && <button type="button" disabled={busy||!uploadAllowed} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setFileImport(current.id)}}><FolderInput size={16}/>{label('파일 가져오기','Import files')}</button>}
@@ -1154,7 +1161,7 @@ export function FileBrowser({
         />
       )}
       {teamView && writable && sharing && <TeamShareDialog key={sharing.id} file={sharing} close={()=>setSharing(null)}/>}
-      {context && <FileActions share={teamView && writable ? ()=>setSharing(context.item) : undefined} copyLink={teamView?()=>{void navigator.clipboard.writeText(new URL(filePreviewUrl(context.item.id),location.origin).href).then(()=>notify({message:'링크를 복사했습니다.'})).catch(()=>setError('링크를 복사할 수 없습니다.'))}:undefined} details={teamView?()=>inspect(context.item):undefined} item={context.item} point={context.point} writable={writable}
+      {context && <FileActions share={teamView && allowItem(context.item,'update') ? ()=>setSharing(context.item) : undefined} copyLink={teamView?()=>{void navigator.clipboard.writeText(new URL(filePreviewUrl(context.item.id),location.origin).href).then(()=>notify({message:'링크를 복사했습니다.'})).catch(()=>setError('링크를 복사할 수 없습니다.'))}:undefined} details={teamView?()=>inspect(context.item):undefined} item={context.item} point={context.point} writable={teamWritable} updateAllowed={allowItem(context.item,'update')} createAllowed={allowItem(context.item,'create')} deleteAllowed={allowItem(context.item,'delete')}
         close={()=>setContext(null)} choose={action=>{
           const {item} = context;
           setContext(null);
@@ -1211,8 +1218,8 @@ export function FileBrowser({
           detailsPane={teamView?{open:details,toggle:setDetails,content:visible.some(f=>f.id===preview.id)?<TeamDocumentDetails tab={detailsTab} setTab={setDetailsTab} noteCount={noteCount} onNotesChanged={updateNoteCount} accountId={accountId} writable={writable} admin={canClassify} panelId="preview-document-details" selected={visible.filter(f=>f.id===preview.id)} location={trail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>:undefined}:{open:previewDetails,toggle:setPreviewDetails}}
           returnToSearch={mode==='evidence'}
           source={preview.source}
-          writable={writable}
-          canClassify={canClassify}
+          writable={updateAllowed}
+          canClassify={canClassify&&updateAllowed}
           onClassified={()=>{setRevision(n=>n+1); void read(current.id).then(setFolder).catch(e=>setError(e.message));}}
           onRestored={(version)=>{
             closePreview();

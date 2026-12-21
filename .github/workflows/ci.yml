@@ -58,6 +58,8 @@ jobs:
         run: node --env-file=.env --import tsx --test apps/api/src/svn-folder-policy.integration.test.ts
       - name: Verify team membership and legacy OCI access
         run: node --env-file=.env --import tsx --test apps/api/src/team-membership.integration.test.ts
+      - name: Verify per-drive approval and permission revocation
+        run: node --env-file=.env --import tsx --test apps/api/src/team-drive-permissions.integration.test.ts
       - name: Verify team storage administrator permissions
         run: node --env-file=.env --import tsx --test apps/api/src/team-storage.integration.test.ts
       - name: Verify cross-storage evidence and citations

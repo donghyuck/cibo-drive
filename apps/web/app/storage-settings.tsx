@@ -20,6 +20,7 @@ type Store = {
   configurationSource: 'database' | 'environment' | 'recovery';
   canImportEnvironment: boolean;
 };
+export type RootPermissions = {read:boolean;create:boolean;update:boolean;delete:boolean};
 export type StorageRoot = {
   id: string;
   storageId: number;
@@ -27,6 +28,7 @@ export type StorageRoot = {
   folderName: string;
   writesPaused?: boolean;
   provider: string | null;
+  permissions?: RootPermissions;
 };
 
 export function StorageSettings({

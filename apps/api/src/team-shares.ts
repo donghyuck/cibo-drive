@@ -1,3 +1,4 @@
+import { requireEntryRootPermission } from './root-access.js';
 import express from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
@@ -26,6 +27,7 @@ export function teamShares(db: pg.Pool, original: Original) {
     const user = res.locals.user;
     if (!['admin', 'editor'].includes(user.role))
       throw new HttpError(403, '편집 권한이 필요합니다.');
+    if (req.method!=='GET'&&req.method!=='HEAD') await requireEntryRootPermission(db,user,String(req.params.file),'update');
     const result = await db.query(
       `
       SELECT a.artcl_idntfr FROM doc_artcl a JOIN object_storage o USING(storage_id)
@@ -114,7 +116,8 @@ export function teamShares(db: pg.Pool, original: Original) {
         SELECT s.id,s.allow_download,s.expires_at,a.artcl_nm AS name,a.storage_id,a.s3_objt_key AS object_key,
           s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND a.cn_ver_no=s.revision
             AND a.del_grp_idntfr IS NULL AND a.s3_objt_key IS NOT NULL AND o.owner_space_idntfr=s.space_id
-            AND u.acnt_stts_cd='active' AND m.team_role_cd IN ('admin','editor') AS valid,
+            AND u.acnt_stts_cd='active' AND m.team_role_cd IN ('admin','editor')
+            AND drive_root_allowed(s.creator_id,s.space_id,a.storage_id,'read') AS valid,
           CASE WHEN NOT $2 AND t.prcs_stts_cd='ready' THEN
             ARRAY(SELECT CASE WHEN lower(a.artcl_nm) LIKE '%.pptx'
               THEN '슬라이드 ' || (t.src_sctn_list->i->>'start') || chr(10) ELSE '' END ||

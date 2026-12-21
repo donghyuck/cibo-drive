@@ -474,6 +474,7 @@ test(
           status: 'active',
           role: 'editor',
           access: true,
+          drivePermissions:[{storageId:1,read:true,create:true,update:true,delete:true}],
         })
       ).status,
       204,
