@@ -109,11 +109,13 @@ export async function verifyApp(db, s3, bucket, manifest, resolveStorage) {
       });
       assert.equal(response.status, 200);
       const disposition = response.headers.get('content-disposition') ?? '';
+      assert.match(disposition, /^attachment(?:;|$)/i);
       const encodedName = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
       const quotedName = /filename="((?:\\.|[^"])*)"/i.exec(disposition)?.[1];
+      const tokenName = /filename=([^";\s]+)/i.exec(disposition)?.[1];
       const downloadName = encodedName
         ? decodeURIComponent(encodedName)
-        : quotedName?.replace(/\\(.)/g, '$1');
+        : (quotedName?.replace(/\\(.)/g, '$1') ?? tokenName);
       assert.equal(downloadName?.normalize(), file.name.normalize());
       assert.deepEqual(await digest(response.body), {
         size: expected.size, sha256: expected.sha256,
