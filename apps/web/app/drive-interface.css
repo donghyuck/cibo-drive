@@ -50,6 +50,7 @@
 .landing-shell .drive-masthead,
 .landing-shell .drive-landing h1,
 .landing-shell .drive-landing > p { color: #f5f5f1; }
+.landing-shell .product-wordmark b { color: #a9d4f2; }
 .design-preview-shell.landing-shell :is(.drive-landing > a, .service-links a) { color: #e7e7df; }
 .design-preview-shell.landing-shell :is(.drive-landing > a, .service-links a):hover {
   color: #fff; background: #ffffff18;
@@ -641,11 +642,15 @@ dialog.preview::backdrop {
   margin-left: auto;
 }
 .landing-login {
-  background: var(--ink);
-  color: var(--canvas);
+  background: #f8f9fa;
+  color: #17181a;
 }
 .landing-login:hover {
-  background: var(--muted);
+  background: #dce1e5;
+}
+.landing-login:focus-visible {
+  outline: 3px solid #a9d4f2;
+  outline-offset: 4px;
 }
 .drive-shell .workspace,
 .shell .rail,
