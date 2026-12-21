@@ -92,17 +92,17 @@ export function TeamDocumentDetails({selected,currentFolder,updated,location,clo
         : <>
           <div className="td-inspector-art" data-folder={focus.folder || undefined}><TeamThumbnail key={focus.id} item={focus} tile/></div>
           <LabelDetails items={[focus]}/>
-          {focus.folder && focus.svn && <SvnFolderDetails accountId={accountId} key={focus.id} id={focus.id} name={focus.name} svn={focus.svn} writable={writable} uploadAllowed={uploadAllowed} updated={updated}/>}
-          {focus.folder && <AiHistory key={focus.id} id={focus.id} updated={updated}/>}
-          {focus.folder && <AiFolderSettings key={focus.id} id={focus.id}/>}
+          {focus.folder && focus.svn && <SvnFolderDetails accountId={accountId} key={"svn:"+focus.id} id={focus.id} name={focus.name} svn={focus.svn} writable={writable} uploadAllowed={uploadAllowed} updated={updated}/>}
+          {focus.folder && <AiHistory key={"history:"+focus.id} id={focus.id} updated={updated}/>}
+          {focus.folder && <AiFolderSettings key={"policy:"+focus.id} id={focus.id}/>}
           {focus.folder
             ? <dl><dt>{label('위치','Location')}</dt><dd>{focus.location?.join(' / ') || location}</dd><dt>{label('유형','Type')}</dt><dd>{fileType(focus)}</dd><dt>{label('등록일','Date added')}</dt><dd>{date(focus)}</dd><dt>{label('크기','Size')}</dt><dd>{count(focus)}</dd></dl>
             : <div key={focus.id}><FileInformation file={focus}/><DocumentCatalog fileId={focus.id} canClassify={false} compact/></div>}
         </>
         }</div>  : !selected.length && currentFolder ? <>
-          <h2 className="td-inspector-name">{currentFolder.name}</h2><LabelDetails/>{currentFolder.svn && <SvnFolderDetails accountId={accountId} key={currentFolder.id} id={currentFolder.id} name={currentFolder.name} svn={currentFolder.svn} writable={writable} uploadAllowed={uploadAllowed} updated={updated}/>}
-          <AiHistory key={currentFolder.id} id={currentFolder.id} updated={updated}/>
-          <AiFolderSettings key={currentFolder.id} id={currentFolder.id}/>
+          <h2 className="td-inspector-name">{currentFolder.name}</h2><LabelDetails/>{currentFolder.svn && <SvnFolderDetails accountId={accountId} key={"svn:"+currentFolder.id} id={currentFolder.id} name={currentFolder.name} svn={currentFolder.svn} writable={writable} uploadAllowed={uploadAllowed} updated={updated}/>}
+          <AiHistory key={"history:"+currentFolder.id} id={currentFolder.id} updated={updated}/>
+          <AiFolderSettings key={"policy:"+currentFolder.id} id={currentFolder.id}/>
         </> : !selected.length && <p className="td-inspector-status">{label('목록에서 항목을 선택하세요.','Select an item in the list.')}</p>}
     </aside>;
 }

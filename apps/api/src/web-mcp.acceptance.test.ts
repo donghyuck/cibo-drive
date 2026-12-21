@@ -758,6 +758,19 @@ test(
     await button(editor, '새 폴더').click();
     await editor.getByLabel('폴더 이름').fill(destination);
     await button(editor, '만들기').click();
+    // Changing the inspected entry must remove its folder-specific history and permission sections.
+    for (const view of ['목록 보기','격자 보기']) {
+      await button(editor,view).click();
+      for (const [name, folder] of [[destination,true],[existing,false],[destination,true],[existing,false]] as const) {
+        await button(editor,name+' 작업').click();
+        await button(editor,'상세정보').click();
+        const details = editor.getByRole('complementary',{name:'선택 세부 정보'});
+        await details.getByRole('heading',{name,exact:true}).waitFor();
+        assert.equal(await details.locator('.ai-history').count(),folder ? 1 : 0);
+        assert.equal(await details.locator('.ai-folder').count(),folder ? 1 : 0);
+      }
+      await button(editor,'세부 정보 닫기').click();
+    }
     const folderSearch = await editor.context().newPage();
     await folderSearch.goto(origin);
     await folderSearch.getByRole('searchbox',{name:'파일 이름 또는 폴더 검색'}).fill(destination);
