@@ -1339,7 +1339,7 @@ dialog.preview::backdrop {
 .personal-workspace {
   max-width: 1080px;
   margin: 0 auto;
-  padding: clamp(18px, 4vw, 44px);
+  padding: 0 clamp(18px, 4vw, 44px) clamp(18px, 4vw, 44px);
   color: var(--ink);
 }
 .personal-heading, .personal-folder-bar, .personal-actions {
@@ -1352,14 +1352,20 @@ dialog.preview::backdrop {
   justify-content: space-between;
   margin-bottom: 22px;
 }
+.drive-view:has(> .personal-workspace) { container-type: inline-size; }
 .personal-heading.workspace-hero {
   position: relative;
   isolation: isolate;
-  min-height: clamp(140px, 16vw, 210px);
+  min-height: clamp(110px, 10vw, 140px);
   padding: clamp(18px, 3vw, 32px);
-  border-radius: 12px;
+  border-radius: 0;
   overflow: hidden;
   color: #f5f5f1;
+}
+.drive-view > .personal-workspace > .personal-heading.workspace-hero {
+  --hero-side-space: calc((100cqw - 100%) / 2);
+  margin-inline: calc(-1 * var(--hero-side-space));
+  padding-inline: var(--hero-side-space);
 }
 .personal-heading h1, .personal-folder-bar h2 { margin: 0; }
 .personal-heading h1 { font-size: clamp(24px, 4vw, 34px); }
