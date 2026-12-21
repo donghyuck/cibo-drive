@@ -139,6 +139,7 @@ test('restore two teams with their originals, versions, vectors and live access 
   await source.db.query('INSERT INTO team_item_label(item_id,label_id,space_id) VALUES($1,$2,1)',[rootA,labelId]);
   await source.db.query("INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,root_id,root_name) VALUES($1,$2,'google','fixture-only','private-root','private')",[privateDrive,user]);
   await source.db.query("INSERT INTO personal_item_label(drive_id,item_id,label_id) VALUES($1,'private-root',$2)",[privateDrive,labelId]);
+  await source.db.query("INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,root_id,root_name) VALUES($1,$2,'mybox','fixture-only','mybox-root','fixture')",[randomUUID(),user]);
   const gl=randomUUID(),glProject=randomUUID();
   await source.db.query("INSERT INTO gitlab_connection(id,account_id,origin,user_id,username,sealed_token) VALUES($1,$2,'https://gitlab.example.test',1,'fixture','private-test')",[gl,user]);
   await source.db.query("INSERT INTO gitlab_project(id,connection_id,space_id,project_id,project_path) VALUES($1,$2,1,42,'private/project')",[glProject,gl]);

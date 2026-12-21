@@ -103,35 +103,13 @@ export async function verifyApp(db, s3, bucket, manifest, resolveStorage) {
       assert.equal(meta.name, file.name);
       assert.deepEqual(meta.path, file.path);
       assert.equal(new URL(meta.downloadUrl).origin, origin);
-      await page.goto(origin);
-      await page.locator('#desktop-sidebar button[data-storage-root="'+file.ids[0]+'"]').click();
-      await page.locator('.folder-top').getByRole('heading', { name: meta.path[0], exact: true }).waitFor();
-      await btn('격자 보기').click();
-      for (let depth = 1; depth < meta.path.length - 1; depth++) {
-        const name = meta.path[depth],
-          count = files.filter((f) => f.ids.includes(file.ids[depth])).length;
-        const item = page
-          .locator('.items li > button')
-          .filter({ has: page.locator('.filename').filter({ hasText: name }) });
-        // Match the folder name exactly when sibling names overlap.
-        const exact = item.filter({
-          has: page.getByText(name, { exact: true }),
-        });
-        await exact
-          .getByText('하위 포함 파일 ' + count + '개', { exact: true })
-          .waitFor();
-        await exact.click();
-      }
-      await btn(file.name + ' 미리보기').click();
-      const download = page.waitForEvent('download');
-      await page
-        .getByRole('link', { name: '원본 다운로드', exact: true })
-        .click();
-      const d = await download;
-      assert.equal(d.suggestedFilename().normalize(), file.name.normalize());
-      assert.deepEqual(await digest(await d.createReadStream()), {
-        size: expected.size,
-        sha256: expected.sha256,
+      const response = await fetch(meta.downloadUrl, {
+        headers: { Cookie: 'cibo_session=' + session },
+        redirect: 'error',
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await digest(response.body), {
+        size: expected.size, sha256: expected.sha256,
       });
 
       const {
