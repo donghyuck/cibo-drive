@@ -67,7 +67,9 @@ export async function restoreSnapshot(dir, m, db, url, resolveStorage) {
       IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='cibo_drive_scoped' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) THEN
         RAISE EXCEPTION 'Invalid scoped database role';
       END IF;
-      EXECUTE format('GRANT cibo_drive_scoped TO %I',current_user);
+      IF NOT pg_has_role(current_user,'cibo_drive_scoped','SET') THEN
+        EXECUTE format('GRANT cibo_drive_scoped TO %I WITH SET TRUE',current_user);
+      END IF;
     END $$`);
   }
   await command(

@@ -33,12 +33,17 @@ $$;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='cibo_drive_scoped') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=current_user AND (rolcreaterole OR rolsuper)) THEN
+      RAISE EXCEPTION 'DBA must provision cibo_drive_scoped and grant SET membership to the application role before migration';
+    END IF;
     CREATE ROLE cibo_drive_scoped NOLOGIN NOSUPERUSER NOBYPASSRLS;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='cibo_drive_scoped' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) THEN
     RAISE EXCEPTION 'Invalid scoped database role';
   END IF;
-  EXECUTE format('GRANT cibo_drive_scoped TO %I',current_user);
+  IF NOT pg_has_role(current_user,'cibo_drive_scoped','SET') THEN
+    EXECUTE format('GRANT cibo_drive_scoped TO %I WITH SET TRUE',current_user);
+  END IF;
   EXECUTE format('GRANT USAGE ON SCHEMA %I TO cibo_drive_scoped',current_schema());
   EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO cibo_drive_scoped',current_schema());
   EXECUTE format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO cibo_drive_scoped',current_schema());

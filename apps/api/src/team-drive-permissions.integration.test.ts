@@ -24,9 +24,28 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   const suffix=randomUUID().replaceAll('-','').slice(0,12);
   const schema='root_acl_'+suffix;
   const admin=new pg.Pool({connectionString:process.env.DATABASE_URL});
-  await admin.query('CREATE SCHEMA '+schema);
-  const db=new pg.Pool({connectionString:process.env.DATABASE_URL,options:'-c search_path='+schema});
-  t.after(async()=>{await db.end();await admin.query('DROP SCHEMA '+schema+' CASCADE');await admin.end();});
+  const appRole='acl_app_'+suffix;
+  const password=randomBytes(24).toString('hex');
+  await admin.query(`CREATE ROLE ${appRole} LOGIN NOSUPERUSER NOCREATEROLE NOBYPASSRLS PASSWORD '${password}'`);
+  await admin.query(`CREATE SCHEMA ${schema} AUTHORIZATION ${appRole}`);
+  await admin.query(`DO $$ BEGIN
+    PERFORM pg_advisory_xact_lock(383201);
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='cibo_drive_scoped') THEN
+      CREATE ROLE cibo_drive_scoped NOLOGIN NOSUPERUSER NOBYPASSRLS;
+    END IF;
+  END $$`);
+  await admin.query(`GRANT cibo_drive_scoped TO ${appRole} WITH SET TRUE`);
+  const appUrl=new URL(process.env.DATABASE_URL!);
+  appUrl.username=appRole;appUrl.password=password;
+  const db=new pg.Pool({connectionString:appUrl.href,options:'-c search_path='+schema});
+  t.after(async()=>{
+    await db.end();
+    await admin.query('DROP SCHEMA '+schema+' CASCADE');
+    await admin.query('DROP ROLE '+appRole);
+    await admin.end();
+  });
+  const capability=(await db.query('SELECT rolcreaterole,rolsuper FROM pg_roles WHERE rolname=current_user')).rows[0];
+  assert.deepEqual(capability,{rolcreaterole:false,rolsuper:false});
   await migrate(db);
   const env={...process.env,S3_BUCKET:'acl-a-'+suffix,CIBO_STORAGE_2_S3_BUCKET:'acl-b-'+suffix};
   for(const key of ['ENDPOINT','REGION','ACCESS_KEY_ID','SECRET_ACCESS_KEY'])
