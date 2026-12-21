@@ -64,6 +64,7 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
         <summary>ChatGPT · Claude · Gemini CLI 연결</summary>
         <p>앱의 원격 MCP 서버 주소에 <code>{endpoint}</code>를 입력하고 OAuth를 선택하세요.</p>
         <p>공개 클라이언트 ID는 ChatGPT <code>cibo-chatgpt</code>, Claude <code>cibo-claude</code>, Gemini CLI <code>cibo-gemini</code>입니다. 시크릿은 비워 두고 권한 범위로 <code>documents:read</code>를 사용하세요.</p>
+        <p>Cibo Knowledge 읽기 전용 연결은 <code>{endpoint.replace(/\/mcp$/, '/knowledge-mcp')}</code>와 공개 클라이언트 ID <code>cibo-knowledge</code>를 사용합니다. 권한 범위는 <code>documents:read</code>입니다.</p>
         <p>아이콘 파일을 요청하는 앱에서는 <a href="/icon.png" download="cibo-drive.png">Cibo Drive 아이콘 다운로드</a>를 사용하세요.</p>
       </details>
       <section
