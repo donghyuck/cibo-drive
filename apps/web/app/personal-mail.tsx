@@ -14,6 +14,7 @@ type Connection = {
   mcpEnabled: boolean;
   attachmentEnabled:boolean;
   sendEnabled:boolean;
+  chatSendEnabled:boolean;
   driveAttachmentEnabled:boolean;
 };
 const names = { naver: '네이버 메일', bizbee: 'Bizbee 메일' };
@@ -272,7 +273,7 @@ export function PersonalMail({
                   });
                 }}/>
               <SettingSwitch className="plugin-agent" label="승인 후 메일 발송 허용"
-                description={!sending[connection.provider]?'발신 서버 설정이 필요합니다.':'이 계정의 초안을 만들고 본인이 웹에서 승인한 메일만 발송합니다.'}
+                description={!sending[connection.provider]?'발신 서버 설정이 필요합니다.':'이 계정의 초안을 만들고 본인이 승인한 메일을 발송합니다.'}
                 checked={connection.sendEnabled} disabled={busy||(!connection.sendEnabled&&(!connection.mcpEnabled||!sending[connection.provider]))}
                 onChange={e=>{
                   const enabled=e.target.checked;
@@ -280,6 +281,18 @@ export function PersonalMail({
                     const updated:Connection=await api(base+'/'+connection.id+'/send',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});
                     setCatalog(current=>current&&({...current,connections:current.connections.map(c=>c.id===updated.id?updated:c)}));
                     notify({message:enabled?'승인 후 발송을 허용했습니다.':'메일 발송을 차단했습니다.'});
+                  });
+                }}/>
+              <SettingSwitch className="plugin-agent" label="채팅에서 승인 후 바로 발송"
+                description="Dot 또는 ChatGPT에서 발신자·수신자·본문·첨부를 확인하고 직접 발송을 승인할 수 있습니다. 이 설정을 끄면 웹 승인을 사용합니다."
+                checked={connection.chatSendEnabled}
+                disabled={busy||!connection.sendEnabled||!connection.mcpEnabled||!sending[connection.provider]}
+                onChange={e=>{
+                  const enabled=e.target.checked;
+                  void run(async()=>{
+                    const updated:Connection=await api(base+'/'+connection.id+'/chat-send',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+                    setCatalog(current=>current&&({...current,connections:current.connections.map(c=>c.id===updated.id?updated:c)}));
+                    notify({message:enabled?'채팅에서 승인 후 발송을 허용했습니다.':'웹 승인 방식으로 변경했습니다.'});
                   });
                 }}/>
               <SettingSwitch className="plugin-agent" label="AI Agent 팀 파일 첨부 요청 허용"
