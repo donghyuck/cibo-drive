@@ -399,7 +399,7 @@ test(
       await form.getByLabel('상태').selectOption(status);
       await form.getByLabel('계정 기본 역할').selectOption(role);
       await form.getByLabel('팀 공간 역할',{exact:true}).selectOption(role);
-      await form.getByLabel('공간 접근').setChecked(access);
+      await form.getByLabel('팀 공간 접근',{exact:true}).setChecked(access);
       if (access) {
         const permissions=form.locator('.account-drive-permissions');
         const roots=permissions.locator('tbody tr');
@@ -2262,10 +2262,10 @@ test(
     await setting(owner,'멤버 관리');
     async function setPurgeGrant(enabled: boolean) {
       await openAccessEditor();
-      await form.getByLabel('휴지통 비우기 권한').setChecked(enabled);
+      await form.getByLabel('휴지통 비우기 권한',{exact:true}).setChecked(enabled);
       await setAccess('active', true);
       await openAccessEditor();
-      assert.equal(await form.getByLabel('휴지통 비우기 권한').isChecked(), enabled);
+      assert.equal(await form.getByLabel('휴지통 비우기 권한',{exact:true}).isChecked(), enabled);
       await owner.getByRole('dialog',{name:'사용자 권한 편집'}).press('Escape');
     }
     await setPurgeGrant(true);
