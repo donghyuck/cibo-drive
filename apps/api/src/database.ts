@@ -308,6 +308,10 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/070-mail-chat-approval.sql',import.meta.url),'utf8'));
     if (!(await client.query("SELECT to_regclass(current_schema() || '.member_auto_approval') AS tab")).rows[0].tab)
       await client.query(await readFile(new URL('../migrations/071-member-auto-approval.sql',import.meta.url),'utf8'));
+    if (!(await client.query(
+      "SELECT 1 FROM pg_policy WHERE polrelid='doc_sctn_idx'::regclass AND polname='scoped_document' AND obj_description(oid,'pg_policy')='072: uncorrelated visible parent document set'"
+    )).rowCount)
+      await client.query(await readFile(new URL('../migrations/072-scoped-index-visibility.sql',import.meta.url),'utf8'));
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);
     await client.query('COMMIT');
