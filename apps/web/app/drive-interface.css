@@ -68,6 +68,8 @@
 }
 .approval-shell .product-wordmark b { color: #a9d4f2; }
 .approval-masthead-actions { display: flex; align-items: center; gap: 10px; }
+.approval-shell .approval-masthead-actions button { color: var(--ink); background: var(--surface); border-color: var(--line); }
+.approval-shell .approval-masthead-actions button:hover { background: var(--hover); }
 .shell.approval-shell > .design-preview-main {
   display: flex;
   flex: 1;
@@ -97,7 +99,9 @@
 .approval-progress span:first-child { color: var(--green); }
 .approval-email { overflow-wrap: anywhere; font-weight: 600; }
 .approval-check { border-block: 1px solid var(--line); padding-block: 16px; margin-block: 18px; }
-.approval-check p { margin: 10px 0 0; color: var(--muted); }
+.approval-check p[role="status"] { margin: 10px 0 0; background: var(--active); color: var(--ink); }
+.shell.approval-shell .approval-check button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.shell.approval-shell .approval-check button.primary:hover:enabled { background: var(--accent-hover); }
 .approval-details h2 { font-size: 1rem; }
 .approval-details ol, .connection-howto ol, ol.connection-howto { padding-inline-start: 22px; line-height: 1.65; }
 .first-use-muted { color: var(--muted); font-size: .9rem; }
@@ -113,6 +117,9 @@
 .first-use-steps p { flex: 1; color: var(--muted); line-height: 1.5; margin-block: 6px 14px; }
 .first-use-steps button { text-align: start; }
 .connection-instructions ol { padding-inline-start: 22px; line-height: 1.7; }
+.connection-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-block: 16px; }
+.connection-secondary { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+.mcp-codex > summary svg { vertical-align: middle; margin-inline-end: 4px; }
 .connection-client { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
 .connection-client select { max-width: 100%; min-height: 38px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .connection-field-list { display: grid; margin: 12px 0; }
