@@ -882,7 +882,7 @@ function registerKnowledgeTools(
         );
         const citations = page.segments.map((segment: {text: string}, i: number) =>
           previewLink(origin, fileId, page.firstSegment + offset + i, 0,
-            Array.from(segment.text).length, page.revision, /\.md$/i.test(page.name)));
+            Array.from(segment.text).length, page.revision, /\.(pdf|md)$/i.test(page.name)));
         if (trace) recordMcpEvidence(page.segments.map((segment: {text: string}, i: number) => ({
           fileId, previewUrl: citations[i], text: segment.text,
         })));

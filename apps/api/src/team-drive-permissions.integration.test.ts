@@ -47,6 +47,10 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   const capability=(await db.query('SELECT rolcreaterole,rolsuper FROM pg_roles WHERE rolname=current_user')).rows[0];
   assert.deepEqual(capability,{rolcreaterole:false,rolsuper:false});
   await migrate(db);
+  await migrate(db);
+  const {rows:[visibilityPolicy]}=await db.query("SELECT obj_description(oid,'pg_policy') AS marker,pg_get_expr(polqual,polrelid) AS visibility FROM pg_policy WHERE polrelid='doc_sctn_idx'::regclass AND polname='scoped_document'");
+  assert.equal(visibilityPolicy.marker,'072: uncorrelated visible parent document set');
+  assert.match(visibilityPolicy.visibility,/IN.*SELECT/is);
   const env={...process.env,S3_BUCKET:'acl-a-'+suffix,CIBO_STORAGE_2_S3_BUCKET:'acl-b-'+suffix};
   for(const key of ['ENDPOINT','REGION','ACCESS_KEY_ID','SECRET_ACCESS_KEY'])
     Object.assign(env,{['CIBO_STORAGE_2_S3_'+key]:process.env['S3_'+key]});
