@@ -289,7 +289,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   const reader = new Client({name: 'knowledge-test', version: '1'});
   await reader.connect(new StreamableHTTPClientTransport(new URL('knowledge-mcp', base), {requestInit}));
   assert.deepEqual((await reader.listTools()).tools.map(tool => tool.name).sort(),
-    ['read_file_text', 'search_files', 'search_passages']);
+    ['read_file_text', 'search_comparison_evidence', 'search_files', 'search_passages']);
   const knowledgeSearch = await reader.callTool({name: 'search_files', arguments: {query: 'knowledge-test-no-match'}});
   assert.notEqual(knowledgeSearch.isError, true);
   const knowledgeWrite = await reader.callTool({name: 'create_folder', arguments: {name: 'forbidden'}});
@@ -436,10 +436,12 @@ test('team approval, space access and original file lifecycle', async (t) => {
     'read_mail',
     'read_mail_attachment',
     'review_google_svn_changes',
+    'search_comparison_evidence',
     'search_document_notes',
     'search_files',
     'search_mail',
     'search_passages',
+    'send_approved_mail',
   ]);
   const call = (name: string, args: Record<string, unknown> = {}) =>
     client.callTool({ name, arguments: args });

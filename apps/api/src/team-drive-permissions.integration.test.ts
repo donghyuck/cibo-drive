@@ -152,6 +152,43 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   const mcpDenied=await mcp.callTool({name:'create_folder',arguments:{parentId:rootA,name:'MCP 금지'}});
   assert.equal(mcpDenied.isError,true);
   const warmQuestion={question:'납품 검수 기한',limit:5};
+  const comparisonQuestions=['납품 검수 기한','검수 기한은 언제인가'];
+  const batch=()=>mcp.callTool({name:'search_comparison_evidence',arguments:{questions:comparisonQuestions,limit:5}});
+  const initialBatch=await batch();
+  assert.notEqual(initialBatch.isError,true);
+  assert.match(JSON.stringify(initialBatch),new RegExp(fileA.id));
+  assert.match(JSON.stringify(initialBatch),new RegExp(fileB.id));
+  const batchData=initialBatch.structuredContent as {targets:Array<{index:number;status:string;results:unknown[]}>};
+  for(const [index,question] of comparisonQuestions.entries()){
+    const single=await mcp.callTool({name:'search_passages',arguments:{question,limit:5}});
+    assert.equal(batchData.targets[index].status,'ok');
+    assert.deepEqual(batchData.targets[index].results,single.structuredContent?.results);
+  }
+
+  const previousSearchCache=process.env.CIBO_SEARCH_CACHE;
+  try {
+    for(const cache of ['false','true']){
+      process.env.CIBO_SEARCH_CACHE=cache;
+      const separateMs:number[]=[],batchMs:number[]=[];
+      const separate=async()=> {
+        for(const question of comparisonQuestions){
+          const result=await mcp.callTool({name:'search_passages',arguments:{question,limit:5}});
+          assert.notEqual(result.isError,true);
+        }
+      };
+      for(let trial=0;trial<4;trial++){
+        const measureSeparate=async()=>{const start=performance.now();await separate();separateMs.push(performance.now()-start);};
+        const measureBatch=async()=>{const start=performance.now();const result=await batch();assert.notEqual(result.isError,true);batchMs.push(performance.now()-start);};
+        if(trial%2===0){await measureSeparate();await measureBatch();}
+        else {await measureBatch();await measureSeparate();}
+      }
+      const median=(samples:number[])=>{const sorted=[...samples].sort((a,b)=>a-b);return Number(((sorted[1]+sorted[2])/2).toFixed(1));};
+      t.diagnostic(JSON.stringify({cache:cache==='true'?'warm':'disabled',trials:4,separateCalls:2,batchCalls:1,separateP50Ms:median(separateMs),batchP50Ms:median(batchMs)}));
+    }
+  } finally {
+    if(previousSearchCache===undefined) delete process.env.CIBO_SEARCH_CACHE;
+    else process.env.CIBO_SEARCH_CACHE=previousSearchCache;
+  }
   const initialPassage=await mcp.callTool({name:'search_passages',arguments:warmQuestion});
   assert.match(JSON.stringify(initialPassage),new RegExp(fileA.id));
   assert.match(JSON.stringify(initialPassage),new RegExp(fileB.id));
@@ -183,6 +220,10 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.equal(read.isError,true);
   const allowedRead=await mcp.callTool({name:'read_file_text',arguments:{fileId:fileB.id}});
   assert.notEqual(allowedRead.isError,true);
+  const remainingBatch=await batch();
+  assert.notEqual(remainingBatch.isError,true);
+  assert.ok(!JSON.stringify(remainingBatch).includes(fileA.id));
+  assert.match(JSON.stringify(remainingBatch),new RegExp(fileB.id));
   const passage=await mcp.callTool({name:'search_passages',arguments:warmQuestion});
   assert.ok(!JSON.stringify(passage).includes(fileA.id));assert.match(JSON.stringify(passage),new RegExp(fileB.id));
   assert.equal((await request('entries/'+folderB+'/rename',member,'POST',{name:'수정 금지'})).status,403);

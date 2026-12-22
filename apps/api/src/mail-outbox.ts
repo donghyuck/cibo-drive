@@ -81,6 +81,7 @@ type Draft = {
   connection: string;
   version: string;
   attachmentVersion?: string;
+  chatApproval: boolean;
   edited?: boolean;
   expires: number;
   mode: string;
@@ -214,6 +215,18 @@ function makeOutbox(settings: Settings) {
       throw new HttpError(503, '비즈비 발신 서버 설정이 필요합니다.');
     return row;
   }
+  async function chatAllowed(actor: Actor, tokenId: string | null) {
+    if (!actor.token || !tokenId) return false;
+    const { rowCount } = await db.query(
+      `SELECT 1 FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2
+       AND doc_space_idntfr=$3 AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex')
+       AND oauth_rsrc_url=$4 AND tkn_idntfr=$5 AND expry_dt>now() AND pkce_challenge IS NULL`,
+      [actor.token, actor.id, actor.space_id, new URL('/api/mcp', settings.origin).href, tokenId],
+    );
+    return rowCount === 1;
+  }
+  const approvalId = (d: Draft) =>
+    createHash('sha256').update(d.nonce).digest('hex');
   async function files(actor: Actor, ids: string[]) {
     if (!ids.length) return [];
     const { rows } = await db.query<FileRef>(
@@ -302,6 +315,7 @@ function makeOutbox(settings: Settings) {
     )
       throw invalid();
     const refs = await files(actor, fileIds);
+    const chatApproval = await chatAllowed(actor, sender.chat_send_token_id);
     if (
       drafts.size >= 100 ||
       [...drafts.values()].filter(
@@ -322,6 +336,7 @@ function makeOutbox(settings: Settings) {
           ? sender.drive_attachment_version
           : undefined,
       expires,
+      chatApproval,
       mode,
       state: 'pending',
       files: refs,
@@ -346,8 +361,13 @@ function makeOutbox(settings: Settings) {
       cc,
       bcc,
       subject,
+      from: d.mail.from,
+      mode: d.mode,
+      body: d.mail.text,
+      ...(d.chatApproval && { chatApprovalId: approvalId(d) }),
       files: refs.map((f) => ({
         name: f.name,
+        path: f.path,
         size: f.size,
         revision: f.revision,
       })),
@@ -381,8 +401,10 @@ function makeOutbox(settings: Settings) {
     res.status(201).json(await prepare(user(res), input.data));
   });
   // Resolve metadata only. The server reads bytes exclusively after the user confirms.
-  async function checkDraft(d: Draft) {
+  async function checkDraft(d: Draft, chat = false) {
     const owner = await account(d.owner, d.connection, !!d.files.length);
+    if (chat && (!d.chatApproval || !(await chatAllowed(d.owner, owner.chat_send_token_id))))
+      throw new HttpError(403, '채팅 발송 권한을 확인하거나 웹에서 승인하세요.');
     const refs = await files(
       d.owner,
       d.files.map((f) => f.id),
@@ -478,6 +500,9 @@ function makeOutbox(settings: Settings) {
     }
     if (req.body.action !== 'send' || req.body.confirm !== true)
       throw invalid();
+    res.json(await sendDraft(d, false));
+  });
+  async function sendDraft(d: Draft, chat: boolean) {
     if (sending)
       throw new HttpError(
         409,
@@ -486,7 +511,7 @@ function makeOutbox(settings: Settings) {
     sending = true;
     d.state = 'sending';
     try {
-      await checkDraft(d);
+      await checkDraft(d, chat);
       const attachments = [];
       for (const f of d.files) {
         const { s3, bucket } = await storageFor(settings, f.storage);
@@ -507,7 +532,7 @@ function makeOutbox(settings: Settings) {
           throw changed();
         attachments.push({ filename: f.name, content });
       }
-      const row = await checkDraft(d);
+      const row = await checkDraft(d, chat);
       const config = smtpEndpoint(row.provider, env)!;
       const pass = z
         .string()
@@ -538,17 +563,29 @@ function makeOutbox(settings: Settings) {
             ? 'failed'
             : 'unknown';
       }
-      res.json(state(d));
+      return state(d);
     } catch (e) {
       d.state = 'failed';
       throw e;
     } finally {
       sending = false;
     }
-  });
+  }
   return {
     router,
     prepare,
+    approveChat: async (actor: Actor, id: string, confirmation: string) => {
+      const d = find(actor, id);
+      if (!actor.token || !d.chatApproval || d.edited || confirmation !== approvalId(d))
+        throw changed();
+      await account(actor, d.connection, !!d.files.length);
+      if (d.state !== 'pending') return state(d);
+      // The settings opt-in and exact draft approval are independent of web approval.
+      // Recheck after any await before acquiring the shared send lock.
+      if (d.edited || confirmation !== approvalId(d) || d.expires <= Date.now())
+        throw changed();
+      return sendDraft(d, true);
+    },
     status: async (actor: Actor, id: string) => {
       const d = find(actor, id);
       await account(actor, d.connection, false);
