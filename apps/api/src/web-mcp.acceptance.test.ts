@@ -313,6 +313,17 @@ test(
     await approval.getByText(/승인 상태를 확인하지 못했습니다/).waitFor();
     await editor.unroute(meUrl);
     await editor.setViewportSize(viewport);
+    const pendingOAuth=await editor.context().newPage();
+    const callback='https://chatgpt.com/connector_platform_oauth_redirect';
+    await pendingOAuth.route(callback+'?*',route=>route.fulfill({contentType:'text/plain',body:'connection denied fixture'}));
+    const pendingState=randomUUID();
+    const params=new URLSearchParams({cibo_oauth:'1',client_id:'cibo-chatgpt',redirect_uri:callback,
+      response_type:'code',state:pendingState,code_challenge_method:'S256',
+      code_challenge:createHash('sha256').update(randomBytes(32)).digest('base64url'),scope:'documents:read',resource:origin+'/api/mcp'});
+    await pendingOAuth.goto(origin+'/#'+params);
+    await pendingOAuth.getByRole('button',{name:'연결 요청 거부',exact:true}).click();
+    await pendingOAuth.waitForURL(url=>url.origin==='https://chatgpt.com'&&url.searchParams.get('error')==='access_denied'&&url.searchParams.get('state')===pendingState);
+    await pendingOAuth.close();
 
     const button = (p: Page, name: string) =>
       p.getByRole('button', { name, exact: true });

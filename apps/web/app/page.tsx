@@ -563,7 +563,14 @@ export default function Drive() {
           </section>
         )}
         {sessionChecked && (user && approvalPending ? (
-          <ApprovalNotice key={user.id} email={user.email} check={refresh}/>
+          <ApprovalNotice key={user.id} email={user.email} check={refresh} rejecting={approving}
+            rejectConnection={oauthRequest?()=>void act(async()=>{
+              setApproving(true);
+              try {
+                const {redirect}=await post('oauth/approve',{...oauthRequest,approve:false,spaceId:user.space_id});
+                location.replace(redirect);
+              } finally {setApproving(false);}
+            }):undefined}/>
         ) : user && readingQuery ? (
           user.status === 'active' && user.space_id ? <ReadingRoom query={readingQuery} accountId={user.id}/> :
             <p role="alert">문서 공간 접근 권한이 필요합니다.</p>
