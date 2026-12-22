@@ -344,6 +344,12 @@ test(
     await approvalContrast();
     await editor.getByRole('button',{name:'야간 테마로 전환'}).click();
     await editor.locator('.approval-shell[data-appearance="night"]').waitFor();
+    function languagePickerStyle(el: Element) {
+      const style=getComputedStyle(el), option=getComputedStyle(el.querySelector('option')!);
+      return {appearance:style.appearance,radius:style.borderRadius,font:style.fontSize,padding:style.padding,
+        optionRadius:option.borderRadius,optionPadding:option.padding};
+    }
+    const approvalLanguageStyle=await editor.locator('.language-selector').evaluate(languagePickerStyle);
     await editor.getByRole('combobox',{name:'표시 언어'}).selectOption('en');
     await editor.getByRole('heading',{name:'Awaiting administrator approval'}).waitFor();
     await editor.getByRole('button',{name:'Check approval status'}).click();
@@ -626,6 +632,8 @@ test(
     for(const path of ['/about.html','/terms.html','/privacy.html']){
       await publicAbout.setViewportSize({width:1400,height:850});await publicAbout.goto(origin+path);
       const header=publicAbout.locator('.archive-rail');await header.waitFor();
+      assert.deepEqual(await header.locator('.language-selector').evaluate(languagePickerStyle),approvalLanguageStyle);
+      assert.ok(await header.locator('.theme-switch').evaluate(el=>parseFloat(getComputedStyle(el).paddingInlineEnd)>=14));
       const alignment=await header.evaluate(el=>{const brand=el.querySelector('.public-brand')!.getBoundingClientRect(),nav=el.querySelector('.archive-navigation')!.getBoundingClientRect(),actions=el.querySelector('.public-header-actions')!.getBoundingClientRect();return {sameRow:Math.abs(brand.y-nav.y)<20&&Math.abs(nav.y-actions.y)<20,right:actions.right>innerWidth-60};});
       assert.ok(alignment.sameRow&&alignment.right,JSON.stringify(alignment));
       await header.getByRole('combobox',{name:'표시 언어'}).selectOption('auto');
