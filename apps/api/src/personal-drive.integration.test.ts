@@ -14,6 +14,7 @@ import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import { chromium } from 'playwright-core';
 import { migrate } from './database.js';
+import {sealSecret} from '../../../scripts/recovery/storage.mjs';
 import { driveRouter } from './drive.js';
 import { objectStorage } from './object-storage.js';
 
@@ -855,6 +856,26 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await settingsButton('범위 밖 연결 해제').waitFor({state:'hidden'});
   assert.equal((await owner.request.get(origin+'/api/personal-drives/'+id+'/folder?root=chosen')).status(),200);
   assert.equal((await owner.request.get(origin+'/api/personal-drives/'+id+'/folder?root=other')).status(),404);
+  const prior=(await db.query('SELECT root_id,additional_roots,credential_revision FROM personal_drive_connection WHERE id=$1',[id])).rows[0];
+  await db.query('UPDATE personal_drive_connection SET reauth_required=true WHERE id=$1',[id]);
+  await page.evaluate(()=>window.dispatchEvent(new Event('cibo-personal-auth-changed')));
+  await page.getByRole('button',{name:'알림',exact:true}).click();
+  const alert=page.getByRole('region',{name:'개인 드라이브 인증 알림'});
+  await alert.getByRole('button',{name:'인증 갱신',exact:true}).click();
+  await settingsButton('인증 갱신').click();
+  await page.getByText('인증을 갱신했습니다. 기존 폴더와 권한 설정을 유지했습니다.').waitFor();
+  assert.deepEqual((await db.query('SELECT root_id,additional_roots,credential_revision FROM personal_drive_connection WHERE id=$1',[id])).rows[0],{...prior,credential_revision:prior.credential_revision+1});
+  assert.equal((await (await owner.request.get(origin+'/api/personal-drives/auth-notices')).json()).length,0);
+  const {rows:[stored]}=await db.query('SELECT account_id,sealed_token,credential_revision FROM personal_drive_connection WHERE id=$1',[id]);
+  const readOnly=sealSecret(serverEnv,JSON.stringify(['personal-drive','onedrive',stored.account_id,id]),JSON.stringify({access:'fixture-access',refresh:'fixture-refresh',expiresAt:Date.now()+3600000,scope:'Files.Read'}));
+  await db.query('UPDATE personal_drive_connection SET sealed_token=$2 WHERE id=$1',[id,readOnly]);
+  const startRead=await owner.request.post(origin+'/api/personal-drives/start',{headers:{Origin:origin},data:{provider:'onedrive',renewDrive:id}});
+  const readAuth=new URL((await startRead.json()).url);assert.ok(readAuth.searchParams.get('scope')?.includes('Files.Read'));assert.ok(!readAuth.searchParams.get('scope')?.includes('Files.ReadWrite'));
+  const wrongScope=await owner.request.get(readAuth.searchParams.get('redirect_uri')+'?code=fixture-code&state='+readAuth.searchParams.get('state'),{maxRedirects:0});
+  assert.match(wrongScope.headers().location,/personalDrive=failed/);
+  assert.equal((await db.query('SELECT credential_revision FROM personal_drive_connection WHERE id=$1',[id])).rows[0].credential_revision,stored.credential_revision);
+  await db.query('UPDATE personal_drive_connection SET sealed_token=$2 WHERE id=$1',[id,stored.sealed_token]);
+
   await settingsButton('계정 연결 해제').click();
   await settingsButton('계정 해제 확인').click();
   await page.getByText('연결된 OneDrive 계정이 없습니다.',{exact:true}).waitFor();

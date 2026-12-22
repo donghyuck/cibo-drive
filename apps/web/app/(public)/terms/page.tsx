@@ -12,6 +12,8 @@ const sections = [
   { id: "tools", title: "AI 도구와 문서 변경", body: <>
     <p><LocalizedUiText id="ui.when-connecting-an-external-tool-review"/></p>
   </> },
+  { id: "personal", title: <LocalizedUiText id="policy.personal.heading"/>, body: <p><LocalizedUiText id="policy.terms.external"/></p> },
+  { id: "backup", title: <LocalizedUiText id="policy.backup.heading"/>, body: <p><LocalizedUiText id="policy.terms.backup"/></p> },
   { id: "termination", title: "이용 종료와 서비스 변경", body: <>
     <p><LocalizedUiText id="ui.to-stop-using-a-tool-revoke"/></p>
     <p><LocalizedUiText id="ui.for-information-on-privacy-and-exercising"/> <a href="/privacy"><LocalizedUiText id="ui.privacy-policy"/></a><LocalizedUiText id="ui.text"/></p>

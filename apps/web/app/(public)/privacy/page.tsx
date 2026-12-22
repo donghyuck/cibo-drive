@@ -15,6 +15,8 @@ const sections = [
     <p><LocalizedUiText id="ui.when-personal-mail-reading-is-enabled"/></p>
     <p><LocalizedUiText id="ui.when-you-search-with-external-tools"/> <a href="https://openai.com/policies/privacy-policy/"><LocalizedUiText id="ui.openai-privacy-policy"/></a> · <a href="https://policies.google.com/privacy"><LocalizedUiText id="ui.google-privacy-policy"/></a></p>
   </> },
+  { id: "personal", title: <LocalizedUiText id="policy.personal.heading"/>, body: <><p><LocalizedUiText id="policy.personal.description"/></p><p><LocalizedUiText id="policy.personal.renewal"/></p></> },
+  { id: "backup", title: <LocalizedUiText id="policy.backup.heading"/>, body: <p><LocalizedUiText id="policy.backup.description"/></p> },
   { id: "retention", title: "보관과 삭제", body: <>
     <p><LocalizedUiText id="ui.account-and-permission-information-is-used"/></p>
     <p><LocalizedUiText id="ui.when-file-content-is-replaced-the"/></p>

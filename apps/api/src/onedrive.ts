@@ -4,6 +4,7 @@ import { HttpError, nameOf } from './drive-db.js';
 const authority = 'https://login.microsoftonline.com/consumers/oauth2/v2.0';
 const graph = 'https://graph.microsoft.com/v1.0';
 const scopes = 'offline_access https://graph.microsoft.com/Files.ReadWrite';
+const requestedScope=(write:boolean)=>write?scopes:'offline_access https://graph.microsoft.com/Files.Read';
 const fields = 'id,name,folder,file,remoteItem,eTag,cTag,webUrl,parentReference,size,createdDateTime,lastModifiedDateTime';
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 export const oneDrivePreviewLimit = 16 * 1024 ** 2;
@@ -134,13 +135,13 @@ export function oneDrive(
     try { return await response.json(); }
     catch { throw new HttpError(502, 'OneDrive 응답 형식이 올바르지 않습니다.'); }
   }
-  async function exchange(fields: Record<string, string>, previous?: string): Promise<OneDriveToken> {
+  async function exchange(fields: Record<string, string>, previous?: string, write=true): Promise<OneDriveToken> {
     const response = await call(authority + '/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         client_id: config.clientId, client_secret: config.clientSecret,
-        scope: scopes, redirect_uri: config.redirectUri, ...fields,
+        scope: requestedScope(write), redirect_uri: config.redirectUri, ...fields,
       }),
     });
     const parsed = tokenResponse.safeParse(response);
@@ -148,7 +149,7 @@ export function oneDrive(
     const token = parsed.data;
     const refresh = token.refresh_token ?? previous;
     if (!refresh) throw new HttpError(502, 'OneDrive 인증 응답을 확인하세요.');
-    return { access: token.access_token, refresh, expiresAt: Date.now() + token.expires_in * 1000, scope:token.scope };
+    return { access: token.access_token, refresh, expiresAt: Date.now() + token.expires_in * 1000, scope:token.scope??requestedScope(write) };
   }
   const nodePath = (id: string | null) =>
     id ? '/me/drive/items/' + encodeURIComponent(id) : '/me/drive/root';
@@ -187,18 +188,18 @@ export function oneDrive(
     return { entries: result.data.value.map(item), cursor };
   }
   return {
-    authorize(state: string, challenge: string) {
+    authorize(state: string, challenge: string,write=true) {
       return authority + '/authorize?' + new URLSearchParams({
         client_id: config.clientId, redirect_uri: config.redirectUri, response_type: 'code',
-        response_mode: 'query', scope: scopes, state,
+        response_mode: 'query', scope: requestedScope(write), state,
         code_challenge: challenge, code_challenge_method: 'S256', prompt: 'select_account',
       });
     },
-    exchange(code: string, verifier: string) {
-      return exchange({ grant_type: 'authorization_code', code, code_verifier: verifier });
+    exchange(code: string, verifier: string,write=true) {
+      return exchange({ grant_type: 'authorization_code', code, code_verifier: verifier },undefined,write);
     },
-    refresh(token: string) {
-      return exchange({ grant_type: 'refresh_token', refresh_token: token }, token);
+    refresh(token: string,write=true) {
+      return exchange({ grant_type: 'refresh_token', refresh_token: token }, token,write);
     },
     async personalDriveId(token: string, signal: AbortSignal) {
       const result = z.object({id:z.string(), driveType:z.string()}).safeParse(

@@ -1605,3 +1605,14 @@ dialog.preview::backdrop {
 .rail.compact .language-selector {font-size:12px;padding-inline:3px;}
 .mobile-bar .language-selector {margin-inline-start:auto;margin-inline-end:46px;}
 @media(max-width:550px){.approval-masthead-actions {gap:5px}.approval-masthead-actions .theme-switch span {display:none}.drive-masthead {padding-inline:12px}.approval-masthead-actions button {padding-inline:8px;font-size:12px}.approval-masthead-actions .language-selector{font-size:12px;padding-inline:5px}}
+.language-settings .language-setting-row {display:flex;width:100%;max-width:none;justify-content:space-between;align-items:center;gap:18px;padding:18px 0;border-bottom:1px solid var(--line);margin:0;}
+.language-settings .language-setting-row small {display:block;color:var(--muted);margin-top:5px;line-height:1.55;}
+.language-settings .language-setting-row select {flex:0 0 auto;width:auto;max-width:45%;min-width:120px;}
+.getting-started .onboarding-close {min-width:32px;width:32px;height:32px;padding:4px;border:0;background:transparent;color:var(--muted);}
+.getting-started .onboarding-close:hover {background:var(--hover);color:var(--ink)}
+.getting-started-minimized {display:flex;justify-content:flex-end;margin-block:8px;}
+.getting-started-minimized button {min-height:32px;padding:5px 10px;font-size:.85rem;color:var(--muted);}
+.onboarding-footer {display:flex;justify-content:flex-end;margin-top:12px;}
+.onboarding-footer button {border:0;background:transparent;color:var(--muted);font-size:.85rem;min-height:32px;text-decoration:underline;text-underline-offset:3px}
+.shell:has(.notification-center) .operation-toast {inset-inline-end:68px;}
+.shell:has(.notification-center) .operation-toast[data-visible] {max-width:min(25rem,calc(100vw - 84px));}

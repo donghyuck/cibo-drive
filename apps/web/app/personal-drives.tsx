@@ -39,7 +39,8 @@ import { StoragePermissions } from './storage-permissions';
 
 export type PersonalWorkspace = 'plugins' | 'personal' | 'storage-search';
 type DriveRoot = { id: string; name: string };
-export type Connection = { id: string; provider: 'onedrive'|'google'|'mybox'; revision?:number; grants?:{root:string;create:boolean;readOriginal:boolean}[]; configured: boolean; rootName: string | null; roots: DriveRoot[] };
+export type DriveAuth = {state:'ok'|'expiring'|'reauth_required';expiresAt:string|null};
+export type Connection = { auth?:DriveAuth; id: string; provider: 'onedrive'|'google'|'mybox'; revision?:number; grants?:{root:string;create:boolean;readOriginal:boolean}[]; configured: boolean; rootName: string | null; roots: DriveRoot[] };
 type Catalog = { providers: { id: string; configured: boolean }[]; connections: Connection[] };
 type Entry = {
   labelIds?:string[];
@@ -58,16 +59,16 @@ const providerName=(id:string)=>id==='mybox'?'NAVER MYBOX':id==='google'?'Google
 const providerIcon=(id:string)=>id==='mybox'?<MyboxIcon/>:id==='google'?<GoogleDriveLogo/>:<OneDriveLogo/>;
 const connectionName=(entry:Connection)=>(entry.provider==='mybox'?'MYBOX':entry.provider==='google'?'Google Drive':'OneDrive')+(entry.rootName?' · '+entry.rootName:'');
 
-export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountId, hasTeam, onMode, notice, googleNotice, initialConnection, initialRoot, onConnections }: {
+export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountId, hasTeam, onMode, notice, googleNotice, initialConnection, initialRoot, initialSettingsId, onConnections }: {
   mode: PersonalWorkspace;
   active: boolean;
   accountId:string;
   hasTeam:boolean;
-  initialConnection?:string;initialRoot?:string;
+  initialConnection?:string;initialRoot?:string;initialSettingsId?:string;
   onMode: (mode: PersonalWorkspace) => void;
   onConnections: (connections: Connection[]) => void;
   googleNotice?:boolean;
-  notice: 'connected' | 'connected-write' | 'denied' | 'failed' | null;
+  notice: 'connected' | 'connected-write' | 'renewed' | 'denied' | 'failed' | null;
 }) {
   const { label } = useDriveLocale();
   const notify = useContext(OperationNoticeContext);
@@ -78,6 +79,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   const [pluginTab, setPluginTab] = useState<PluginView>(notice?.startsWith('connected') ? 'connected' : 'browse');
   const [syncOnConnect,setSyncOnConnect]=useState(false);
   const [replacing,setReplacing]=useState<Connection>();
+  const [legacyRenewal,setLegacyRenewal]=useState<Connection>();
   const [driveDialog, setDriveDialog] = useState<string>();
   const [disconnect, setDisconnect] = useState<string>();
   const [pluginFilters, setPluginFilters] = useState<Record<PluginView, { query: string; category: PluginCategory }>>({
@@ -135,6 +137,13 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
     return () => controller.abort();
   }, []);
   useEffect(() => { if (catalog) onConnections(catalog.connections); }, [catalog, onConnections]);
+  const openedSettings=useRef<string|undefined>(undefined);
+  useEffect(()=>{
+    if(!initialSettingsId||openedSettings.current===initialSettingsId)return;
+    const entry=catalog?.connections.find(c=>c.id===initialSettingsId);
+    if(!entry)return;
+    openedSettings.current=initialSettingsId;setPluginTab('connected');setSettings({category:'storage',id:entry.id,name:providerName(entry.provider)});
+  },[catalog,initialSettingsId]);
   const [requestedRoot,requestRoot]=useState<string>();
   const updateConnection=(updated:Connection)=>setCatalog(current=>current&&({...current,connections:current.connections.map(item=>item.id===updated.id?updated:item)}));
   const open = (id: string,rootId?:string) => {
@@ -150,10 +159,11 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
     catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   };
-  function connectDrive(providerId: string) {
+  function connectDrive(providerId: string,renewDrive?:string,confirmLinkedFolders=false) {
     void run(async () => {
-      const {url} = await post(base + '/start', {provider:providerId,...(providerId==='google'&&syncOnConnect?{write:true}:{})});
-      window.location.assign(url);
+      const result = await post(base + '/start', {provider:providerId,...(renewDrive?{renewDrive,confirmLinkedFolders}:providerId==='google'&&syncOnConnect?{write:true}:{})});
+      if(result.requiresConfirmation){const entry=catalog?.connections.find(c=>c.id===renewDrive);if(!entry)throw new Error(label('연결을 확인하세요.','Check the connection.'));setLegacyRenewal(entry);return;}
+      window.location.assign(result.url);
     });
   }
   async function removeConnection(id: string) {
@@ -170,16 +180,21 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
     {!settings && <p className="plugin-start-help">{label('연결할 서비스를 선택하세요. Google Drive와 OneDrive는 서비스 계정으로 로그인하고, MYBOX·GitLab 등은 해당 서비스에서 발급한 연결 정보를 입력합니다. 연결 후 사용할 폴더 또는 프로젝트와 AI 에이전트 접근 권한을 설정하세요.','Choose a service. Sign in for Google Drive and OneDrive; enter credentials issued by MYBOX, GitLab or other providers. After connecting, select folders or projects and configure AI access.')}</p>}
     {!settings && <PluginDirectoryToolbar view={pluginTab} category={pluginCategory} query={pluginQuery}
       onView={viewPlugins} onCategory={(category) => changeFilters({ category })} onQuery={(query) => changeFilters({ query })}/>}
-    {!settings && notice && <p role={notice.startsWith('connected') ? 'status' : 'alert'}>
-      {notice==='connected-write'?label('Google Drive 쓰기 권한을 연결했습니다. 기존 폴더에서 다시 비교하고 작업을 선택하세요.','Google Drive write access granted. Review and select the changes in your existing folder.'):googleNotice?(notice==='connected'?label('Google Drive가 연결됐습니다. 사용할 폴더를 선택하세요.','Google Drive is connected. Select a folder.'):notice==='denied'?label('Google Drive 연결을 취소했습니다.','Google Drive connection canceled.'):label('Google Drive 인증에 실패했습니다. 다시 연결하세요.','Google Drive authentication failed. Try again.')):notice === 'connected' ? label('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.', 'OneDrive is connected. Select a folder to use.')
+    {(!settings||notice==='renewed'||notice==='failed'||notice==='denied') && notice && <p role={(notice.startsWith('connected')||notice==='renewed') ? 'status' : 'alert'}>
+      {initialSettingsId&&(notice==='failed'||notice==='denied')?label('인증 갱신이 완료되지 않았습니다. 기존 설정은 유지됩니다. 같은 서비스 계정으로 다시 인증해 주세요.','Authentication renewal was not completed. Existing settings were kept. Sign in again with the same provider account.'):notice==='renewed'?label('인증을 갱신했습니다. 기존 폴더와 권한 설정을 유지했습니다.','Authentication renewed. Existing folders and permissions were kept.'):notice==='connected-write'?label('Google Drive 쓰기 권한을 연결했습니다. 기존 폴더에서 다시 비교하고 작업을 선택하세요.','Google Drive write access granted. Review and select the changes in your existing folder.'):googleNotice?(notice==='connected'?label('Google Drive가 연결됐습니다. 사용할 폴더를 선택하세요.','Google Drive is connected. Select a folder.'):notice==='denied'?label('Google Drive 연결을 취소했습니다.','Google Drive connection canceled.'):label('Google Drive 인증에 실패했습니다. 다시 연결하세요.','Google Drive authentication failed. Try again.')):notice === 'connected' ? label('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.', 'OneDrive is connected. Select a folder to use.')
         : notice === 'denied' ? label('OneDrive 연결을 취소했습니다.', 'OneDrive connection canceled.')
           : label('OneDrive 연결에 실패했습니다. 다시 시도하세요.', 'Could not connect OneDrive. Try again.')}
     </p>}
     {error && !driveDialog && <p role="alert"><UiMessage text={error}/></p>}
+    {legacyRenewal&&<PluginConnectDialog title={label('기존 폴더 설정 유지','Keep linked folder settings')} icon={providerIcon(legacyRenewal.provider)} busy={busy} onClose={()=>setLegacyRenewal(undefined)}>
+      <p>{label('이전에 연결한 계정의 식별자를 확인할 수 없습니다. 새 인증에서 다음 폴더가 동일한 연결 대상으로 확인되면 기존 폴더·라벨·권한 설정에 새 인증을 적용합니다. 같은 서비스 계정을 선택해 주세요.','The prior account identifier could not be verified. If the new authorization can verify these exact linked folders, its credentials will be applied to the existing folders, labels and permissions. Select the same provider account.')}</p>
+      <ul>{legacyRenewal.roots.map(root=><li key={root.id}>{root.name}</li>)}</ul>
+      <button type="button" className="plugin-connect-primary primary" disabled={busy} onClick={()=>{const chosen=legacyRenewal;setLegacyRenewal(undefined);connectDrive(chosen.provider,chosen.id,true);}}>{label('기존 폴더와 권한 유지에 동의하고 갱신','Confirm existing folder and permission binding, then renew')}</button>
+    </PluginConnectDialog>}
     {driveDialog==='mybox'?<MyboxConnect replace={replacing} close={()=>{setDriveDialog(undefined);setReplacing(undefined)}} connected={entry=>{
       setDriveDialog(undefined);
       setCatalog(c=>c&&({...c,connections:[...c.connections.filter(x=>x.id!==replacing?.id),entry]}));
-      setReplacing(undefined);closeSettings();showNewConnection();open(entry.id);
+      const renewed=!!replacing;setReplacing(undefined);if(renewed){window.dispatchEvent(new Event('cibo-personal-auth-changed'));managePlugin('storage','mybox',entry.id);notify({message:label('인증을 갱신했습니다. 기존 설정을 유지했습니다.','Authentication renewed. Existing settings were kept.')});}else{closeSettings();showNewConnection();open(entry.id);}
     }}/>:driveDialog && <PluginConnectDialog title={providerName(driveDialog)}
       icon={providerIcon(driveDialog)} busy={busy} onClose={() => { setDriveDialog(undefined); setError(''); }}>
       <ol className="connection-howto"><li>{label('아래 연결 버튼으로 서비스 로그인 화면을 엽니다. 별도의 API 키는 필요하지 않습니다.','Select Connect to open the provider sign-in. No separate API key is required.')}</li><li>{label('사용할 개인 계정으로 로그인하고 필요한 권한을 확인하여 허용합니다.','Sign in with the account you want to use and review the permissions.')}</li><li>{label('Cibo Drive로 돌아오면 사용할 폴더를 선택하고 AI 에이전트 권한을 확인하세요.','When you return to Cibo Drive, select folders and review AI permissions.')}</li></ol>
@@ -223,7 +238,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
         <button type="button" disabled={busy} onClick={() => open(entry.id)}>
           {entry.configured ? label('드라이브 열기', 'Open drive') : label('폴더 선택','Select folder')}
         </button>
-        {entry.provider==='mybox'&&<button type="button" disabled={busy} onClick={()=>{setReplacing(entry);setDriveDialog('mybox')}}>{label('토큰 교체','Replace token')}</button>}
+        <button type="button" disabled={busy} onClick={()=>entry.provider==='mybox'?(setReplacing(entry),setDriveDialog('mybox')):connectDrive(entry.provider,entry.id)}>{label('인증 갱신','Renew authentication')}</button>
         {disconnect === entry.id ? <>
           <button type="button" data-remove disabled={busy} onClick={() => void run(async () => {
             await removeConnection(entry.id);
@@ -237,6 +252,13 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
         </button>}
       </div>
       {disconnect===entry.id&&<p className="plugin-settings-section" role="alert">{label('이 계정에 연결된 모든 폴더가 목록에서 사라집니다. 원본 파일은 유지됩니다.','All linked folders will be disconnected. Original files will be kept.')}</p>}
+      <section className="plugin-settings-section" aria-label={label('인증 상태','Authentication status')}>
+        <h3>{label('인증 상태','Authentication status')}</h3>
+        <p>{entry.auth?.state==='reauth_required'?label('인증 갱신이 필요합니다.','Authentication needs renewal.'):entry.auth?.state==='expiring'?label('7일 이내 인증 만료 예정','Authentication expires within 7 days'):label('연결 설정이 유지됩니다.','Connection settings are kept.')}</p>
+        <p>{entry.auth?.expiresAt?label('만료일','Expires')+' · '+new Date(entry.auth.expiresAt).toLocaleString(label('ko-KR','en-US')):label('제공자가 만료일을 알리지 않았습니다.','The provider has not supplied an expiry date.')}</p>
+        <small>{label('같은 서비스 계정으로 인증하면 기존 연결 및 폴더 설정을 유지합니다.','Renew using the same provider account to keep the existing connection and folders.')}</small>
+        {entry.provider==='mybox'&&<form className="personal-mail-form" onSubmit={event=>{event.preventDefault();const date=new FormData(event.currentTarget).get('expiry');void run(async()=>{updateConnection(await post(base+'/mybox/'+entry.id+'/expiry',{expiresAt:date?new Date(String(date)).toISOString():null,revision:entry.revision}));window.dispatchEvent(new Event('cibo-personal-auth-changed'));});}}><label>{label('토큰 만료일 (MYBOX에서 확인)','Token expiry (see MYBOX)')}<input type="datetime-local" name="expiry" defaultValue={entry.auth?.expiresAt?new Date(new Date(entry.auth.expiresAt).getTime()-new Date(entry.auth.expiresAt).getTimezoneOffset()*60000).toISOString().slice(0,16):''}/></label><button disabled={busy}>{label('만료일 저장','Save expiry')}</button></form>}
+      </section>
       <FolderLinks entry={entry} changed={updateConnection} open={rootId=>open(entry.id,rootId)}/>
       {entry.provider==='mybox'&&entry.configured&&<MyboxPermissions entry={entry} changed={updateConnection}/>}
       {entry.provider==='google'&&entry.configured&&<GoogleReviewSettings key={JSON.stringify(entry.roots)} path={connectionPath(entry)}/>}
@@ -774,7 +796,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
       </div>}
       {fileDrop.active && <FileDropNotice>{label('이 폴더에 파일 놓기','Drop files in this folder')}</FileDropNotice>}
       {selecting && <p className="personal-muted">{label('이 폴더와 하위 항목을 Cibo Drive에서 사용할 수 있습니다.', 'Cibo Drive can access this folder and its descendants.')}</p>}
-      {error && <p role="alert"><UiMessage text={error}/></p>}
+      {error && <div role="alert"><UiMessage text={error}/><button type="button" onClick={onBack}>{label('연결 관리 · 인증 갱신','Manage connection · Renew authentication')}</button></div>}
       {remoteKey && (remote?.key!==remoteKey?<p role="status">{vendor} <LocalizedUiText id="ui.searching"/></p>:remote.warning && <p role="alert">{remote.warning}</p>)}
       {uploadWarning && <p role="status">{uploadWarning}</p>}
       {loading && previewRows && <small aria-live="polite">{label('최근 목록 표시 중 · 변경 확인 중…','Showing recent listing · Checking for changes…')}</small>}

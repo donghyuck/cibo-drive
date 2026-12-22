@@ -484,6 +484,18 @@ test(
       ).status(),
       200,
     );
+    const expiry=new Date(Date.now()+6*86400000).toISOString();
+    const extra=await (await post(base+'mybox',{token,expiresAt:expiry})).json();
+    const extraUrl=base+'mybox/'+extra.id;
+    const withRoot=await (await post(extraUrl+'/root',{folder:root})).json();
+    const granted=await (await post(extraUrl+'/access',{root,read:true,create:false,revision:withRoot.revision})).json();
+    const notices=await (await owner.request.get(base+'auth-notices')).json();
+    assert.ok(notices.some((n:any)=>n.id===extra.id&&n.auth.state==='expiring'));
+    assert.ok(!(await (await other.request.get(base+'auth-notices')).json()).some((n:any)=>n.id===extra.id));
+    const renewed=await post(base+'mybox',{token,renew:extra.id,revision:granted.revision,confirmLinkedFolders:true,expiresAt:new Date(Date.now()+30*86400000).toISOString()});
+    assert.equal(renewed.status(),200,await renewed.text());
+    const restored=await renewed.json();assert.equal(restored.id,extra.id);assert.deepEqual(restored.roots,granted.roots);assert.deepEqual(restored.grants,granted.grants);assert.equal(restored.auth.state,'ok');
+    assert.equal((await owner.request.delete(base+extra.id,{headers})).status(),204);
     const newConnection = await post(base + 'mybox', {
       token,
       replace: drive,

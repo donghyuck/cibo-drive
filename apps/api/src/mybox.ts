@@ -7,6 +7,7 @@ import { openSecret, sealSecret } from '../../../scripts/recovery/storage.mjs';
 import { myboxClient, missing, resource } from './mybox-client.js';
 import { attachLabelIds } from './drive-labels.js';
 import { requireMasterKey } from './storage-admin.js';
+import {authError,authStatus,type PersonalAuth} from './personal-auth.js';
 
 type Actor = { id: string; space_id: number | null };
 type Root = { id: string; name: string };
@@ -16,7 +17,7 @@ type Grant = {
   space: number;
   create: boolean;
 };
-type Row = {
+type Row = PersonalAuth & {
   id: string;
   sealed_token: string;
   root_id: string | null;
@@ -79,6 +80,7 @@ export function mybox(settings: Settings) {
       rootName: row.root_name,
       roots: roots(row),
       revision: row.mybox_revision,
+      auth:authStatus(row),
       grants: row.mybox_grants
         .filter((g) => g.space === u.space_id)
         .map(({ root, create, readOriginal }) => ({
@@ -143,6 +145,30 @@ export function mybox(settings: Settings) {
     }
     return { row, remote: fresh(), fresh, root, save, check };
   }
+  function expiry(value:unknown) {
+    if(value===undefined||value===null||value==='')return null;
+    const parsed=z.iso.datetime({offset:true}).safeParse(value);
+    if(!parsed.success)throw bad();
+    return new Date(parsed.data);
+  }
+  async function checkAuth(u:Actor) {
+    const rows=(await db.query<Row>(select+' AND NOT p.reauth_required',[u.id])).rows;
+    await Promise.all(rows.map(async row=>{
+      const claimed=await db.query("UPDATE personal_drive_connection SET auth_checked_at=now() WHERE id=$1 AND account_id=$2 AND credential_revision=$3 AND (auth_checked_at IS NULL OR auth_checked_at<now()-interval '1 hour') RETURNING id",[row.id,u.id,row.credential_revision]);
+      if(!claimed.rowCount)return;
+      try{await client(z.string().parse(openSecret(env,context(u.id,row.id),row.sealed_token))).verify();}
+      catch(error){if(authError(error))await db.query('UPDATE personal_drive_connection SET reauth_required=true WHERE id=$1 AND credential_revision=$2',[row.id,row.credential_revision]);}
+    }));
+  }
+  router.post('/:id/expiry',async(req,res)=>{
+    const u=actor(res),id=z.uuid().safeParse(req.params.id);
+    if(!enabled||!id.success)throw missing();
+    const until=expiry(req.body?.expiresAt);
+    if(!Number.isInteger(req.body?.revision))throw bad();
+    const {rows:[row]}=await db.query<Row>("UPDATE personal_drive_connection SET credential_expires_at=$3 WHERE id=$1 AND account_id=$2 AND provider='mybox' AND mybox_revision=$4 RETURNING *",[id.data,u.id,until,req.body.revision]);
+    if(!row)throw missing();
+    res.json(present(row,u));
+  });
   router.post('/', async (req, res) => {
     const u = actor(res);
     requireMasterKey(env);
@@ -153,7 +179,26 @@ export function mybox(settings: Settings) {
       .regex(/^[!-~]{8,4096}$/)
       .safeParse(req.body?.token);
     if (!token.success) throw bad();
-    await client(token.data).verify();
+    const remote=client(token.data);
+    await remote.verify();
+    const until=expiry(req.body?.expiresAt);
+    if(until&&until.getTime()<=Date.now())throw bad();
+    const renew=req.body?.renew;
+    if(renew!==undefined){
+      if(req.body?.replace!==undefined||!z.uuid().safeParse(renew).success||!Number.isInteger(req.body.revision)||req.body?.confirmLinkedFolders!==true)throw bad();
+      const row=await transaction(db,async tx=>{
+        const active=await tx.query("SELECT 1 FROM user_acnt WHERE acnt_idntfr=$1 AND acnt_stts_cd='active' FOR SHARE",[u.id]);
+        if(!active.rowCount)throw missing();
+        const {rows:[prior]}=await tx.query<Row>(select+' AND p.id=$2 FOR UPDATE OF p',[u.id,renew]);
+        if(!prior||prior.mybox_revision!==req.body.revision)throw stale();
+        if(!roots(prior).length)throw new HttpError(409,'기존 연결 계정을 확인할 수 없습니다.');
+        // MYBOX does not expose shared-in folders through this API. Verify every exact linked resource ID before preserving the settings.
+        for(const root of roots(prior))if(!(await remote.get(root.id)).folder)throw missing();
+        const {rows:[updated]}=await tx.query<Row>("UPDATE personal_drive_connection SET sealed_token=$2,credential_expires_at=$3,credential_revision=credential_revision+1,reauth_required=false,auth_checked_at=now(),mybox_revision=mybox_revision+1 WHERE id=$1 RETURNING *",[prior.id,sealSecret(env,context(u.id,prior.id),token.data),until]);
+        return updated;
+      });
+      return res.json(present(row,u));
+    }
     const replace = req.body?.replace;
     if (replace !== undefined && !z.uuid().safeParse(replace).success)
       throw bad();
@@ -183,8 +228,8 @@ export function mybox(settings: Settings) {
         throw new HttpError(409, '개인 저장소 연결 한도를 초과했습니다.');
       return (
         await tx.query<Row>(
-          "INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token) VALUES($1,$2,'mybox',$3) RETURNING *",
-          [id, u.id, sealSecret(env, context(u.id, id), token.data)],
+          "INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,credential_expires_at,auth_checked_at) VALUES($1,$2,'mybox',$3,$4,now()) RETURNING *",
+          [id, u.id, sealSecret(env, context(u.id, id), token.data),until],
         )
       ).rows[0];
     });
@@ -509,6 +554,7 @@ export function mybox(settings: Settings) {
   return {
     router,
     enabled,
+    checkAuth,
     present,
     labelTrail,
     list,

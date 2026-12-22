@@ -158,7 +158,7 @@ test(
     await languagePage.getByRole('combobox',{name:'표시 언어'}).selectOption('en');
     await languagePage.getByRole('button',{name:'Sign in',exact:true}).waitFor();
     await languagePage.goto(origin+'/about.html');
-    await languagePage.getByRole('heading',{name:'Find team documents and read the originals'}).waitFor();
+    await languagePage.getByRole('heading',{name:'Connect your working knowledge and use it with AI'}).waitFor();
     await languagePage.goto(origin+'/privacy.html');
     await languagePage.getByRole('heading',{name:'Privacy policy',exact:true}).waitFor();
     await languagePage.goto(origin+'/terms.html');
@@ -261,8 +261,9 @@ test(
     await landing.getByRole('button',{name:'Settings',exact:true}).click();
     await landing.getByRole('button',{name:'Language',exact:true}).click();
     assert.equal(await landing.locator('.language-settings').getByLabel('Display language').inputValue(),'en');
-    await landing.locator('.language-settings').getByLabel('Display language').selectOption('ko');
+    await landing.locator('.language-settings').getByLabel('Display language').selectOption('auto');
     await landing.getByRole('heading',{name:'언어',exact:true}).waitFor();
+    assert.equal(await landing.locator('.language-settings').getByLabel('표시 언어').inputValue(),'auto');
     assert.equal(await landing.locator('html').getAttribute('lang'),'ko');
     await signInContext.close();
     const touchContext=await browser.newContext({locale:'ko-KR',viewport:{width:390,height:844},isMobile:true,hasTouch:true});
@@ -379,10 +380,10 @@ test(
       await page.locator('.drive-overview-open').filter({hasText:/^OCI$/}).click();
     }
     async function setting(page: Page,name: string) {
-      const menu=page.getByRole('navigation',{name:'설정 메뉴'});
+      const menu=page.getByRole('navigation',{name:/^(설정 메뉴|Settings menu)$/});
       if (!await menu.isVisible()) {
-        await page.locator('#desktop-sidebar summary[aria-label="계정 메뉴"]').click();
-        await button(page,'설정').click();
+        await page.locator('#desktop-sidebar summary:is([aria-label="계정 메뉴"],[aria-label="Account menu"])').click();
+        await page.getByRole('button',{name:/^(설정|Settings)$/}).click();
       }
       await menu.getByRole('button',{name,exact:true}).click();
     }
@@ -502,26 +503,40 @@ test(
     await approval.waitFor({state:'hidden'});
     const gettingStarted=editor.getByRole('region',{name:'처음 사용하기'});
     await gettingStarted.getByRole('button',{name:'팀 드라이브 열기'}).waitFor();
-    const desktopLanguage=editor.locator('#desktop-sidebar .language-selector');
-    await desktopLanguage.selectOption('en');
+    assert.equal(await editor.locator('#desktop-sidebar .language-selector').count(),0);
+    await setting(editor,'언어');
+    await editor.locator('.language-settings').getByLabel('표시 언어').selectOption('en');
+    await editor.getByRole('button',{name:'Back to workspace'}).click();
     await editor.getByRole('region',{name:'Getting started'}).getByRole('button',{name:'Open team drive'}).waitFor();
     await editor.getByRole('region',{name:'Team drives',exact:true}).waitFor();
     await editor.getByRole('region',{name:'Getting started'}).getByRole('button',{name:'AI connection guide'}).click();
     await editor.getByRole('heading',{name:'Install and connect the ChatGPT plugin'}).waitFor();
     await editor.getByRole('link',{name:/Download plugin ZIP/}).waitFor();
     await editor.getByRole('button',{name:'Back to workspace'}).click();
-    await desktopLanguage.selectOption('ko');
+    await setting(editor,'Language');
+    await editor.locator('.language-settings').getByLabel('Display language').selectOption('ko');
+    await editor.getByRole('button',{name:'작업 공간으로 돌아가기'}).click();
     await gettingStarted.getByRole('button',{name:'팀 드라이브 열기'}).waitFor();
 
-    await gettingStarted.getByRole('button',{name:'안내 접기'}).click();
+    await gettingStarted.getByRole('button',{name:'안내 닫기'}).click();
+    await gettingStarted.waitFor({state:'hidden'});
+    const minimized=editor.getByRole('button',{name:'처음 사용하기 다시 보기'});
+    await minimized.waitFor();
+    assert.ok((await minimized.boundingBox())!.height<=40);
     await editor.reload();
-    await gettingStarted.getByRole('button',{name:'안내 열기'}).waitFor();
-    await gettingStarted.getByRole('button',{name:'안내 열기'}).click();
+    await minimized.click();
+    await gettingStarted.waitFor();
     await gettingStarted.getByRole('button',{name:'AI Agent 연결 안내'}).click();
     await editor.getByText('다른 AI 앱 또는 직접 MCP 연결 설정',{exact:true}).click();
     await editor.getByLabel('연결할 앱').selectOption('cibo-knowledge');
     await editor.getByText(origin+'/api/knowledge-mcp',{exact:true}).waitFor();
     await editor.getByRole('button',{name:'작업 공간으로 돌아가기'}).click();
+    await gettingStarted.getByRole('button',{name:'다음부터 보지 않기'}).click();
+    await gettingStarted.waitFor({state:'hidden'});assert.equal(await minimized.count(),0);
+    await editor.reload();await editor.locator('.drive-overview').waitFor();
+    assert.equal(await gettingStarted.count(),0);assert.equal(await minimized.count(),0);
+    assert.equal((await (await editor.request.get(origin+'/api/me')).json()).onboarding_pending,false);
+
 
     await setting(owner,'자료 유형');
     await button(owner,'자료 유형 추가').click();
@@ -596,7 +611,7 @@ test(
       await publicAbout.goto(origin+'/about.html');
       const aboutHero = publicAbout.locator('.archive-hero');
       await publicAbout.locator('.public-site:has(.archive-about)').waitFor();
-      const title = aboutHero.getByRole('heading',{name:/팀 문서를 찾고/});
+      const title = aboutHero.getByRole('heading',{name:/업무 지식을 연결하고/});
       assert.ok(await title.isVisible());
       const background=await publicAbout.locator('.public-site').evaluate(el=>({image:getComputedStyle(el).backgroundImage,size:getComputedStyle(el).backgroundSize,height:el.getBoundingClientRect().height}));
       assert.match(background.image,/workspace-net-connect/);assert.ok(background.size.includes('cover')&&background.height>=850);
@@ -607,6 +622,14 @@ test(
       await aboutLink.hover();
       await publicAbout.waitForFunction(before=>getComputedStyle(document.querySelector('.archive-navigation a[href="/terms"]')!).backgroundColor!==before,beforeHover.background);
 
+    }
+    for(const path of ['/about.html','/terms.html','/privacy.html']){
+      await publicAbout.setViewportSize({width:1400,height:850});await publicAbout.goto(origin+path);
+      const header=publicAbout.locator('.archive-rail');await header.waitFor();
+      const alignment=await header.evaluate(el=>{const brand=el.querySelector('.public-brand')!.getBoundingClientRect(),nav=el.querySelector('.archive-navigation')!.getBoundingClientRect(),actions=el.querySelector('.public-header-actions')!.getBoundingClientRect();return {sameRow:Math.abs(brand.y-nav.y)<20&&Math.abs(nav.y-actions.y)<20,right:actions.right>innerWidth-60};});
+      assert.ok(alignment.sameRow&&alignment.right,JSON.stringify(alignment));
+      await header.getByRole('combobox',{name:'표시 언어'}).selectOption('auto');
+      assert.equal(await header.getByRole('combobox',{name:'표시 언어'}).inputValue(),'auto');
     }
     await publicAbout.close();
     await button(editor,'목록 보기').click();
@@ -2954,11 +2977,16 @@ test(
     assert.equal(gitlabRequests,0);
     assert.equal(await personalOnly.locator('#desktop-sidebar').getByRole('button',{name:'통합 검색',exact:true}).count(),0);
     assert.equal(await personalOnly.locator('#desktop-sidebar .secondary-search-tools').count(),0);
-    await personalOnly.locator('#desktop-sidebar .language-selector').selectOption('en');
+    assert.equal(await personalOnly.locator('#desktop-sidebar .language-selector').count(),0);
+    await setting(personalOnly,'언어');
+    await personalOnly.locator('.language-settings').getByLabel('표시 언어').selectOption('en');
+    await personalOnly.getByRole('button',{name:'Back to workspace'}).click();
     await personalOnly.getByRole('heading',{name:'Plugins',exact:true}).waitFor();
     await personalOnly.getByText('Team workspace required',{exact:true}).waitFor();
     await personalOnly.getByText('Microsoft OneDrive',{exact:true}).first().waitFor();
-    await personalOnly.locator('#desktop-sidebar .language-selector').selectOption('ko');
+    await setting(personalOnly,'Language');
+    await personalOnly.locator('.language-settings').getByLabel('Display language').selectOption('ko');
+    await personalOnly.getByRole('button',{name:'작업 공간으로 돌아가기'}).click();
 
     await personalOnly.close();
     assert.equal((await editor.request.get(origin+'/api/search?q='+encodeURIComponent('한글서적'))).status(),403);

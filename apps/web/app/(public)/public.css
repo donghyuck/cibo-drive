@@ -190,3 +190,18 @@ a.archive-primary:hover { background: #094f3c; }
 @media(prefers-reduced-motion:reduce){.archive-navigation a{transition:none}}
 @media(min-width:851px){.public-site:not(:has(.archive-about)){grid-template-columns:clamp(200px,16vw,236px) minmax(0,1fr)}}
 html[lang="en"] .archive-about .archive-intro h1 {letter-spacing:-.04em;font-size:clamp(34px,4.1vw,64px)}
+
+/* One public header for introduction, terms and privacy. */
+.public-site, .public-site:has(.archive-about) {display:flex;flex-direction:column;min-height:100dvh}
+.public-site .archive-rail, .public-site:has(.archive-about) .archive-rail {position:relative;top:auto;min-height:0;display:flex;align-items:center;gap:clamp(12px,2vw,24px);padding:12px 22px;border:0;border-bottom:1px solid var(--line);width:100%;flex-wrap:wrap}
+.public-site .public-brand {flex-direction:row;align-items:center;font-size:20px;flex-shrink:0;gap:8px}
+.public-site .public-brand img {width:28px;height:28px;border-radius:6px}
+.public-site .archive-navigation,.public-site:has(.archive-about) .archive-navigation {display:flex;align-items:center;gap:8px;margin:0;padding:0;border:0;width:auto;flex-wrap:wrap}
+.public-site .archive-navigation a {min-height:36px;padding:8px 12px}
+.public-header-actions {display:flex;align-items:center;gap:8px;margin-inline-start:auto;flex-shrink:0}
+.public-header-actions .language-selector {margin:0;color:var(--ink);background:var(--surface)}
+.public-site:has(.archive-about) .archive-rail {border-color:#ffffff25}
+.public-site:not(:has(.archive-about)) main.public-document {width:min(100%,1220px);margin-inline:auto;flex:1}
+@media(max-width:760px){.public-site .archive-rail,.public-site:has(.archive-about) .archive-rail{padding:10px 12px;gap:8px}.public-site .archive-navigation,.public-site:has(.archive-about) .archive-navigation{order:3;width:100%;gap:4px}.public-site .archive-navigation a{padding:7px 10px;font-size:.85rem}.public-header-actions .theme-switch span{display:none}.public-header-actions{gap:5px}.public-site .public-brand{font-size:18px}}
+
+.public-site .policy-date {color:var(--muted);}
