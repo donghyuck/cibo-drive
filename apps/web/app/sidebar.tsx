@@ -1,4 +1,4 @@
-import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, LanguageSelector, useDriveLocale } from './drive-language';
+import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import {MyboxIcon} from './mybox';
 import {GoogleDriveLogo} from './google-drive-logo';
 import { LoadingImage } from './loading-image';
@@ -329,7 +329,6 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
             {compact ? <PanelLeftOpen /> : <PanelLeftClose />}
           </button>
         </div>
-        <div className="rail-language"><LanguageSelector compact={compact}/></div>
         {navigation(!compact)}
         {compact && <div id="compact-drive-popup" className="ux-float" popover="auto" ref={popup}
           onToggle={event=>setPopupOpen(event.currentTarget.matches(':popover-open'))}
@@ -362,7 +361,7 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
       <header className="mobile-bar">
         <button className="rail-toggle" aria-label={label('메뉴 열기','Open menu')} aria-controls="mobile-sidebar" aria-expanded={open}
           onClick={() => { drawer.current?.showModal(); setOpen(true); }}><Menu /></button>
-        <span className="product-wordmark"><LoadingImage src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span><LanguageSelector compact/>
+        <span className="product-wordmark"><LoadingImage src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
       </header>
       <dialog id="mobile-sidebar" className="drawer rail" ref={drawer} aria-label={label('사이드바','Sidebar')}
         onClose={() => setOpen(false)} onClick={event => {

@@ -312,6 +312,10 @@ export async function migrate(db: pg.Pool) {
       "SELECT 1 FROM pg_policy WHERE polrelid='doc_sctn_idx'::regclass AND polname='scoped_document' AND obj_description(oid,'pg_policy')='072: uncorrelated visible parent document set'"
     )).rowCount)
       await client.query(await readFile(new URL('../migrations/072-scoped-index-visibility.sql',import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='personal_drive_connection'::regclass AND attname='credential_revision' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/073-personal-drive-renewal.sql',import.meta.url),'utf8'));
+    if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='user_acnt'::regclass AND attname='onboarding_seen_at' AND NOT attisdropped")).rowCount)
+      await client.query(await readFile(new URL('../migrations/074-onboarding-first-access.sql',import.meta.url),'utf8'));
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);
     await client.query('COMMIT');

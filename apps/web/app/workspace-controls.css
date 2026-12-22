@@ -626,3 +626,6 @@ dialog.appearance-dialog {
 .notification-item-actions {display:flex;flex-wrap:wrap;gap:6px}
 .notification-item button {font-size:.82rem}
 @media(max-width:760px){.notification-center {inset-block-start:10px;inset-inline-end:12px}}
+/* Detail panels own the upper-right close control while they are open. */
+.drive-shell:has(.td-inspector) .notification-center,
+.drive-shell:has(.workspace-reader) .notification-center {display:none;}

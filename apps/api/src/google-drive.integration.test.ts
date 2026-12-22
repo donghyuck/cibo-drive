@@ -114,16 +114,18 @@ test(
         const body = init!.body as URLSearchParams;
         assert.equal(body.get('client_secret'), 'fixture-secret');
         if (body.get('grant_type') === 'refresh_token') {
+          if(body.get('refresh_token')==='denied-refresh')return Response.json({error:'invalid_grant'},{status:400});
           assert.equal(body.get('refresh_token'), 'refresh-private');
           refreshed++;
           return Response.json({ access_token: 'now-valid', expires_in: 3600 });
         }
-        if (body.get('code') === 'upgrade') {
+        if (body.get('code') === 'upgrade' || body.get('code')==='renew') {
           return Response.json({
             access_token: 'write-fixture',
             refresh_token: 'write-refresh',
             expires_in: 3600,
             scope: 'https://www.googleapis.com/auth/drive',
+            ...(body.get('code')==='renew'?{refresh_token_expires_in:6*86400}:{})
           });
         }
         exchanges++;
@@ -146,6 +148,7 @@ test(
       }
       assert.equal(u.origin, 'https://www.googleapis.com');
       const bearer = new Headers(init?.headers).get('authorization');
+      if(u.pathname==='/drive/v3/about'&&bearer==='Bearer expired-private')return Response.json({user:{permissionId:'original'}});
       assert.ok(
         bearer === 'Bearer now-valid' || bearer === 'Bearer write-fixture',
       );
@@ -1243,6 +1246,36 @@ test(
         (await (await get('/folder?root=project')).json()).svn.id,
         binding.id,
       );
+      // A failed legacy access token is not needed for renewal; the recorded provider identity and existing roots must match.
+      const beforeRenew=(await db.query('SELECT root_id,additional_roots,credential_revision FROM personal_drive_connection WHERE id=$1',[id])).rows[0];
+      await db.query('UPDATE personal_drive_connection SET reauth_required=true WHERE id=$1',[id]);
+      const warning=await (await owner.request.get(base+'/auth-notices')).json();
+      assert.ok(warning.some((n:any)=>n.id===id&&n.auth.state==='reauth_required'));
+      const renew=async()=>{
+        const response=await owner.request.post(base+'/start',{headers,data:{provider:'google',renewDrive:id}});
+        assert.equal(response.status(),200);const auth=new URL((await response.json()).url);
+        assert.equal(auth.searchParams.get('scope'),'https://www.googleapis.com/auth/drive');
+        return (await owner.request.get(auth.searchParams.get('redirect_uri')+'?code=renew&state='+auth.searchParams.get('state'),{maxRedirects:0})).headers().location;
+      };
+      upgradedAccount='different';assert.match(await renew(),/personalDrive=failed/);
+      assert.equal((await db.query('SELECT credential_revision FROM personal_drive_connection WHERE id=$1',[id])).rows[0].credential_revision,beforeRenew.credential_revision);
+      upgradedAccount='original';assert.match(await renew(),/personalDrive=renewed/);
+      const afterRenew=(await db.query('SELECT root_id,additional_roots,credential_revision FROM personal_drive_connection WHERE id=$1',[id])).rows[0];
+      assert.deepEqual(afterRenew,{...beforeRenew,credential_revision:beforeRenew.credential_revision+1});
+      assert.equal((await (await get('/folder?root=project')).json()).svn.id,binding.id);
+      assert.ok((await (await owner.request.get(base+'/auth-notices')).json()).some((n:any)=>n.id===id&&n.auth.state==='expiring'));
+      await db.query('UPDATE personal_drive_connection SET credential_expires_at=NULL WHERE id=$1',[id]);
+      const {rows:[legacy]}=await db.query('SELECT account_id,root_id,additional_roots FROM personal_drive_connection WHERE id=$1',[id]);
+      const legacyToken=sealSecret(env,JSON.stringify(['personal-drive','google',legacy.account_id,id]),JSON.stringify({access:'expired-private',refresh:'denied-refresh',expiresAt:Date.now()-3600000,scope:'https://www.googleapis.com/auth/drive'}));
+      await db.query('UPDATE personal_drive_connection SET provider_identity_hash=NULL,sealed_token=$2 WHERE id=$1',[id,legacyToken]);
+      const unconfirmed=await (await owner.request.post(base+'/start',{headers,data:{provider:'google',renewDrive:id}})).json();
+      assert.deepEqual(unconfirmed,{requiresConfirmation:true});
+      const legacyAuth=new URL((await (await owner.request.post(base+'/start',{headers,data:{provider:'google',renewDrive:id,confirmLinkedFolders:true}})).json()).url);
+      const completed=await owner.request.get(legacyAuth.searchParams.get('redirect_uri')+'?code=renew&state='+legacyAuth.searchParams.get('state'),{maxRedirects:0});
+      assert.match(completed.headers().location,/personalDrive=renewed/);
+      assert.deepEqual((await db.query('SELECT root_id,additional_roots FROM personal_drive_connection WHERE id=$1',[id])).rows[0],{root_id:legacy.root_id,additional_roots:legacy.additional_roots});
+      await db.query('UPDATE personal_drive_connection SET credential_expires_at=NULL WHERE id=$1',[id]);
+
       await btn('SVN 다시 비교').click();
       await btn('동기화').click();
       assert.equal(await btn('쓰기 권한 연결').count(), 0);

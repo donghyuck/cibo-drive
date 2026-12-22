@@ -161,8 +161,8 @@ export function driveRouter(settings: Settings) {
     const token = randomBytes(32).toString('hex');
     await transaction(db, async (client) => {
       const created = await client.query(
-        `INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd,prfl_img_url)
-         VALUES ('https://accounts.google.com',$1,$2,$3,$4,$5)
+        `INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd,prfl_img_url,onboarding_seen_at)
+         VALUES ('https://accounts.google.com',$1,$2,$3,$4,$5,CASE WHEN $3='active' THEN now() ELSE NULL END)
          ON CONFLICT(oidc_issuer,oidc_subject) DO NOTHING RETURNING acnt_idntfr AS id`,
         [identity.subject,identity.email,master?'active':'pending',master?'admin':'viewer',picture],
       );
@@ -203,7 +203,7 @@ export function driveRouter(settings: Settings) {
       )
       SELECT a.acnt_idntfr AS id,a.user_eml_addr AS email,a.acnt_stts_cd AS status,
         coalesce(m.team_role_cd,a.role_cd) AS role,a.role_cd AS service_role,a.oidc_subject AS subject,
-        s.prfl_img_url AS picture,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,m.root_acl_enabled
+        s.prfl_img_url AS picture,m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,m.root_acl_enabled,(a.onboarding_seen_at IS NULL) AS onboarding_pending
       FROM user_acnt a JOIN lgn_ssn s ON s.acnt_idntfr=a.acnt_idntfr
       LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr
         AND m.doc_space_idntfr=coalesce((SELECT active_space_idntfr FROM pinned),s.active_space_idntfr)
@@ -237,6 +237,11 @@ export function driveRouter(settings: Settings) {
       )).rows
       : [];
     res.set('Cache-Control', 'private, no-store').json({ ...user, teams });
+  });
+  router.post('/onboarding/seen',async (_req,res)=>{
+    if(res.locals.user.status!=='active')throw new HttpError(403,'활성 계정이 필요합니다.');
+    await db.query("UPDATE user_acnt SET onboarding_seen_at=coalesce(onboarding_seen_at,now()) WHERE acnt_idntfr=$1 AND acnt_stts_cd='active'",[res.locals.user.id]);
+    res.sendStatus(204);
   });
   router.post('/teams/active', async (req, res) => {
     const space = req.body?.spaceId;

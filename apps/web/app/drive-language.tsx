@@ -46,14 +46,17 @@ export const DriveLocale=createContext<ReturnType<typeof useDriveLanguage>>({lan
 export const useDriveLocale=()=>useContext(DriveLocale);
 export function LanguageProvider({children}:{children:ReactNode}) {const locale=useDriveLanguage();return <DriveLocale.Provider value={locale}>{children}</DriveLocale.Provider>;}
 export function LanguageSelector({compact=false}:{compact?:boolean}) {
-  const {language,t,changeLanguage}=useDriveLocale();
-  return <select className={'language-selector'+(compact?' compact-language':'')} value={language} aria-label={t('language.select')} title={t('language.select')} onChange={event=>changeLanguage(event.currentTarget.value==='ko'?'ko':'en')}>
-    <option value="en" lang="en">{compact?'EN':'English'}</option><option value="ko" lang="ko">{compact?'KO':'한국어'}</option>
+  const {preference,t,changeLanguage}=useDriveLocale();
+  return <select className={'language-selector'+(compact?' compact-language':'')} value={preference} aria-label={t('language.select')} title={t('language.select')} onChange={event=>changeLanguage(event.currentTarget.value as LanguagePreference)}>
+    <option value="auto">{t('language.autoShort')}</option><option value="en" lang="en">{compact?'EN':'English'}</option><option value="ko" lang="ko">{compact?'KO':'한국어'}</option>
   </select>;
 }
 export function LanguageSettings() {
   const {preference,t,changeLanguage}=useDriveLocale();
-  return <section className="admin language-settings"><h2>{t('language.settings')}</h2><label><span>{t('language.select')}</span><select className="form-select" value={preference} onChange={event=>changeLanguage(event.currentTarget.value as LanguagePreference)}><option value="auto">{t('language.auto')}</option><option value="en" lang="en">English</option><option value="ko" lang="ko">한국어</option></select></label><p>{t('language.help')}</p></section>;
+  return <section className="admin language-settings"><h2>{t('language.settings')}</h2>
+    <label className="language-setting-row"><span><strong>{t('language.app')}</strong><small>{t('language.help')}</small></span><select className="form-select" aria-label={t('language.select')} value={preference} onChange={event=>changeLanguage(event.currentTarget.value as LanguagePreference)}><option value="auto">{t('language.auto')}</option><option value="en" lang="en">English</option><option value="ko" lang="ko">한국어</option></select></label>
+
+  </section>;
 }
 export function UiText({id,englishLeadingSpace=false}:{id:MessageKey;englishLeadingSpace?:boolean}) {const {t,language}=useDriveLocale();return <>{englishLeadingSpace&&language==='en'?' ':null}{t(id)}</>;}
 

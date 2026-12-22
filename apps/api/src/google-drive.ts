@@ -65,6 +65,7 @@ export const googleToken = z.object({
   access: z.string().min(1),
   refresh: z.string().min(1),
   expiresAt: z.number(),
+  refreshExpiresAt: z.number().optional(),
   scope: z.enum([scope, writeScope]),
 });
 const reconnect = () =>
@@ -168,6 +169,7 @@ export function googleDrive(
         access_token: z.string(),
         expires_in: z.number().positive(),
         refresh_token: z.string().optional(),
+        refresh_token_expires_in: z.number().positive().optional(),
         scope: z.string().optional(),
       }),
       data,
@@ -178,6 +180,7 @@ export function googleDrive(
       access: result.access_token,
       refresh: result.refresh_token ?? values.refresh_token,
       expiresAt: Date.now() + result.expires_in * 1000,
+      refreshExpiresAt:result.refresh_token_expires_in===undefined?undefined:Date.now()+result.refresh_token_expires_in*1000,
       scope: requested,
     });
   }

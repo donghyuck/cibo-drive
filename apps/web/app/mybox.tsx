@@ -38,7 +38,7 @@ export function MyboxConnect({
     <PluginConnectDialog
       title={
         replace
-          ? label('MYBOX 토큰 교체', 'Replace MYBOX token')
+          ? label('MYBOX 인증 갱신', 'Renew MYBOX authentication')
           : label('네이버 MYBOX 연결', 'Connect NAVER MYBOX')
       }
       icon={<MyboxIcon />}
@@ -58,8 +58,10 @@ export function MyboxConnect({
           try {
             const result = await post('personal-drives/mybox', {
               token: field.value,
-              replace: replace?.id,
+              renew: replace?.id,
+              confirmLinkedFolders:replace?((event.currentTarget.elements.namedItem('confirmLinkedFolders') as HTMLInputElement).checked):undefined,
               revision: replace?.revision,
+              expiresAt: (()=>{const value=(event.currentTarget.elements.namedItem('expiry') as HTMLInputElement).value;return value?new Date(value).toISOString():null;})(),
             });
             field.value = '';
             connected(result);
@@ -73,8 +75,8 @@ export function MyboxConnect({
         {replace && (
           <p role="alert">
             {label(
-              '새 토큰을 검증하면 이 연결의 폴더 설정, 라벨 지정과 에이전트 권한이 초기화됩니다. MYBOX 원본은 유지됩니다.',
-              'Reconnecting clears folder links, label assignments and agent permissions. Original files are kept.',
+              '같은 MYBOX 계정에서 새 토큰을 발급하세요. 기존 연결 폴더가 확인되면 폴더 설정, 라벨과 에이전트 권한이 유지됩니다.',
+              'Generate a new token from the same MYBOX account. Existing folder links, labels and agent permissions remain if the linked folders are verified.',
             )}
           </p>
         )}
@@ -105,6 +107,9 @@ export function MyboxConnect({
             disabled={busy}
           />
         </label>
+        {replace&&<label><input type="checkbox" name="confirmLinkedFolders" required disabled={busy}/>{label('새 토큰을 기존 연결 폴더와 에이전트 권한에 적용하는 것에 동의합니다.','I approve applying the new token to the existing linked folders and agent permissions.')}</label>}
+        <label>{label('토큰 만료일 (선택)','Token expiry (optional)')}<input type="datetime-local" name="expiry" disabled={busy}/></label>
+        <small>{label('MYBOX에서 확인한 만료일을 입력하면 일주일 전부터 알림을 받을 수 있습니다.','Enter the expiry date shown in MYBOX to receive a reminder seven days before.')}</small>
         <small>
           {label(
             '토큰은 계정 전반에 접근할 수 있습니다. 시보에서는 연결할 폴더를 선택하고 에이전트 권한을 별도로 지정합니다. 공유받은 폴더와 암호 폴더는 지원하지 않습니다.',
@@ -119,7 +124,7 @@ export function MyboxConnect({
           {busy
             ? label('연결 확인 중…', 'Checking…')
             : replace
-              ? label('초기화 후 다시 연결', 'Reset and reconnect')
+              ? label('인증 갱신', 'Renew authentication')
               : label('연결 후 폴더 선택', 'Connect and choose folders')}
         </button>
       </form>

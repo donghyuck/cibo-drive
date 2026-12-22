@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, CheckCircle2, Clock3, Database, Plug, RefreshCw } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Clock3, Database, Plug, RefreshCw, X, BookOpen } from 'lucide-react';
 import { useDriveLocale } from './drive-language';
+import {post} from './drive-api';
 
 type ApprovalResult = {status: 'pending' | 'active' | 'suspended'; space_id: number | null};
 
@@ -38,21 +39,33 @@ export function ApprovalNotice({ email, check, rejectConnection, rejecting=false
   </section>;
 }
 
-export function GettingStarted({accountId, hasTeam, openTeam, openAgent, openPlugins}: {
-  accountId:string;hasTeam:boolean;openTeam?:()=>void;openAgent:()=>void;openPlugins:()=>void;
+export const onboardingKey=(accountId:string)=>'cibo-onboarding-v2:'+accountId;
+export function GettingStarted({accountId, eligible, hasTeam, openTeam, openAgent, openPlugins}: {
+  accountId:string;eligible:boolean;hasTeam:boolean;openTeam?:()=>void;openAgent:()=>void;openPlugins:()=>void;
 }) {
   const {label} = useDriveLocale();
-  const key = 'cibo-start-guide-v1:'+accountId;
-  const [collapsed,setCollapsed] = useState<boolean>();
-  useEffect(()=>{try{setCollapsed(localStorage.getItem(key)==='closed')}catch{setCollapsed(false)}},[key]);
-  function toggle(next:boolean) {setCollapsed(next);try{localStorage.setItem(key,next?'closed':'open')}catch{}}
-  if(collapsed===undefined)return null;
+  const key = onboardingKey(accountId);
+  const [state,setState] = useState<'open'|'minimized'|'dismissed'>('dismissed');
+  useEffect(()=>{
+    let saved:string|null=null;try{saved=sessionStorage.getItem(key)}catch{}
+    if(saved==='dismissed'||saved==='minimized'||saved==='open'){setState(saved);return;}
+    if(!eligible){setState('dismissed');return;}
+    setState('open');try{sessionStorage.setItem(key,'open')}catch{}
+    void post('onboarding/seen',{}).catch(()=>{ /* The next eligible visit can retry. */ });
+  },[key,eligible]);
+  function choose(next:'open'|'minimized'|'dismissed') {
+    setState(next);try{sessionStorage.setItem(key,next)}catch{}
+    if(next==='dismissed')void post('onboarding/seen',{}).catch(()=>{});
+  }
+  if(state==='dismissed')return null;
+  if(state==='minimized')return <div className="getting-started-minimized"><button type="button" onClick={()=>choose('open')}><BookOpen size={16}/>{label('처음 사용하기 다시 보기','Show getting started')}</button></div>;
   return <section className="getting-started" aria-label={label('처음 사용하기','Getting started')}>
-    <header><div><h2>{label('처음 사용하기','Getting started')}</h2>{!collapsed&&<p>{label('업무 자료를 찾고 AI에서 활용할 수 있도록 연결해 보세요.','Explore your documents and connect an AI assistant.')}</p>}</div><button type="button" aria-expanded={!collapsed} onClick={()=>toggle(!collapsed)}>{collapsed?label('안내 열기','Show guide'):label('안내 접기','Hide guide')}</button></header>
-    {!collapsed&&<div className="first-use-steps">
+    <header><div><h2>{label('처음 사용하기','Getting started')}</h2><p>{label('업무 자료를 찾고 AI에서 활용할 수 있도록 연결해 보세요.','Explore your documents and connect an AI assistant.')}</p></div><button className="onboarding-close" type="button" aria-label={label('안내 닫기','Close guide')} title={label('안내 닫기','Close guide')} onClick={()=>choose('minimized')}><X size={20} aria-hidden/></button></header>
+    <div className="first-use-steps">
       {openTeam&&<article><Database size={20} aria-hidden/><h3>{label('팀 자료 확인','Explore team files')}</h3><p>{label('관리자가 허용한 팀 드라이브에서 문서를 열어 보세요.','Open a document in your authorized team drive.')}</p><button type="button" onClick={openTeam}>{label('팀 드라이브 열기','Open team drive')}<ArrowRight size={15}/></button></article>}
       <article><Plug size={20} aria-hidden/><h3>{label('ChatGPT 연결','Connect ChatGPT')}</h3><p>{hasTeam?label('ChatGPT에서 파일명 없이 질문하고 근거와 원문을 확인하세요.','Ask questions in ChatGPT and open cited documents.'):label('팀 문서 검색이 필요하면 관리자에게 팀 공간 및 드라이브 읽기 권한을 요청하세요.','Team workspace access is needed to search team documents.')}</p><button type="button" onClick={openAgent}>{label('AI Agent 연결 안내','AI connection guide')}<ArrowRight size={15}/></button></article>
       <article><CheckCircle2 size={20} aria-hidden/><h3>{label('개인 업무 연결 (선택)','Connect personal apps (optional)')}</h3><p>{label('개인 드라이브, 메일, GitLab 또는 SVN을 필요에 따라 연결하세요.','Connect personal drives, mail, GitLab or SVN as needed.')}</p><button type="button" onClick={openPlugins}>{label('플러그인 찾아보기','Browse plugins')}<ArrowRight size={15}/></button></article>
-    </div>}
+    </div>
+    <footer className="onboarding-footer"><button type="button" onClick={()=>choose('dismissed')}>{label('다음부터 보지 않기','Do not show again')}</button></footer>
   </section>;
 }
