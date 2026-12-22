@@ -211,8 +211,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   app.use(express.static('apps/web/out'));
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
-  const owner = await browser.newContext();
-  const other = await browser.newContext();
+  const owner = await browser.newContext({locale:'ko-KR'});
+  const other = await browser.newContext({locale:'ko-KR'});
   const login = async (context: typeof owner, subject: string) =>
     context.request.post(origin + '/api/login', { headers: { Origin: origin }, data: { credential: subject } });
   assert.equal((await login(owner, 'account-a')).status(), 204);

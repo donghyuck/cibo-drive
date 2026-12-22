@@ -1,3 +1,4 @@
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import { PreviewCloseButton } from './preview-close-button';
 import { LoadingStatus } from './loading-status';
 import {ScrollEdges} from './content-edges';
@@ -13,9 +14,9 @@ import dynamic from 'next/dynamic';
 import { api } from './drive-api';
 import { MarkdownReader } from './markdown-reader';
 
-const PdfReader = dynamic(() => import('./pdf-reader').then(mod=>mod.PdfReader),{ssr:false, loading:()=> <LoadingStatus preview>미리보기를 준비하는 중…</LoadingStatus>});
-const PptxReader = dynamic(() => import('./pptx-reader').then(mod=>mod.PptxReader),{ssr:false, loading:()=> <LoadingStatus preview>미리보기를 준비하는 중…</LoadingStatus>});
-const DocxReader = dynamic(() => import('./docx-reader').then(mod=>mod.DocxReader),{ssr:false, loading:()=> <LoadingStatus preview>미리보기를 준비하는 중…</LoadingStatus>});
+const PdfReader = dynamic(() => import('./pdf-reader').then(mod=>mod.PdfReader),{ssr:false, loading:()=> <LoadingStatus preview><LocalizedUiText id="ui.preparing-preview"/></LoadingStatus>});
+const PptxReader = dynamic(() => import('./pptx-reader').then(mod=>mod.PptxReader),{ssr:false, loading:()=> <LoadingStatus preview><LocalizedUiText id="ui.preparing-preview"/></LoadingStatus>});
+const DocxReader = dynamic(() => import('./docx-reader').then(mod=>mod.DocxReader),{ssr:false, loading:()=> <LoadingStatus preview><LocalizedUiText id="ui.preparing-preview"/></LoadingStatus>});
 type Preview =
   | { kind: 'docx'; blob: Blob }
   | { kind: 'pptx'; blob: Blob }
@@ -52,6 +53,8 @@ export function FilePreview({
   onOpenFolder?: () => void;
   close: () => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const panel = useRef<HTMLDialogElement>(null);
   const modeMenu = useRef<HTMLDivElement>(null);
   const modeId = useId();
@@ -177,19 +180,19 @@ export function FilePreview({
           {ext==='pdf' && <FileText className="preview-pdf-icon" size={18} aria-hidden/>}
           <small>
             {ext?.toUpperCase()} ·{' '}
-            {source && !changedSource ? sourceLocation(source) : '미리보기'}
+            {source && !changedSource ? sourceLocation(source) : localizedUi("ui.preview")}
           </small>
           <h2 id="preview-title">{file.name}</h2>
         </div>
         {(ext==='pdf' || ext==='docx' || ext==='pptx') && <div className="pdf-header-tools" ref={setPdfTools}/>}
         <div className="preview-actions">
-          <button type="button" className="reader-mode-trigger choice-trigger" popoverTarget={modeId} aria-label="문서 보기 방식" title="문서 보기 방식" onClick={e=>{
+          <button type="button" className="reader-mode-trigger choice-trigger" popoverTarget={modeId} aria-label={localizedUi("ui.document-view")} title={localizedUi("ui.document-view")} onClick={e=>{
               const rect=e.currentTarget.getBoundingClientRect();const menu=modeMenu.current;
               if(menu){menu.style.left=Math.max(8,Math.min(innerWidth-180,rect.left))+'px';menu.style.right='auto';menu.style.top=(rect.bottom+4)+'px'}
             }}>
             <Ellipsis size={18} aria-hidden/>
           </button>
-      <div ref={modeMenu} id={modeId} popover="auto" onClick={event=>{if((event.target as Element).closest('button'))modeMenu.current?.hidePopover()}} className="preview-modes reader-mode-menu choice-menu choice-options" aria-label="문서 보기 방식">
+      <div ref={modeMenu} id={modeId} popover="auto" onClick={event=>{if((event.target as Element).closest('button'))modeMenu.current?.hidePopover()}} className="preview-modes reader-mode-menu choice-menu choice-options" aria-label={localizedUi("ui.document-view")}>
         <button
           aria-pressed={!catalog && !versions && !sources}
           onClick={() => {
@@ -197,7 +200,7 @@ export function FilePreview({
             else { setCatalog(false); setVersions(false); setSources(false); }
           }}
         >
-          {ext==='pptx'?'슬라이드 보기':'원본 보기'}
+          {ext==='pptx'?localizedUi("ui.view-slides"):localizedUi("ui.view-original-2")}
         </button>
         {ext !== 'epub' && (
           <button
@@ -207,9 +210,7 @@ export function FilePreview({
               setVersions(false);
               setSources(true);
             }}
-          >
-            본문·출처
-          </button>
+          ><LocalizedUiText id="ui.text-and-sources"/></button>
         )}
         <button
           aria-pressed={!catalog && versions}
@@ -217,24 +218,20 @@ export function FilePreview({
             setCatalog(false);
             setVersions(true);
           }}
-        >
-          버전 기록
-        </button>
-        <button aria-pressed={catalog} onClick={() => setCatalog(true)}>
-          자료 분류·요약
-        </button>
+        ><LocalizedUiText id="ui.version-history"/></button>
+        <button aria-pressed={catalog} onClick={() => setCatalog(true)}><LocalizedUiText id="ui.classification-and-summary"/></button>
       </div>
           <div className="reader-outline-host" ref={setOutlineTarget} />
           {!catalog && !versions && !sources && preview && ['pdf','markdown','text','docx'].includes(preview.kind) && <div className="preview-reading-prefs">
-            <button type="button" aria-label="어두운 배경" title="읽기 배경 전환" aria-pressed={night} onClick={()=>setNight(!night)}>{night?<Sun size={17}/>:<Moon size={17}/>}</button>
-            {preview.kind!=='pdf' && preview.kind!=='docx' && <><button title="글자 작게" aria-label="글자 작게" disabled={fontSize<=14} onClick={()=>setFontSize(fontSize-2)}>가−</button><button title="글자 크게" aria-label="글자 크게" disabled={fontSize>=28} onClick={()=>setFontSize(fontSize+2)}>가+</button></>}
+            <button type="button" aria-label={localizedUi("ui.dark-background")} title={localizedUi("ui.switch-reading-background")} aria-pressed={night} onClick={()=>setNight(!night)}>{night?<Sun size={17}/>:<Moon size={17}/>}</button>
+            {preview.kind!=='pdf' && preview.kind!=='docx' && <><button title={localizedUi("ui.smaller-text")} aria-label={localizedUi("ui.smaller-text")} disabled={fontSize<=14} onClick={()=>setFontSize(fontSize-2)}><LocalizedUiText id="ui.a"/></button><button title={localizedUi("ui.larger-text")} aria-label={localizedUi("ui.larger-text")} disabled={fontSize>=28} onClick={()=>setFontSize(fontSize+2)}><LocalizedUiText id="ui.a-3"/></button></>}
           </div>}
           <div className="reader-info-action">
-            <button ref={infoButton} type="button" className="icon" aria-label="파일 정보" title="파일 정보"
+            <button ref={infoButton} type="button" className="icon" aria-label={localizedUi("ui.file-information")} title={localizedUi("ui.file-information")}
               aria-expanded={showInfo} aria-controls="reader-file-info" onClick={()=>setShowInfo(!showInfo)}><Info /></button>
 
           </div>
-          {onOpenFolder && <button type="button" aria-label="폴더에서 보기" title="폴더에서 보기" onClick={onOpenFolder}>
+          {onOpenFolder && <button type="button" aria-label={localizedUi("ui.view-in-folder")} title={localizedUi("ui.view-in-folder")} onClick={onOpenFolder}>
             <FolderOpen size={17} aria-hidden="true"/>
           </button>}
           {ext && ['pdf', 'epub', 'md'].includes(ext) && (
@@ -254,13 +251,13 @@ export function FilePreview({
                     : {}),
                 })
               }
-              aria-label="전용 뷰어" title="전용 뷰어 열기" target="_blank"
+              aria-label={localizedUi("ui.dedicated-reader")} title={localizedUi("ui.open-in-reader")} target="_blank"
               rel="noopener noreferrer"
             >
               <ExternalLink size={17} aria-hidden/>
             </a>
           )}
-          <a href={src} download aria-label="원본 다운로드" title="원본 다운로드">
+          <a href={src} download aria-label={localizedUi("ui.download-original")} title={localizedUi("ui.download-original")}>
             <ArrowDownToLine size={17} />
 
           </a>
@@ -274,19 +271,16 @@ export function FilePreview({
             {expanded ? <Minimize2 /> : <Maximize2 />}
           </button>}
         <PreviewCloseButton ref={back} onClick={close}
-          aria-label={returnToSearch?'검색으로 돌아가기':'목록으로 돌아가기'}
-          title={returnToSearch?'검색으로 돌아가기':'목록으로 돌아가기'} />
+          aria-label={returnToSearch?localizedUi("ui.back-to-search"):localizedUi("ui.back-to-list")}
+          title={returnToSearch?localizedUi("ui.back-to-search"):localizedUi("ui.back-to-list")} />
         </div>
       </header>
       {(file.replaced || changedSource) && (
-        <p role="status">
-          파일 내용이 교체되어 최신 원본을 열었습니다. 새 근거 위치는 다시
-          검색하세요.
-        </p>
+        <p role="status"><LocalizedUiText id="ui.the-file-was-replaced-so-the"/></p>
       )}
       {preview?.kind === 'error' && <div className="original-load-error" role="alert">
-        <span>{preview.message}{ext !== 'epub' && ' 본문·출처에서 근거를 확인할 수 있습니다.'}</span>
-        <button type="button" onClick={reopenOriginal}>원문 다시 열기</button>
+        <span>{preview.message}{ext !== 'epub' && localizedUi("ui.verify-evidence-in-text-and-sources-2")}</span>
+        <button type="button" onClick={reopenOriginal}><LocalizedUiText id="ui.reopen-original"/></button>
       </div>}
       <div className="preview-split"><div className="preview-body" style={{"--preview-font-size":fontSize+"px"} as React.CSSProperties} key={String(sources)}>
         {catalog ? (
@@ -313,9 +307,9 @@ export function FilePreview({
             }}
           />
         ) : !preview ? (
-          <LoadingStatus preview>파일을 불러오는 중…</LoadingStatus>
+          <LoadingStatus preview><LocalizedUiText id="ui.loading-file"/></LoadingStatus>
         ) : preview.kind === 'download' ? (
-          <div className="original-load-error"><p>미리보기를 지원하지 않는 파일입니다.</p><a href={src} download>원본 다운로드</a></div>
+          <div className="original-load-error"><p><LocalizedUiText id="ui.preview-is-unavailable-for-this-file"/></p><a href={src} download><LocalizedUiText id="ui.download-original"/></a></div>
         ) : preview.kind === 'error' ? (
           null
         ) : preview.kind === 'pptx' ? (
@@ -332,7 +326,7 @@ export function FilePreview({
             writable={writable}
           />
         ) : ((preview.kind === 'pdf' || preview.kind === 'markdown') && source && citation === undefined) ? (
-          <LoadingStatus preview>원문 위치를 확인하는 중…</LoadingStatus>
+          <LoadingStatus preview><LocalizedUiText id="ui.checking-source-location"/></LoadingStatus>
         ) : preview.kind === 'pdf' ? (
           <PdfReader controlsTarget={pdfTools} previewSize onOpenError={originalFailed} url={url} outlineTarget={outlineTarget}
             source={pdfCitation}
@@ -341,18 +335,15 @@ export function FilePreview({
           <MarkdownReader compactSearch onOpenError={originalFailed} url={url} outlineTarget={outlineTarget} source={citation ?? undefined} bookmark={`cibo.workspace.md.${accountId}.${file.id}`} />
         ) : (
           <><ScrollEdges viewport={textViewport}/><div className="text-scroll" ref={textViewport}><article className="preview-paper">
-            {preview.kind === 'text' && (preview.text.trim() ? <pre>{preview.text}</pre> : <p>표시할 본문이 없습니다.</p>)}
+            {preview.kind === 'text' && (preview.text.trim() ? <pre>{preview.text}</pre> : <p><LocalizedUiText id="ui.no-text-to-display"/></p>)}
             {preview.kind === 'text' && preview.truncated && (
-              <p>
-                처음 100,000자만 표시합니다. 전체 내용은 원본을 다운로드해
-                확인하세요.
-              </p>
+              <p><LocalizedUiText id="ui.showing-the-first-100-000-characters"/></p>
             )}
           </article></div></>
         )}
       </div>
-      {showInfo && <div id="reader-file-info" tabIndex={0} role="region" aria-label="파일 정보 패널" className="preview-details-rail">{detailsPane?.content ??
-        <aside aria-label="파일 정보" className="reader-metadata"><header><h3>{file.name}</h3><button aria-label="파일 정보 닫기" onClick={()=>setShowInfo(false)}><X size={16}/></button></header>
+      {showInfo && <div id="reader-file-info" tabIndex={0} role="region" aria-label={localizedUi("ui.file-information-panel")} className="preview-details-rail">{detailsPane?.content ??
+        <aside aria-label={localizedUi("ui.file-information")} className="reader-metadata"><header><h3>{file.name}</h3><button aria-label={localizedUi("ui.close-file-information")} onClick={()=>setShowInfo(false)}><X size={16}/></button></header>
           <FileInformation file={file}/><DocumentCatalog fileId={file.id} canClassify={false} compact/></aside>}</div>}
       </div>
     </dialog>

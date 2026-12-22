@@ -1,3 +1,4 @@
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import { useState, useEffect, useRef } from 'react';
 import { X, GitCommitHorizontal } from 'lucide-react';
 import { api, post } from './drive-api';
@@ -45,6 +46,8 @@ export function GoogleApprovalLink() {
   ) : null;
 }
 function Approval({ id, close }: { id: string; close: () => void }) {
+  const {t:localizedUi,language}=useUiLocale();
+
   const ref = useRef<HTMLDialogElement>(null);
   const [request, set] = useState<Proposal>();
   const [failure, fail] = useState('');
@@ -101,27 +104,26 @@ function Approval({ id, close }: { id: string; close: () => void }) {
       >
         <header>
           <div>
-            <h2 id="agent-svn-title">SVN 커밋 승인</h2>
-            <p>에이전트가 요청한 작업</p>
+            <h2 id="agent-svn-title"><LocalizedUiText id="ui.approve-svn-commit"/></h2>
+            <p><LocalizedUiText id="ui.agent-requested-task"/></p>
           </div>
-          <button className="svn-x" aria-label="닫기" onClick={close}>
+          <button className="svn-x" aria-label={localizedUi("ui.close")} onClick={close}>
             <X size={16} />
           </button>
         </header>
         {failure ? (
           <p role="alert">{failure}</p>
         ) : !request ? (
-          <p role="status">요청 확인 중…</p>
+          <p role="status"><LocalizedUiText id="ui.checking-request"/></p>
         ) : (
           <>
             <strong>{request.folder}</strong>
             <p className="svn-hint">
-              {request.directory} · {request.author} · r{request.revision} 기준
-            </p>
-            <section aria-label="커밋 대상">
+              {request.directory} · {request.author} · r{request.revision} <LocalizedUiText id="ui.base"/></p>
+            <section aria-label={localizedUi("ui.commit-target")}>
               {request.entries.map((e) => (
                 <div key={e.path}>
-                  <b>{e.action === 'add' ? '추가' : '수정'}</b>
+                  <b>{e.action === 'add' ? localizedUi("ui.add") : localizedUi("ui.edit")}</b>
                   <span>
                     {e.path}
                     {e.folder ? '/' : ''}
@@ -129,26 +131,23 @@ function Approval({ id, close }: { id: string; close: () => void }) {
                 </div>
               ))}
             </section>
-            <strong>커밋 메시지</strong>
+            <strong><LocalizedUiText id="ui.commit-message"/></strong>
             <p className="agent-svn-message">{request.message}</p>
             {request.state === 'awaiting_approval' ? (
               <p className="svn-hint">
-                {new Date(request.expiresAt).toLocaleTimeString('ko-KR')}까지
-                승인할 수 있습니다. 변경된 항목은 보류하고 나머지는 본인 SVN
-                계정으로 전송합니다.
-              </p>
+                {new Date(request.expiresAt).toLocaleTimeString(language)}<LocalizedUiText id="ui.can-be-approved-changed-items-will"/></p>
             ) : (
               <p role="status">
                 {request.state === 'rejected'
-                  ? '승인 요청을 거절했습니다.'
+                  ? localizedUi("ui.approval-request-rejected")
                   : (job?.error ??
                     (job?.revision
                       ? 'SVN r' +
                         job.revision +
-                        ' 완료 · 보류 ' +
+                        localizedUi("ui.completed-deferred") +
                         job.skipped +
-                        '개'
-                      : (job?.phase ?? '처리 중') +
+                        localizedUi("ui.items-2")
+                      : (job?.phase ?? localizedUi("ui.processing")) +
                         ' ' +
                         (job?.done ?? 0) +
                         ' / ' +
@@ -159,25 +158,19 @@ function Approval({ id, close }: { id: string; close: () => void }) {
         )}
         <footer>
           {failure ? (
-            <button onClick={() => refresh((n) => n + 1)}>
-              상태 다시 조회
-            </button>
+            <button onClick={() => refresh((n) => n + 1)}><LocalizedUiText id="ui.check-status-again"/></button>
           ) : request?.state === 'awaiting_approval' ? (
             <>
-              <button disabled={busy} onClick={() => decide('reject')}>
-                거절
-              </button>
+              <button disabled={busy} onClick={() => decide('reject')}><LocalizedUiText id="ui.reject"/></button>
               <button
                 disabled={busy}
                 className="svn-primary"
                 onClick={() => decide('approve')}
               >
-                <GitCommitHorizontal size={16} /> {request.entries.length}개
-                승인하고 커밋
-              </button>
+                <GitCommitHorizontal size={16} /> {request.entries.length}<LocalizedUiText id="ui.items-and-commit" englishLeadingSpace/></button>
             </>
           ) : (
-            <button onClick={close}>닫기</button>
+            <button onClick={close}><LocalizedUiText id="ui.close"/></button>
           )}
         </footer>
       </dialog>

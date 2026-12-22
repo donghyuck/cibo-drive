@@ -1,7 +1,7 @@
+import { UiMessage, useDriveLocale } from './drive-language';
 import {useEffect,useState} from 'react';
 import {ChevronDown,ChevronRight,Folder,Check} from 'lucide-react';
 import {api} from './drive-api';
-import {useDriveLocale} from './drive-language';
 
 export type SyncSettings={connectionId:string;address:string;path:string;create:boolean;update:boolean;delete:boolean;push?:{create:boolean;update:boolean;delete:boolean}};
 type Props={connectionId:string;name:string;path:string;selected:string|null;select:(path:string)=>void;root?:boolean};
@@ -27,7 +27,7 @@ export function SvnDirectoryPicker({connectionId,name,path,selected,select,root=
       <button type="button" aria-pressed={selected===path} disabled={root&&!names} onClick={()=>select(path)}>
         <Folder size={16}/>{name}{selected===path&&<Check size={15}/>}</button>
     </div>
-    {expanded&&(error?<div><small role="alert">{error}</small><button type="button" onClick={()=>{setError('');setRetry(n=>n+1)}}>{label('다시 시도','Retry')}</button></div>
+    {expanded&&(error?<div><small role="alert"><UiMessage text={error}/></small><button type="button" onClick={()=>{setError('');setRetry(n=>n+1)}}>{label('다시 시도','Retry')}</button></div>
       :names?.length?<ul>{names.map(n=><SvnDirectoryPicker key={n} connectionId={connectionId} name={n} path={path?path+'/'+n:n} selected={selected} select={select}/>)}</ul>
       :<small>{names?label('하위 폴더 없음','No subfolders'):label('폴더 조회 중…','Loading folders…')}</small>)}
   </li>;

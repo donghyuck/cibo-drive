@@ -1,3 +1,4 @@
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ContentEdges } from './content-edges';
@@ -18,6 +19,8 @@ export function PptxReader({
   close: () => void;
   showText: () => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const port = useRef<MessagePort | null>(null);
   const [page, setPage] = useState<Page>();
   const [failed, setFailed] = useState(false);
@@ -50,8 +53,8 @@ export function PptxReader({
   if (failed)
     return (
       <div className="original-load-error" role="alert">
-        <span>슬라이드 서식을 불러올 수 없습니다.</span>
-        <button onClick={showText}>본문·출처 보기</button>
+        <span><LocalizedUiText id="ui.could-not-load-slide-formatting"/></span>
+        <button onClick={showText}><LocalizedUiText id="ui.view-text-and-sources"/></button>
       </div>
     );
   const first = !page || page.index === 0;
@@ -62,14 +65,14 @@ export function PptxReader({
       {controlsTarget &&
         page &&
         createPortal(
-          <div className="docx-tools" role="group" aria-label="슬라이드 이동">
-            <button aria-label="이전 슬라이드" disabled={first} onClick={() => turn(-1)}>
+          <div className="docx-tools" role="group" aria-label={localizedUi("ui.slide-navigation")}>
+            <button aria-label={localizedUi("ui.previous-slide")} disabled={first} onClick={() => turn(-1)}>
               ‹
             </button>
             <output aria-live="polite">
               {page.index + 1} / {page.total}
             </output>
-            <button aria-label="다음 슬라이드" disabled={last} onClick={() => turn(1)}>
+            <button aria-label={localizedUi("ui.next-slide")} disabled={last} onClick={() => turn(1)}>
               ›
             </button>
           </div>,
@@ -78,13 +81,13 @@ export function PptxReader({
       {page && page.total > 1 && <ContentEdges first={first} last={last} turn={turn} />}
       <iframe
         className="pptx-frame"
-        title="PPTX 슬라이드"
+        title={localizedUi("ui.pptx-slides")}
         sandbox="allow-scripts"
         src="/pptx-reader/reader.html"
         style={{ visibility: page ? 'visible' : 'hidden' }}
         onLoad={(event) => start(event.currentTarget)}
       />
-      {!page && <LoadingStatus preview>슬라이드를 불러오는 중…</LoadingStatus>}
+      {!page && <LoadingStatus preview><LocalizedUiText id="ui.loading-slides"/></LoadingStatus>}
     </>
   );
 }

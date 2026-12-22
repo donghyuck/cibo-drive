@@ -1,7 +1,7 @@
+import { UiMessage, useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from './drive-language';
 import { LoadingStatus } from './loading-status';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { api, post } from './drive-api';
-import { useDriveLocale } from './drive-language';
 
 export const catalogLabels = {
   book: '도서',
@@ -47,13 +47,15 @@ export function CatalogOptions({assigning = false, activeOnly = false, current}:
   activeOnly?: boolean;
   current?: string;
 } = {}) {
+  const {t:localizedUi}=useUiLocale();
+
   const definitions = useContext(CatalogTypes);
   const label = useCatalogLabel();
   const ids = definitions.length || activeOnly
     ? definitions.filter(type=>type.active || (!activeOnly && (!assigning || type.id===current))).map(type=>type.id)
     : Object.keys(catalogLabels);
   return <>{ids.map(id=><option key={id} value={id}>
-    {label(id)}{definitions.find(type=>type.id===id)?.active===false ? ' (비활성)' : ''}
+    {label(id)}{definitions.find(type=>type.id===id)?.active===false ? localizedUi("ui.inactive") : ''}
   </option>)}</>;
 }
 export function FileKeywords({keywords}: {keywords?: string[] | null}) {
@@ -92,6 +94,8 @@ export function DocumentCatalog({
   onSaved?: () => void;
   compact?: boolean;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const label = useCatalogLabel();
   const {label:localeLabel} = useDriveLocale();
   const definitions = useContext(CatalogTypes);
@@ -146,47 +150,47 @@ export function DocumentCatalog({
   const extracts = compact ? data?.extracts.slice(0,1) : data?.extracts;
   return (
     <section className={compact ? 'catalog-panel catalog-panel-compact' : 'catalog-panel'}
-      aria-label={localeLabel('자료 분류와 요약','Classification and summary')}>
-      {loading && <LoadingStatus>자료 정보를 불러오는 중…</LoadingStatus>}
-      {error && <p role="alert">{error}</p>}
+      aria-label={localeLabel(localizedUi("ui.classification-and-summary-2"),'Classification and summary')}>
+      {loading && <LoadingStatus><LocalizedUiText id="ui.loading-document-information"/></LoadingStatus>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
       {data && (
         <>
           {compact ? <>
             <dl className="file-information-fields">
-              <dt>{localeLabel('자료 분류','Document type')}</dt><dd>{label(data.type)}</dd>
-              {data.project && <><dt>{localeLabel('프로젝트','Project')}</dt><dd>{data.project}</dd></>}
+              <dt>{localeLabel(localizedUi("ui.classification"),'Document type')}</dt><dd>{label(data.type)}</dd>
+              {data.project && <><dt>{localeLabel(localizedUi("ui.project"),'Project')}</dt><dd>{data.project}</dd></>}
             </dl>
             {definition?.description && <p className="type-description">{definition.description}</p>}
           </> : <p><strong>{label(data.type)}</strong>{data.project && ' · ' + data.project}</p>}
-          {data.queued && <LoadingStatus>자료 분류와 키워드를 다시 처리하는 중…</LoadingStatus>}
+          {data.queued && <LoadingStatus><LocalizedUiText id="ui.reprocessing-classification-and-keywords"/></LoadingStatus>}
           {data.catalogError && <p role="alert">{data.catalogError}</p>}
           {data.bibliography && (data.bibliography.title || data.bibliography.author || data.bibliography.publisher || data.bibliography.isbn || data.bibliography.candidates?.length) &&
             <dl className="file-information-fields">
-              {data.bibliography.title && <><dt>{localeLabel('서명','Title')}</dt><dd>{data.bibliography.title}</dd></>}
-              {!!data.bibliography.titleAliases?.length && <><dt>{localeLabel('검색용 서명','Search title aliases')}</dt><dd>{data.bibliography.titleAliases.join(' · ')}</dd></>}
-              {data.bibliography.author && <><dt>{localeLabel('저자','Author')}</dt><dd>{data.bibliography.author}</dd></>}
-              {data.bibliography.publisher && <><dt>{localeLabel('출판사','Publisher')}</dt><dd>{data.bibliography.publisher}{data.bibliography.publisherSource && <> · <a href={data.bibliography.publisherSource.url} target="_blank" rel="noreferrer">{data.bibliography.publisherSource.provider}</a></>}</dd></>}
-              {data.bibliography.relatedEdition && <><dt>{localeLabel('관련 판본 후보','Related edition candidate')}</dt>
+              {data.bibliography.title && <><dt>{localeLabel(localizedUi("ui.book-title"),'Title')}</dt><dd>{data.bibliography.title}</dd></>}
+              {!!data.bibliography.titleAliases?.length && <><dt>{localeLabel(localizedUi("ui.search-title"),'Search title aliases')}</dt><dd>{data.bibliography.titleAliases.join(' · ')}</dd></>}
+              {data.bibliography.author && <><dt>{localeLabel(localizedUi("ui.author-2"),'Author')}</dt><dd>{data.bibliography.author}</dd></>}
+              {data.bibliography.publisher && <><dt>{localeLabel(localizedUi("ui.publisher"),'Publisher')}</dt><dd>{data.bibliography.publisher}{data.bibliography.publisherSource && <> · <a href={data.bibliography.publisherSource.url} target="_blank" rel="noreferrer">{data.bibliography.publisherSource.provider}</a></>}</dd></>}
+              {data.bibliography.relatedEdition && <><dt>{localeLabel(localizedUi("ui.related-edition-candidates"),'Related edition candidate')}</dt>
                 <dd><a href={data.bibliography.relatedEdition.url} target="_blank" rel="noreferrer">{data.bibliography.relatedEdition.provider} · {data.bibliography.relatedEdition.isbn}</a></dd></>}
               {data.bibliography.external && <>
-                <dt>{localeLabel('서지정보 출처','Bibliographic source')}</dt><dd><a href={data.bibliography.external.url} target="_blank" rel="noreferrer">{data.bibliography.external.provider}</a></dd>
+                <dt>{localeLabel(localizedUi("ui.bibliographic-source"),'Bibliographic source')}</dt><dd><a href={data.bibliography.external.url} target="_blank" rel="noreferrer">{data.bibliography.external.provider}</a></dd>
                 {data.bibliography.external.kdc && <><dt>KDC</dt><dd>{data.bibliography.external.kdc}</dd></>}
-                {!!data.bibliography.external.subjects.length && <><dt>{localeLabel('외부 주제어','External subjects')}</dt><dd>{data.bibliography.external.subjects.join(' · ')}</dd></>}
+                {!!data.bibliography.external.subjects.length && <><dt>{localeLabel(localizedUi("ui.external-subject-terms"),'External subjects')}</dt><dd>{data.bibliography.external.subjects.join(' · ')}</dd></>}
               </>}
               {!data.bibliography.isbn && !!data.bibliography.candidates?.length &&
-                <><dt>{localeLabel('ISBN 확인 필요','ISBN needs confirmation')}</dt><dd>{data.bibliography.candidates.join(' · ')}</dd></>}
+                <><dt>{localeLabel(localizedUi("ui.isbn-verification-required"),'ISBN needs confirmation')}</dt><dd>{data.bibliography.candidates.join(' · ')}</dd></>}
               {data.bibliography.isbn && <><dt>ISBN</dt><dd>{data.bibliography.isbn}{' '}
-                {data.bibliography.isbnSource==='epubMetadata' && <small>{localeLabel('EPUB 파일 정보','EPUB file metadata')}</small>}
-                {data.bibliography.evidence && <a href={data.bibliography.evidence.previewUrl} target="_blank" rel="noreferrer">{localeLabel('원문 근거','Source passage')}</a>}
+                {data.bibliography.isbnSource==='epubMetadata' && <small>{localeLabel(localizedUi("ui.epub-file-information"),'EPUB file metadata')}</small>}
+                {data.bibliography.evidence && <a href={data.bibliography.evidence.previewUrl} target="_blank" rel="noreferrer">{localeLabel(localizedUi("ui.original-evidence"),'Source passage')}</a>}
               </dd></>}
             </dl>}
           <div className="catalog-keywords">
-            <strong>{localeLabel('핵심 키워드','Keywords')}</strong>
+            <strong>{localeLabel(localizedUi("ui.key-terms"),'Keywords')}</strong>
             {data.keywords?.length
               ? <ul>{data.keywords.map(keyword=><li key={keyword}>{keyword}</li>)}</ul>
-              : <p>{localeLabel('추출된 키워드가 없습니다.','No keywords extracted.')}</p>}
+              : <p>{localeLabel(localizedUi("ui.no-extracted-keywords"),'No keywords extracted.')}</p>}
           </div>
-          {canClassify && !data.canReprocess && <p>재처리에 사용할 본문이 없습니다.</p>}
+          {canClassify && !data.canReprocess && <p><LocalizedUiText id="ui.no-text-available-for-reprocessing"/></p>}
           {canClassify && data.catalogError && data.canReprocess && <button type="button" disabled={reprocessing} onClick={async ()=>{
             setReprocessing(true);
             setError('');
@@ -195,25 +199,25 @@ export function DocumentCatalog({
               setData(await api(path));
             } catch (error) { setError((error as Error).message); }
             finally { setReprocessing(false); }
-          }}>자료 분류 다시 시도</button>}
-          {data.topics.length > 0 && <p>{localeLabel('주제','Topics')} {data.topics.join(' · ')}</p>}
+          }}><LocalizedUiText id="ui.retry-document-classification"/></button>}
+          {data.topics.length > 0 && <p>{localeLabel(localizedUi("ui.topics"),'Topics')} {data.topics.join(' · ')}</p>}
           {canClassify && data.topicModelOutcome==='unavailable' &&
-            <p role="status">{localeLabel('주제 모델 요청을 완료하지 못해 기존 규칙 결과를 표시합니다.','Topic model request was unavailable. Showing the rule-based result.')}</p>}
+            <p role="status">{localeLabel(localizedUi("ui.could-not-complete-the-topic-model"),'Topic model request was unavailable. Showing the rule-based result.')}</p>}
           {canClassify && data.topicModelOutcome==='no_evidence' &&
-            <p role="status">{localeLabel('모델이 확인한 주제가 없어 기존 규칙 결과를 표시합니다.','The model found no supported topic. Showing the rule-based result.')}</p>}
+            <p role="status">{localeLabel(localizedUi("ui.the-model-found-no-topics-showing"),'The model found no supported topic. Showing the rule-based result.')}</p>}
           {!!data.topicEvidence?.length && <details>
-            <summary>{localeLabel('주제별 원문 근거','Source evidence by topic')}</summary>
+            <summary>{localeLabel(localizedUi("ui.evidence-by-topic"),'Source evidence by topic')}</summary>
             {data.topicEvidence.map(topic=><section key={topic.label}>
               <h3>{topic.label}</h3>
               <ul>{topic.evidence.map((hit,index)=><li key={hit.previewUrl}>
                 <p>{hit.text}</p>
                 <a href={hit.previewUrl} target="_blank" rel="noopener noreferrer">
-                  {localeLabel('원문 근거','Source passage')} {index+1}
+                  {localeLabel(localizedUi("ui.original-evidence"),'Source passage')} {index+1}
                 </a>
               </li>)}</ul>
             </section>)}
           </details>}
-          {compact && <h3>{localeLabel('요약·대표 발췌','Summary excerpt')}</h3>}
+          {compact && <h3>{localeLabel(localizedUi("ui.summary-and-representative-excerpts"),'Summary excerpt')}</h3>}
           {extracts?.length ? (
             <ul>
               {extracts.map((hit, index) => (
@@ -224,7 +228,7 @@ export function DocumentCatalog({
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    {compact ? localeLabel('원문 위치 열기','Open source location') : '근거 ' + (index + 1) + ' 열기'}
+                    {compact ? localeLabel(localizedUi("ui.open-original-location"),'Open source location') : localizedUi("ui.evidence") + (index + 1) + localizedUi("ui.open-2")}
                   </a>
                 </li>
               ))}
@@ -232,8 +236,8 @@ export function DocumentCatalog({
           ) : (
             <p>
               {data.ready
-                ? localeLabel('표시할 대표 발췌가 없습니다.','No representative excerpt.')
-                : localeLabel('아직 대표 발췌를 준비하지 못했습니다.','The excerpt is not available yet.')}
+                ? localeLabel(localizedUi("ui.no-representative-excerpts-to-display"),'No representative excerpt.')
+                : localeLabel(localizedUi("ui.representative-excerpts-are-not-ready-yet"),'The excerpt is not available yet.')}
             </p>
           )}
           {canClassify && (
@@ -258,25 +262,23 @@ export function DocumentCatalog({
                   .finally(() => setBusy(false));
               }}
             >
-              <label>
-                자료 유형 지정{' '}
+              <label><LocalizedUiText id="ui.assign-document-type"/>{' '}
                 <select className="form-select" value={type} onChange={(e) => setType(e.target.value)}>
-                  <option value="">자동 분류 사용</option>
+                  <option value=""><LocalizedUiText id="ui.use-automatic-classification"/></option>
                   <CatalogOptions assigning current={type} />
                 </select>
               </label>
-              <label>
-                프로젝트{' '}
+              <label><LocalizedUiText id="ui.project"/>{' '}
                 <input
                   maxLength={80}
                   value={project}
                   onChange={(e) => setProject(e.target.value)}
                 />
               </label>
-              <button disabled={busy}>자료 분류 저장</button>
+              <button disabled={busy}><LocalizedUiText id="ui.save-classification"/></button>
             </form>
           )}
-          {notice && <p role="status">{notice}</p>}
+          {notice && <p role="status"><UiMessage text={notice}/></p>}
         </>
       )}
     </section>

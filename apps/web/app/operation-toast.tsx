@@ -1,3 +1,4 @@
+import { UiMessage, useDriveLocale as useUiLocale } from './drive-language';
 import { createContext, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
@@ -8,6 +9,8 @@ export function OperationToast({ notice,onDismiss }: {
   notice: OperationNotice | null;
   onDismiss: () => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const [hovered,setHovered] = useState(false);
   const [focused,setFocused] = useState(false);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -34,8 +37,8 @@ export function OperationToast({ notice,onDismiss }: {
         setFocused(true);
       }}
       onBlur={()=>setFocused(false)}>
-      <div role="status" aria-atomic="true">{notice?.message}</div>
-      {notice && <button type="button" className="icon" aria-label="알림 닫기" title="알림 닫기" onClick={dismiss}>
+      <div role="status" aria-atomic="true"><UiMessage text={notice?.message}/></div>
+      {notice && <button type="button" className="icon" aria-label={localizedUi("ui.close-notification")} title={localizedUi("ui.close-notification")} onClick={dismiss}>
         <X size={18} aria-hidden="true" />
       </button>}
     </div>

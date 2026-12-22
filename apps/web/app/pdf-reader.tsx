@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {createPortal} from 'react-dom';
 import {ReaderSearchMenu} from './reader-search-menu';
 import { LoadingStatus } from './loading-status';
@@ -59,6 +60,8 @@ export function PdfReader({
   outlineTarget?: HTMLElement | null;
   onOpenError?: (message: string) => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const citation = source?.unit === 'page' ? source : undefined;
   const [document, setDocument] = useState<PDFDocumentProxy>();
   type Outline = Awaited<ReturnType<PDFDocumentProxy['getOutline']>>[number];
@@ -270,21 +273,20 @@ export function PdfReader({
     }
   }
 
-  const pageTools=(<form aria-label="PDF 페이지 및 배율"
+  const pageTools=(<form aria-label={localizedUi("ui.pdf-page-and-zoom")}
           onSubmit={(e) => {
             e.preventDefault();
             go(Number(input));
           }}
         >
-          <button aria-label="이전 페이지" title="이전 페이지"
+          <button aria-label={localizedUi("ui.previous-page")} title={localizedUi("ui.previous-page")}
             type="button"
             onClick={() => go(page - 1)}
             disabled={page <= 1}
           >
-            {previewSize?<ChevronUp size={17} aria-hidden/>:'이전 페이지'}
+            {previewSize?<ChevronUp size={17} aria-hidden/>:localizedUi("ui.previous-page")}
           </button>
-          <label>
-            페이지{' '}
+          <label><LocalizedUiText id="ui.page"/>{' '}
             <input
               type="number"
               min="1"
@@ -294,36 +296,36 @@ export function PdfReader({
             />
           </label>
           <span> / {maxPage}</span>
-          <button aria-label="이동" title="입력한 페이지로 이동" disabled={!document}>{previewSize?<CornerDownLeft size={16} aria-hidden/>:'이동'}</button>
-          <button aria-label="다음 페이지" title="다음 페이지"
+          <button aria-label={localizedUi("ui.move")} title={localizedUi("ui.go-to-entered-page")} disabled={!document}>{previewSize?<CornerDownLeft size={16} aria-hidden/>:localizedUi("ui.move")}</button>
+          <button aria-label={localizedUi("ui.next-page")} title={localizedUi("ui.next-page")}
             type="button"
             onClick={() => go(page + 1)}
             disabled={page >= maxPage}
           >
-            {previewSize?<ChevronDown size={17} aria-hidden/>:'다음 페이지'}
+            {previewSize?<ChevronDown size={17} aria-hidden/>:localizedUi("ui.next-page")}
           </button>
-          <button aria-label="폭 맞춤" title="폭 맞춤" type="button" aria-pressed={fit && !initialFit} onClick={() => {setInitialFit(false);setFit(true)}}>
-            {previewSize?<MoveHorizontal size={17} aria-hidden/>:'폭 맞춤'}
+          <button aria-label={localizedUi("ui.fit-width")} title={localizedUi("ui.fit-width")} type="button" aria-pressed={fit && !initialFit} onClick={() => {setInitialFit(false);setFit(true)}}>
+            {previewSize?<MoveHorizontal size={17} aria-hidden/>:localizedUi("ui.fit-width")}
           </button>
           <button
             type="button"
-            aria-label="PDF 축소" title="PDF 축소"
+            aria-label={localizedUi("ui.zoom-out-pdf")} title={localizedUi("ui.zoom-out-pdf")}
             onClick={() => {
               setZoom(Math.max(0.25, (fit ? (size?.scale ?? 1) : zoom) - 0.25));
               setFit(false);
             }}
           >
-            {previewSize?'가−':'−'}
+            {previewSize?localizedUi("ui.a"):'−'}
           </button>
           <button
             type="button"
-            aria-label="PDF 확대" title="PDF 확대"
+            aria-label={localizedUi("ui.zoom-in-pdf")} title={localizedUi("ui.zoom-in-pdf")}
             onClick={() => {
               setZoom(Math.min(4, (fit ? (size?.scale ?? 1) : zoom) + 0.25));
               setFit(false);
             }}
           >
-            {previewSize?'가+':'+'}
+            {previewSize?localizedUi("ui.a-3"):'+'}
           </button>
         </form>);
   const searchForm=(<form
@@ -334,19 +336,19 @@ export function PdfReader({
         >
           <input className="plain-search-input"
             type="search"
-            aria-label="PDF 문서 내 검색"
+            aria-label={localizedUi("ui.search-pdf-document")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <button aria-label="찾기" title="찾기" disabled={!document || searching || !query.trim()}>
-            {previewSize?<Search size={17} aria-hidden/>:'찾기'}
+          <button aria-label={localizedUi("ui.find")} title={localizedUi("ui.find")} disabled={!document || searching || !query.trim()}>
+            {previewSize?<Search size={17} aria-hidden/>:localizedUi("ui.find")}
           </button>
-          <span role="status">{notice}</span>
+          <span role="status"><UiMessage text={notice}/></span>
         </form>);
   return (
     <>
       <div className="reading-tools">
-        {outline.length>0 && <ReaderOutline label="PDF 목차" target={outlineTarget}>
+        {outline.length>0 && <ReaderOutline label={localizedUi("ui.pdf-contents")} target={outlineTarget}>
           {outline.map((item,index)=><button type="button" key={index} style={{paddingInlineStart:8+Math.min(5,item.depth)*12}}
             onClick={()=>void goToDestination(item.dest)}>{item.title}</button>)}
         </ReaderOutline>}
@@ -356,7 +358,7 @@ export function PdfReader({
           <details
             open={painted && !boxes.length && !activeQuery ? true : undefined}
           >
-            <summary>인용 구절</summary>
+            <summary><LocalizedUiText id="ui.quoted-passage"/></summary>
             <p>
               <CitedText
                 text={citation.fullText}
@@ -370,8 +372,8 @@ export function PdfReader({
       </div>
       {previewSize && maxPage>1 && <ContentEdges first={page<=1} last={page>=maxPage} turn={delta=>go(page+delta)}/>}
       <div ref={viewport} className="pdf-scroll">
-        {error && <p role="alert">{error}</p>}
-        {!painted && !error && <LoadingStatus preview>PDF 페이지를 불러오는 중…</LoadingStatus>}
+        {error && <p role="alert"><UiMessage text={error}/></p>}
+        {!painted && !error && <LoadingStatus preview><LocalizedUiText id="ui.loading-pdf-page"/></LoadingStatus>}
         <div
           className="pdf-sheet"
           data-painted={painted}
@@ -381,7 +383,7 @@ export function PdfReader({
           }
           data-page={page}
         >
-          <canvas ref={canvas} aria-label={'PDF ' + page + '페이지'} />
+          <canvas ref={canvas} aria-label={'PDF ' + page + localizedUi("ui.page")} />
           <div className="textLayer" ref={layer} />
           {boxes.map((box, i) => (
             <span key={i} aria-hidden="true" className="pdf-hit" style={box} />

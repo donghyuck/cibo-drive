@@ -1,10 +1,13 @@
+import {useDriveLocale as useUiLocale} from './drive-language';
 import {ChevronLeft,ChevronRight} from 'lucide-react';
 import {useEffect,useState,type RefObject} from 'react';
 
 export function ContentEdges({first,last,turn}:{first:boolean;last:boolean;turn:(delta:number)=>void}){
-  return <nav className="content-edges" aria-label="콘텐츠 페이지 이동">
-    <button type="button" title="이전 페이지" aria-label="본문 이전 페이지" disabled={first} onClick={()=>turn(-1)}><ChevronLeft size={18}/></button>
-    <button type="button" title="다음 페이지" aria-label="본문 다음 페이지" disabled={last} onClick={()=>turn(1)}><ChevronRight size={18}/></button>
+  const {t:localizedUi}=useUiLocale();
+
+  return <nav className="content-edges" aria-label={localizedUi("ui.content-page-navigation")}>
+    <button type="button" title={localizedUi("ui.previous-page")} aria-label={localizedUi("ui.previous-content-page")} disabled={first} onClick={()=>turn(-1)}><ChevronLeft size={18}/></button>
+    <button type="button" title={localizedUi("ui.next-page")} aria-label={localizedUi("ui.next-content-page")} disabled={last} onClick={()=>turn(1)}><ChevronRight size={18}/></button>
   </nav>;
 }
 export function ScrollEdges({viewport}:{viewport:RefObject<HTMLDivElement|null>}){

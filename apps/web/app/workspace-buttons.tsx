@@ -1,6 +1,6 @@
+import { useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import type { ComponentProps } from 'react';
 import { LayoutGrid, List, Pencil, X } from 'lucide-react';
-import { useDriveLocale } from './drive-language';
 
 type NamedButtonProps = Omit<ComponentProps<'button'>, 'children'> & { label: string };
 
@@ -11,9 +11,11 @@ export function CloseButton({ label, className, ...props }: NamedButtonProps) {
 }
 
 export function EditButton({ label, className, ...props }: NamedButtonProps) {
+  const {t:localizedUi}=useUiLocale();
+
   const { label: translate } = useDriveLocale();
   return <button {...props} type="button" className={className ? 'workspace-edit ' + className : 'workspace-edit'} aria-label={label}>
-    <Pencil size={16} aria-hidden="true" />{translate('편집', 'Edit')}
+    <Pencil size={16} aria-hidden="true" />{translate(localizedUi("ui.edit-4"), 'Edit')}
   </button>;
 }
 

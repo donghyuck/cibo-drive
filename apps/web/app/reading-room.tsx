@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {ContentSkeleton} from './content-skeleton';
 import { DocumentSources } from './document-sources';
 import type { EvidenceHit } from './evidence-search';
@@ -29,6 +30,8 @@ export function ReadingRoom({
   query: string;
   accountId: string;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const [file, setFile] = useState<ReadingFile>();
   const [originalError,setOriginalError]=useState('');
   const originalFailed=useCallback((message:string)=>setOriginalError(message),[]);
@@ -87,26 +90,24 @@ export function ReadingRoom({
       });
     return () => controller.abort();
   }, [query]);
-  if (error) return <p role="alert">{error}</p>;
-  if (!file) return <ContentSkeleton layout="document" label="문서를 여는 중…"/>;
+  if (error) return <p role="alert"><UiMessage text={error}/></p>;
+  if (!file) return <ContentSkeleton layout="document" label={localizedUi("ui.opening-document")}/>;
   const path = '/api/files/' + file.id;
   const previewUrl = path + (process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' ? '/preview.md' : '/preview');
   const epub = file.name.toLowerCase().endsWith('.epub');
   return (
-    <section className="reading-room" aria-label="독서 뷰어">
+    <section className="reading-room" aria-label={localizedUi("ui.reading-viewer")}>
       <header className="reading-header">
         <h1>{file.name}</h1>
-        <a href={path} download>
-          다운로드
-        </a>
+        <a href={path} download><LocalizedUiText id="ui.download"/></a>
       </header>
       {file.replaced && (
-        <p role="status">파일이 교체되었습니다. 최신 원본을 엽니다.</p>
+        <p role="status"><LocalizedUiText id="ui.the-file-was-replaced-opening-its"/></p>
       )}
       {originalError ? <>
         <div className="original-load-error" role="alert">
-          <span>{originalError} 본문·출처에서 근거를 확인할 수 있습니다.</span>
-          <button type="button" onClick={()=>setOriginalError('')}>원문 다시 열기</button>
+          <span>{originalError} <LocalizedUiText id="ui.verify-evidence-in-text-and-sources"/></span>
+          <button type="button" onClick={()=>setOriginalError('')}><LocalizedUiText id="ui.reopen-original"/></button>
         </div>
         <DocumentSources fileId={file.id} writable={false}
           source={file.source ? {...file.source, name:file.name, fileId:file.id, path:[], end:file.source.start} as EvidenceHit : undefined}
@@ -132,7 +133,7 @@ export function ReadingRoom({
           bookmark={`cibo.md.${accountId}.${file.id}.${file.revision}`}
         />
       ) : (
-        <p role="alert">독서 뷰어는 PDF, EPUB, Markdown을 지원합니다.</p>
+        <p role="alert"><LocalizedUiText id="ui.the-reader-supports-pdf-epub-and"/></p>
       )}
     </section>
   );

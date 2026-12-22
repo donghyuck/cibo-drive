@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { LoadingStatus } from './loading-status';
 import {ScrollEdges} from './content-edges';
 import { ReaderOutline } from './reader-outline';
@@ -51,6 +52,8 @@ export function MarkdownReader({
   outlineTarget?: HTMLElement | null;
   onOpenError?: (message: string) => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const [raw, setRaw] = useState<string>();
   const [error, setError] = useState('');
   const [outline, setOutline] = useState<{ line: number; title: string }[]>([]);
@@ -154,8 +157,8 @@ export function MarkdownReader({
     }
   }
 
-  if (error) return <p role="alert">{error}</p>;
-  if (raw === undefined) return <LoadingStatus preview>Markdown을 여는 중…</LoadingStatus>;
+  if (error) return <p role="alert"><UiMessage text={error}/></p>;
+  if (raw === undefined) return <LoadingStatus preview><LocalizedUiText id="ui.opening-markdown"/></LoadingStatus>;
   const searchForm=(<form
           onSubmit={(event) => {
             event.preventDefault();
@@ -181,18 +184,18 @@ export function MarkdownReader({
         >
           <input className="plain-search-input"
             type="search"
-            aria-label="Markdown 문서 내 검색"
+            aria-label={localizedUi("ui.search-markdown-document")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <button disabled={!query.trim()} aria-label="다음 결과" title="다음 검색 결과">{compactSearch?<ChevronDown size={16}/>:'다음 결과'}</button>
+          <button disabled={!query.trim()} aria-label={localizedUi("ui.next-result")} title={localizedUi("ui.next-search-result")}>{compactSearch?<ChevronDown size={16}/>:localizedUi("ui.next-result")}</button>
           <span role="status">{searchResult}</span>
         </form>);
   return (
     <>
       <div className="reading-tools">
         {outline.length > 0 && (
-          <ReaderOutline label="Markdown 목차" target={outlineTarget}>
+          <ReaderOutline label={localizedUi("ui.markdown-contents")} target={outlineTarget}>
             {outline.map(({line,title}) => <button type="button" key={line} onClick={()=>
               body.current?.querySelector('[data-first-line="'+line+'"]')?.scrollIntoView({block:'start'})
             }>{title}</button>)}
@@ -201,7 +204,7 @@ export function MarkdownReader({
         {compactSearch ? outlineTarget && <ReaderSearchMenu target={outlineTarget} onClose={()=>{result.current?.removeAttribute('data-search-hit');result.current=null;setSearchResult('')}}>{searchForm}</ReaderSearchMenu> : searchForm}
         {source?.text && (
           <details>
-            <summary>인용 구절</summary>
+            <summary><LocalizedUiText id="ui.quoted-passage"/></summary>
             <p>
               <CitedText
                 text={source.fullText}

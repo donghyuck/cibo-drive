@@ -1,3 +1,4 @@
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { api } from './drive-api';
@@ -176,6 +177,8 @@ export function GoogleProgress({
   task: GoogleTask;
   offline: boolean;
 }) {
+  const {t:localizedUi,language}=useUiLocale();
+
   const [now, tick] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => tick(Date.now()), 1000);
@@ -191,18 +194,18 @@ export function GoogleProgress({
       <div className="svn-mini-head">
         <strong aria-live="polite">
           <LoaderCircle size={15} />
-          {offline ? '진행 상황 재연결 중' : phases[task.phase]}
+          {offline ? localizedUi("ui.reconnecting-to-progress") : phases[task.phase]}
         </strong>
         <span>
           {completed} / {total} · {Math.floor((100 * completed) / total)}%
         </span>
       </div>
-      <progress aria-label="동기화 진행률" value={completed} max={total} />
+      <progress aria-label={localizedUi("ui.sync-progress")} value={completed} max={total} />
       <div className="svn-mini-step">
-        <span>{failed ? '확인 필요 ' + failed + '개' : '동기화 중'}</span>
+        <span>{failed ? localizedUi("ui.review-needed-2") + failed + localizedUi("ui.items-2") : localizedUi("ui.syncing")}</span>
         <span title={current?.path}>
           {current?.action === 'restore'
-            ? '복구본 만들기'
+            ? localizedUi("ui.create-restored-copy")
             : current?.path.split('/').at(-1)}
         </span>
         <time>
@@ -222,6 +225,8 @@ export function GoogleTaskNotice({
   open: () => void;
   dismiss: () => void;
 }) {
+  const {t:localizedUi,language}=useUiLocale();
+
   const success = task.results.filter((r) => r.ok).length;
   const done = task.status === 'done';
   const title = done
@@ -235,18 +240,15 @@ export function GoogleTaskNotice({
     <div className="google-task-notice" data-tone={done ? 'receive' : 'check'}>
       <strong role="status">
         {done ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-        {title} · {success} / {task.choices.length}개 성공
-      </strong>
+        {title} · {success} / {task.choices.length}<LocalizedUiText id="ui.items-succeeded" englishLeadingSpace/></strong>
       {task.finished && (
-        <time>{new Date(task.finished).toLocaleTimeString('ko-KR')}</time>
+        <time>{new Date(task.finished).toLocaleTimeString(language)}</time>
       )}
-      <button type="button" onClick={open}>
-        결과 보기
-      </button>
+      <button type="button" onClick={open}><LocalizedUiText id="ui.view-results"/></button>
       <button
         type="button"
         className="svn-refresh"
-        aria-label="동기화 알림 닫기"
+        aria-label={localizedUi("ui.close-sync-notification")}
         onClick={dismiss}
       >
         <X size={14} />

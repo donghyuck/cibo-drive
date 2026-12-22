@@ -1,3 +1,4 @@
+import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, LanguageSelector, useDriveLocale } from './drive-language';
 import {MyboxIcon} from './mybox';
 import {GoogleDriveLogo} from './google-drive-logo';
 import { LoadingImage } from './loading-image';
@@ -5,7 +6,6 @@ import { LoadingImage } from './loading-image';
 import {locations,designPreview} from '../design-preview/locations';
 import type {PersonalHomeRoot} from '../design-preview/drive-workspace';
 import type { StorageRoot } from './storage-settings';
-import { useDriveLocale } from './drive-language';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ArrowUpRight,
@@ -141,6 +141,8 @@ const maxWidth = 420;
 const clampWidth = (width: number) => Math.max(minWidth, Math.min(maxWidth, width));
 
 export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots, personalRoots=[], currentRoot, onRoot, onNavigate, onPlugins, onSettings, onLogout, switchingTeam, onTeam }: SidebarProps) {
+  const {t:localizedUi}=useUiLocale();
+
   const [compact, setCompact] = useState(false);
   const [width, setWidth] = useState(initialWidth);
   const [open, setOpen] = useState(false);
@@ -288,7 +290,7 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
         <Cloud aria-hidden="true" /><span>{label('드라이브','Drive')}</span>
       </button>
       {showChildren && (canSearch || canUsePersonal) && <button type="button" className="drive-nav-disclosure"
-        aria-expanded={driveExpanded} aria-label={driveExpanded?'드라이브 목록 접기':'드라이브 목록 펼치기'}
+        aria-expanded={driveExpanded} aria-label={driveExpanded?localizedUi("ui.collapse-drive-list"):localizedUi("ui.expand-drive-list")}
         onClick={()=>setDriveExpanded(!driveExpanded)}><ChevronRight size={15}/></button>}
       </div>
       {showChildren && driveExpanded && (roots.length > 0 || canSearch || canUsePersonal) && <div className="drive-nav-children"
@@ -299,9 +301,9 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
           aria-current={view === 'keywords' ? 'page' : undefined} onClick={() => select(() => onNavigate('keywords'))}>
           <Tags aria-hidden="true" /><span>{label('키워드 검색','Keyword search')}</span>
         </button>}
-      {canUsePersonal && <button aria-label="플러그인" title="플러그인"
+      {canUsePersonal && <button aria-label={localizedUi("ui.plugins")} title={localizedUi("ui.plugins")}
         aria-current={view==='plugins'?'page':undefined} onClick={()=>select(onPlugins)}>
-        <Plug aria-hidden="true"/><span>플러그인</span>
+        <Plug aria-hidden="true"/><span><LocalizedUiText id="ui.plugins"/></span>
       </button>}
     </nav>
   );
@@ -327,6 +329,7 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
             {compact ? <PanelLeftOpen /> : <PanelLeftClose />}
           </button>
         </div>
+        <div className="rail-language"><LanguageSelector compact={compact}/></div>
         {navigation(!compact)}
         {compact && <div id="compact-drive-popup" className="ux-float" popover="auto" ref={popup}
           onToggle={event=>setPopupOpen(event.currentTarget.matches(':popover-open'))}
@@ -359,7 +362,7 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
       <header className="mobile-bar">
         <button className="rail-toggle" aria-label={label('메뉴 열기','Open menu')} aria-controls="mobile-sidebar" aria-expanded={open}
           onClick={() => { drawer.current?.showModal(); setOpen(true); }}><Menu /></button>
-        <span className="product-wordmark"><LoadingImage src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
+        <span className="product-wordmark"><LoadingImage src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span><LanguageSelector compact/>
       </header>
       <dialog id="mobile-sidebar" className="drawer rail" ref={drawer} aria-label={label('사이드바','Sidebar')}
         onClose={() => setOpen(false)} onClick={event => {

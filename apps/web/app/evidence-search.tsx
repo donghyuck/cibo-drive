@@ -1,7 +1,7 @@
+import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import { LoadingImage } from './loading-image';
 import knowledgeWelcome from './search-cibo.webp';
 import type { StorageRoot } from './storage-settings';
-import { useDriveLocale } from './drive-language';
 import { EvidenceTranslation } from './evidence-translation';
 import { ContentSkeleton } from './content-skeleton';
 import { WorkspaceHero } from './workspace-hero';
@@ -62,6 +62,8 @@ export function EvidenceSearch({
   initialProject?:string;
   open: (hit: EvidenceHit) => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const {label} = useDriveLocale();
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -244,16 +246,15 @@ export function EvidenceSearch({
           />
           <div className="composer-controls">
             <div className="evidence-filter-triggers">
-               {designPreview && <details className="ux-scope"><summary>검색 범위 · {scopeLabel} <ChevronDown size={13}/></summary><div>{scopeFolder && <label><input type="checkbox" checked={scopeIds.includes(scopeFolder.id)} onChange={e=>setScopeIds(e.target.checked?[...scopeIds,scopeFolder.id]:scopeIds.filter(id=>id!==scopeFolder.id))}/>{scopeFolder.name} 폴더</label>}{[false,true].map(personal=><section key={String(personal)}><strong>{personal?'개인 저장소':'팀 저장소'}</strong>{locations().filter(r=>r.personal===personal).map(r=><label key={r.id}><input type="checkbox" checked={scopeIds.includes(r.id)} onChange={e=>setScopeIds(e.target.checked?[...scopeIds,r.id]:scopeIds.filter(id=>id!==r.id))}/>{r.name}</label>)}</section>)}<button type="button" onClick={e=>e.currentTarget.closest('details')?.removeAttribute('open')}>완료</button></div></details>}
+               {designPreview && <details className="ux-scope"><summary><LocalizedUiText id="ui.search-scope"/> {scopeLabel} <ChevronDown size={13}/></summary><div>{scopeFolder && <label><input type="checkbox" checked={scopeIds.includes(scopeFolder.id)} onChange={e=>setScopeIds(e.target.checked?[...scopeIds,scopeFolder.id]:scopeIds.filter(id=>id!==scopeFolder.id))}/>{scopeFolder.name} <LocalizedUiText id="ui.folder"/></label>}{[false,true].map(personal=><section key={String(personal)}><strong>{personal?localizedUi("ui.personal-storage"):localizedUi("ui.team-storage")}</strong>{locations().filter(r=>r.personal===personal).map(r=><label key={r.id}><input type="checkbox" checked={scopeIds.includes(r.id)} onChange={e=>setScopeIds(e.target.checked?[...scopeIds,r.id]:scopeIds.filter(id=>id!==r.id))}/>{r.name}</label>)}</section>)}<button type="button" onClick={e=>e.currentTarget.closest('details')?.removeAttribute('open')}><LocalizedUiText id="ui.done"/></button></div></details>}
               {!designPreview && roots.length > 1 && <select aria-label={label('검색 저장소','Search storage')} value={rootId}
                 onChange={e => setRootId(e.target.value)}>
                 <option value="">{label('모든 저장소','All storage roots')}</option>
                 {roots.map(root => <option key={root.id} value={root.id}>{root.name}</option>)}
               </select>}
-              {designPreview && <button type="button" className="evidence-filter-toggle" aria-expanded={advanced} onClick={()=>{setAdvanced(!advanced);setKeywordsOpen(false);}}>검색 옵션</button>}
-              {designPreview && advanced && selectedLocations.some(location=>location.personal) && <label className="evidence-demo-mode">OneDrive 응답 데모
-                <select value={demo} onChange={event=>setDemo(event.target.value as typeof demo)}>
-                  <option value="normal">정상</option><option value="slow">지연</option><option value="fail">실패</option>
+              {designPreview && <button type="button" className="evidence-filter-toggle" aria-expanded={advanced} onClick={()=>{setAdvanced(!advanced);setKeywordsOpen(false);}}><LocalizedUiText id="ui.search-options"/></button>}
+              {designPreview && advanced && selectedLocations.some(location=>location.personal) && <label className="evidence-demo-mode"><LocalizedUiText id="ui.onedrive-response-demo"/><select value={demo} onChange={event=>setDemo(event.target.value as typeof demo)}>
+                  <option value="normal"><LocalizedUiText id="ui.normal"/></option><option value="slow"><LocalizedUiText id="ui.delayed"/></option><option value="fail"><LocalizedUiText id="ui.failed"/></option>
                 </select>
               </label>}
               {(!designPreview || advanced) && <>              <button type="button" className="evidence-filter-toggle" aria-pressed={compare}
@@ -289,13 +290,15 @@ export function EvidenceSearch({
             <input className="plain-search-input" aria-label={label('검색 프로젝트','Search project')} placeholder={label('프로젝트 이름','Project name')} value={project} maxLength={80} onChange={e=>setProject(e.target.value)}/>
           </div>
         </div>
-        {designPreview && !started && <button type="button" className="ux-example" onClick={e=>void search(e,'검수 기준을 비교해줘')}>예시 질문 · 검수 기준을 비교해줘</button>}
+        {designPreview && !started && <button type="button" className="ux-example" onClick={e=>void search(e,'검수 기준을 비교해줘')}><LocalizedUiText id="ui.example-question-compare-the-acceptance-criteria"/></button>}
       </form>
     </section>
   );
 }
 
 function FederatedSources({question,batches,open,busy}: {question:string;batches:SourceBatch[];open:(hit:EvidenceHit)=>void;busy:boolean}) {
+  const {t:localizedUi}=useUiLocale();
+
   const oneDrive=batches.find(batch=>batch.name==='OneDrive');
   const team=batches.find(batch=>batch.name==='팀 문서');
   const compared=batches.flatMap(batch=>batch.books ?? []);
@@ -303,18 +306,18 @@ function FederatedSources({question,batches,open,busy}: {question:string;batches
   const firstPerSource=batches.flatMap(batch=>batch.books?.slice(0,1) ?? []);
   const leaders=firstPerSource.length>1 ? firstPerSource : byRoot.length>1 ? byRoot.slice(0,2) : [];
   return <>
-    {oneDrive?.state==='pending' && team?.state==='done' && <p role="status" className="evidence-source-progress">팀 문서 결과 표시됨 · OneDrive 확인 중</p>}
-    {leaders.length>0 && <section aria-label="저장소별 주요 근거"><h4>저장소별 주요 근거</h4><ComparisonSources books={leaders} paired /></section>}
+    {oneDrive?.state==='pending' && team?.state==='done' && <p role="status" className="evidence-source-progress"><LocalizedUiText id="ui.team-results-shown-checking-onedrive"/></p>}
+    {leaders.length>0 && <section aria-label={localizedUi("ui.key-evidence-by-storage")}><h4><LocalizedUiText id="ui.key-evidence-by-storage"/></h4><ComparisonSources books={leaders} paired /></section>}
     <div className="evidence-federated" data-multiple={batches.length>1}>
       {batches.map(batch=><section key={batch.name}>
         <h4>{batch.name}</h4>
-        {batch.state==='pending' ? <div className="evidence-pending-card"><ContentSkeleton layout="evidence" count={1} label={batch.name+' 확인 중'}/></div> :
+        {batch.state==='pending' ? <div className="evidence-pending-card"><ContentSkeleton layout="evidence" count={1} label={batch.name+localizedUi("ui.checking")}/></div> :
           batch.state==='failed' ? <div className="evidence-source-error">
-            <span role="status">{batch.name} 응답 실패</span>
-            <button type="button" disabled={busy} onClick={batch.retry}>다시 시도</button>
-          </div> : batch.state==='cancelled' ? <p role="status">검색 중단</p> :
+            <span role="status">{batch.name} <LocalizedUiText id="ui.response-failed"/></span>
+            <button type="button" disabled={busy} onClick={batch.retry}><LocalizedUiText id="ui.try-again"/></button>
+          </div> : batch.state==='cancelled' ? <p role="status"><LocalizedUiText id="ui.stop-search"/></p> :
           batch.books ? <ComparisonSources books={batch.books.filter(book=>!leaders.some(item=>item.fileId===book.fileId))} hideEmpty={leaders.length>0} /> :
-          batch.groups?.length ? <EvidenceSources groups={batch.groups} open={open}/> : <p>일치하는 근거가 없습니다.</p>}
+          batch.groups?.length ? <EvidenceSources groups={batch.groups} open={open}/> : <p><LocalizedUiText id="ui.no-matching-evidence"/></p>}
       </section>)}
     </div>
     <AgentSelection question={question} ids={batches.flatMap(batch=>batch.books?.map(book=>book.fileId) ?? batch.groups?.flat().map(hit=>hit.fileId) ?? [])}/>

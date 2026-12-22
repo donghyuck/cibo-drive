@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText } from './drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { post } from './drive-api';
 
@@ -59,22 +60,18 @@ export function MoveConfirmation({
           void submit();
         }}
       >
-        <h2 id="move-title">항목을 이동할까요?</h2>
+        <h2 id="move-title"><LocalizedUiText id="ui.move-the-items"/></h2>
         <p className="item-context">{move.item.name}</p>
         <dl>
-          <dt>현재 위치</dt>
+          <dt><LocalizedUiText id="ui.current-location"/></dt>
           <dd>{move.source.path}</dd>
-          <dt>이동할 위치</dt>
+          <dt><LocalizedUiText id="ui.destination"/></dt>
           <dd>{move.destination.path}</dd>
         </dl>
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert"><UiMessage text={error}/></p>}
         <footer>
-          <button type="button" autoFocus disabled={busy} onClick={cancel}>
-            취소
-          </button>
-          <button type="submit" disabled={busy} className="primary">
-            이동 확인
-          </button>
+          <button type="button" autoFocus disabled={busy} onClick={cancel}><LocalizedUiText id="ui.cancel"/></button>
+          <button type="submit" disabled={busy} className="primary"><LocalizedUiText id="ui.confirm-move"/></button>
         </footer>
       </form>
     </dialog>

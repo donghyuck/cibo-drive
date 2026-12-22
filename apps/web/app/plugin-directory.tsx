@@ -1,7 +1,7 @@
+import { UiMessage, useDriveLocale } from './drive-language';
 import { Check, ChevronDown, ChevronRight, CircleMinus, Ellipsis, ExternalLink, LoaderCircle, Plus, Search, Settings, X } from 'lucide-react';
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { OperationNoticeContext } from './operation-toast';
-import { useDriveLocale } from './drive-language';
 import { PreviewCloseButton } from './preview-close-button';
 import { WorkspaceHero } from './workspace-hero';
 
@@ -290,7 +290,7 @@ export function PluginDirectoryEmpty({ message, action, onAction }: {
   onAction: () => void;
 }) {
   return <div className="plugin-directory-empty">
-    <p role="status">{message}</p>
+    <p role="status"><UiMessage text={message}/></p>
     <button type="button" onClick={onAction}>{action}</button>
   </div>;
 }

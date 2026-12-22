@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRightLeft, Pencil, Trash2, X } from 'lucide-react';
 import { api, post } from './drive-api';
@@ -45,6 +46,8 @@ export function EntryTools({
   close: () => void;
   changed: (action: Action) => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const ref = useRef<HTMLDialogElement>(null);
   const [action, setAction] = useState<Action>(
     restore ? 'restore' : (initialAction ?? (moveFrom ? 'move' : 'rename')),
@@ -136,15 +139,15 @@ export function EntryTools({
             {action === 'disconnect'
               ? titles.disconnect
               : restore
-                ? '휴지통에서 복원'
+                ? localizedUi("ui.restore-from-trash")
                 : moveFrom
-                  ? '폴더로 이동'
-                  : '항목 관리'}
+                  ? localizedUi("ui.move-to-folder")
+                  : localizedUi("ui.manage-items-2")}
           </h2>
           <button
             className="icon"
             type="button"
-            aria-label="닫기"
+            aria-label={localizedUi("ui.close")}
             disabled={busy}
             onClick={close}
           >
@@ -156,7 +159,7 @@ export function EntryTools({
           <div
             className="entry-actions segmented-control"
             role="group"
-            aria-label="항목 관리 방식"
+            aria-label={localizedUi("ui.manage-items")}
           >
             {(['rename', 'move', 'trash'] as const).map((a) => (
               <button
@@ -176,14 +179,14 @@ export function EntryTools({
                 ) : (
                   <Trash2 />
                 )}
-                {a === 'trash' ? '휴지통' : titles[a]}
+                {a === 'trash' ? localizedUi("ui.trash") : titles[a]}
               </button>
             ))}
           </div>
         )}
         {(action === 'rename' || action === 'restore') && (
           <label>
-            {restore ? '복원할 이름' : '새 이름'}
+            {restore ? localizedUi("ui.name-to-restore") : localizedUi("ui.new-name")}
             <input
               required
               maxLength={200}
@@ -193,33 +196,27 @@ export function EntryTools({
           </label>
         )}
         {action === 'move' && (
-          <label>
-            대상 폴더
-            <select
+          <label><LocalizedUiText id="ui.destination-folder"/><select
               className="form-select"
               required
               value={parent}
               onChange={(e) => setParent(e.target.value)}
             >
-              <option value="">폴더 선택</option>
+              <option value=""><LocalizedUiText id="ui.choose-folder"/></option>
               {folders
                 .filter((f) => f.id !== moveFrom)
                 .map((f) => (
                   <option key={f.id} value={f.id}>
-                    {f.path.join(' / ')} · 하위 포함 파일 {f.file_count}개
-                  </option>
+                    {f.path.join(' / ')} <LocalizedUiText id="ui.files-including-descendants"/> {f.file_count}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></option>
                 ))}
             </select>
           </label>
         )}
         {restore && item.svn && (
-          <p>
-            복원하면 기존 SVN 연결 설정을 다시 사용할 수 있습니다. 동기화는
-            자동으로 실행되지 않습니다.
-          </p>
+          <p><LocalizedUiText id="ui.restoring-lets-you-reuse-existing-svn"/></p>
         )}
         {check && !impact && !error && (
-          <p role="status">폴더와 SVN 연결을 확인하고 있습니다…</p>
+          <p role="status"><LocalizedUiText id="ui.checking-folder-and-svn-connection"/></p>
         )}
         {check &&
           impact &&
@@ -227,44 +224,36 @@ export function EntryTools({
             <section className="svn-impact">
               <strong>
                 {action === 'disconnect'
-                  ? '이 폴더의 SVN 연결을 해제할까요?'
+                  ? localizedUi("ui.disconnect-this-folder-from-svn")
                   : impact.linked
-                    ? 'SVN에 연결된 폴더입니다.'
-                    : '하위에 SVN 연결 폴더가 있습니다.'}
+                    ? localizedUi("ui.this-folder-is-linked-to-svn")
+                    : localizedUi("ui.contains-svn-linked-subfolders")}
               </strong>
-              <p>
-                하위 폴더 {impact.folders.toLocaleString()}개 · 파일{' '}
-                {impact.files.toLocaleString()}개
-              </p>
+              <p><LocalizedUiText id="ui.subfolders"/> {impact.folders.toLocaleString()}<LocalizedUiText id="ui.items-files" englishLeadingSpace/>{' '}
+                {impact.files.toLocaleString()}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></p>
               <p>
                 {action === 'disconnect'
-                  ? '드라이브의 폴더와 파일, 버전은 유지됩니다. 이 폴더의 연결 설정과 동기화 기준만 삭제됩니다.'
-                  : `이 폴더와 하위 항목을 휴지통으로 이동합니다. 복원할 때까지 SVN 동기화가 중지되며 연결 설정은 유지됩니다.`}
+                  ? localizedUi("ui.folders-files-and-versions-are-retained")
+                  : localizedUi("ui.move-this-folder-and-descendants-to")}
               </p>
-              <p>SVN 저장소의 원본은 변경되지 않습니다.</p>
+              <p><LocalizedUiText id="ui.originals-in-the-svn-repository-are"/></p>
               {impact.busy && (
-                <p role="alert">
-                  진행 중이거나 결과가 확인되지 않은 커밋을 먼저 확인하세요.
-                </p>
+                <p role="alert"><LocalizedUiText id="ui.first-check-commits-that-are-in"/></p>
               )}
               {action === 'disconnect' && !impact.canDisconnect && (
-                <p role="alert">연결 상태와 해제 권한을 다시 확인하세요.</p>
+                <p role="alert"><LocalizedUiText id="ui.check-the-connection-status-and-disconnect"/></p>
               )}
             </section>
           )}
         {action === 'trash' && (!item.folder || impact?.connections === 0) && (
           <p>
             {item.folder
-              ? '이 폴더와 하위 항목을 휴지통으로 이동합니다.'
-              : '이 파일을 휴지통으로 이동합니다.'}{' '}
-            복원하기 전까지 기존 링크로 열 수 없습니다.
-          </p>
+              ? localizedUi("ui.move-this-folder-and-descendants-to-2")
+              : localizedUi("ui.move-this-file-to-trash")}{' '}<LocalizedUiText id="ui.existing-links-cannot-open-this-item"/></p>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert"><UiMessage text={error}/></p>}
         <footer>
-          <button type="button" disabled={busy} onClick={close}>
-            취소
-          </button>
+          <button type="button" disabled={busy} onClick={close}><LocalizedUiText id="ui.cancel"/></button>
           <button
             className="primary"
             disabled={

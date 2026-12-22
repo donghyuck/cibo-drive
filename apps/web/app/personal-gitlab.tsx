@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { SettingSwitch } from './setting-switch';
 import { useEffect, useState } from 'react';
 import {
@@ -51,6 +52,8 @@ const sections = {
 };
 type Row = Record<string, string | number | boolean>;
 function Explorer({ project }: { project: Project }) {
+  const {t:localizedUi}=useUiLocale();
+
   const [tab, select] = useState('tree'),
     [ref, branch] = useState(''),
     [q, search] = useState('');
@@ -122,23 +125,22 @@ function Explorer({ project }: { project: Project }) {
         {['tree', 'search', 'commits'].includes(tab) && (
           <>
             <input
-              placeholder="기본 브랜치"
-              aria-label="브랜치 또는 SHA"
+              placeholder={localizedUi("ui.default-branch")}
+              aria-label={localizedUi("ui.branch-or-sha")}
               value={ref}
               onChange={(e) => branch(e.target.value)}
             />
             {tab === 'search' && (
               <input
                 required
-                placeholder="코드 검색어"
-                aria-label="코드 검색어"
+                placeholder={localizedUi("ui.code-search-query")}
+                aria-label={localizedUi("ui.code-search-query")}
                 value={q}
                 onChange={(e) => search(e.target.value)}
               />
             )}
             <button type="submit">
-              <Search size={15} /> 조회
-            </button>
+              <Search size={15} /> <LocalizedUiText id="ui.view"/></button>
           </>
         )}
       </form>
@@ -156,22 +158,22 @@ function Explorer({ project }: { project: Project }) {
               } else go(tab, tab === 'search' ? { query: q } : {});
             }}
           >
-            {tab === 'tree' ? '상위 폴더' : '목록'}
+            {tab === 'tree' ? localizedUi("ui.parent-folder") : localizedUi("ui.list")}
           </button>
           <small>{route.path || route.sha || ''}</small>
         </div>
       )}
       {error ? (
-        <p role="alert">{error}</p>
+        <p role="alert"><UiMessage text={error}/></p>
       ) : !result ? (
         <p role="status">
           {route.kind === 'search' && !route.query
-            ? '검색어를 입력하세요.'
-            : '조회 중…'}
+            ? localizedUi("ui.enter-a-search-query")
+            : localizedUi("ui.loading-2")}
         </p>
       ) : (
         <>
-          {!result.items.length && <p>조회된 항목이 없습니다.</p>}
+          {!result.items.length && <p><LocalizedUiText id="ui.no-items-found"/></p>}
           <div className="gl-results">
             {result.items.map((row, i) => {
               const title = String(
@@ -221,7 +223,7 @@ function Explorer({ project }: { project: Project }) {
                     <pre>{String(row.text)}</pre>
                   ) : null}
                   {(row.truncated || row.collapsed || row.too_large) && (
-                    <small>일부 내용이 생략되었습니다.</small>
+                    <small><LocalizedUiText id="ui.some-content-has-been-omitted"/></small>
                   )}
                 </div>
               );
@@ -233,16 +235,12 @@ function Explorer({ project }: { project: Project }) {
                 onClick={() =>
                   setRoute({ ...route, page: Number(route.page) - 1 })
                 }
-              >
-                이전
-              </button>
+              ><LocalizedUiText id="ui.previous"/></button>
             )}
             {result.nextPage && (
               <button
                 onClick={() => setRoute({ ...route, page: result.nextPage! })}
-              >
-                다음
-              </button>
+              ><LocalizedUiText id="ui.next"/></button>
             )}
           </div>
         </>
@@ -263,6 +261,8 @@ export function PersonalGitLab({
   back: () => void;
   browse: () => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const [data, set] = useState<Catalog>(),
     [error, fail] = useState(''),
     [busy, wait] = useState(false),
@@ -350,16 +350,13 @@ export function PersonalGitLab({
   }
   return (
     <section aria-label="GitLab" className="plugin-directory-group gl-plugin">
-      {error && !editing && <p role="alert">{error}</p>}
+      {error && !editing && <p role="alert"><UiMessage text={error}/></p>}
       {data && tab === 'browse' && (
         <article className="plugin-card">
           {icon}
           <div>
             <strong>GitLab</strong>
-            <p>
-              프로젝트에 공통 라벨을 붙이고 코드, 변경 이력, 이슈와 MR을 읽기
-              전용으로 조회합니다.
-            </p>
+            <p><LocalizedUiText id="ui.attach-shared-labels-to-projects-and"/></p>
           </div>
           <div className="plugin-actions">
             {data.configured ? (
@@ -388,7 +385,7 @@ export function PersonalGitLab({
                 }))}
               />
             ) : (
-              <small>서버 설정 필요</small>
+              <small><LocalizedUiText id="ui.server-configuration-required"/></small>
             )}
           </div>
         </article>
@@ -413,14 +410,14 @@ export function PersonalGitLab({
           ))
         ) : (
           <PluginDirectoryEmpty
-            message="연결된 GitLab 계정이 없습니다."
-            action="GitLab 둘러보기"
+            message={localizedUi("ui.no-gitlab-account-connected")}
+            action={localizedUi("ui.browse-gitlab")}
             onAction={browse}
           />
         ))}
       {editing && data && (
         <PluginConnectDialog
-          title="GitLab 연결"
+          title={localizedUi("ui.connect-gitlab")}
           icon={icon}
           busy={busy}
           onClose={() => {
@@ -444,15 +441,10 @@ export function PersonalGitLab({
               });
             }}
           >
-            <p>
-              개인 액세스 토큰에 read_api 권한만 부여하세요. 같은 서버와 계정을
-              다시 등록하면 토큰만 교체됩니다.
-            </p>
-            <ol className="connection-howto"><li>아래 목록에서 회사에서 사용하는 GitLab 서버를 선택하세요. 주소가 없다면 관리자에게 등록을 요청하세요.</li><li>해당 GitLab에 로그인하고 프로필 설정의 Access tokens 메뉴에서 개인 액세스 토큰을 생성하세요. 이름은 Cibo Drive, 권한은 read_api를 선택하고 만료일을 지정하세요.</li><li>생성한 토큰을 복사해 아래에 붙여 넣고 연결한 뒤 사용할 프로젝트를 추가하세요.</li></ol>
-            <p>{data.origins.filter(origin=>origin.startsWith('https://')).map(origin=><span key={origin}><a href={origin} target="_blank" rel="noopener noreferrer">{origin} ↗</a> · </span>)}<a href="https://docs.gitlab.com/user/profile/personal_access_tokens/" target="_blank" rel="noopener noreferrer">GitLab 공식 토큰 발급 안내</a></p>
-            <label>
-              서버
-              <select
+            <p><LocalizedUiText id="ui.grant-only-read-api-permission-to"/></p>
+            <ol className="connection-howto"><li><LocalizedUiText id="ui.select-your-company-s-gitlab-server"/></li><li><LocalizedUiText id="ui.sign-in-to-that-gitlab-server"/></li><li><LocalizedUiText id="ui.copy-the-generated-token-into-the"/></li></ol>
+            <p>{data.origins.filter(origin=>origin.startsWith('https://')).map(origin=><span key={origin}><a href={origin} target="_blank" rel="noopener noreferrer">{origin} ↗</a> · </span>)}<a href="https://docs.gitlab.com/user/profile/personal_access_tokens/" target="_blank" rel="noopener noreferrer"><LocalizedUiText id="ui.official-gitlab-token-guide"/></a></p>
+            <label><LocalizedUiText id="ui.server"/><select
                 name="origin"
                 disabled={busy}
                 onChange={() => {
@@ -479,11 +471,9 @@ export function PersonalGitLab({
                 });
               }}
             >
-              {reachable ? '서버 응답 확인됨' : '토큰 없이 서버 연결 확인'}
+              {reachable ? localizedUi("ui.server-response-verified") : localizedUi("ui.check-server-connection-without-token")}
             </button>
-            <label>
-              개인 액세스 토큰
-              <input
+            <label><LocalizedUiText id="ui.personal-access-token"/><input
                 required
                 type="password"
                 name="token"
@@ -492,9 +482,9 @@ export function PersonalGitLab({
                 maxLength={512}
               />
             </label>
-            {error && <p role="alert">{error}</p>}
+            {error && <p role="alert"><UiMessage text={error}/></p>}
             <button className="plugin-connect-primary" disabled={busy}>
-              {busy ? '계정 확인 중…' : '확인 후 연결'}
+              {busy ? localizedUi("ui.checking-account") : localizedUi("ui.verify-and-connect")}
             </button>
           </form>
         </PluginConnectDialog>
@@ -516,11 +506,9 @@ export function PersonalGitLab({
                 )
                   void run(() => remove(account.id));
               }}
-            >
-              계정 연결 해제
-            </button>
+            ><LocalizedUiText id="ui.disconnect-account"/></button>
           </div>
-          <h3>프로젝트 추가</h3>
+          <h3><LocalizedUiText id="ui.add-project"/></h3>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -528,7 +516,7 @@ export function PersonalGitLab({
             }}
           >
             <select
-              aria-label="탐색 대상"
+              aria-label={localizedUi("ui.browse-target")}
               value={groups ? 'groups' : 'projects'}
               onChange={(e) => {
                 groupMode(e.target.value === 'groups');
@@ -537,8 +525,8 @@ export function PersonalGitLab({
                 show(undefined);
               }}
             >
-              <option value="projects">내 프로젝트</option>
-              <option value="groups">그룹</option>
+              <option value="projects"><LocalizedUiText id="ui.my-projects"/></option>
+              <option value="groups"><LocalizedUiText id="ui.groups"/></option>
             </select>
             {group && (
               <button
@@ -555,16 +543,15 @@ export function PersonalGitLab({
             <input
               value={query}
               onChange={(e) => search(e.target.value)}
-              aria-label="GitLab 검색"
-              placeholder="이름 또는 경로"
+              aria-label={localizedUi("ui.search-gitlab")}
+              placeholder={localizedUi("ui.name-or-path")}
             />
             <button disabled={busy}>
-              <Search size={15} /> 찾기
-            </button>
+              <Search size={15} /> <LocalizedUiText id="ui.find"/></button>
           </form>
           {hits && (
             <div className="gl-results">
-              {!hits.items.length && <p>검색 결과가 없습니다.</p>}
+              {!hits.items.length && <p><LocalizedUiText id="ui.no-search-results"/></p>}
               {hits.items.map((h) => {
                 const already = linked.some(
                   (p) => p.projectId === String(h.id),
@@ -587,9 +574,7 @@ export function PersonalGitLab({
                             ),
                           );
                         }}
-                      >
-                        프로젝트 보기
-                      </button>
+                      ><LocalizedUiText id="ui.view-project"/></button>
                     ) : (
                       <button
                         disabled={busy || already}
@@ -605,7 +590,7 @@ export function PersonalGitLab({
                         }
                       >
                         <Plus size={14} />
-                        {already ? '연결됨' : '프로젝트 연결'}
+                        {already ? localizedUi("ui.connected") : localizedUi("ui.connect-project")}
                       </button>
                     )}
                   </div>
@@ -615,41 +600,35 @@ export function PersonalGitLab({
                 <button
                   disabled={busy}
                   onClick={() => discover(hits.nextPage!)}
-                >
-                  다음 결과
-                </button>
+                ><LocalizedUiText id="ui.next-result"/></button>
               )}
             </div>
           )}
-          <h3>연결한 프로젝트 · {linked.length}개</h3>
+          <h3><LocalizedUiText id="ui.connected-projects"/> {linked.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></h3>
           {!linked.length && (
-            <p>
-              그룹이나 프로젝트를 찾아 연결하세요. 에이전트 조회는 기본적으로
-              꺼져 있습니다.
-            </p>
+            <p><LocalizedUiText id="ui.find-and-connect-groups-or-projects"/></p>
           )}
           {linked.map((p) => (
             <div className="gl-project" key={p.bindingId}>
               <div className="gl-line">
                 <strong className="gl-path"><GitBranch size={16}/>{p.path}</strong>
                 <button type="button" aria-haspopup="dialog" onClick={()=>open(p.bindingId)}>
-                  <Search size={16}/>프로젝트 조회
-                </button>
+                  <Search size={16}/><LocalizedUiText id="ui.browse-project"/></button>
                 <button type="button" aria-expanded={editingLabels===p.bindingId}
                   disabled={busy} onClick={()=>{setLabelQuery('');setEditingLabels(editingLabels===p.bindingId?undefined:p.bindingId)}}>
-                  <Tags size={16}/>{editingLabels===p.bindingId?'라벨 닫기':p.labels.length?'라벨 변경':'라벨 지정'}
+                  <Tags size={16}/>{editingLabels===p.bindingId?localizedUi("ui.close-labels"):p.labels.length?localizedUi("ui.change-labels"):localizedUi("ui.assign-labels")}
                 </button>
               </div>
               <div className="gl-tabs gl-assigned">
                 {data.labels.filter(l=>p.labels.includes(l.id)).map(l=>
                   <button type="button" key={l.id} onClick={()=>{setLabelQuery('');setEditingLabels(p.bindingId)}}><Tags size={14}/>{l.name}</button>)}
-                {!p.labels.length && <small>기존 프로젝트 폴더와 같은 공통 라벨을 지정해 자료를 함께 찾으세요.</small>}
+                {!p.labels.length && <small><LocalizedUiText id="ui.assign-the-same-shared-labels-as"/></small>}
               </div>
               {editingLabels===p.bindingId && <div className="gl-label-picker">
-                <small>같은 라벨을 지정한 드라이브 자료와 연결됩니다. 선택하거나 해제하면 바로 저장됩니다.</small>
+                <small><LocalizedUiText id="ui.links-to-drive-materials-with-the"/></small>
                 {data.labels.length ? <>
-                  <input type="search" placeholder="라벨 이름 또는 별칭 검색" aria-label="공통 라벨 검색" value={labelQuery} onChange={e=>setLabelQuery(e.target.value)}/>
-                  <div className="gl-tabs" aria-label="공통 라벨">
+                  <input type="search" placeholder={localizedUi("ui.search-label-names-or-aliases")} aria-label={localizedUi("ui.search-shared-labels")} value={labelQuery} onChange={e=>setLabelQuery(e.target.value)}/>
+                  <div className="gl-tabs" aria-label={localizedUi("ui.shared-labels")}>
                     {matches.map(l=>{
                       const assigned=p.labels.includes(l.id);
                       return <button type="button" key={l.id} disabled={busy} aria-pressed={assigned}
@@ -657,14 +636,14 @@ export function PersonalGitLab({
                         {assigned && <span aria-hidden="true">✓</span>}{l.name}
                       </button>
                     })}
-                    {!matches.length&& <small>일치하는 라벨이 없습니다.</small>}
+                    {!matches.length&& <small><LocalizedUiText id="ui.no-matching-labels"/></small>}
                   </div>
-                </>:<small>드라이브에서 프로젝트 폴더를 선택하고 라벨 메뉴에서 공통 라벨을 만들어 주세요.</small>}
+                </>:<small><LocalizedUiText id="ui.select-a-project-folder-in-drive"/></small>}
               </div>}
               <div className="gl-line">
-                <SettingSwitch label="에이전트 조회" disabled={busy} checked={p.reviewEnabled}
-                  description={p.reviewEnabled?'이 프로젝트의 코드와 이슈 등을 읽을 수 있습니다.':'에이전트의 프로젝트 접근이 차단되어 있습니다.'}
-                  aria-label={p.path + ' 에이전트 조회'}
+                <SettingSwitch label={localizedUi("ui.agent-access")} disabled={busy} checked={p.reviewEnabled}
+                  description={p.reviewEnabled?localizedUi("ui.read-code-and-issues-in-this"):localizedUi("ui.agent-project-access-is-blocked")}
+                  aria-label={p.path + localizedUi("ui.agent-access-3")}
                   onChange={() => {
                     if (
                       !p.reviewEnabled &&
@@ -691,9 +670,7 @@ export function PersonalGitLab({
                         await reload();
                       });
                   }}
-                >
-                  연결 해제
-                </button>
+                ><LocalizedUiText id="ui.disconnect"/></button>
               </div>
               {opened === p.bindingId && (
                 <PluginConnectDialog title={p.path} icon={icon} busy={false} onClose={()=>open(undefined)}>

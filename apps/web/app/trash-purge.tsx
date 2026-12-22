@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { LoadingStatus } from './loading-status';
 import { useEffect, useState } from 'react';
 import { post } from './drive-api';
@@ -27,6 +28,8 @@ export function TrashPurge({
   cancel: () => void;
   done: () => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const [plan, setPlan] = useState<Preview | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -62,45 +65,36 @@ export function TrashPurge({
     }
   }
   return (
-    <section aria-label="삭제 전 확인">
+    <section aria-label={localizedUi("ui.review-before-deletion")}>
       <h3>{target.name}</h3>
-      {error && <p role="alert">{error}</p>}
-      {!plan && !error && <LoadingStatus>삭제 범위를 확인하는 중…</LoadingStatus>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
+      {!plan && !error && <LoadingStatus><LocalizedUiText id="ui.checking-deletion-scope"/></LoadingStatus>}
       {plan && (
         <>
           {plan.svnConnections > 0 && <div className="svn-impact">
-            <strong>SVN 연결 {plan.svnConnections}개가 영구 해제됩니다.</strong>
-            <p>드라이브의 폴더와 파일, 보관 버전 및 연결 설정이 삭제됩니다. SVN 원본은 그대로 유지됩니다.</p>
+            <strong><LocalizedUiText id="ui.svn-connection"/> {plan.svnConnections}<LocalizedUiText id="ui.items-will-be-permanently-disconnected" englishLeadingSpace/></strong>
+            <p><LocalizedUiText id="ui.drive-folders-and-files-archived-versions"/></p>
           </div>}
           {plan.path && <p>{plan.path.join(' / ')}</p>}
-          <p>
-            폴더 {plan.folders}개 · 파일 {plan.files}개 · 과거 버전{' '}
-            {plan.versions}개
-          </p>
-          <p>
-            원본과 버전의 합계 {plan.bytes.toLocaleString()}바이트
-            {plan.unknownSizes > 0 &&
-              ' + 크기 미기록 ' + plan.unknownSizes + '개'}
+          <p><LocalizedUiText id="ui.folder"/> {plan.folders}<LocalizedUiText id="ui.items-files" englishLeadingSpace/> {plan.files}<LocalizedUiText id="ui.items-previous-versions" englishLeadingSpace/>{' '}
+            {plan.versions}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></p>
+          <p><LocalizedUiText id="ui.total-originals-and-versions"/> {plan.bytes.toLocaleString()}<LocalizedUiText id="ui.bytes" englishLeadingSpace/>{plan.unknownSizes > 0 &&
+              localizedUi("ui.unknown-size") + plan.unknownSizes + localizedUi("ui.items-2")}
           </p>
           <p>
             {plan.coverage.archives > 0
-              ? `서버 백업 ${plan.coverage.archives}개에서 확인: 현재 원본 ${plan.coverage.currentIncluded}/${plan.files}개 · 보관 버전 ${plan.coverage.versionsIncluded}/${plan.versions}개`
-              : '백업 포함 여부를 확인할 수 없습니다.'}
+              ? localizedUi("ui.confirmed-in-0-server-backups-current", plan.coverage.archives, plan.coverage.currentIncluded, plan.files, plan.coverage.versionsIncluded, plan.versions)
+              : localizedUi("ui.could-not-verify-backup-coverage")}
             {plan.coverage.unknown > 0 &&
-              ' 포함 목록이 없는 서버 백업 ' + plan.coverage.unknown + '개.'}
+              localizedUi("ui.server-backups-without-a-coverage-list") + plan.coverage.unknown + localizedUi("ui.items-3")}
           </p>
-          <p>
-            삭제 후 휴지통에서 복원할 수 없습니다. 기존 백업 사본은 보관 정책에
-            따라 유지됩니다.
-          </p>
+          <p><LocalizedUiText id="ui.cannot-restore-from-trash-after-deletion"/></p>
           <button disabled={busy} onClick={() => void confirm()}>
-            {busy ? '처리 중…' : plan.svnConnections ? '영구 삭제' : '삭제 확정'}
+            {busy ? localizedUi("ui.processing-2") : plan.svnConnections ? localizedUi("ui.permanently-delete") : localizedUi("ui.confirm-deletion-2")}
           </button>
         </>
       )}
-      <button disabled={busy} onClick={cancel}>
-        취소
-      </button>
+      <button disabled={busy} onClick={cancel}><LocalizedUiText id="ui.cancel"/></button>
     </section>
   );
 }

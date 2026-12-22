@@ -173,7 +173,7 @@ test('web and MCP keep cached question vectors, evidence, and indexing in the cu
       : context.request.post(origin + '/api/' + path, { headers, data });
   }
   async function login(space: number) {
-    const context = await browser.newContext();
+    const context = await browser.newContext({locale:'ko-KR'});
     await context.route('https://accounts.google.com/**', (route) => route.abort());
     assert.equal((await web(context, 'login', { credential: 'team-user' })).status(), 204);
     assert.equal((await web(context, 'teams/active', { spaceId: space })).status(), 204);

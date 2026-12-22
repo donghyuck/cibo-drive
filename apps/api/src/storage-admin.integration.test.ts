@@ -157,12 +157,11 @@ test(
     app.use(express.static('apps/web/out'));
     const browser = await chromium.launch({ channel: 'chrome' });
     t.after(() => browser.close());
-    const ownerContext = await browser.newContext({
-      viewport: { width: 1440, height: 960 },
+    const ownerContext = await browser.newContext({locale:'ko-KR',viewport: { width: 1440, height: 960 },
     });
     const page = await ownerContext.newPage();
     const login = async (subject: string) => {
-      const ctx = await browser.newContext();
+      const ctx = await browser.newContext({locale:'ko-KR'});
       await ctx.request.post(origin + '/api/login', {
         headers: { Origin: origin },
         data: { credential: subject },

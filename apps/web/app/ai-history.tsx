@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { useState, useEffect, useRef } from 'react';
 import { api, post } from './drive-api';
 import { History, X } from 'lucide-react';
@@ -53,6 +54,8 @@ export function ConflictReview({
   id: string;
   close: () => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const [review, set] = useState<Review>();
   const [choices, select] = useState<Record<string, string>>({});
   const [error, fail] = useState('');
@@ -83,21 +86,19 @@ export function ConflictReview({
   return (
     <dialog className="ai-dialog" ref={dialog} onCancel={close}>
       <header>
-        <h2>충돌 검토</h2>
-        <button aria-label="닫기" onClick={close}>
+        <h2><LocalizedUiText id="ui.review-conflicts"/></h2>
+        <button aria-label={localizedUi("ui.close")} onClick={close}>
           <X size={17} />
         </button>
       </header>
       {review && (
         <>
           <p>
-            {review.name} · 현재 버전 {review.revision} · 충돌 {review.count}건
-          </p>
+            {review.name} <LocalizedUiText id="ui.current-version"/> {review.revision} <LocalizedUiText id="ui.conflicts"/> {review.count}<LocalizedUiText id="ui.items" englishLeadingSpace/></p>
           {review.items.map((item) => (
             <fieldset key={item.key}>
               <legend>{item.key}</legend>
-              <p>
-                기준값 <code>{item.base}</code>
+              <p><LocalizedUiText id="ui.base-value"/> <code>{item.base}</code>
               </p>
               {(['team', 'draft'] as const).map((option) => (
                 <label key={option}>
@@ -108,26 +109,21 @@ export function ConflictReview({
                     disabled={option === 'draft' && !item.simple}
                     onChange={() => select({ ...choices, [item.key]: option })}
                   />
-                  {option === 'team' ? '팀원 변경 유지' : 'AI 변경 적용'}
+                  {option === 'team' ? localizedUi("ui.keep-member-s-change") : localizedUi("ui.apply-ai-change")}
                   <code>{item[option]}</code>
                 </label>
               ))}
             </fieldset>
           ))}
-          <p>
-            충돌하지 않은 변경도 함께 반영됩니다. 값은 최대 400자까지
-            표시합니다.
-          </p>
+          <p><LocalizedUiText id="ui.non-conflicting-changes-are-also-applied"/></p>
           <button
             className="primary"
             disabled={busy || review.count !== Object.keys(choices).length}
             onClick={approve}
-          >
-            선택한 변경 승인 및 저장
-          </button>
+          ><LocalizedUiText id="ui.approve-and-save-selected-changes"/></button>
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
     </dialog>
   );
 }
@@ -158,6 +154,7 @@ export function AiHistory({
   id: string;
   updated?: () => void;
 }) {
+  const {language}=useUiLocale();
   const [state, set] = useState<Summary>();
   const [review, setReview] = useState('');
   const [notice, message] = useState('');
@@ -209,7 +206,7 @@ export function AiHistory({
           if (e.currentTarget.open) void run(refresh);
         }}
       >
-        <summary>AI 작업 이력</summary>
+        <summary><LocalizedUiText id="ui.ai-activity-history"/></summary>
         {state && (
           <>
             {state.admin && (
@@ -223,26 +220,22 @@ export function AiHistory({
                   });
                 }}
               >
-                <label>
-                  팀 파일별 이전 버전{' '}
+                <label><LocalizedUiText id="ui.previous-versions-of-team-files"/>{' '}
                   <input
                     type="number"
                     min="1"
                     max="50"
                     value={keep}
                     onChange={(e) => setKeep(+e.target.value)}
-                  />
-                  개
-                </label>
-                <button disabled={busy || state.keep === keep}>저장</button>
+                  /><LocalizedUiText id="ui.items-2" englishLeadingSpace/></label>
+                <button disabled={busy || state.keep === keep}><LocalizedUiText id="ui.save"/></button>
               </form>
             )}
             {state.holds.map((h) => (
-              <button key={h.id} onClick={() => setReview(h.id)}>
-                충돌 검토 · {h.name}
+              <button key={h.id} onClick={() => setReview(h.id)}><LocalizedUiText id="ui.review-conflicts-2"/> {h.name}
               </button>
             ))}
-            {!state.jobs.length && <p>기록된 작업이 없습니다.</p>}
+            {!state.jobs.length && <p><LocalizedUiText id="ui.no-recorded-activity"/></p>}
             {state.jobs.map((job) => {
               const events = job.changes
                 .filter((c) => !c.restored)
@@ -255,7 +248,7 @@ export function AiHistory({
                   <small>
                     {job.client} · {job.author}
                     <br />
-                    {new Date(job.at).toLocaleString('ko-KR')}
+                    {new Date(job.at).toLocaleString(language)}
                   </small>
                   {job.changes.map((c) => (
                     <div key={c.id}>
@@ -267,39 +260,28 @@ export function AiHistory({
                         {c.svnRevision ? ' · r' + c.svnRevision : ''}
                       </span>
                       {c.restored ? (
-                        <small>복원됨</small>
+                        <small><LocalizedUiText id="ui.restored"/></small>
                       ) : (
                         job.canRestore && (
                           <button
                             onClick={() => confirm({ job, events: [c.id] })}
-                          >
-                            복원
-                          </button>
+                          ><LocalizedUiText id="ui.restore"/></button>
                         )
                       )}
                     </div>
                   ))}
                   {events.length > 1 && job.canRestore && (
-                    <button onClick={() => confirm({ job, events })}>
-                      작업 전체 복원
-                    </button>
+                    <button onClick={() => confirm({ job, events })}><LocalizedUiText id="ui.restore-entire-operation"/></button>
                   )}
                   {restore?.job.id === job.id && (
                     <div className="ai-confirm">
                       <p>
-                        {restore.events.length}건을 복원하고 작업을 종료합니다.
-                        신규 항목은 휴지통으로 이동하며 이후 변경된 파일은
-                        보류합니다.
-                      </p>
+                        {restore.events.length}<LocalizedUiText id="ui.items-will-be-restored-and-the" englishLeadingSpace/></p>
                       <button
                         disabled={busy}
                         onClick={() => confirm(undefined)}
-                      >
-                        취소
-                      </button>
-                      <button disabled={busy} onClick={() => run(undo)}>
-                        복원 확인
-                      </button>
+                      ><LocalizedUiText id="ui.cancel"/></button>
+                      <button disabled={busy} onClick={() => run(undo)}><LocalizedUiText id="ui.confirm-restore"/></button>
                     </div>
                   )}
                 </article>
@@ -307,7 +289,7 @@ export function AiHistory({
             })}
           </>
         )}
-        {notice && <p role="status">{notice}</p>}
+        {notice && <p role="status"><UiMessage text={notice}/></p>}
         {review && (
           <ConflictReview
             id={review}

@@ -1,8 +1,8 @@
+import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import { LoadingStatus } from './loading-status';
 import { useEffect, useId, useRef, useState } from 'react';
 import { CloseButton } from './workspace-buttons';
 import { ChevronDown } from 'lucide-react';
-import { useDriveLocale } from './drive-language';
 import plugin from './chatgpt-plugin.json';
 import { api } from './drive-api';
 
@@ -32,7 +32,9 @@ export function FirstQuestion({
   overlay?: boolean;
   clear: () => void;
 }) {
-  const {label} = useDriveLocale();
+  const {t:localizedUi}=useUiLocale();
+
+  const {label,text:localize} = useDriveLocale();
   const bodyId = useId();
   const [expanded,setExpanded] = useState(reveal>0);
   useEffect(()=>{if (reveal>0) setExpanded(true);},[reveal]);
@@ -88,44 +90,42 @@ export function FirstQuestion({
   },[expanded,visible,overlay]);
   if (!visible) return null;
   const prompt = doc
-    ? 'Cibo Drive에서 파일 ID ' +
-      doc.id +
-      '인 문서의 핵심 세 가지를 요약하고 각 근거의 원문 링크를 보여줘.'
+    ? label(`Cibo Drive에서 파일 ID ${doc.id}인 문서의 핵심 세 가지를 요약하고 각 근거의 원문 링크를 보여줘.`,`Summarize three key points in the Cibo Drive document with file ID ${doc.id} and show the original source links for each.`)
     : '';
   async function copyQuestion() {
     try {
       await navigator.clipboard.writeText(prompt);
       setCopied(true);
     } catch {
-      setMessage('위 질문을 선택해 복사하세요.');
+      setMessage(label('위 질문을 선택해 복사하세요.','Select and copy the question above.'));
     }
   }
   const content = (
     <div className="first-question-body" id={overlay ? undefined : bodyId}>
         <div>
-          <strong>{doc ? doc.name : 'ChatGPT로 내 문서에 질문하기'}</strong>
-          {doc?.state === 'pending' ? <LoadingStatus>{explanation.pending}</LoadingStatus> : <p role="status">
+          <strong>{doc ? doc.name : localizedUi("ui.ask-chatgpt-about-my-documents")}</strong>
+          {doc?.state === 'pending' ? <LoadingStatus>{localize(explanation.pending)}</LoadingStatus> : <p role="status">
             {doc
-              ? explanation[doc.state]
+              ? localize(explanation[doc.state])
               : fileId
-                ? message || '문서 상태 확인 중…'
-                : '편집자는 파일을 업로드하세요. 기존 파일은 작업 메뉴의 ‘이 문서에 질문하기’로 시작할 수 있습니다.'}
+                ? localize(message) || localizedUi("ui.checking-document-status")
+                : localizedUi("ui.editors-can-upload-files-start-with")}
           </p>}
         </div>
         {status && (
           <small>
             {status.connection === 'verified'
-              ? '이 계정에서 ChatGPT 문서 조회 성공'
+              ? localizedUi("ui.chatgpt-document-lookup-succeeded-for-this")
               : status.connection === 'approved'
-                ? '읽기 승인 완료 · 첫 문서 조회 대기'
-                : 'ChatGPT 읽기 연결 필요'}
+                ? localizedUi("ui.read-approval-complete-awaiting-first-document")
+                : localizedUi("ui.chatgpt-read-connection-required")}
           </small>
         )}
         {doc?.state === 'ready' && (
           <div className="first-question-prompt">
             <p>{prompt}</p>
             <button type="button" onClick={copyQuestion}>
-              {copied ? '복사됨' : '질문 복사'}
+              {copied ? localizedUi("ui.copied") : localizedUi("ui.copy-question")}
             </button>
           </div>
         )}
@@ -138,37 +138,28 @@ export function FirstQuestion({
           rel="noopener noreferrer"
         >
           {doc?.state === 'ready'
-            ? '질문 복사하고 ChatGPT 열기'
-            : 'ChatGPT에서 연결'}
+            ? localizedUi("ui.copy-question-and-open-chatgpt")
+            : localizedUi("ui.connect-in-chatgpt")}
         </a>
         {doc?.state === 'ready' && (
-          <small>
-            처음에는 같은 Google 계정으로 읽기 권한을 승인하세요. ‘채팅에서 사용해
-            보기’에서 질문을 보내고 답변의 출처 링크를 여세요.
-          </small>
+          <small><LocalizedUiText id="ui.first-approve-read-access-with-the"/></small>
         )}
         {doc && ['failed', 'disabled', 'empty'].includes(doc.state) && (
-          <button type="button" onClick={() => setRetry((n) => n + 1)}>
-            상태 새로고침
-          </button>
+          <button type="button" onClick={() => setRetry((n) => n + 1)}><LocalizedUiText id="ui.refresh-status"/></button>
         )}
         {fileId && (
-          <button type="button" onClick={clear}>
-            안내 닫기
-          </button>
+          <button type="button" onClick={clear}><LocalizedUiText id="ui.close-guide"/></button>
         )}
         {message && (
           <div role="alert">
             {message}{' '}
-            <button type="button" onClick={() => setRetry((n) => n + 1)}>
-              다시 확인
-            </button>
+            <button type="button" onClick={() => setRetry((n) => n + 1)}><LocalizedUiText id="ui.check-again"/></button>
           </div>
         )}
       </div>
   );
   return (
-    <section className="first-question" data-expanded={expanded} aria-label="ChatGPT 첫 질문">
+    <section className="first-question" data-expanded={expanded} aria-label={localizedUi("ui.first-chatgpt-question")}>
       <button className="first-question-toggle" type="button" aria-haspopup={overlay ? 'dialog' : undefined} aria-controls={bodyId} aria-expanded={expanded}
         onClick={()=>setExpanded(value=>!value)}>
         {label('첫 질문','First question')}<ChevronDown size={16} aria-hidden="true" />

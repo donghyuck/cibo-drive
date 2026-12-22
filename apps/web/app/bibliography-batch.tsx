@@ -1,7 +1,7 @@
+import { UiMessage, useDriveLocale } from './drive-language';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from './drive-api';
 import { LoadingStatus } from './loading-status';
-import { useDriveLocale } from './drive-language';
 
 type Format = 'epub' | 'pdf';
 type Candidate = { id: string; name: string; location: string[] };
@@ -70,7 +70,7 @@ export function BibliographyBatch({ close, enqueue }: {
           <span>{name}<small>{location.join(' / ')}</small></span>
         </label>)}
       </fieldset>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
       <footer>
         <button type="button" disabled={busy} onClick={()=>modal.current?.close()}>{label('닫기','Close')}</button>
         <button className="primary" disabled={busy || !selected.length}>{label(`선택한 ${selected.length}개 재처리`,`Reprocess ${selected.length} selected`)}</button>

@@ -1,3 +1,5 @@
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
+import {formatStorageBytes} from './storage-usage';
 import {LabelMarks} from './drive-labels';
 import {SvnMark,SvnOnlyLabel} from './svn-commit';
 import { DriveFolderIcon } from './drive-folder-icon';
@@ -41,13 +43,7 @@ const bounded = (width: number, min: number) =>
 
 export function fileSize(bytes: number | null) {
   if (bytes == null) return '—';
-  if (bytes < 1024) return bytes + ' B';
-  return bytes < 1024 ** 2
-    ? (bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) +
-        ' KiB'
-    : (bytes / 1024 ** 2).toLocaleString('ko-KR', {
-        maximumFractionDigits: 2,
-      }) + ' MiB';
+  return formatStorageBytes(bytes,bytes>=1_000_000?2:1);
 }
 
 export function fileType(entry: Entry) {
@@ -87,6 +83,8 @@ export function FileTable<Row extends Entry>({
   open: (item: Row, body: ReactNode) => ReactNode;
   actions: (item: Row) => ReactNode;
 }) {
+  const {t:localizedUi,text:localize,language}=useUiLocale();
+
   const catalogLabel = useCatalogLabel();
   const actionsWidth = team ? 42 : writable ? editorActionsWidth : readerActionsWidth;
   const selectionWidth = selection ? 36 : 0;
@@ -181,12 +179,12 @@ export function FileTable<Row extends Entry>({
       className="file-table-scroll"
       tabIndex={0}
       role="region"
-      aria-label="파일 목록 스크롤"
+      aria-label={localizedUi("ui.scroll-file-list")}
     >
       <table
         className="file-table"
         data-layout={compact ? 'compact' : 'full'}
-        aria-label="파일 목록"
+        aria-label={localizedUi("ui.file-list")}
         style={{ minWidth: minimum }}
       >
         <colgroup>
@@ -198,7 +196,7 @@ export function FileTable<Row extends Entry>({
         </colgroup>
         <thead>
           <tr>
-            {selection && <th className="catalog-selection-cell" scope="col" aria-label="선택">{selectAll}</th>}
+            {selection && <th className="catalog-selection-cell" scope="col" aria-label={localizedUi("ui.select")}>{selectAll}</th>}
             {visibleColumns.map(({ key, label, min, width: defaultWidth }, index) => {
               const width = rendered[index];
               const maximum = team && key==='name' ? capacity - minimum + min : Math.min(maxWidth, capacity - minimum + min);
@@ -218,10 +216,10 @@ export function FileTable<Row extends Entry>({
                   <button
                     type="button"
                     className="file-table-sort"
-                    aria-label={label + ' 정렬'}
+                    aria-label={label + localizedUi("ui.sort")}
                     onClick={() => sort(key)}
                   >
-                    {label}{' '}
+                    {localize(label)}{' '}
                     {sortKey !== key ? (
                       <ArrowUpDown />
                     ) : descending ? (
@@ -234,12 +232,12 @@ export function FileTable<Row extends Entry>({
                     role="separator"
                     tabIndex={0}
                     aria-orientation="vertical"
-                    aria-label={label + ' 열 너비'}
+                    aria-label={label + localizedUi("ui.column-width")}
                     aria-valuemin={min}
                     aria-valuemax={maximum}
                     aria-valuenow={width}
                     className="file-table-resize"
-                    title="끌거나 방향키로 열 너비 조절"
+                    title={localizedUi("ui.drag-or-use-arrow-keys-to")}
                     onPointerDown={(event) => {
                       if (event.button !== 0) return;
                       resize.current = { start: event.clientX, width };
@@ -279,7 +277,7 @@ export function FileTable<Row extends Entry>({
                 </th>
               );
             })}
-            <th scope="col" aria-label={team ? '항목 작업' : undefined}>{!team && (writable ? '관리' : '정보')}</th>
+            <th scope="col" aria-label={team ? localizedUi("ui.item-actions") : undefined}>{!team && (writable ? localizedUi("ui.manage-2") : localizedUi("ui.information"))}</th>
           </tr>
         </thead>
         <tbody>
@@ -288,7 +286,7 @@ export function FileTable<Row extends Entry>({
             const category = item.folder
               ? '—'
               : catalogLabel(item.document_type);
-            const detail = [fileType(item), item.folder || personalListing ? null : category, item.project]
+            const detail = [localize(fileType(item)), item.folder || personalListing ? null : category, item.project]
               .filter(Boolean)
               .join(' · ');
             return (
@@ -317,15 +315,14 @@ export function FileTable<Row extends Entry>({
                           </span>
                         )}
                         {!!item.location?.length && <small className="search-entry-location">{item.location.join(' / ')}</small>}
-                        {item.note_match && <small className="search-entry-location note-search-match" title={item.note_match.snippet}>노트에서 일치 · {item.note_match.title}<br/>{item.note_match.snippet}</small>}
+                        {item.note_match && <small className="search-entry-location note-search-match" title={item.note_match.snippet}><LocalizedUiText id="ui.matched-in-note"/> {item.note_match.title}<br/>{item.note_match.snippet}</small>}
                         {!team && !item.folder && <FileKeywords keywords={item.keywords} />}
                       </span>
                       {item.folder && item.file_count !== undefined && (
                         <small
-                          title={'하위 포함 파일 ' + item.file_count + '개'}
+                          title={localizedUi("ui.files-including-descendants-2") + item.file_count + localizedUi("ui.items-2")}
                         >
-                          {item.file_count}개
-                        </small>
+                          {item.file_count}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></small>
                       )}
                     </span>,
                   )}
@@ -334,11 +331,11 @@ export function FileTable<Row extends Entry>({
                 </td>
                 {visibleColumns.slice(1).map(({key})=>{
                   switch(key){
-                    case 'format': return <td key={key}>{fileType(item)}</td>;
+                    case 'format': return <td key={key}>{localize(fileType(item))}</td>;
                     case 'category': return <td key={key} title={category}>{category}</td>;
                     case 'project': return <td key={key} title={item.project ?? undefined}>{item.project ?? '—'}</td>;
-                    case 'size': return <td key={key} className="file-table-size" title={item.size == null ? undefined : item.size.toLocaleString('ko-KR')+' 바이트'}>{fileSize(item.size)}</td>;
-                    case 'date': return <td key={key}>{item.svnOnly?<SvnOnlyLabel/>:item.registered_at ? <time dateTime={item.registered_at} title={new Date(item.registered_at).toLocaleString('ko-KR')}>{new Date(item.registered_at).toLocaleDateString('ko-KR')}</time> : '—'}</td>;
+                    case 'size': return <td key={key} className="file-table-size" title={item.size == null ? undefined : item.size.toLocaleString(language)+localizedUi("ui.bytes-2")}>{fileSize(item.size)}</td>;
+                    case 'date': return <td key={key}>{item.svnOnly?<SvnOnlyLabel/>:item.registered_at ? <time dateTime={item.registered_at} title={new Date(item.registered_at).toLocaleString(language)}>{new Date(item.registered_at).toLocaleDateString(language)}</time> : '—'}</td>;
                   }
                 })}
                 <td className="file-table-actions">{actions(item)}</td>

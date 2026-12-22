@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import {RepositoryFileImport} from './repository-file-import';
 import {DriveLabelScope,LabelButton,LabelMarks,CurrentLabels} from './drive-labels';
 import {SvnFileCommit,SvnListing,SvnOnlyLabel,SvnRemoteEntry,SvnItemPull,SvnScope,SvnBar,SvnMark} from './svn-commit';
@@ -11,7 +12,6 @@ import {DriveTooltips} from './drive-tooltips';
 import { DocumentArt } from './document-art';
 import {CloseButton} from './workspace-buttons';
 import {UploadProgressButton,type UploadState} from './upload-progress-button';
-import { useDriveLocale } from './drive-language';
 import type { StorageRoot, RootPermissions } from './storage-settings';
 import { ListFileInformation, listFileInfoId } from './file-information';
 import { ContentSkeleton } from './content-skeleton';
@@ -126,6 +126,8 @@ export function FileBrowser({
   active: boolean;
   uploadLimit?: number;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const {label} = useDriveLocale();
   const [folder, setFolder] = useState(initial);
   const createAllowed=teamWritable && (folder.permissions?.create??true);
@@ -151,7 +153,8 @@ export function FileBrowser({
     else setQuestionReveal(0);
     try {if(id) sessionStorage.setItem(guideKey,id); else sessionStorage.removeItem(guideKey);} catch {}
   }
-  const uploadHint = `파일당 최대 ${folder.uploadLimitMiB} MiB · PDF, DOCX, PPTX, XLSX, XLSM, CSV, HWPX, TXT, MD, EPUB`;
+  const uploadSize=fileSize(folder.uploadLimitMiB*1024**2);
+  const uploadHint = label(`파일당 최대 약 ${uploadSize}`,`Up to approx. ${uploadSize} per file`)+' · PDF, DOCX, PPTX, XLSX, XLSM, CSV, HWPX, TXT, MD, EPUB';
   const [savedTrail, setTrail] = useState(() => [...(folderAncestors(initial) ?? []), initial.current]);
   function withRootName(part: Folder['current']) {
     const name = roots.find(root => root.id === part.id)?.folderName;
@@ -563,7 +566,7 @@ export function FileBrowser({
           setUploadPercent(undefined);
         }, async file => {
           if (file.size > limitMiB * 1024 * 1024)
-            throw new Error(label(`파일당 최대 ${limitMiB} MiB까지 업로드할 수 있습니다.`, `Files can be up to ${limitMiB} MiB.`));
+            throw new Error(label(`파일당 최대 약 ${fileSize(limitMiB*1024**2)}까지 업로드할 수 있습니다.`, `Files can be up to approx. ${fileSize(limitMiB*1024**2)}.`));
           const params = new URLSearchParams({parent, name:file.name});
           const uploaded = await uploadFile('files?' + params, file, setUploadPercent);
           completed++;
@@ -647,7 +650,7 @@ export function FileBrowser({
     if(item.folder)return <SvnItemPull item={item}/>;
     const count=noteCount(item);
     return teamView && !item.folder && count>0 ? <button type="button" className="file-note-button"
-      aria-label={item.name+' 문서 노트 '+count+'개 열기'} title={'문서 노트 '+count+'개'}
+      aria-label={item.name+localizedUi("ui.document-notes-3")+count+localizedUi("ui.items-open")} title={localizedUi("ui.document-notes-4")+count+localizedUi("ui.items-2")}
       onClick={()=>inspect(item,'notes')}><NotebookText size={18} strokeWidth={1.75} aria-hidden/></button> : null;
   }
   function rowBindings(item: Folder['entries'][number]): HTMLAttributes<HTMLElement> {
@@ -677,7 +680,7 @@ export function FileBrowser({
       onDragStart={(event) => dragStart(event, item)}
       onDragEnd={endDrag}
       disabled={item.folder && busy}
-      aria-label={item.folder ? (item.location?.length ? item.name : undefined) : item.name + ' 미리보기'}
+      aria-label={item.folder ? (item.location?.length ? item.name : undefined) : item.name + localizedUi("ui.preview-2")}
       aria-description={item.svn ? label('SVN 연결 폴더','SVN-linked folder') : !teamView && !item.folder && item.keywords?.length ? '핵심 키워드 '+item.keywords.slice(0,3).join(', ') : undefined}
       onClick={() => item.folder ? navigate(item.id,item) : openPreview(item)}
     >{body}</button>{!grid&&!item.folder&&!searchQuery&&<SvnFileCommit items={[item]} row/>}</>;
@@ -685,7 +688,7 @@ export function FileBrowser({
   function selectionControl(item: Folder['entries'][number]) {
     if (item.svnOnly || !teamView && item.folder) return null;
     const checked = selected.includes(item.id);
-    return <input className="catalog-select-file" type="checkbox" aria-label={item.name+(teamView?' 선택':' 재처리 선택')}
+    return <input className="catalog-select-file" type="checkbox" aria-label={item.name+(teamView?localizedUi("ui.select-3"):localizedUi("ui.select-for-reprocessing"))}
       checked={checked} disabled={requesting || (!teamView && selected.length>=30 && !checked)}
       onChange={event=>{
         const next = event.currentTarget.checked;setInspectedId(undefined);
@@ -694,7 +697,7 @@ export function FileBrowser({
   }
   function entryActions(item: Folder['entries'][number]) {
     if(item.svnOnly)return item.folder?null:<SvnItemPull item={item}/>;
-    if(teamView)return <span className="item-menu"><button type="button" className="icon" aria-haspopup="dialog" aria-label={item.name+' 작업'} title="항목 작업"
+    if(teamView)return <span className="item-menu"><button type="button" className="icon" aria-haspopup="dialog" aria-label={item.name+localizedUi("ui.actions-2")} title={localizedUi("ui.item-actions")}
       onClick={e=>{const r=e.currentTarget.getBoundingClientRect();setContext({item,point:{x:r.left,y:r.bottom}})}}><Ellipsis/></button></span>;
 
     return writable || !item.folder ? (
@@ -711,21 +714,21 @@ export function FileBrowser({
         {writable && !item.folder && (
           <button
             className="icon quick-move"
-            aria-label={item.name + ' 폴더로 이동'}
-            title="폴더로 이동"
+            aria-label={item.name + localizedUi("ui.move-to-folder-2")}
+            title={localizedUi("ui.move-to-folder")}
             onClick={() => {
               setMoveFrom(item.parent_id ?? current.id);
               setManaged(item);
             }}
           >
             <FolderInput />
-            <span>이동</span>
+            <span><LocalizedUiText id="ui.move"/></span>
           </button>
         )}
         {writable && <button
           className="icon"
-          aria-label={item.name + ' 관리'}
-          title="항목 관리"
+          aria-label={item.name + localizedUi("ui.manage")}
+          title={localizedUi("ui.manage-items-2")}
           onClick={() => setManaged(item)}
         >
           <Ellipsis />
@@ -855,11 +858,11 @@ export function FileBrowser({
         actions={teamFolder?{tab,changeTab,readOnly:!writable,connection:connectionTrigger,extra:<>
               <button type="button" className="drive-knowledge" aria-label={label('지식검색','Knowledge search')} disabled={folderLoading} onClick={()=>searchFolder?.(current.id)}><Search size={15}/><span>{label('지식검색','Knowledge search')}</span></button>
               {(canClassify||(!folderLoading&&!recent&&!designPreview&&!searchQuery)) && <>
-                <button type="button" ref={moreActions.trigger} popoverTarget={moreActions.id} aria-expanded={moreActions.open} aria-controls={moreActions.id} aria-label="추가 작업" title="추가 작업" className="td-more-trigger"><Ellipsis size={18}/></button>
-                <div ref={moreActions.panel} id={moreActions.id} popover="auto" role="group" aria-label="추가 작업 메뉴" className="td-more-menu" onToggle={e=>moreActions.setOpen(e.newState==='open')}>
+                <button type="button" ref={moreActions.trigger} popoverTarget={moreActions.id} aria-expanded={moreActions.open} aria-controls={moreActions.id} aria-label={localizedUi("ui.more-actions")} title={localizedUi("ui.more-actions")} className="td-more-trigger"><Ellipsis size={18}/></button>
+                <div ref={moreActions.panel} id={moreActions.id} popover="auto" role="group" aria-label={localizedUi("ui.more-actions-menu")} className="td-more-menu" onToggle={e=>moreActions.setOpen(e.newState==='open')}>
                   <LabelButton menu close={moreActions.close}/>
                   {writable && !linked && !folderLoading && !recent && !searchQuery && <button type="button" disabled={busy} onClick={()=>{moreActions.close();setImportParent(current.id)}}><Link2 size={16}/>{label('SVN 동기화 폴더 연결','Connect SVN sync folder')}</button>}
-                  {canClassify&&<button type="button" disabled={requesting || requested.length>0} onClick={()=>{moreActions.close();setShowBatch(true)}}>형식별 서지 재처리</button>}
+                  {canClassify&&<button type="button" disabled={requesting || requested.length>0} onClick={()=>{moreActions.close();setShowBatch(true)}}><LocalizedUiText id="ui.reprocess-bibliography-by-format"/></button>}
                 </div></>}
               </>,create:createAllowed&&<>
                 <button disabled={folderLoading} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setName('');setError('');dialog.current?.showModal();}}><FolderPlus size={16}/>{label('새 폴더','New folder')}</button>
@@ -869,7 +872,7 @@ export function FileBrowser({
         {!keywordView&&(
             <div className="actions drive-heading-actions">
               {writable && !keywordView && <>
-                  {designPreview && <button onClick={()=>searchFolder?.(current.id)}>이 폴더에서 검색</button>}
+                  {designPreview && <button onClick={()=>searchFolder?.(current.id)}><LocalizedUiText id="ui.search-this-folder"/></button>}
                   <button
                     disabled={busy}
                     onClick={() => {
@@ -950,8 +953,8 @@ export function FileBrowser({
               <button type="button" aria-pressed={selecting} disabled={requesting || requested.length>0} onClick={()=>{
                 setSelecting(!selecting);
                 setSelected([]);
-              }}>{selecting ? '선택 취소' : label('재추출할 파일 선택','Select files to re-extract')}</button>
-              {requested.length>0 && <LoadingStatus>{requested.length}개 문서 재처리 중…</LoadingStatus>}
+              }}>{selecting ? localizedUi("ui.deselect") : label('재추출할 파일 선택','Select files to re-extract')}</button>
+              {requested.length>0 && <LoadingStatus>{requested.length}<LocalizedUiText id="ui.documents-reprocessing" englishLeadingSpace/></LoadingStatus>}
               {selecting && <button type="button" disabled={!selected.length || requesting} onClick={()=>{
                 void enqueueCatalog(selected).catch(error=>setError(error.message));
               }}>{label(`선택한 ${selected.length}개 문서 정보·키워드 재추출`,`Re-extract metadata and keywords for ${selected.length} selected`)}</button>}
@@ -974,7 +977,7 @@ export function FileBrowser({
             {shownTrail.map(part=>part.name).join(' / ')}
           </div>}
         </div>}
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert"><UiMessage text={error}/></p>}
         {canClassify && !keywordView && showBatch && <BibliographyBatch close={()=>setShowBatch(false)} enqueue={enqueueCatalog}/> }
         {!keywordView && <UploadFeedback step={uploadStep} failure={failedUpload} progress={uploadPercent} busy={uploadState==='pending'}
           retry={()=>{if(failedUpload) upload(failedUpload.issues.map(issue=>issue.file), failedUpload.parent, failedUpload.target);}}
@@ -992,7 +995,7 @@ export function FileBrowser({
           void read(current.id).then(next=>setFolder(previous=>previous.current.id===current.id?next:previous)).catch(reason=>setError(reason.message));
         }}/>}
         {!teamView && firstQuestion}
-        {busy && !folderLoading && uploadState!=='pending' && <LoadingStatus>{progress || '파일을 처리하는 중…'}</LoadingStatus>}
+        {busy && !folderLoading && uploadState!=='pending' && <LoadingStatus>{progress || localizedUi("ui.processing-file")}</LoadingStatus>}
         <div className={teamView?"td-list-split":undefined}><div className={teamView?"td-results":undefined}>
         <SvnListing rows={visible} include={!recent&&!folderLoading&&!searchQuery&&!catalogFilter&&!currentProject} accept={acceptEntry} compare={compareEntries}>{listed=><>
         {active && teamFolder && !recent && writable && current.parent_id && !listed.length && !folderLoading && !searchQuery && !appliedFilterCount &&
@@ -1004,14 +1007,14 @@ export function FileBrowser({
           : keywordView && !searchQuery ? null
            : listed.length > 0 ? !grid && desktopList ? (
           <FileTable rows={listed} sortKey={sortKey} descending={descending} writable={writable}
-            team={teamView} selectAll={teamView?<input type="checkbox" aria-label="모두 선택" checked={!!visible.length && chosen.length===visible.length} ref={node=>{if(node)node.indeterminate=chosen.length>0 && chosen.length<visible.length}} onChange={e=>{setInspectedId(undefined);setSelected(e.target.checked?visible.map(i=>i.id):[])}}/>:undefined} selection={teamView || selecting ? selectionControl : undefined} sort={setSort} rowProps={rowBindings} open={entryButton} noteAction={noteAction} actions={entryActions} />
+            team={teamView} selectAll={teamView?<input type="checkbox" aria-label={localizedUi("ui.select-all")} checked={!!visible.length && chosen.length===visible.length} ref={node=>{if(node)node.indeterminate=chosen.length>0 && chosen.length<visible.length}} onChange={e=>{setInspectedId(undefined);setSelected(e.target.checked?visible.map(i=>i.id):[])}}/>:undefined} selection={teamView || selecting ? selectionControl : undefined} sort={setSort} rowProps={rowBindings} open={entryButton} noteAction={noteAction} actions={entryActions} />
         ) : (
           <>
             <div className={'list-head' + (grid ? ' hide' : '')}>
-              <span>이름</span>
-              <span>유형</span>
-              <span>크기</span>
-              <span>등록일</span>
+              <span><LocalizedUiText id="ui.name"/></span>
+              <span><LocalizedUiText id="ui.type"/></span>
+              <span><LocalizedUiText id="ui.size"/></span>
+              <span><LocalizedUiText id="ui.added"/></span>
               <span />
             </div>
             <ul className={grid ? 'items grid' : 'items'} data-catalog-selecting={(teamView || selecting) || undefined}>
@@ -1037,13 +1040,13 @@ export function FileBrowser({
                       <span>{!item.location && <SvnMark name={item.name} folder={item.folder}/>}{item.name}</span>
                       {item.svnOnly&&<SvnOnlyLabel/>}
                       {!!item.location?.length && <small className="search-entry-location">{item.location.join(' / ')}</small>}
-                      {item.note_match && <small className="search-entry-location" title={item.note_match.snippet}>노트에서 일치 · {item.note_match.title}<br/>{item.note_match.snippet}</small>}
+                      {item.note_match && <small className="search-entry-location" title={item.note_match.snippet}><LocalizedUiText id="ui.matched-in-note"/> {item.note_match.title}<br/>{item.note_match.snippet}</small>}
                       {!teamView && !item.folder && <FileKeywords keywords={item.keywords} />}
                       {item.folder && item.file_count !== undefined && (
                         <small className="folder-count">
                           {item.file_count === 0
-                            ? '파일 없음'
-                            : `하위 포함 파일 ${item.file_count}개`}
+                            ? localizedUi("ui.no-file")
+                            : localizedUi("ui.0-files-including-descendants", item.file_count)}
                         </small>
                       )}
                     </span>
@@ -1054,29 +1057,29 @@ export function FileBrowser({
                     </span>}
                     <span className="entry-meta">
                       <span
-                        aria-label="크기"
+                        aria-label={localizedUi("ui.size")}
                         title={
                           item.size == null
                             ? undefined
-                            : item.size.toLocaleString() + ' 바이트'
+                            : item.size.toLocaleString() + localizedUi("ui.bytes-2")
                         }
                       >
                         {fileSize(item.size)}
                       </span>
                       {!item.svnOnly&&<time
-                        aria-label="등록일"
+                        aria-label={localizedUi("ui.added")}
                         dateTime={item.registered_at ?? undefined}
                         title={
                           item.registered_at
                             ? new Date(item.registered_at).toLocaleString(
-                                'ko-KR',
+                                label('ko-KR','en-US'),
                               )
                             : undefined
                         }
                       >
                         {item.registered_at
                           ? new Date(item.registered_at).toLocaleDateString(
-                              'ko-KR',
+                              label('ko-KR','en-US'),
                             )
                           : '—'}
                       </time>}
@@ -1088,11 +1091,11 @@ export function FileBrowser({
                   </>
                 );
                 if (grid) return <li key={item.id} {...rowBindings(item)} className="file-grid-card" data-picked={teamView && selected.includes(item.id) || undefined}>
-                  {teamView && !item.svnOnly && <label className="td-tile-pick"><input type="checkbox" aria-label={item.name+' 선택'} checked={selected.includes(item.id)} onChange={e=>{setInspectedId(undefined);setSelected(e.target.checked?[...selected,item.id]:selected.filter(id=>id!==item.id))}}/></label>}
+                  {teamView && !item.svnOnly && <label className="td-tile-pick"><input type="checkbox" aria-label={item.name+localizedUi("ui.select-3")} checked={selected.includes(item.id)} onChange={e=>{setInspectedId(undefined);setSelected(e.target.checked?[...selected,item.id]:selected.filter(id=>id!==item.id))}}/></label>}
                   {selecting && !item.folder && <span className="catalog-selection-cell">{selectionControl(item)}</span>}
                   {entryButton(item,inside)}
                   <footer className="file-grid-footer">
-                    <span>{item.svnOnly?'SVN':item.registered_at ? '등록 '+new Date(item.registered_at).toLocaleDateString('ko-KR') : item.folder ? '' : '등록일 없음'}</span>
+                    <span>{item.svnOnly?'SVN':item.registered_at ? localizedUi("ui.added-2")+new Date(item.registered_at).toLocaleDateString(label('ko-KR','en-US')) : item.folder ? '' : localizedUi("ui.no-added-date")}</span>
                     {!item.folder&&!item.svnOnly&&!searchQuery&&<SvnFileCommit items={[item]} row/>}{noteAction(item)}{entryActions(item)}
                   </footer>
                 </li>;
@@ -1120,15 +1123,15 @@ export function FileBrowser({
               {searchQuery
                 ? label('검색 결과가 없습니다','No matching files')
                 : filter === '전체'
-                  ? '폴더가 비어 있습니다'
-                  : filter + ' 항목이 없습니다'}
+                  ? localizedUi("ui.folder-is-empty")
+                  : filter + localizedUi("ui.no-items")}
             </h2>
             {searchQuery ? (
               <button onClick={()=>{setQuery('');setKeyword('');}}>{label('검색어 지우기','Clear search')}</button>
             ) : filter !== '전체' ? (
-              <button onClick={() => setFilter('전체')}>전체 보기</button>
+              <button onClick={() => setFilter('전체')}><LocalizedUiText id="ui.view-all"/></button>
             ) : (
-              writable && <p>파일을 여기에 끌어 놓거나 업로드하세요.</p>
+              writable && <p><LocalizedUiText id="ui.drop-files-here-or-upload-them"/></p>
             )}
           </div>
         )}</>}</SvnListing></div>
@@ -1233,7 +1236,7 @@ export function FileBrowser({
       {dragging && (
         <div className="drop">
           <Upload />
-          <strong>이 폴더에 파일 업로드</strong>
+          <strong><LocalizedUiText id="ui.upload-files-to-this-folder"/></strong>
           <small>{uploadHint}</small>
         </div>
       )}
@@ -1261,9 +1264,7 @@ export function FileBrowser({
               <h2 id="folder-title">{label('새 폴더','New folder')}</h2>
               <CloseButton className="icon" label={label('닫기','Close')} onClick={() => dialog.current?.close()} />
             </header>
-            <label>
-              폴더 이름
-              <input
+            <label><LocalizedUiText id="ui.folder-name"/><input
                 autoFocus
                 required
                 maxLength={200}
@@ -1271,14 +1272,10 @@ export function FileBrowser({
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
-            {error && <p role="alert">{error}</p>}
+            {error && <p role="alert"><UiMessage text={error}/></p>}
             <footer>
-              <button type="button" onClick={() => dialog.current?.close()}>
-                취소
-              </button>
-              <button className="primary" disabled={busy || !name.trim()}>
-                만들기
-              </button>
+              <button type="button" onClick={() => dialog.current?.close()}><LocalizedUiText id="ui.cancel"/></button>
+              <button className="primary" disabled={busy || !name.trim()}><LocalizedUiText id="ui.create"/></button>
             </footer>
           </form>
         </dialog>

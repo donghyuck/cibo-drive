@@ -1,3 +1,4 @@
+import { useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from '../app/drive-language';
 import {CloseButton} from '../app/workspace-buttons';
 import {StorageProviderIcon,storageProvider} from '../app/storage-provider';
 import type {StorageRoot} from '../app/storage-settings';
@@ -6,7 +7,6 @@ import {sampleStorageCapacity} from './storage-capacity';
 import {useEffect,useId,useRef,useState,type ReactNode} from 'react';
 import {Settings2} from 'lucide-react';
 import {designPreview} from './locations';
-import {useDriveLocale} from '../app/drive-language';
 
 export function DriveConnectionLayout({connection,permissions,management,children}:{
   connection?:Pick<StorageRoot,'id'|'name'|'provider'> & {personal?:boolean;agent?:boolean};
@@ -14,6 +14,8 @@ export function DriveConnectionLayout({connection,permissions,management,childre
   management?:(close:()=>void)=>ReactNode;
   children:(trigger?:ReactNode)=>ReactNode;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const {label}=useDriveLocale();
   const infoLabel = label('연결 정보','Connection details');
   const [open,setOpen]=useState(false);
@@ -36,20 +38,20 @@ export function DriveConnectionLayout({connection,permissions,management,childre
     }}>
       <header><strong>{infoLabel}</strong><CloseButton ref={dismissRef} label={label('연결 정보 닫기','Close connection details')} onClick={close}/></header>
       <details open>
-        <summary>저장소</summary>
+        <summary><LocalizedUiText id="ui.storage"/></summary>
         <dl>
-          <dt>드라이브</dt><dd>{connection.name}</dd>
-          <dt>유형</dt><dd>{connection.personal ? '개인 드라이브' : '팀 드라이브'}</dd>
-          <dt>서비스</dt><dd className="drive-connection-provider"><StorageProviderIcon provider={connection.provider}/>{connection.provider==='OneDrive' ? 'Microsoft OneDrive' : storageProvider(connection.provider).name}</dd>
+          <dt><LocalizedUiText id="ui.drive"/></dt><dd>{connection.name}</dd>
+          <dt><LocalizedUiText id="ui.type"/></dt><dd>{connection.personal ? localizedUi("ui.personal-drives") : localizedUi("ui.team-drives")}</dd>
+          <dt><LocalizedUiText id="ui.service"/></dt><dd className="drive-connection-provider"><StorageProviderIcon provider={connection.provider}/>{connection.provider==='OneDrive' ? 'Microsoft OneDrive' : storageProvider(connection.provider).name}</dd>
         </dl>
       </details>
-      {designPreview && <details open><summary>저장소 용량</summary>
+      {designPreview && <details open><summary><LocalizedUiText id="ui.storage-capacity"/></summary>
         <StorageUsage capacity={sampleStorageCapacity[connection.id]} scope={connection.personal ? 'Microsoft 계정 통합 저장소 · 샘플' : 'Cibo 관리 파일 · 샘플'}/>
       </details>}
-      {!connection.personal && <details open><summary>문서 관리</summary><p>Cibo Drive에서 파일 메타데이터와 검색 색인을 관리합니다.</p></details>}
+      {!connection.personal && <details open><summary><LocalizedUiText id="ui.document-management"/></summary><p><LocalizedUiText id="ui.manage-file-metadata-and-search-indexes"/></p></details>}
       {show && permissions && <details open><summary>{label('권한','Permissions')}</summary>{permissions}</details>}
       {show && management?.(close)}
-      {connection.agent !== undefined && <details open><summary>에이전트 접근</summary><p>{connection.agent ? '읽기 허용' : '읽기 미허용'}</p></details>}
+      {connection.agent !== undefined && <details open><summary><LocalizedUiText id="ui.agent-access-2"/></summary><p>{connection.agent ? localizedUi("ui.read-allowed") : localizedUi("ui.read-not-allowed")}</p></details>}
     </aside>}
   </div>;
 }

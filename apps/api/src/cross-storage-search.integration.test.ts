@@ -142,8 +142,7 @@ test(
     app.use(express.static('apps/web/out'));
     const browser = await chromium.launch({ channel: 'chrome' });
     t.after(() => browser.close());
-    const context = await browser.newContext({
-      viewport: { width: 1440, height: 960 },
+    const context = await browser.newContext({locale:'ko-KR',viewport: { width: 1440, height: 960 },
     });
     await context.route('https://accounts.google.com/**', (r) => r.abort());
     assert.equal(

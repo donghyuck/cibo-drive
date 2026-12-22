@@ -1,6 +1,6 @@
+import { UiMessage, useDriveLocale } from './drive-language';
 import { useEffect, useState } from 'react';
 import { api, post } from './drive-api';
-import { useDriveLocale } from './drive-language';
 
 const operations = ['create', 'update', 'delete'] as const;
 type Rights = Record<(typeof operations)[number], boolean>;
@@ -216,8 +216,8 @@ export function AiFolderSettings({ id }: { id: string }) {
         ) : (
           !error && <p>{label('불러오는 중…', 'Loading…')}</p>
         )}
-        {message && <p role="status">{message}</p>}
-        {error && <p role="alert">{error}</p>}
+        {message && <p role="status"><UiMessage text={message}/></p>}
+        {error && <p role="alert"><UiMessage text={error}/></p>}
       </details>
     </section>
   );

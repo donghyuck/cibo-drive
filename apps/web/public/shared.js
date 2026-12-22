@@ -6,6 +6,43 @@ const next = document.querySelector('#next');
 let expiration;
 let controller;
 
+const languagePicker = document.querySelector('#language');
+let language = 'en';
+let copy = null;
+let currentData = null;
+let statusKey = 'checking';
+let initialized=false;
+let localeRequest=0;
+function chooseInitialLanguage() {
+  try { const saved = localStorage.getItem('cibo-language'); if (saved==='ko'||saved==='en') return saved; } catch {}
+  return (navigator.languages || [navigator.language]).map(value=>value.split('-')[0].toLowerCase()).find(value=>value==='ko'||value==='en') || 'en';
+}
+async function applyLanguage(nextLanguage) {
+  const request=++localeRequest;
+  try {
+    const response=await fetch('/shared-locales/'+nextLanguage+'.json',{credentials:'omit'});
+    if(!response.ok)throw new Error('Could not load language');
+    const nextCopy=await response.json();
+    if(request!==localeRequest)return;
+    language=nextLanguage;copy=nextCopy;document.documentElement.lang=language;document.title=copy.title;
+    languagePicker.setAttribute('aria-label',copy.language);
+    form.querySelector('button').textContent=copy.download;
+    document.querySelector('nav').setAttribute('aria-label',copy.navigation);
+    prev.textContent=copy.prev;next.textContent=copy.next;
+    statusLine.textContent=statusKey?copy[statusKey]:'';
+    if(currentData)renderDescription(currentData);
+    if(!initialized){initialized=true;void load(0);}
+  } catch {
+    if(request!==localeRequest)return;
+    languagePicker.value=language;
+    if(!copy)statusLine.textContent='Could not load the shared document. Refresh the page.';
+  }
+}
+function showStatus(key) {statusKey=key;statusLine.textContent=key?copy?.[key]??statusLine.textContent:'';}
+function renderDescription(data) {
+  document.querySelector('#description').textContent=(data.allowDownload?copy.downloadAllowed:copy.readOnly)+' · '+new Date(data.expiresAt).toLocaleString(language)+' '+copy.expiry;
+  document.querySelector('article').textContent=data.text||(data.processing?copy.processing:copy.empty);
+}
 function clearDocument() {
   clearTimeout(expiration);
   controller?.abort();
@@ -14,14 +51,16 @@ function clearDocument() {
   document.querySelector('article').textContent = '';
   document.querySelector('h1').textContent = '';
   document.querySelector('#description').textContent = '';
+  currentData=null;
 }
 
 async function load(offset) {
+  if(!copy)return;
   clearDocument();
   const token = location.hash.slice(1);
   controller = new AbortController();
   const signal = controller.signal;
-  statusLine.textContent = '공유 링크를 확인하고 있습니다.';
+  showStatus('checking');
   try {
     const response = await fetch('/api/shared/view', {
       method: 'POST',
@@ -34,8 +73,8 @@ async function load(offset) {
     if (!response.ok)
       throw new Error(
         response.status === 404
-          ? '공유가 종료되었거나 유효하지 않은 링크입니다.'
-          : '문서를 열지 못했습니다. 새로고침해 주세요.',
+          ? 'unavailable'
+          : 'failed',
       );
     const data = await response.json();
     if (signal.aborted) return;
@@ -47,20 +86,11 @@ async function load(offset) {
         return;
       }
       clearDocument();
-      statusLine.textContent = '공유 기간이 만료되었습니다.';
+      showStatus('expired');
     }
-    statusLine.textContent = '';
-    document.querySelector('h1').textContent = data.name;
-    document.querySelector('#description').textContent =
-      (data.allowDownload ? '원본 다운로드 허용' : '열람 전용') +
-      ' · ' +
-      expires.toLocaleString('ko-KR') +
-      ' 만료';
-    document.querySelector('article').textContent =
-      data.text ||
-      (data.processing
-        ? '본문을 준비하고 있습니다. 잠시 후 새로고침해 주세요.'
-        : '미리 볼 수 있는 텍스트가 없습니다.');
+    showStatus(null);
+    document.querySelector('h1').textContent=data.name;
+    currentData=data;renderDescription(data);
     form.hidden = !data.allowDownload;
     if (data.allowDownload) form.elements.token.value = token;
     prev.hidden = offset === 0;
@@ -71,7 +101,7 @@ async function load(offset) {
     window.scrollTo(0, 0);
     expire();
   } catch (error) {
-    if (!signal.aborted) statusLine.textContent = error.message;
+    if (!signal.aborted) showStatus(error.message==='unavailable'?'unavailable':'failed');
   }
 }
 window.addEventListener('hashchange', () => load(0));
@@ -79,4 +109,11 @@ window.addEventListener('pagehide', clearDocument);
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) load(0);
 });
-load(0);
+languagePicker.value=chooseInitialLanguage();
+languagePicker.addEventListener('change',()=>{
+  try { localStorage.setItem('cibo-language',languagePicker.value); } catch {}
+  void applyLanguage(languagePicker.value);
+});
+window.addEventListener('storage',event=>{if(event.key==='cibo-language'||event.key===null){languagePicker.value=chooseInitialLanguage();void applyLanguage(languagePicker.value);}});
+window.addEventListener('languagechange',()=>{languagePicker.value=chooseInitialLanguage();void applyLanguage(languagePicker.value);});
+void applyLanguage(languagePicker.value);

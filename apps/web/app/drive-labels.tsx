@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {
   createContext,
   useContext,
@@ -210,6 +211,8 @@ export function LabelButton({
   menu?: boolean;
   close?: () => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const c = useContext(Context);
   if (!c) return null;
   const targets = items ?? [c.current];
@@ -228,11 +231,13 @@ export function LabelButton({
       }}
     >
       <Tags size={15} />
-      {menu ? '라벨 관리' : '라벨'}
+      {menu ? localizedUi("ui.manage-labels") : localizedUi("ui.label")}
     </button>
   );
 }
 export function FolderLabelMenu() {
+  const {t:localizedUi}=useUiLocale();
+
   const c = useContext(Context),
     menu = useAnchoredPopover('end');
   if (!c) return null;
@@ -243,7 +248,7 @@ export function FolderLabelMenu() {
         ref={menu.trigger}
         popoverTarget={menu.id}
         aria-expanded={menu.open}
-        aria-label="추가 작업"
+        aria-label={localizedUi("ui.more-actions")}
         className="td-more-trigger"
       >
         <Ellipsis size={18} />
@@ -253,7 +258,7 @@ export function FolderLabelMenu() {
         id={menu.id}
         popover="auto"
         role="group"
-        aria-label="추가 작업 메뉴"
+        aria-label={localizedUi("ui.more-actions-menu")}
         className="td-more-menu"
         onToggle={(e) => menu.setOpen(e.newState === 'open')}
       >
@@ -263,6 +268,8 @@ export function FolderLabelMenu() {
   );
 }
 function Chip({ l }: { l: Label }) {
+  const {t:localizedUi}=useUiLocale();
+
   return (
     <span
       className="drive-label-chip"
@@ -270,16 +277,16 @@ function Chip({ l }: { l: Label }) {
       title={
         l.name +
         ' · ' +
-        (l.direct ? '직접 지정' : '상위 폴더에서 상속') +
-        (l.svn ? ' · SVN 공유' : '')
+        (l.direct ? localizedUi("ui.direct-assignment") : localizedUi("ui.inherited-from-parent-folder")) +
+        (l.svn ? localizedUi("ui.svn-share-2") : '')
       }
     >
       <i />
       {l.name}
       {l.inherited && !l.direct && (
-        <CornerDownRight size={12} aria-label="상속" />
+        <CornerDownRight size={12} aria-label={localizedUi("ui.inherited")} />
       )}
-      {l.svn && <GitBranch size={12} aria-label="SVN 공유" />}
+      {l.svn && <GitBranch size={12} aria-label={localizedUi("ui.svn-share")} />}
     </span>
   );
 }
@@ -313,6 +320,8 @@ export function CurrentLabels() {
   ) : null;
 }
 export function LabelDetails({ items }: { items?: Target[] }) {
+  const {t:localizedUi}=useUiLocale();
+
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const c = useContext(Context);
@@ -326,12 +335,12 @@ export function LabelDetails({ items }: { items?: Target[] }) {
       {labels.map((l) => (
         <div key={l.id}>
           <Chip l={l} />
-          <small>{l.direct ? '직접 지정' : '상위 폴더 상속'}</small>
+          <small>{l.direct ? localizedUi("ui.direct-assignment") : localizedUi("ui.inherited-from-parent")}</small>
           {l.direct && c.canAssign && (
             <button
               type="button"
               disabled={pending}
-              aria-label={l.name + ' 직접 지정 해제'}
+              aria-label={l.name + localizedUi("ui.remove-direct-assignment")}
               onClick={async () => {
                 setPending(true);
                 setError('');
@@ -349,7 +358,7 @@ export function LabelDetails({ items }: { items?: Target[] }) {
           )}
         </div>
       ))}
-      {error && <small role="alert">{error}</small>}
+      {error && <small role="alert"><UiMessage text={error}/></small>}
     </div>
   );
 }
@@ -368,6 +377,8 @@ function LabelBar({
   changed: (view?: View, added?: string[]) => void;
   direct: (item: Target) => string[];
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const bulk = targets.length > 1;
   const name = bulk ? targets.length + '개 항목' : targets[0].name;
   const [picked, pick] = useState<string[]>([]);
@@ -479,7 +490,7 @@ function LabelBar({
     ),
   );
   return (
-    <section className="drive-labels" aria-label="항목 라벨">
+    <section className="drive-labels" aria-label={localizedUi("ui.item-labels")}>
       <dialog
         ref={modal}
         aria-labelledby="drive-label-title"
@@ -493,32 +504,30 @@ function LabelBar({
             <h2 id="drive-label-title">
               {editing === undefined
                 ? bulk
-                  ? '라벨 일괄 지정'
-                  : '라벨 관리'
+                  ? localizedUi("ui.assign-labels-in-bulk")
+                  : localizedUi("ui.manage-labels")
                 : editing
-                  ? '공통 라벨 편집'
-                  : '새 공통 라벨'}
+                  ? localizedUi("ui.edit-shared-label")
+                  : localizedUi("ui.new-shared-label")}
             </h2>
             <small>{name}</small>
           </div>
           <button
             type="button"
-            aria-label="라벨 관리 닫기"
+            aria-label={localizedUi("ui.close-label-management")}
             disabled={busy}
             onClick={close}
           >
             <X size={17} />
           </button>
         </header>
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert"><UiMessage text={error}/></p>}
         {!data ? (
           <p>
             {error ? (
-              <button type="button" onClick={() => load()}>
-                다시 시도
-              </button>
+              <button type="button" onClick={() => load()}><LocalizedUiText id="ui.try-again"/></button>
             ) : (
-              '라벨 확인 중…'
+              localizedUi("ui.checking-labels")
             )}
           </p>
         ) : editing === undefined ? (
@@ -527,8 +536,8 @@ function LabelBar({
               <label>
                 <Search size={16} />
                 <input
-                  aria-label="라벨 검색"
-                  placeholder="이름 또는 별칭 검색"
+                  aria-label={localizedUi("ui.search-labels")}
+                  placeholder={localizedUi("ui.search-names-or-aliases")}
                   value={filter}
                   onChange={(e) => search(e.target.value)}
                 />
@@ -539,35 +548,30 @@ function LabelBar({
                   disabled={busy}
                   onClick={() => begin(null)}
                 >
-                  <Plus size={15} />새 라벨
-                </button>
+                  <Plus size={15} /><LocalizedUiText id="ui.new-label"/></button>
               )}
             </div>
             <p>
               {personal
-                ? '라벨 이름과 설명은 팀에 공유됩니다. 개인 파일에 지정한 내역은 본인만 볼 수 있습니다.'
-                : '상속된 라벨은 지정한 상위 폴더에서 변경할 수 있습니다.'}
+                ? localizedUi("ui.label-names-and-descriptions-are-shared")
+                : localizedUi("ui.change-inherited-labels-on-the-parent")}
             </p>
             {bulk && (
-              <p>
-                기존 라벨을 유지하고 선택한 라벨만 추가합니다. 이미 지정된
-                항목은 중복되지 않습니다.
-              </p>
+              <p><LocalizedUiText id="ui.keep-existing-labels-and-add-only"/></p>
             )}
             {bulk && targets.length > 100 && (
-              <p role="alert">한 번에 최대 100개까지 선택하세요.</p>
+              <p role="alert"><LocalizedUiText id="ui.select-up-to-100-items-at"/></p>
             )}
             {!bulk && data.svn && (
               <div className="label-svn">
                 <GitBranch size={15} />
                 <span>
-                  SVN · {data.svn.directory || '저장소 루트'}
-                  <small>
-                    연결 폴더 라벨 ·{' '}
+                  SVN · {data.svn.directory || localizedUi("ui.storage-root")}
+                  <small><LocalizedUiText id="ui.linked-folder-labels"/>{' '}
                     {labels
                       .filter((l) => l.svn)
                       .map((l) => l.name)
-                      .join(', ') || '없음'}
+                      .join(', ') || localizedUi("ui.none")}
                   </small>
                 </span>
               </div>
@@ -575,7 +579,7 @@ function LabelBar({
             <div className="label-list">
               {!matches.length && (
                 <p>
-                  {filter ? '검색 결과가 없습니다.' : '등록된 라벨이 없습니다.'}
+                  {filter ? localizedUi("ui.no-search-results") : localizedUi("ui.no-registered-labels")}
                 </p>
               )}
               {matches.map((l) => (
@@ -593,14 +597,14 @@ function LabelBar({
                     }
                     aria-label={
                       l.name +
-                      ' 라벨 ' +
+                      localizedUi("ui.label-2") +
                       (bulk
-                        ? '일괄 지정'
+                        ? localizedUi("ui.bulk-assign")
                         : l.direct
-                          ? '해제'
+                          ? localizedUi("ui.remove")
                           : l.inherited
-                            ? '상속'
-                            : '지정')
+                            ? localizedUi("ui.inherited")
+                            : localizedUi("ui.assign"))
                     }
                     onClick={() =>
                       bulk
@@ -622,11 +626,11 @@ function LabelBar({
                       <small>
                         {bulk
                           ? targets.filter((t) => direct(t).includes(l.id))
-                              .length + '개 직접 지정됨'
+                              .length + localizedUi("ui.directly-assigned")
                           : [
-                              l.direct ? '직접 지정' : '',
-                              l.inherited ? '상위 폴더에서 상속' : '',
-                              l.svn ? 'SVN 공유' : '',
+                              l.direct ? localizedUi("ui.direct-assignment") : '',
+                              l.inherited ? localizedUi("ui.inherited-from-parent-folder") : '',
+                              l.svn ? localizedUi("ui.svn-share") : '',
                               ...l.aliases,
                               l.description,
                             ]
@@ -642,7 +646,7 @@ function LabelBar({
                     <button
                       type="button"
                       disabled={busy}
-                      aria-label={l.name + ' 라벨 편집'}
+                      aria-label={l.name + localizedUi("ui.edit-label")}
                       onClick={() => begin(l)}
                     >
                       <Pencil size={15} />
@@ -656,8 +660,8 @@ function LabelBar({
                 <>
                   <small>
                     {picked.length > 20
-                      ? '최대 20개 라벨까지 선택하세요.'
-                      : picked.length + '개 라벨 선택'}
+                      ? localizedUi("ui.select-up-to-20-labels")
+                      : picked.length + localizedUi("ui.labels-selected")}
                   </small>
                   <button
                     type="button"
@@ -671,14 +675,13 @@ function LabelBar({
                     }
                     onClick={applyBatch}
                   >
-                    {targets.length}개 항목에 적용
-                  </button>
+                    {targets.length}<LocalizedUiText id="ui.items-affected" englishLeadingSpace/></button>
                 </>
               ) : (
-                <small>항목을 누르면 즉시 반영됩니다.</small>
+                <small><LocalizedUiText id="ui.select-an-item-to-apply-immediately"/></small>
               )}
               <button type="button" disabled={busy} onClick={close}>
-                {bulk ? '취소' : '완료'}
+                {bulk ? localizedUi("ui.cancel") : localizedUi("ui.done")}
               </button>
             </footer>
           </>
@@ -703,17 +706,15 @@ function LabelBar({
               );
             }}
           >
-            <label>
-              라벨 이름
-              <input
+            <label><LocalizedUiText id="ui.label-name"/><input
                 required
                 maxLength={48}
                 value={draft.name}
-                placeholder="경기도교육청"
+                placeholder={localizedUi("ui.gyeonggi-provincial-office-of-education")}
                 onChange={(e) => fill({ ...draft, name: e.target.value })}
               />
             </label>
-            <div className="label-palette" role="group" aria-label="라벨 색상">
+            <div className="label-palette" role="group" aria-label={localizedUi("ui.label-color")}>
               {(Object.keys(palette) as Color[]).map((c) => (
                 <button
                   type="button"
@@ -727,20 +728,16 @@ function LabelBar({
                 </button>
               ))}
             </div>
-            <label>
-              별칭
-              <input
+            <label><LocalizedUiText id="ui.aliases"/><input
                 value={draft.aliases}
-                placeholder="GOE, 역량진단"
+                placeholder={localizedUi("ui.goe-competency-assessment")}
                 onChange={(e) => fill({ ...draft, aliases: e.target.value })}
               />
             </label>
-            <label>
-              설명
-              <input
+            <label><LocalizedUiText id="ui.description"/><input
                 maxLength={240}
                 value={draft.description}
-                placeholder="팀에서 이 라벨을 사용하는 기준"
+                placeholder={localizedUi("ui.how-the-team-uses-this-label")}
                 onChange={(e) =>
                   fill({ ...draft, description: e.target.value })
                 }
@@ -751,23 +748,14 @@ function LabelBar({
                 type="checkbox"
                 checked={draft.inherit}
                 onChange={(e) => fill({ ...draft, inherit: e.target.checked })}
-              />
-              폴더에 지정하면 하위 항목에 상속
-            </label>
-            <p>
-              현재 팀 전체에 적용되는 공통 라벨입니다. 파일 접근 권한은 변경되지
-              않습니다.
-            </p>
+              /><LocalizedUiText id="ui.inherit-by-children-when-assigned-to"/></label>
+            <p><LocalizedUiText id="ui.shared-label-for-the-current-team"/></p>
             {deleting && editing ? (
               <>
                 <p role="alert">
-                  ‘{editing.name}’ 라벨과 모든 지정 내역이 삭제됩니다. 원본
-                  파일과 SVN 연결은 유지됩니다.
-                </p>
+                  ‘{editing.name}<LocalizedUiText id="ui.label-and-all-assignments-will-be"/></p>
                 <footer>
-                  <button type="button" onClick={() => remove(false)}>
-                    취소
-                  </button>
+                  <button type="button" onClick={() => remove(false)}><LocalizedUiText id="ui.cancel"/></button>
                   <button
                     type="button"
                     disabled={busy}
@@ -776,9 +764,7 @@ function LabelBar({
                         revision: editing.revision,
                       })
                     }
-                  >
-                    라벨 삭제 확인
-                  </button>
+                  ><LocalizedUiText id="ui.confirm-label-deletion"/></button>
                 </footer>
               </>
             ) : (
@@ -788,9 +774,7 @@ function LabelBar({
                     type="button"
                     onClick={() => remove(true)}
                     disabled={busy}
-                  >
-                    라벨 삭제
-                  </button>
+                  ><LocalizedUiText id="ui.delete-label"/></button>
                 )}
                 <button
                   type="button"
@@ -799,15 +783,13 @@ function LabelBar({
                     edit(undefined);
                     fail('');
                   }}
-                >
-                  취소
-                </button>
+                ><LocalizedUiText id="ui.cancel"/></button>
                 <button
                   type="submit"
                   className="primary"
                   disabled={!draft.name.trim() || busy}
                 >
-                  {editing ? '변경 저장' : '라벨 만들기'}
+                  {editing ? localizedUi("ui.save-changes-2") : localizedUi("ui.create-label")}
                 </button>
               </footer>
             )}

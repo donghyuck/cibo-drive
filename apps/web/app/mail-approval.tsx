@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { useState, useRef, useEffect } from 'react';
 import { DocumentIcon } from './document-art';
 import {
@@ -80,6 +81,8 @@ function DrivePicker({
   items: Item[];
   select: (items: Item[]) => void;
 }) {
+  const {t:localizedUi,language}=useUiLocale();
+
   const [query, search] = useState('');
   const [trail, setTrail] = useState<Item[]>([]);
   const [rows, setRows] = useState<Item[]>();
@@ -115,18 +118,15 @@ function DrivePicker({
   return (
     <details className="mail-drive-picker">
       <summary>
-        <Paperclip size={15} />팀 드라이브에서 첨부 · {items.length}/10개
-      </summary>
+        <Paperclip size={15} /><LocalizedUiText id="ui.attach-from-team-drive"/> {items.length}<LocalizedUiText id="ui.10-items"/></summary>
       <input
         type="search"
-        aria-label="첨부파일 검색"
-        placeholder="현재 폴더에서 검색"
+        aria-label={localizedUi("ui.search-attachments")}
+        placeholder={localizedUi("ui.search-current-folder")}
         value={query}
         onChange={(e) => search(e.target.value)}
       />
-      <small>
-        합계 16 MiB까지 · 검토 화면에서 파일 경로와 버전을 확인하세요.
-      </small>
+      <small><LocalizedUiText id="ui.up-to-16-mib-total-review"/></small>
       {trail.length > 0 && (
         <button type="button" onClick={() => setTrail(trail.slice(0, -1))}>
           <ArrowLeft size={15} />
@@ -135,14 +135,14 @@ function DrivePicker({
       )}
       <div>
         {error ? (
-          <p role="alert">{error}</p>
+          <p role="alert"><UiMessage text={error}/></p>
         ) : !visible ? (
-          '불러오는 중…'
+          localizedUi("ui.loading")
         ) : !visible.length ? (
           query ? (
-            '일치하는 항목이 없습니다.'
+            localizedUi("ui.no-matching-items-2")
           ) : (
-            '비어 있는 폴더입니다.'
+            localizedUi("ui.empty-folder")
           )
         ) : (
           visible.map((row) => {
@@ -198,6 +198,8 @@ export function MailDialog({
   connection?: { id: string; address: string };
   close: () => void;
 }) {
+  const {t:localizedUi,language}=useUiLocale();
+
   const dialog = useRef<HTMLDialogElement>(null);
   const [id, setId] = useState(initialId);
   const [draft, set] = useState<Draft>();
@@ -339,7 +341,7 @@ export function MailDialog({
       <header>
         <h2 id="outbox-title">
           <Mail size={19} />
-          {editing ? '메일 초안 수정' : id ? '메일 발송 검토' : '새 메일 작성'}
+          {editing ? localizedUi("ui.edit-mail-draft") : id ? localizedUi("ui.review-outgoing-mail") : localizedUi("ui.compose-new-mail")}
         </h2>
         {showReview && (
           <button
@@ -348,23 +350,17 @@ export function MailDialog({
             disabled={busy || uncertain}
             onClick={startEdit}
           >
-            <Pencil size={15} />
-            수정하기
-          </button>
+            <Pencil size={15} /><LocalizedUiText id="ui.edit-2"/></button>
         )}
-        <CloseButton label="닫기" disabled={busy} onClick={dismiss} />
+        <CloseButton label={localizedUi("ui.close")} disabled={busy} onClick={dismiss} />
       </header>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
       {(editing || (!id && connection)) && (
         <form key={draft?.nonce ?? 'new'} onSubmit={prepare}>
           <fieldset disabled={busy}>
             {!editing && senders && senders.length > 1 ? (
-              <label>
-                보내는 사람
-                <select name="from" required defaultValue="">
-                  <option value="" disabled>
-                    발신 계정 선택
-                  </option>
+              <label><LocalizedUiText id="ui.from"/><select name="from" required defaultValue="">
+                  <option value="" disabled><LocalizedUiText id="ui.choose-sending-account"/></option>
                   {senders.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.address}
@@ -373,32 +369,28 @@ export function MailDialog({
                 </select>
               </label>
             ) : (
-              <strong>보내는 사람 · {mail?.from ?? connection?.address}</strong>
+              <strong><LocalizedUiText id="ui.from-2"/> {mail?.from ?? connection?.address}</strong>
             )}
             {(['to', 'cc', 'bcc'] as const).map((name, i) => (
               <label key={name}>
-                {['받는 사람', '참조', '숨은 참조'][i]}
+                {[localizedUi("ui.to"), localizedUi("ui.cc"), localizedUi("ui.bcc")][i]}
                 <input
                   name={name}
                   required={!i}
                   defaultValue={mail?.[name].join(', ')}
                   autoComplete="off"
-                  placeholder="이메일 주소를 쉼표로 구분하세요."
+                  placeholder={localizedUi("ui.separate-email-addresses-with-commas")}
                 />
               </label>
             ))}
-            <label>
-              제목
-              <input
+            <label><LocalizedUiText id="ui.title"/><input
                 required
                 name="subject"
                 defaultValue={mail?.subject}
                 maxLength={500}
               />
             </label>
-            <label>
-              본문
-              <textarea
+            <label><LocalizedUiText id="ui.body"/><textarea
                 required
                 name="body"
                 rows={6}
@@ -418,8 +410,8 @@ export function MailDialog({
                 </span>
                 <button
                   type="button"
-                  aria-label={f.name + ' 첨부 해제'}
-                  title="첨부 해제"
+                  aria-label={f.name + localizedUi("ui.remove-attachment-2")}
+                  title={localizedUi("ui.remove-attachment")}
                   onClick={() => select(files.filter((x) => x.id !== f.id))}
                 >
                   <X size={16} />
@@ -433,35 +425,33 @@ export function MailDialog({
               disabled={busy}
               onClick={editing ? discard : close}
             >
-              {editing ? '수정 취소' : '닫기'}
+              {editing ? localizedUi("ui.cancel-edits") : localizedUi("ui.close")}
             </button>
             <button className="primary" disabled={busy}>
-              {busy ? '저장 중…' : editing ? '저장 후 검토' : '발송 전 확인'}
+              {busy ? localizedUi("ui.saving") : editing ? localizedUi("ui.save-and-review") : localizedUi("ui.review-before-sending")}
             </button>
           </footer>
         </form>
       )}
-      {id && !draft && !error && <p role="status">초안을 확인하고 있습니다.</p>}
+      {id && !draft && !error && <p role="status"><LocalizedUiText id="ui.checking-draft"/></p>}
       {showReview && draft && mail && (
         <>
           <div className="mail-review-scroll">
             <small>
               {draft.edited && (
                 <span className="mail-saved">
-                  <Check size={14} />
-                  수정됨
-                </span>
+                  <Check size={14} /><LocalizedUiText id="ui.edited"/></span>
               )}{' '}
-              {modes[draft.mode]} · 승인 만료{' '}
-              {new Date(draft.expiresAt).toLocaleString('ko-KR')}
+              {modes[draft.mode]} <LocalizedUiText id="ui.approval-expired"/>{' '}
+              {new Date(draft.expiresAt).toLocaleString(language)}
             </small>
             <dl>
               {[
-                ['보내는 사람', mail.from],
-                ['받는 사람', mail.to.join(', ')],
-                ['참조', mail.cc.join(', ')],
-                ['숨은 참조', mail.bcc.join(', ')],
-                ['제목', mail.subject],
+                [localizedUi("ui.from"), mail.from],
+                [localizedUi("ui.to"), mail.to.join(', ')],
+                [localizedUi("ui.cc"), mail.cc.join(', ')],
+                [localizedUi("ui.bcc"), mail.bcc.join(', ')],
+                [localizedUi("ui.title"), mail.subject],
               ].map(([label, value]) =>
                 value ? (
                   <div key={label}>
@@ -472,12 +462,9 @@ export function MailDialog({
               )}
             </dl>
             <pre>{mail.text}</pre>
-            <strong>첨부파일 {draft.files.length}개</strong>
+            <strong><LocalizedUiText id="ui.attachments"/> {draft.files.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></strong>
             {draft.files.length > 0 && (
-              <small>
-                승인하면 아래 버전의 원본 파일을 모든 수신자에게 보냅니다.
-                파일이 변경되면 발송이 중단됩니다.
-              </small>
+              <small><LocalizedUiText id="ui.approving-sends-the-original-files-at"/></small>
             )}
             {draft.files.map((f) => (
               <div className="mail-file" key={f.id}>
@@ -485,14 +472,13 @@ export function MailDialog({
                 <span>
                   {f.path.at(-1)}
                   <small>
-                    {f.path.slice(0, -1).join(' / ')} · {fileSize(f.size)} ·
-                    버전 {f.revision}
+                    {f.path.slice(0, -1).join(' / ')} · {fileSize(f.size)} <LocalizedUiText id="ui.version"/> {f.revision}
                   </small>
                 </span>
               </div>
             ))}
             {draft.mode === 'forward' && (
-              <small>전달하는 메일의 원래 첨부파일은 포함되지 않습니다.</small>
+              <small><LocalizedUiText id="ui.original-attachments-from-the-forwarded-message"/></small>
             )}
           </div>
           <label className="mail-confirm">
@@ -501,23 +487,19 @@ export function MailDialog({
               checked={confirmed}
               disabled={busy || uncertain}
               onChange={(e) => agree(e.target.checked)}
-            />
-            수신자와 본문, 첨부파일을 확인했습니다.
-          </label>
+            /><LocalizedUiText id="ui.i-have-reviewed-the-recipients-message"/></label>
           <footer>
             <button
               disabled={busy || uncertain}
               onClick={() => void decide('reject')}
-            >
-              요청 취소
-            </button>
+            ><LocalizedUiText id="ui.cancel-request"/></button>
             <button
               className="primary"
               disabled={!confirmed || busy || uncertain}
               onClick={() => void decide('send')}
             >
               <Send size={15} />
-              {busy ? '처리 중…' : '승인하고 발송'}
+              {busy ? localizedUi("ui.processing-2") : localizedUi("ui.approve-and-send")}
             </button>
           </footer>
         </>
@@ -526,14 +508,12 @@ export function MailDialog({
         <p role="status">
           {states[draft.state]}{' '}
           {draft.rejected?.length
-            ? '거절된 주소 · ' + draft.rejected.join(', ')
+            ? localizedUi("ui.rejected-addresses") + draft.rejected.join(', ')
             : ''}
         </p>
       )}
       {(uncertain || draft?.state === 'sending') && (
-        <button disabled={busy} onClick={() => refresh((n) => n + 1)}>
-          발송 상태 확인
-        </button>
+        <button disabled={busy} onClick={() => refresh((n) => n + 1)}><LocalizedUiText id="ui.check-send-status"/></button>
       )}
     </dialog>
   );

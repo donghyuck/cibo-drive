@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../app/drive-language';
 import {FileLayoutSwitch, CloseButton} from '../app/workspace-buttons';
 import {UploadProgressButton,type UploadState} from '../app/upload-progress-button';
 import {useRef,useState,type ReactNode} from 'react';
@@ -15,6 +16,8 @@ type Entry=Folder['entries'][number];
 export function PersonalFiles({initial,rootId,rootName,onFolder,writable,connectionTrigger}:{
   initial:Folder; rootId:string;rootName:string;onFolder:(id:string)=>void;writable:boolean;connectionTrigger?:ReactNode;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const [view,setView]=useState(initial);
   const [tab,setTab]=useState<'files'|'recent'>('files');
   const [layout,setLayout]=useState<'list'|'grid'>(()=>saved('personal-file-layout','list'));
@@ -58,31 +61,31 @@ export function PersonalFiles({initial,rootId,rootName,onFolder,writable,connect
 
   const fileDrop=useFileDrop(writable && tab==='files' && !busy, files=>void upload(files));
   return <WorkspacePage dragHandlers={fileDrop.handlers} title={rootName} scene="personal" action={connectionTrigger}
-    breadcrumb={tab==='files' && <nav className="personal-path" aria-label="원본 폴더 경로">
+    breadcrumb={tab==='files' && <nav className="personal-path" aria-label={localizedUi("ui.original-folder-path")}>
         {current.parent_id ? <>
           <button type="button" onClick={()=>onFolder(rootId)}>{rootName}</button>
           <ChevronRight size={14} aria-hidden="true"/>
           <span aria-current="location">{folders.find(folder=>folder.id===current.id)?.name ?? current.name}</span>
-        </> : <span aria-current="location">내 파일</span>}
+        </> : <span aria-current="location"><LocalizedUiText id="ui.my-files"/></span>}
       </nav>}
     >
       <div className="personal-file-tools workspace-action-bar">
-        <div className="plugin-switch segmented-control" role="group" aria-label="파일 보기">
-          <button aria-pressed={tab==='files'} onClick={()=>{setTab('files');setSelected(undefined);}}>내 파일</button>
-          <button aria-pressed={tab==='recent'} onClick={()=>{setTab('recent');setSelected(undefined);}}>최근 열어본 파일</button>
+        <div className="plugin-switch segmented-control" role="group" aria-label={localizedUi("ui.view-file")}>
+          <button aria-pressed={tab==='files'} onClick={()=>{setTab('files');setSelected(undefined);}}><LocalizedUiText id="ui.my-files"/></button>
+          <button aria-pressed={tab==='recent'} onClick={()=>{setTab('recent');setSelected(undefined);}}><LocalizedUiText id="ui.recently-opened-files"/></button>
         </div>
-        <label className="icon-search-field"><Search size={17} aria-hidden/><input type="search" aria-label="파일 이름 검색" placeholder="파일 이름 검색" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+        <label className="icon-search-field"><Search size={17} aria-hidden/><input type="search" aria-label={localizedUi("ui.search-filenames")} placeholder={localizedUi("ui.search-filenames")} value={query} onChange={e=>setQuery(e.target.value)}/></label>
         <FileLayoutSwitch className="personal-layout-switch" layout={layout} onChange={chooseLayout} />
         {writable && tab==='files'&&<UploadProgressButton state={uploadState} onClick={()=>picker.current?.click()}/>}
       </div>
       <input ref={picker} hidden multiple type="file" onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value='';if(files.length)void upload(files);}}/>
-      {fileDrop.active && <FileDropNotice>이 폴더에 파일 놓기</FileDropNotice>}
-      {error&&<p role="alert">{error}</p>}
+      {fileDrop.active && <FileDropNotice><LocalizedUiText id="ui.drop-files-in-this-folder"/></FileDropNotice>}
+      {error&&<p role="alert"><UiMessage text={error}/></p>}
       <div className="personal-split" data-preview={Boolean(selected)}>
         <div className="personal-file-list" data-layout={layout} aria-busy={busy}>
-          {busy && <ContentSkeleton layout={layout} label="파일을 올리고 목록을 갱신하는 중…"/>}
+          {busy && <ContentSkeleton layout={layout} label={localizedUi("ui.uploading-files-and-refreshing-the-list")}/>}
           {!busy && <>
-          {layout==='list'&&<div className="personal-list-head"><span>이름</span><span>{tab==='recent'?'위치':'종류'}</span></div>}
+          {layout==='list'&&<div className="personal-list-head"><span><LocalizedUiText id="ui.name"/></span><span>{tab==='recent'?localizedUi("ui.location"):localizedUi("ui.kind")}</span></div>}
           {shown.map(entry=><button type="button" className="personal-file-row" key={entry.id} data-folder={entry.folder} title={entry.name}
             aria-pressed={entry.folder?undefined:selected?.id===entry.id}
             onClick={e=>{
@@ -96,15 +99,15 @@ export function PersonalFiles({initial,rootId,rootName,onFolder,writable,connect
                 <span className="personal-card-sheet">{entry.thumbnail.excerpt}</span> : <FileText size={38}/>}
             </span>}
             <span className="personal-card-title">{entry.folder ? <FolderIcon size={20}/> : layout==='list' && <FileText size={20}/>}<strong>{entry.name}</strong>{layout==='grid' && entry.folder && <ChevronRight className="personal-folder-arrow" size={15} aria-hidden="true"/>}</span>
-            <small>{tab==='recent'?entry.location?.slice(1).join(' / ')||rootName:entry.folder?'폴더':entry.name.split('.').at(-1)?.toUpperCase()}</small>
+            <small>{tab==='recent'?entry.location?.slice(1).join(' / ')||rootName:entry.folder?localizedUi("ui.folder"):entry.name.split('.').at(-1)?.toUpperCase()}</small>
           </button>)}
-          {!shown.length&&<p>{query?'일치하는 파일이 없습니다.':tab==='recent'?'최근 열어본 파일이 없습니다.':'이 폴더가 비어 있습니다.'}</p>}
+          {!shown.length&&<p>{query?localizedUi("ui.no-matching-files"):tab==='recent'?localizedUi("ui.no-recently-opened-files"):localizedUi("ui.this-folder-is-empty-2")}</p>}
           </>}
         </div>
-        {selected&&<aside className="personal-file-preview" aria-label="파일 미리보기" onKeyDown={e=>{if(e.key==='Escape')close();}}>
-          <header><strong>미리보기</strong><CloseButton label="미리보기 닫기" onClick={close}/></header>
+        {selected&&<aside className="personal-file-preview" aria-label={localizedUi("ui.file-preview")} onKeyDown={e=>{if(e.key==='Escape')close();}}>
+          <header><strong><LocalizedUiText id="ui.preview"/></strong><CloseButton label={localizedUi("ui.close-preview")} onClick={close}/></header>
           <div><h2>{selected.name}</h2><p>{selected.location?.join(' / ')||rootName}</p>
-            {document?<><div className="personal-preview-document">{document.text}</div><a href={sourceUrl(selected.id)} target="_blank" rel="noopener">원문 열기 <ExternalLink size={14}/></a></>:<p>이 파일의 미리보기는 제공되지 않습니다.</p>}
+            {document?<><div className="personal-preview-document">{document.text}</div><a href={sourceUrl(selected.id)} target="_blank" rel="noopener"><LocalizedUiText id="ui.open-original"/> <ExternalLink size={14}/></a></>:<p><LocalizedUiText id="ui.preview-is-unavailable-for-this-file-2"/></p>}
           </div>
         </aside>}
       </div>

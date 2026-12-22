@@ -1,9 +1,9 @@
+import { UiMessage, useDriveLocale } from './drive-language';
 import { useState } from 'react';
 import type { Connection } from './personal-drives';
 import { post } from './drive-api';
 import { PluginConnectDialog } from './plugin-directory';
 import { SettingSwitch } from './setting-switch';
-import { useDriveLocale } from './drive-language';
 
 export function MyboxIcon() {
   return (
@@ -111,7 +111,7 @@ export function MyboxConnect({
             'The token can access your account. Select folders and grant agent access separately in Cibo. Received shares and password folders are unavailable.',
           )}
         </small>
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert"><UiMessage text={error}/></p>}
         <button
           className="plugin-connect-primary preview-primary"
           disabled={busy}
@@ -214,7 +214,7 @@ export function MyboxPermissions({
           </fieldset>
         );
       })}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
     </section>
   );
 }

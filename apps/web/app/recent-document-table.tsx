@@ -1,3 +1,4 @@
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './drive-api';
 import {fileSize} from './file-table';
@@ -12,6 +13,7 @@ function RecentRow({item,preview,state,checked,onOpen,onSampleOpen,opening}:{
   item:RecentDocument;preview:boolean;state?:RecentFileState;checked:boolean;
   onOpen:(id:string, trigger:HTMLButtonElement|null)=>void;onSampleOpen?:(id:string)=>void;opening:boolean;
 }){
+  const {language,text:localize}=useUiLocale();
   const button=useRef<HTMLButtonElement>(null);
   const info=state?.status==='available'?state:undefined;
   const status=preview || info ? undefined : state?.status==='deleted' ? '삭제됨' : checked ? '접근할 수 없는 문서' : '파일 상태 확인 중…';
@@ -24,7 +26,7 @@ function RecentRow({item,preview,state,checked,onOpen,onSampleOpen,opening}:{
       <DocumentArt name={name} src={info?.hasThumbnail ? '/api/files/'+encodeURIComponent(item.id)+'/thumbnail' : undefined}/>
     </span>
     <span className="file-table-label"><span className="file-table-title">{name}</span>
-      <small className={state?.status==='deleted'?'recent-deleted':undefined}>{status ?? path}</small>
+      <small className={state?.status==='deleted'?'recent-deleted':undefined}>{status?localize(status):path}</small>
     </span>
   </span>;
   const action=info && !opening ? ()=>onOpen(item.id,button.current) : undefined;
@@ -35,7 +37,7 @@ function RecentRow({item,preview,state,checked,onOpen,onSampleOpen,opening}:{
           event.stopPropagation();
           action?.();
         }}>{body}</button> : body}</td>
-    <td>{date ? <time dateTime={date}>{new Date(date).toLocaleDateString('ko-KR')}</time>:'—'}</td>
+    <td>{date ? <time dateTime={date}>{new Date(date).toLocaleDateString(language)}</time>:'—'}</td>
     <td>{fileSize(info?.size ?? item.size ?? null)}</td><td>{format}</td>
   </tr>;
 }
@@ -43,6 +45,8 @@ function RecentRow({item,preview,state,checked,onOpen,onSampleOpen,opening}:{
 export function RecentDocumentTable({items,preview=false,onSampleOpen,onOpen}:{items:RecentDocument[];preview?:boolean;
   onSampleOpen?:(id:string)=>void;onOpen?:(file:AvailableRecentFile, trigger:HTMLButtonElement|null)=>void;
 }){
+  const {t:localizedUi}=useUiLocale();
+
   const ids=[...new Set(items.map(item=>item.id).filter(id=>uuid.test(id)))].sort().join(',');
   const [verified,setVerified]=useState<{ids:string;files:RecentFileState[]}>();
   const [opening,setOpening]=useState(false);
@@ -83,11 +87,11 @@ export function RecentDocumentTable({items,preview=false,onSampleOpen,onOpen}:{i
     }
   }
 
-  if(!items.length)return <p>최근에 연 문서가 없습니다.</p>;
+  if(!items.length)return <p><LocalizedUiText id="ui.no-recently-opened-documents"/></p>;
   return <div className="workspace recent-document-list" data-team-documents="true">
-    <div className="file-table-scroll"><table className="file-table" aria-label="최근 문서">
+    <div className="file-table-scroll"><table className="file-table" aria-label={localizedUi("ui.recent-documents")}>
       <colgroup><col/><col className="recent-date"/><col className="recent-size"/><col className="recent-format"/></colgroup>
-      <thead><tr>{['이름','등록일','크기','형식'].map(title=><th key={title} scope="col">{title}</th>)}</tr></thead>
+      <thead><tr>{[localizedUi("ui.name"),localizedUi("ui.added"),localizedUi("ui.size"),localizedUi("ui.format")].map(title=><th key={title} scope="col">{title}</th>)}</tr></thead>
       <tbody>{items.map(item=><RecentRow key={item.id} item={item} preview={preview}
         state={files.find(file=>file.id===item.id)} checked={checked||!uuid.test(item.id)}
         onOpen={open} onSampleOpen={onSampleOpen} opening={opening}/>)}</tbody>
