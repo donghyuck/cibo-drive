@@ -311,10 +311,10 @@ test(
         await page
           .getByRole("button", { name: /^네이버 메일 .* 설정$/ })
           .click();
-        const chatGrant = page.getByRole("switch", {
+        const chatGrant = page.getByRole("combobox", {
           name: "채팅에서 승인 후 바로 발송",
         });
-        assert.equal(await chatGrant.isChecked(), false);
+        assert.equal(await chatGrant.inputValue(), "");
         assert.equal(await chatGrant.isEnabled(), true);
         const grant = page.getByRole("switch", {
           name: "AI Agent 팀 파일 첨부 요청 허용",
@@ -587,8 +587,8 @@ test(
       assert.equal(deliveries.length, before + 3);
     }
     const chatToken = 'cibo_oauth_' + randomBytes(32).toString('base64url');
-    await db.query(
-      "INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,oauth_clnt_id,oauth_rsrc_url) SELECT acnt_idntfr,1,'chat-send-fixture',$1,'cibo-chatgpt',$2 FROM user_acnt WHERE oidc_subject='owner'",
+    const {rows:[{id:chatTokenId}]}=await db.query(
+      "INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,oauth_clnt_id,oauth_rsrc_url) SELECT acnt_idntfr,1,'chat-send-fixture',$1,'cibo-chatgpt',$2 FROM user_acnt WHERE oidc_subject='owner' RETURNING tkn_idntfr AS id",
       [accessDigest(chatToken, origin),origin+'/api/mcp'],
     );
     const chat = new Client({name:'chat-approval-fixture',version:'1'});
@@ -597,7 +597,7 @@ test(
     }));
     t.after(()=>chat.close());
     const connectionId=(await db.query("SELECT id FROM personal_mail_connection WHERE provider='bizbee'")).rows[0].id;
-    const setChat=(enabled:boolean)=>owner.request.patch(api+'personal-mail/'+connectionId+'/chat-send',{headers,data:{enabled}});
+    const setChat=(enabled:boolean)=>owner.request.patch(api+'personal-mail/'+connectionId+'/chat-send',{headers,data:{tokenId:enabled?chatTokenId:null}});
     const chatPrepare=async()=> {
       const r=await chat.callTool({name:'prepare_mail_draft',arguments:{...newMail,connectionId,fileIds:[],subject:'Chat approval fixture'}});
       assert.notEqual(r.isError,true);
@@ -605,7 +605,21 @@ test(
     };
     const chatSend=(draft:{id:string;chatApprovalId?:string})=>chat.callTool({name:'send_approved_mail',arguments:{id:draft.id,chatApprovalId:draft.chatApprovalId??'0'.repeat(64)}});
     assert.equal((await chatPrepare()).chatApprovalId,undefined);
+    const badGrant=await owner.request.patch(api+'personal-mail/'+connectionId+'/chat-send',{headers,data:{tokenId:randomUUID()}});
+    assert.equal(badGrant.status(),403);
     assert.equal((await setChat(true)).status(),200);
+    const otherPrepared=await call({...newMail,connectionId,fileIds:[]});
+    assert.equal(otherPrepared.structuredContent?.chatApprovalId,undefined);
+    const secondToken='cibo_oauth_'+randomBytes(32).toString('base64url');
+    await db.query("INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,oauth_clnt_id,oauth_rsrc_url) SELECT acnt_idntfr,1,'unselected-chat',$1,'cibo-chatgpt',$2 FROM user_acnt WHERE oidc_subject='owner'",
+      [accessDigest(secondToken,origin),origin+'/api/mcp']);
+    const secondChat=new Client({name:'unselected-chat',version:'1'});
+    await secondChat.connect(new StreamableHTTPClientTransport(new URL(api+'mcp'),{requestInit:{headers:{Authorization:'Bearer '+secondToken}}}));
+    t.after(()=>secondChat.close());
+    const unselected=await secondChat.callTool({name:'prepare_mail_draft',arguments:{...newMail,connectionId,fileIds:[]}});
+    assert.notEqual(unselected.isError,true);
+    assert.equal(unselected.structuredContent?.chatApprovalId,undefined);
+
     const direct=await chatPrepare();
     assert.ok(direct.chatApprovalId);
     assert.equal(direct.from,'owner@example.test');
@@ -634,6 +648,10 @@ test(
     assert.equal((await chatSend(revokedChat)).isError,true);
     assert.equal(deliveries.length,beforeDirect+1);
     assert.equal((await chatPrepare()).chatApprovalId,undefined);
+    assert.equal((await setChat(true)).status(),200);
+    assert.equal((await owner.request.delete(api+'mcp-tokens/'+chatTokenId,{headers})).status(),204);
+    const {rows:[clearedGrant]}=await db.query("SELECT chat_send_token_id FROM personal_mail_connection WHERE id=$1",[connectionId]);
+    assert.equal(clearedGrant.chat_send_token_id,null);
     const attempts = deliveries.length;
     await page.goto(origin);
     await page.locator(".drive-overview-open").first().click();

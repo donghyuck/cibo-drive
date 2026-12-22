@@ -80,7 +80,7 @@ export const mailContext = (
     row.address,
   ]);
 const publicFields =
-  'id, provider, address, mcp_enabled AS "mcpEnabled", attachment_enabled AS "attachmentEnabled", send_enabled AS "sendEnabled", chat_send_enabled AS "chatSendEnabled", drive_attachment_enabled AS "driveAttachmentEnabled"';
+  'id, provider, address, mcp_enabled AS "mcpEnabled", attachment_enabled AS "attachmentEnabled", send_enabled AS "sendEnabled", (chat_send_token_id IS NOT NULL) AS "chatSendEnabled", chat_send_token_id AS "chatSendTokenId", drive_attachment_enabled AS "driveAttachmentEnabled"';
 const maxBytes = 5 * 1024 * 1024;
 const maxBodyBytes = 512 * 1024;
 type MimePart = NonNullable<FetchMessageObject['bodyStructure']>;
@@ -328,14 +328,19 @@ export function personalMail(settings: Settings) {
       client.close();
     }
   }
-  async function list(owner: string, mcp = false) {
+  async function list(owner: string, mcp = false, tokenHash?: string) {
     const { rows } = await db.query(
       'SELECT ' +
         publicFields +
         ' FROM personal_mail_connection WHERE account_id=$1 AND (NOT $2 OR mcp_enabled) ORDER BY provider,address',
       [owner, mcp],
     );
-    return rows;
+    if (!mcp) return rows;
+    const {rows:[token]}=await db.query(
+      'SELECT tkn_idntfr AS id FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2 AND expry_dt>now()',
+      [tokenHash??null,owner],
+    );
+    return rows.map(({chatSendTokenId, ...row}) => ({...row,chatSendEnabled:!!token && token.id===chatSendTokenId}));
   }
   async function use<T>(
     owner: string,
@@ -640,7 +645,7 @@ export function personalMail(settings: Settings) {
       req.body,
     );
     const result = await db.query(
-      'UPDATE personal_mail_connection SET mcp_enabled=$3, send_enabled=send_enabled AND $3, chat_send_enabled=chat_send_enabled AND $3, drive_attachment_enabled=drive_attachment_enabled AND $3, send_version=gen_random_uuid(), attachment_enabled=attachment_enabled AND $3 WHERE id=$1 AND account_id=$2 RETURNING ' +
+      'UPDATE personal_mail_connection SET mcp_enabled=$3, send_enabled=send_enabled AND $3, chat_send_token_id=CASE WHEN $3 THEN chat_send_token_id ELSE NULL END, drive_attachment_enabled=drive_attachment_enabled AND $3, send_version=gen_random_uuid(), attachment_enabled=attachment_enabled AND $3 WHERE id=$1 AND account_id=$2 RETURNING ' +
         publicFields,
       [id, owner(res), enabled],
     );
@@ -651,20 +656,36 @@ export function personalMail(settings: Settings) {
   router.patch('/:id/send',async(req,res)=>{
     const id=validate(z.uuid(),req.params.id);
     const {enabled}=validate(z.object({enabled:z.boolean()}).strict(),req.body);
-    const {rows:[row]}=await db.query('UPDATE personal_mail_connection SET send_enabled=$3,chat_send_enabled=chat_send_enabled AND $3,drive_attachment_enabled=drive_attachment_enabled AND $3,send_version=gen_random_uuid() WHERE id=$1 AND account_id=$2 AND (NOT $3 OR mcp_enabled) RETURNING '+publicFields,[id,owner(res),enabled]);
+    const {rows:[row]}=await db.query('UPDATE personal_mail_connection SET send_enabled=$3,chat_send_token_id=CASE WHEN $3 THEN chat_send_token_id ELSE NULL END,drive_attachment_enabled=drive_attachment_enabled AND $3,send_version=gen_random_uuid() WHERE id=$1 AND account_id=$2 AND (NOT $3 OR mcp_enabled) RETURNING '+publicFields,[id,owner(res),enabled]);
     if(!row)throw new HttpError(403,'먼저 메일 열람을 허용하세요.');
     res.json(row);
   });
+  router.get('/chat-send-connections', async (_req, res) => {
+    const {rows} = await db.query(
+      `SELECT tkn_idntfr AS id,tkn_nm AS name,reg_dt AS issued_at
+       FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2
+       AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND oauth_rsrc_url=$3
+       AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now()
+       ORDER BY reg_dt DESC`,
+      [owner(res), res.locals.user.space_id, new URL('/api/mcp',settings.origin).href],
+    );
+    res.json(rows);
+  });
   router.patch('/:id/chat-send', async (req, res) => {
     const id = validate(z.uuid(), req.params.id);
-    const { enabled } = validate(z.object({ enabled: z.boolean() }).strict(), req.body);
+    const { tokenId } = validate(z.object({ tokenId: z.uuid().nullable() }).strict(), req.body);
     const { rows: [row] } = await db.query(
-      `UPDATE personal_mail_connection SET chat_send_enabled=$3,
-       send_version=CASE WHEN chat_send_enabled IS DISTINCT FROM $3 THEN gen_random_uuid() ELSE send_version END
-       WHERE id=$1 AND account_id=$2 AND (NOT $3 OR (mcp_enabled AND send_enabled)) RETURNING ` + publicFields,
-      [id, owner(res), enabled],
+      `UPDATE personal_mail_connection SET chat_send_token_id=$3,
+       send_version=CASE WHEN chat_send_token_id IS DISTINCT FROM $3 THEN gen_random_uuid() ELSE send_version END
+       WHERE id=$1 AND account_id=$2
+       AND ($3::uuid IS NULL OR (mcp_enabled AND send_enabled AND EXISTS (
+         SELECT 1 FROM mcp_acs_tkn WHERE tkn_idntfr=$3 AND acnt_idntfr=$2
+         AND doc_space_idntfr=$4 AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex')
+         AND oauth_rsrc_url=$5 AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now()
+       ))) RETURNING ` + publicFields,
+      [id, owner(res), tokenId, res.locals.user.space_id, new URL('/api/mcp',settings.origin).href],
     );
-    if (!row) throw new HttpError(403, '먼저 승인 후 메일 발송을 허용하세요.');
+    if (!row) throw new HttpError(403, '메일 발송 권한과 선택한 OAuth 연결을 확인하세요.');
     res.json(row);
   });
   router.patch('/:id/drive-attachments', async (req, res) => {
