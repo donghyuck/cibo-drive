@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Copy, Terminal, Plug2 } from 'lucide-react';
+import { Copy, Terminal, Plug2, Download, ExternalLink } from 'lucide-react';
 import chatgptPlugin from './chatgpt-plugin.json';
 import { api, post } from './drive-api';
 
@@ -55,14 +55,22 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
         있습니다.
       </p>
       <section className="mcp-card connection-instructions" aria-labelledby="chatgpt-first-connection">
-        <h2 id="chatgpt-first-connection">ChatGPT 연결부터 시작하기</h2>
+        <h2 id="chatgpt-first-connection">ChatGPT 플러그인 설치 및 연결</h2>
+        <p>ChatGPT의 플러그인 화면에서 Cibo Drive 설치 파일을 추가하면 브라우저에서 연결하여 바로 사용할 수 있습니다.</p>
+        <div className="connection-actions">
+          <a className="chatgpt-connect primary" href={`/downloads/cibo-drive-${chatgptPlugin.packageVersion}.zip`} download><Download size={16} aria-hidden="true"/>플러그인 ZIP 다운로드 · {chatgptPlugin.packageVersion}</a>
+          <a className="chatgpt-connect connection-secondary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true"/>ChatGPT 플러그인 열기</a>
+        </div>
         <ol>
-          <li>아래 버튼으로 Cibo Drive 플러그인을 열고 연결하거나 설치합니다.</li>
-          <li>Cibo Drive에 로그인한 계정으로 문서 읽기 권한을 승인합니다.</li>
-          <li>ChatGPT에서 Cibo Drive를 선택하고 “팀 자료에서 최근 프로젝트 문서를 찾아 근거와 원문 링크를 알려줘”라고 질문해 보세요.</li>
+          <li>위의 <strong>플러그인 ZIP 다운로드</strong>를 클릭하여 설치 파일을 저장하세요. 압축을 풀 필요가 없습니다.</li>
+          <li>ChatGPT 왼쪽 메뉴 <strong>플러그인 → 추가 → 플러그인 압축 파일 업로드</strong>를 선택하세요.</li>
+          <li>다운로드한 ZIP 파일을 선택하고 <strong>플러그인 추가</strong>를 클릭하세요.</li>
+          <li>추가한 Cibo Drive 플러그인의 앱 연결을 선택한 뒤 Cibo Drive에 로그인하고 문서 읽기 권한을 승인하세요.</li>
+          <li><strong>채팅에서 사용해 보기</strong>를 선택하거나 채팅 입력창에서 Cibo Drive를 선택해 “팀 자료에서 최근 프로젝트 문서를 찾아 근거와 원문 링크를 알려줘”라고 질문해 보세요.</li>
         </ol>
         {!canIssue&&<p role="note">팀 문서를 연결하려면 관리자의 계정 승인과 팀 공간 접근 권한이 필요합니다.</p>}
-        <a className="chatgpt-connect primary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
+        <p>이미 Cibo Drive 플러그인을 추가했다면 다시 설치할 필요가 없습니다. ChatGPT의 플러그인 관리에서 등록한 카드를 열고 연결 상태를 확인하세요.</p>
+        <a className="chatgpt-connect connection-secondary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
           <Plug2 size={16} aria-hidden="true" /> ChatGPT에서 연결
         </a>
       </section>
@@ -73,7 +81,7 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
       </details>
       <details className="mcp-card mcp-help connection-instructions">
         <summary>다른 AI 앱 또는 직접 MCP 연결 설정</summary>
-        <p>사용할 앱에서 원격 MCP 서버를 추가할 때 아래 값을 복사해 입력하세요. 이 값들은 Cibo Drive에서 제공하는 공개 연결 정보입니다.</p>
+        <p>ChatGPT의 추가 → 사용자 지정 MCP 서버 추가를 이용하거나 다른 AI 앱에서 직접 연결할 때 아래 값을 사용하세요. 이 값들은 Cibo Drive에서 제공하는 공개 연결 정보입니다. ZIP 설치 방식에는 별도 입력이 필요 없습니다.</p>
         <label className="connection-client">연결할 앱
           <select value={client} onChange={event=>setClient(event.target.value)}>
             <option value="cibo-chatgpt">ChatGPT (직접 MCP 설정)</option>
@@ -96,19 +104,9 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
         <p>앱 이름은 Cibo Drive로 지정하고 저장한 뒤, 브라우저에서 로그인하고 읽기 권한을 승인하세요. 아이콘을 요청하면 <a href="/icon.png" download="cibo-drive.png">Cibo Drive 아이콘 다운로드</a>를 사용하세요.</p>
         <p>연결이 완료되면 앱에서 팀 폴더 목록 확인을 요청하세요. 수동 토큰을 요구하는 앱은 아래 수동 토큰 연결 안내를 이용하세요.</p>
       </details>
-      <section
-        className="mcp-card mcp-codex"
-        aria-labelledby="codex-connection"
-      >
-        <div className="mcp-card-heading">
-          <span>
-            <Terminal aria-hidden="true" />
-          </span>
-          <div>
-            <h2 id="codex-connection">Codex 연결</h2>
-            <p>브라우저 로그인으로 문서 읽기 권한을 승인합니다.</p>
-          </div>
-        </div>
+      <details className="mcp-card mcp-help mcp-codex">
+        <summary><Terminal size={16} aria-hidden="true" /> Codex CLI 연결 (선택)</summary>
+        <p>터미널에서 Codex CLI를 사용하는 경우에만 아래 명령으로 연결하세요.</p>
         <div className="mcp-command">
           <pre tabIndex={0} aria-label="Codex 등록 명령">
             <code>{endpoint ? command : '서버 주소를 확인하는 중…'}</code>
@@ -150,7 +148,7 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
             로그인하고, 403은 계정과 공간 권한을 확인하세요.
           </p>
         </details>
-      </section>
+      </details>
       <div role="status" className="mcp-message">
         {message}
       </div>

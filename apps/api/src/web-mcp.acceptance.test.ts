@@ -307,6 +307,27 @@ test(
     const statusButton=approval.getByRole('button',{name:'승인 상태 확인'});
     await statusButton.click();
     await approval.getByText(/아직 관리자 승인 대기 중입니다/).waitFor();
+    async function approvalContrast() {
+      const colors=await editor.locator('.approval-shell .approval-masthead-actions button, .approval-check button, .approval-check p[role="status"]').evaluateAll(elements=>elements.map(el=>{
+        const style=getComputedStyle(el);return [style.color,style.backgroundColor];
+      }));
+      function luminance(rgb:string) {
+        const isSrgb=rgb.startsWith('color(srgb');
+        const channels=rgb.match(/[\d.]+/g)!.slice(0,3).map(Number).map(value=>{
+          const s=isSrgb?value:value/255;return s<=.04045?s/12.92:((s+.055)/1.055)**2.4;
+        });
+        return channels[0]*.2126+channels[1]*.7152+channels[2]*.0722;
+      }
+      const ratios=colors.map(([foreground,background])=>{const a=luminance(foreground),b=luminance(background);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)});
+      assert.equal(ratios.length,4);assert.ok(ratios.every(ratio=>ratio>=4.5),JSON.stringify({colors,ratios}));
+    }
+    await approvalContrast();
+    await editor.getByRole('button',{name:'주간 테마로 전환'}).click();
+    await editor.locator('.approval-shell[data-appearance="day"]').waitFor();
+    await approvalContrast();
+    await editor.getByRole('button',{name:'야간 테마로 전환'}).click();
+    await editor.locator('.approval-shell[data-appearance="night"]').waitFor();
+
     const meUrl=origin+'/api/me';
     await editor.route(meUrl,route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'fixture unavailable'})}));
     await statusButton.click();
@@ -879,6 +900,13 @@ test(
     }
     await setting(editor,'AI Agent 연결');
     const connectLink = editor.getByRole('link', { name: 'ChatGPT에서 연결' });
+    const pluginZip=editor.getByRole('link',{name:/플러그인 ZIP 다운로드/});
+    assert.match((await pluginZip.getAttribute('href'))!,/^\/downloads\/cibo-drive-[0-9.]+\.zip$/);
+    assert.equal(await editor.getByRole('link',{name:'ChatGPT 플러그인 열기'}).getAttribute('href'),'https://chatgpt.com/plugins');
+    await editor.getByText('플러그인 → 추가 → 플러그인 압축 파일 업로드',{exact:true}).waitFor();
+    assert.equal(await button(editor,'등록 명령 복사').isVisible(),false);
+    await editor.getByText('Codex CLI 연결 (선택)',{exact:true}).click();
+
     assert.equal(
       await connectLink.getAttribute('href'),
       'https://chatgpt.com/plugins/plugin_asdk_app_6b0be06845d081919a26ac6841781a6c',
