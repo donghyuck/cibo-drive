@@ -306,6 +306,8 @@ export async function migrate(db: pg.Pool) {
     }
     if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='personal_mail_connection'::regclass AND attname='chat_send_token_id' AND NOT attisdropped")).rowCount)
       await client.query(await readFile(new URL('../migrations/070-mail-chat-approval.sql',import.meta.url),'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.member_auto_approval') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/071-member-auto-approval.sql',import.meta.url),'utf8'));
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);
     await client.query('COMMIT');

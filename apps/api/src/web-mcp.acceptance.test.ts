@@ -296,6 +296,10 @@ test(
       editor = await login('editor');
     const button = (p: Page, name: string) =>
       p.getByRole('button', { name, exact: true });
+    async function openSearchTools(p:Page) {
+      const tools=p.locator('#desktop-sidebar .secondary-search-tools');
+      if(!(await tools.evaluate(el=>(el as HTMLDetailsElement).open))) await tools.locator('summary').click();
+    }
     async function openTeamDrive(page: Page) {
       await page.locator('.drive-overview-open').filter({hasText:/^OCI$/}).click();
     }
@@ -382,7 +386,7 @@ test(
     await owner.getByText('서버에 백업을 요청했습니다.').waitFor();
     assert.ok((await stat(join(backupDirectory, 'requested'))).isFile());
     assert.equal((await editor.request.get(backupUrl)).status(), 403);
-    await setting(owner,'사용자 및 권한');
+    await setting(owner,'멤버 관리');
     const form = owner
       .locator('form')
       .filter({ hasText: 'editor@example.invalid' });
@@ -393,8 +397,9 @@ test(
     async function setAccess(status: string, access: boolean, role = 'editor') {
       await openAccessEditor();
       await form.getByLabel('상태').selectOption(status);
-      await form.getByLabel('역할').selectOption(role);
-      await form.getByLabel('공간 접근').setChecked(access);
+      await form.getByLabel('계정 기본 역할').selectOption(role);
+      await form.getByLabel('팀 공간 역할',{exact:true}).selectOption(role);
+      await form.getByLabel('팀 공간 접근',{exact:true}).setChecked(access);
       if (access) {
         const permissions=form.locator('.account-drive-permissions');
         const roots=permissions.locator('tbody tr');
@@ -426,6 +431,7 @@ test(
     await button(owner,'교육 운영안 편집').waitFor();
     const filterPage = await editor.context().newPage();
     await filterPage.goto(origin);
+    await openSearchTools(filterPage);
     await button(filterPage,'지식 검색').click();
     const knowledgeTypes = filterPage.getByRole('listbox',{name:'검색 자료 유형'});
     const knowledgeFilters = filterPage.getByRole('region',{name:'지식 검색'})
@@ -452,6 +458,7 @@ test(
     });
     assert.equal(activeType.status(),201);
     await filterPage.reload();
+    await openSearchTools(filterPage);
     await button(filterPage,'지식 검색').click();
     await knowledgeFilters.click();
     assert.equal(await knowledgeTypes.getByRole('option',{name:'교육 운영안',exact:true}).count(),0);
@@ -466,7 +473,7 @@ test(
     await driveTypes.selectOption({label:'지식 검색 시험 유형'});
     assert.equal(await driveTypes.locator('option').filter({hasText:'교육 운영안'}).count(),0);
     await filterPage.close();
-    await setting(owner,'사용자 및 권한');
+    await setting(owner,'멤버 관리');
     assert.equal((await editor.request.post(backupUrl + '/delete', { headers: { Origin: origin }, data: deletion })).status(), 403);
     assert.equal((await editor.request.post(backupUrl, { headers: { Origin: origin }, data: persisted })).status(), 403);
     await editor.reload();
@@ -708,7 +715,7 @@ test(
       "INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,role_cd FROM user_acnt WHERE oidc_subject='owner' ON CONFLICT DO NOTHING",
     );
     await owner.reload();
-    await setting(owner,'사용자 및 권한');
+    await setting(owner,'멤버 관리');
     const limitField = owner.getByLabel('파일당 업로드 한도 (MiB)');
     await owner.locator('input[type=number]:enabled').waitFor();
     assert.equal(await limitField.inputValue(),'35');
@@ -762,7 +769,7 @@ test(
     await guide.getByRole('button',{name:'닫기',exact:true}).click();
     assert.match(await editor.evaluate(()=>navigator.clipboard.readText()),/파일 ID [\da-f-]{36}인 문서/);
     await ctx.unroute(pluginPage);
-    await setting(owner,'사용자 및 권한');
+    await setting(owner,'멤버 관리');
     await editor.locator('.td-create summary').click();
     await button(editor, '새 폴더').click();
     await editor.getByLabel('폴더 이름').fill(destination);
@@ -1099,6 +1106,7 @@ test(
     assert.equal(await guideStatus(),'verified');
     await accessible(existing);
     await button(editor, '드라이브').click();
+    await openSearchTools(editor);
     await button(editor, '지식 검색').click();
     const evidencePage = editor.getByRole('region', {
       name: '지식 검색',
@@ -1176,6 +1184,7 @@ test(
       results:originals.map((text,offset)=>({...hit,text,offset})),
     }}));
     await translatedPage.goto(origin);
+    await openSearchTools(translatedPage);
     await button(translatedPage,'지식 검색').click();
     const translatedSearch = translatedPage.getByRole('region',{name:'지식 검색'});
     await translatedSearch.getByLabel('내 문서에 질문하기').fill('복구 정책을 알려줘');
@@ -1228,6 +1237,7 @@ test(
     await evidencePage.locator('details.evidence-turn').first()
       .getByRole('button', { name: new RegExp(existing) }).waitFor();
     await button(editor,'드라이브').click();
+    await openSearchTools(editor);
     await button(editor,'지식 검색').click();
     assert.equal(await evidencePage.locator('details.evidence-turn').count(),2);
     await button(editor,'드라이브').click();
@@ -1435,6 +1445,7 @@ test(
       ['드라이브','driveHome'], ['키워드 검색','keywordArchive'], ['휴지통','trash'], ['지식 검색','netConnect'],
       ['플러그인','plugins'],
     ]) {
+      if(name==='지식 검색') await openSearchTools(taxonomySearch);
       await button(taxonomySearch,name).click();
       const art = taxonomySearch.locator(`.workspace-hero-backdrop[data-scene="${scene}"] img`);
       await art.waitFor({state:'visible'});
@@ -2248,13 +2259,13 @@ test(
       ).status(),
       409,
     );
-    await setting(owner,'사용자 및 권한');
+    await setting(owner,'멤버 관리');
     async function setPurgeGrant(enabled: boolean) {
       await openAccessEditor();
-      await form.getByLabel('휴지통 비우기 권한').setChecked(enabled);
+      await form.getByLabel('휴지통 비우기 권한',{exact:true}).setChecked(enabled);
       await setAccess('active', true);
       await openAccessEditor();
-      assert.equal(await form.getByLabel('휴지통 비우기 권한').isChecked(), enabled);
+      assert.equal(await form.getByLabel('휴지통 비우기 권한',{exact:true}).isChecked(), enabled);
       await owner.getByRole('dialog',{name:'사용자 권한 편집'}).press('Escape');
     }
     await setPurgeGrant(true);

@@ -12,7 +12,7 @@ const groups = [
     [['mcp'],'AI Agent 연결','AI Agent connections',Plug],
   ]},
   {label:['운영관리','Administration'], items:[
-    [['accounts'],'사용자 및 권한','Users and permissions',UsersRound],
+    [['accounts'],'멤버 관리','Member management',UsersRound],
     [['team-storage','storage'],'저장소','Storage',Database],
     [['document-types'],'자료 유형','Document types',Tags],
     [['indexing'],'RAG 색인','RAG indexing',ListChecks],
@@ -27,12 +27,13 @@ const scopeNames = {
   storage: ['시스템 저장소','System storage'],
 } as const;
 
-export function WorkspaceSettings({panel, available, onSelect, onClose, children}: {
+export function WorkspaceSettings({panel, available, onSelect, onClose, children,pendingCount=0}: {
   panel: SettingsPanel;
   available: (panel: SettingsPanel) => boolean;
   onSelect: (panel: SettingsPanel) => void;
   onClose: () => void;
   children: ReactNode;
+  pendingCount?:number;
 }) {
   const {label} = useDriveLocale();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -58,7 +59,7 @@ export function WorkspaceSettings({panel, available, onSelect, onClose, children
             <h2>{label(group.label[0],group.label[1])}</h2>
             {items.map(({destination,korean,english,Icon,current}) => <button key={destination} type="button"
               aria-current={current ? 'page' : undefined} onClick={() => { if (!current) onSelect(destination); }}>
-              <Icon size={17} aria-hidden />{label(korean,english)}
+              <Icon size={17} aria-hidden />{label(korean,english)}{destination==='accounts'&&pendingCount>0&&<span className="member-count-badge" aria-hidden="true">{pendingCount}</span>}
             </button>)}
           </section> : null;
         })}

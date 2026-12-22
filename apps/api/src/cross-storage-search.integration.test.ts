@@ -257,7 +257,23 @@ test(
     const beforeSearch = objectRequests;
     const page = await context.newPage();
     await page.goto(origin);
-    await page.getByRole('button', { name: '지식 검색', exact: true }).click();
+    const rail=page.locator('#desktop-sidebar');
+    const primary=rail.getByRole('navigation',{name:'워크스페이스',exact:true});
+    await primary.getByRole('button',{name:'키워드 검색',exact:true}).waitFor({state:'visible'});
+    assert.equal(await primary.getByRole('button',{name:'지식 검색',exact:true}).count(),0);
+    await rail.getByRole('button',{name:'사이드바 접기',exact:true}).click();
+    await rail.locator('.secondary-search-tools summary').click();
+    assert.ok(await rail.getByRole('button',{name:'지식 검색',exact:true}).isVisible());
+    await rail.locator('.secondary-search-tools summary').click();
+    await rail.getByRole('button',{name:'사이드바 펼치기',exact:true}).click();
+    const viewport=page.viewportSize()??{width:1280,height:720};
+    await page.setViewportSize({width:390,height:820});
+    await page.getByRole('button',{name:'메뉴 열기',exact:true}).click();
+    const drawer=page.locator('#mobile-sidebar');
+    assert.ok(await drawer.getByRole('button',{name:'키워드 검색',exact:true}).isVisible());
+    await drawer.locator('.secondary-search-tools summary').click();
+    await drawer.getByRole('button',{name:'지식 검색',exact:true}).click();
+    await page.setViewportSize(viewport);
     await page.getByRole('button', { name: '문서 비교' }).click();
 
     const checkResult = (data: Comparison) => {
