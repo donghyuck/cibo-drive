@@ -1974,3 +1974,23 @@ img[data-image-state="loading"] {
 .account-drive-permissions th:first-child {text-align:start;overflow-wrap:anywhere}
 .account-drive-permissions th small {display:block;color:var(--muted);font-weight:400}
 .account-drive-permissions input {margin:0}
+
+.member-auto-approval fieldset {border:0;padding:0;min-width:0;display:grid;gap:12px}
+.member-policy-space {border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.member-policy-details {display:grid;gap:10px;padding:0 12px 8px}
+.member-approval-warning {font-size:.85rem;color:var(--muted)}
+.member-auto-approval footer {display:flex;align-items:center;gap:10px}
+
+.member-pending-notice {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 16px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.member-count-badge {margin-inline-start:auto;min-width:20px;padding:2px 6px;border-radius:10px;background:var(--active);color:var(--accent);font-size:.75rem;text-align:center}
+
+/* Keep web research tools available as secondary navigation. */
+.drive-shell .rail .secondary-search-tools {min-width:0}
+.drive-shell .rail .secondary-search-tools summary {list-style:none;display:grid;grid-template-columns:18px minmax(0,1fr) 14px;align-items:center;gap:9px;min-height:36px;padding:5px 9px;border-radius:7px;cursor:pointer}
+.drive-shell .rail .secondary-search-tools summary::-webkit-details-marker {display:none}
+.drive-shell .rail .secondary-search-tools summary:hover {background:var(--hover)}
+.drive-shell .rail .secondary-search-tools summary svg {width:16px;height:16px}
+.drive-shell .rail .secondary-search-tools[open] summary svg:last-child {transform:rotate(90deg)}
+.drive-shell .rail .secondary-search-tools button {display:grid;grid-template-columns:18px minmax(0,1fr);align-items:center;width:100%;text-align:start;padding-inline-start:20px}
+.drive-shell .rail.compact .secondary-search-tools summary,.drive-shell .rail.compact .secondary-search-tools button {grid-template-columns:1fr;justify-items:center;padding-inline:0}
+.drive-shell .rail.compact .secondary-search-tools summary span,.drive-shell .rail.compact .secondary-search-tools summary svg:last-child,.drive-shell .rail.compact .secondary-search-tools button span {display:none}

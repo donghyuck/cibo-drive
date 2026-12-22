@@ -724,7 +724,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   holdIndex = new Promise(resolve => { releaseIndex = resolve; });
   try {
     assert.equal(await nav.getByRole('button',{name:'내 드라이브',exact:true}).count(),0);
-    await nav.getByRole('button', { name:'통합 검색', exact:true }).click();
+    await page.locator('#desktop-sidebar .secondary-search-tools summary').click();
+    await page.getByRole('button', { name:'통합 검색', exact:true }).click();
     const searchBox = page.getByRole('textbox', { name:'통합 검색어' });
     await searchBox.focus();
     assert.deepEqual(await searchBox.evaluate(input => [

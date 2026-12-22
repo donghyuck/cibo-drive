@@ -5,6 +5,8 @@ import {MailApprovalLink} from './mail-approval';
 import {GoogleApprovalLink} from './google-commit-approval';
 import {ReviewLink} from './ai-history';
 import { SettingSwitch } from './setting-switch';
+import { MemberAutoApprovalSettings } from './member-auto-approval';
+import { DrivePermissionTable,type DrivePermission } from './member-permissions';
 import { LoadingImage } from './loading-image';
 import { DriveLocale, LanguageSettings, useDriveLanguage } from './drive-language';
 import { OperationNoticeContext, OperationToast, type OperationNotice } from './operation-toast';
@@ -43,12 +45,13 @@ import {designPreview,folders,locations,saved} from '../design-preview/locations
 
 type Role = 'admin' | 'editor' | 'viewer';
 type Status = 'pending' | 'active' | 'suspended';
-type DrivePermission = {storageId:number;name:string;provider:string|null;read:boolean;create:boolean;update:boolean;delete:boolean};
+type OtherSpace = {spaceId:number;name:string;access:boolean;role:Role;purge:boolean;rootAclEnabled:boolean;drives:DrivePermission[]};
 type Account = {
   id: string;
   email: string;
   picture?: string | null;
   role: Role;
+  teamRole?:Role|null;
   service_role?: Role;
   teams?: { id: number; name: string }[];
   status: Status;
@@ -57,6 +60,7 @@ type Account = {
   purge?: boolean;
   rootAclEnabled?: boolean;
   drivePermissions?: DrivePermission[];
+  otherSpaces?: OtherSpace[];
 };
 type Google = {
   accounts: {
@@ -99,21 +103,26 @@ function AccountForm({
           ...permission,[key]:enabled,...(key==='read'&&!enabled?{create:false,update:false,delete:false}:{})
         };
       });
-      return {...current,space_id:current.space_id??(key==='read'&&enabled?1:null),rootAclEnabled:true,drivePermissions};
+      return {...current,space_id:current.space_id??(key==='read'&&enabled?1:null),teamRole:key!=='read'&&enabled&&(current.teamRole??current.role)==='viewer'?'editor':current.teamRole,rootAclEnabled:true,drivePermissions};
     });
+  }
+  function updateOtherSpace(spaceId:number,update:(space:OtherSpace)=>OtherSpace){
+    set(current=>({...current,otherSpaces:current.otherSpaces?.map(space=>space.spaceId===spaceId?update(space):space)}));
   }
   return (
     <tr>
       <th scope="row">{account.email}</th>
-      <td>{accountRoles[account.role]}{account.rootAclEnabled && account.role!=='admin' && <small className="account-role-detail">드라이브별 권한 적용</small>}</td>
+      <td>{account.space_id?accountRoles[account.teamRole??account.role]:'미승인'}{account.role==='admin'&&<small className="account-role-detail">서비스 운영자</small>}{account.rootAclEnabled&&<small className="account-role-detail">드라이브별 권한 적용</small>}</td>
       <td><span className="account-status" data-status={account.status}>{accountStatuses[account.status]}</span></td>
-      <td>{account.space_id ? <>허용<small className="account-role-detail">{account.role==='admin'?'전체 드라이브':(account.drivePermissions?.filter(root=>root.read).length??0)+'개 드라이브 접근'}</small></> : '미허용'}</td>
+      <td>{account.space_id ? <>허용<small className="account-role-detail">{(account.drivePermissions?.filter(root=>root.read).length??0)+'개 드라이브 접근'}</small></> : '미허용'}</td>
       <td>
-        <EditButton label={account.email + ' 권한 편집'} onClick={() => {
+        {account.status==='pending' ? <button type="button" className="primary" aria-label={account.email+' 권한 편집'} onClick={()=>{
+          set(account);setError('');dialog.current?.showModal();
+        }}>승인 검토</button> : <EditButton label={account.email + ' 권한 편집'} onClick={() => {
           set(account);
           setError('');
           dialog.current?.showModal();
-        }} />
+        }} />}
         <dialog className="ux-dialog operation-editor" ref={dialog} aria-labelledby={titleId}
           onCancel={event => { if (busy) event.preventDefault(); }}>
           <form onSubmit={async event => {
@@ -147,7 +156,7 @@ function AccountForm({
         </select>
       </label>
       <label>
-        팀 공간 기본 역할{' '}
+        계정 기본 역할{' '}
         <select className="form-select"
           disabled={a.master}
           value={a.role}
@@ -157,7 +166,15 @@ function AccountForm({
           <option value="editor">편집자</option>
           <option value="admin">관리자</option>
         </select>
-        <small className="account-role-detail">조회자는 팀 공간에서 문서를 탐색·검색·열람하는 기본 역할입니다. 편집자는 기본 편집 역할이며, 드라이브별 권한을 설정하면 각 드라이브의 읽기·생성·수정·삭제 범위가 적용됩니다. 관리자는 팀 전체를 관리합니다.</small>
+        <small className="account-role-detail">계정 관리자는 서비스 운영 권한을 가집니다. 문서 접근은 각 팀 공간의 역할과 드라이브별 권한으로 결정됩니다.</small>
+      </label>
+      <label>팀 공간 역할
+        <select className="form-select" aria-label="팀 공간 역할" value={a.teamRole??a.role} disabled={a.master}
+          onChange={e=>{const teamRole=e.target.value as Role;set(current=>({...current,teamRole,rootAclEnabled:true,
+            drivePermissions:teamRole==='viewer'?current.drivePermissions?.map(root=>({...root,create:false,update:false,delete:false})):current.drivePermissions}));}}>
+          <option value="viewer">조회자</option><option value="editor">편집자</option><option value="admin">팀 관리자</option>
+        </select>
+        <small className="account-role-detail">조회자는 팀 공간의 문서 탐색·검색·원문 열람 역할입니다. 실제 접근 및 편집 가능 드라이브는 아래 권한으로 지정합니다.</small>
       </label>
       <SettingSwitch label="팀 공간 접근" description="팀 공간 이용을 승인합니다. 개별 드라이브의 접근 허용은 아래에서 선택하세요."
           checked={!!a.space_id}
@@ -165,25 +182,33 @@ function AccountForm({
       />
       {!!a.drivePermissions?.length && <section className="account-drive-permissions">
         <h4>팀 드라이브별 공간 접근 및 권한</h4>
-        <p>{a.role==='admin' ? '관리자는 팀 공간 접근 승인 시 등록된 모든 드라이브를 관리합니다.' : '접근 허용을 선택하면 해당 드라이브의 탐색·검색·원문 열람이 가능하며 팀 공간 접근도 승인됩니다. 생성·수정·삭제는 드라이브별로 별도 선택합니다.'}</p>
-        <div className="account-list-scroll">
-          <table className="account-list">
-            <thead><tr><th>팀 드라이브</th><th>접근 허용<br/>(읽기)</th><th>생성</th><th>수정</th><th>삭제</th></tr></thead>
-            <tbody>{a.drivePermissions.map(root=><tr key={root.storageId}>
-              <th scope="row">{root.name}<small>{root.provider}</small></th>
-              {(['read','create','update','delete'] as const).map((key,index)=><td key={key}>
-                <input type="checkbox" aria-label={root.name+' '+['읽기','생성','수정','삭제'][index]}
-                  checked={!!a.space_id&&(a.role==='admin'||root[key])} disabled={a.role==='admin'||(key!=='read'&&(!a.space_id||!root.read))}
-                  onChange={event=>setDrivePermission(root.storageId,key,event.target.checked)}/>
-              </td>)}
-            </tr>)}</tbody>
-          </table>
-        </div>
+        <p>접근 허용을 선택하면 해당 드라이브의 탐색·검색·원문 열람이 가능하며 팀 공간 접근도 승인됩니다. 관리자 역할에도 선택한 드라이브 권한 범위가 적용될 수 있습니다.</p>
+        <DrivePermissionTable roots={a.drivePermissions} active={!!a.space_id} onChange={setDrivePermission}/>
       </section>}
       <SettingSwitch label="휴지통 비우기 권한"  description="휴지통에서 파일과 폴더를 영구 삭제할 수 있습니다."
-        disabled={!a.space_id || a.role === 'admin'}
-        checked={!!a.space_id && (a.role === 'admin' || !!a.purge)}
+        disabled={!a.space_id || (a.teamRole??a.role) === 'admin'}
+        checked={!!a.space_id && ((a.teamRole??a.role) === 'admin' || !!a.purge)}
         onChange={e=>set({...a,purge:e.target.checked})}/>
+      {!!a.otherSpaces?.length && <section className="account-drive-permissions">
+        <h4>다른 팀 공간 권한</h4>
+        {a.otherSpaces.map(space=><div className="member-policy-space" key={space.spaceId}>
+          <SettingSwitch label={space.name+' 공간 접근'} description="이 팀 공간에 대한 멤버십과 접근 범위를 설정합니다."
+            checked={space.access} onChange={e=>{const enabled=e.target.checked;updateOtherSpace(space.spaceId,current=>({...current,access:enabled}));}}/>
+          {space.access&&<div className="member-policy-details">
+            <label>{space.name} 역할 <select className="form-select" aria-label={space.name+' 역할'} value={space.role}
+              onChange={e=>{const role=e.target.value as Role;updateOtherSpace(space.spaceId,current=>({...current,role,purge:role==='admin'||(role==='editor'&&current.purge),rootAclEnabled:true,
+                drives:role==='viewer'?current.drives.map(root=>({...root,create:false,update:false,delete:false})):current.drives}));}}>
+              <option value="viewer">조회자</option><option value="editor">편집자</option><option value="admin">팀 관리자</option>
+            </select></label>
+            <DrivePermissionTable roots={space.drives} allowWrites={space.role!=='viewer'}
+              onChange={(storageId,key,enabled)=>updateOtherSpace(space.spaceId,current=>({...current,rootAclEnabled:true,drives:current.drives.map(root=>root.storageId!==storageId?root:
+                {...root,[key]:enabled,...(key==='read'&&!enabled?{create:false,update:false,delete:false}:{})})}))}/>
+            <SettingSwitch label={space.name+' 휴지통 비우기 권한'} description="삭제 권한이 있는 드라이브에서 휴지통을 비울 수 있습니다."
+              checked={space.role==='admin'||space.purge} disabled={space.role!=='editor'}
+              onChange={e=>{const purge=e.target.checked;updateOtherSpace(space.spaceId,current=>({...current,purge}));}}/>
+          </div>}
+        </div>)}
+      </section>}
             </fieldset>
             <footer>
               <button type="button" disabled={busy} onClick={()=>dialog.current?.close()}>취소</button>
@@ -203,6 +228,7 @@ export default function Drive() {
   const [previewNotice,setPreviewNotice]=useState<OperationNotice|null>(null);
   const dismissPreviewNotice=useCallback(()=>setPreviewNotice(null),[]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [pendingMemberCount,setPendingMemberCount]=useState(0);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [roots, setRoots] = useState<StorageRoot[]>([]);
   const [rootVisit, setRootVisit] = useState(0);
@@ -328,6 +354,25 @@ export default function Drive() {
     : key === 'indexing' ? canManageTeam || canViewIndex : key === 'usage' ? canViewIndex
     : key === 'models' || key === 'accounts' || key === 'backup' || key === 'storage' || key === 'document-types' ? canManage : Boolean(user);
   const settingsPanel = settings && canOpenSetting(settings) ? settings : settings ? 'profile' : null;
+  useEffect(()=>{
+    if(!canManage||designPreview){setPendingMemberCount(0);return;}
+    const controller=new AbortController();
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    async function poll(){
+      try{
+        const {count}:{count:number}=await api('admin/accounts/pending-count',{signal:controller.signal});
+        if(controller.signal.aborted) return;
+        setPendingMemberCount(count);
+        if(settingsPanel==='accounts'){
+          const members:Account[]=await api('admin/accounts',{signal:controller.signal});
+          if(!controller.signal.aborted) setAccounts(members);
+        }
+      }catch{/* Keep the last observed count while the service is temporarily unavailable. */}
+      finally{if(!controller.signal.aborted) timer=setTimeout(poll,30_000);}
+    }
+    void poll();
+    return ()=>{controller.abort();clearTimeout(timer);};
+  },[canManage,designPreview,user?.id,settingsPanel]);
   const showDriveHome = driveHome && workspace === 'files' && user?.status === 'active' &&
     (typeof window === 'undefined' || !new URLSearchParams(window.location.search).has('file'));
   const [oauthRequest, setOAuthRequest] = useState<Record<
@@ -379,7 +424,7 @@ export default function Drive() {
     setBrowsedRoot(previous => current ? (previous ?? current.current.id) : undefined);
     if (refreshAccounts && me.status === 'active' && (me.service_role ?? me.role) === 'admin') {
       const updatedAccounts = await api('admin/accounts');
-      if (request === navigationRequest.current) setAccounts(updatedAccounts);
+      if (request === navigationRequest.current) {setAccounts(updatedAccounts);setPendingMemberCount(updatedAccounts.filter((a:Account)=>a.status==='pending').length);}
     }
   }
   async function act(fn: () => Promise<void>) {
@@ -469,7 +514,7 @@ export default function Drive() {
           setFolder(null);
           setAccounts([]);
           setUploadLimit(undefined);
-          setWorkspace('evidence');
+          setWorkspace('files');
           setSettings(null);
           setConnectionNotice(null);
           setPersonalHome(undefined);
@@ -482,6 +527,12 @@ export default function Drive() {
       {user?.status==='active'&&!designPreview&&<GoogleApprovalLink key={user.id}/>}
         {sessionChecked && !readingQuery && canManage && user &&
           <BackupAlert key={user.id} accountId={user.id} visible={!settingsPanel} onOpen={() => setSettings('backup')} />}
+        {sessionChecked && !readingQuery && canManage && !settingsPanel && pendingMemberCount>0 &&
+          <section className="member-pending-notice" aria-label="멤버 승인 알림">
+            <span role="status">승인 대기 멤버 {pendingMemberCount}명</span>
+            <button type="button" onClick={()=>{setSettings('accounts');void act(async()=>setAccounts(await api('admin/accounts')));}}>승인 검토</button>
+          </section>}
+
         {sessionChecked && process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
           <p role="note" style={{margin:'8px 16px'}}>디자인 프리뷰 · 샘플 워크스페이스</p>}
         {message && <p role="alert">{message}</p>}
@@ -558,7 +609,7 @@ export default function Drive() {
           </section>
         ) : user && <>
           {settingsPanel === 'plugins' && <StoragePlugins onOpen={id=>void act(()=>selectRoot(id))} onChange={refreshRoots}/>}
-          {settingsPanel && settingsPanel !== 'plugins' && <WorkspaceSettings panel={settingsPanel} available={canOpenSetting}
+          {settingsPanel && settingsPanel !== 'plugins' && <WorkspaceSettings panel={settingsPanel} available={canOpenSetting} pendingCount={pendingMemberCount}
             onSelect={panel => {
               setSettings(panel);
               if (panel === 'accounts' && canManage) {
@@ -584,9 +635,10 @@ export default function Drive() {
             {settingsPanel === 'models' && <ModelSettings/>}
             {settingsPanel === 'document-types' && <DocumentTypeSettings onSaved={setCatalogTypes} />}
             {settingsPanel === 'accounts' && <section className="admin account-settings">
-              <h2>{label('사용자 및 권한','Users and permissions')}</h2>
+              <h2>{label('멤버 관리','Member management')}</h2>
+              <MemberAutoApprovalSettings/>
               <section className="operation-block">
-                <header><h3>{label('등록된 사용자','Registered users')}</h3></header>
+                <header><h3>{label('등록된 멤버','Registered members')} · {accounts.filter(a=>a.status==='pending').length}명 승인 대기</h3><button type="button" onClick={()=>void act(async()=>setAccounts(await api('admin/accounts')))}>새로고침</button></header>
                 {accounts.length ? <div className="account-list-scroll" tabIndex={0} aria-label={label('등록된 사용자 목록','Registered users list')}>
                   <table className="account-list">
                     <thead><tr>
@@ -596,10 +648,12 @@ export default function Drive() {
                       <th scope="col">{label('팀 공간·드라이브 접근','Workspace & drive access')}</th>
                       <th scope="col">{label('관리','Manage')}</th>
                     </tr></thead>
-                    <tbody>{accounts.map(account => <AccountForm key={account.id} account={account} save={async next => {
-                      await post('admin/accounts/'+next.id,{status:next.status,role:next.role,access:!!next.space_id,
-                        purge:next.role !== 'admin' && !!next.purge,
-                        ...((next.rootAclEnabled || !account.space_id) && next.space_id && {drivePermissions:next.drivePermissions?.map(({storageId,read,create,update,delete:remove})=>({storageId,read,create,update,delete:remove}))??[]})});
+                    <tbody>{[...accounts].sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending')).map(account => <AccountForm key={account.id} account={account} save={async next => {
+                      await post('admin/accounts/'+next.id,{status:next.status,role:next.role,teamRole:next.teamRole??next.role,access:!!next.space_id,
+                        purge:(next.teamRole??next.role) !== 'admin' && !!next.purge,
+                        ...((next.rootAclEnabled || !account.space_id) && next.space_id && {drivePermissions:next.drivePermissions?.map(({storageId,read,create,update,delete:remove})=>({storageId,read,create,update,delete:remove}))??[]}),
+                        ...(next.otherSpaces?.length?{additionalSpaces:next.otherSpaces.filter(space=>JSON.stringify(space)!==JSON.stringify(account.otherSpaces?.find(previous=>previous.spaceId===space.spaceId))).map(({spaceId,access,role,purge,drives})=>({spaceId,access,role,purge,drivePermissions:drives.map(({storageId,read,create,update,delete:remove})=>({storageId,read,create,update,delete:remove}))}))}:{}),
+                      });
                       await refresh(true);
                     }} />)}</tbody>
                   </table>

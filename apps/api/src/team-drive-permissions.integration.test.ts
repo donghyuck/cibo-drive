@@ -114,7 +114,7 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   await page.goto(origin);
   await page.locator('#desktop-sidebar summary[aria-label="계정 메뉴"]').click();
   await page.getByRole('button',{name:'설정',exact:true}).click();
-  await page.getByRole('navigation',{name:'설정 메뉴'}).getByRole('button',{name:'사용자 및 권한',exact:true}).click();
+  await page.getByRole('navigation',{name:'설정 메뉴'}).getByRole('button',{name:'멤버 관리',exact:true}).click();
   await page.getByRole('button',{name:'member@example.test 권한 편집',exact:true}).click();
   const approval=page.getByRole('dialog',{name:'사용자 권한 편집'});
   await approval.getByLabel('상태').selectOption('active');
@@ -245,4 +245,89 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.equal((await request('entries/'+fileB.id+'/trash',member,'POST',{})).status,204);
   assert.equal((await request('files/'+fileB.id,member)).status,404);
   assert.equal((await request('files/'+fileA.id,oldSession)).status,200);
+
+  // Existing approved and pending accounts are unaffected by the new policy.
+  const prior=await login('prior-pending');
+  assert.equal((await (await request('me',prior)).json()).status,'pending');
+  const initialPolicy=await (await request('admin/member-auto-approval',master)).json();
+  assert.equal(initialPolicy.enabled,false);
+  assert.equal((await request('admin/member-auto-approval',member)).status,403);
+  assert.equal((await request('admin/accounts/pending-count',member)).status,403);
+  const pendingCount=await (await request('admin/accounts/pending-count',master)).json();
+  assert.ok(pendingCount.count>=1);
+  await db.query("INSERT INTO doc_space(doc_space_idntfr,doc_space_nm) VALUES(2,'두 번째 팀')");
+  const {rows:[otherStorage]}=await db.query("INSERT INTO object_storage(display_name,provider,connection_state,owner_space_idntfr) VALUES('두 번째 저장소','naver','active',2) RETURNING storage_id");
+  await db.query("INSERT INTO doc_artcl(doc_space_idntfr,storage_id,artcl_nm) VALUES(2,$1,'두 번째 저장소')",[otherStorage.storage_id]);
+
+  const adminContext=await browser.newContext();
+  await adminContext.request.post(origin+'/api/login',{headers:{Origin:origin},data:{credential:'master'}});
+  const policyPage=await adminContext.newPage();
+  await policyPage.goto(origin);
+  await policyPage.getByRole('region',{name:'멤버 승인 알림'}).getByRole('button',{name:'승인 검토'}).click();
+  const form=policyPage.locator('.member-auto-approval');
+  await form.getByRole('switch',{name:'모든 신규 Google 계정 자동 승인'}).check();
+  const teamName=(await db.query('SELECT doc_space_nm FROM doc_space WHERE doc_space_idntfr=1')).rows[0].doc_space_nm;
+  await form.getByRole('switch',{name:teamName+' 공간 접근',exact:true}).check();
+  await form.getByRole('checkbox',{name:'OCI 읽기',exact:true}).check();
+  await form.getByRole('switch',{name:'두 번째 팀 공간 접근',exact:true}).check();
+  await form.getByRole('combobox',{name:'두 번째 팀 팀 공간 역할'}).selectOption('editor');
+  await form.getByRole('checkbox',{name:'두 번째 저장소 읽기',exact:true}).check();
+  await form.getByRole('checkbox',{name:'두 번째 저장소 생성',exact:true}).check();
+  await form.getByRole('checkbox',{name:'두 번째 저장소 삭제',exact:true}).check();
+  await form.getByRole('switch',{name:'두 번째 팀 휴지통 비우기 권한'}).check();
+  const savedPolicy=policyPage.waitForResponse(r=>r.url().endsWith('/api/admin/member-auto-approval')&&r.request().method()==='POST');
+  await form.getByRole('button',{name:'자동 승인 설정 저장'}).click();
+  assert.equal((await savedPolicy).status(),200);
+
+  const newUser=await login('auto-approved');
+  const newAccount=await (await request('me',newUser)).json();
+  assert.equal(newAccount.status,'active');
+  assert.equal(newAccount.service_role,'viewer');
+  assert.equal(newAccount.space_id,1);
+  const memberships=(await db.query("SELECT doc_space_idntfr AS space,team_role_cd AS role,trash_purge_yn AS purge,root_acl_enabled AS scoped FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 ORDER BY doc_space_idntfr",[newAccount.id])).rows;
+  assert.deepEqual(memberships,[{space:1,role:'viewer',purge:false,scoped:true},{space:2,role:'editor',purge:true,scoped:true}]);
+  // Edit the secondary team without dropping the default role or promoting service status.
+  const extraGrant={storageId:otherStorage.storage_id,read:true,create:false,update:false,delete:true};
+  const adminEdit={status:'active',role:'viewer',teamRole:'viewer',access:true,purge:false,
+    drivePermissions:[config(true)],additionalSpaces:[{spaceId:2,role:'admin',access:true,purge:true,drivePermissions:[extraGrant]}]};
+  assert.equal((await request('admin/accounts/'+newAccount.id,master,'POST',adminEdit)).status,204);
+  const updatedMember=(await (await request('admin/accounts',master)).json()).find((a:{id:string})=>a.id===newAccount.id);
+  assert.equal(updatedMember.teamRole,'viewer');
+  assert.equal(updatedMember.otherSpaces.find((space:{spaceId:number})=>space.spaceId===2).role,'admin');
+  assert.equal((await request('admin/accounts/'+newAccount.id,master,'POST',{...adminEdit,additionalSpaces:[]})).status,204);
+  assert.equal((await db.query("SELECT team_role_cd FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND doc_space_idntfr=2",[newAccount.id])).rows[0].team_role_cd,'admin');
+
+  assert.deepEqual((await (await request('folder',newUser)).json()).roots.map((r:{storageId:number})=>r.storageId),[1]);
+  assert.equal((await request('files/'+fileA.id+'/text',newUser)).status,200);
+  assert.equal((await request('folder?id='+rootB,newUser)).status,404);
+  const issue=await request('mcp-tokens',newUser,'POST',{name:'auto fixture'});
+  assert.equal(issue.status,201);
+  const grantedToken=await issue.json();
+  const autoMcp=new Client({name:'auto-fixture',version:'1'});
+  await autoMcp.connect(new StreamableHTTPClientTransport(new URL(origin+'/api/mcp'),{requestInit:{headers:{Authorization:'Bearer '+grantedToken.token}}}));
+  t.after(()=>autoMcp.close());
+  assert.notEqual((await autoMcp.callTool({name:'read_file_text',arguments:{fileId:fileA.id}})).isError,true);
+  assert.equal((await request('teams/active',newUser,'POST',{spaceId:2})).status,204);
+  assert.deepEqual((await (await request('folder',newUser)).json()).roots.map((r:{storageId:number})=>r.storageId),[otherStorage.storage_id]);
+  assert.equal((await request('teams/active',newUser,'POST',{spaceId:1})).status,204);
+  assert.equal((await request('admin/accounts/'+newAccount.id,master,'POST',{status:'active',role:'viewer',access:false})).status,204);
+  assert.equal((await request('files/'+fileA.id+'/text',newUser)).status,403);
+  await assert.rejects(autoMcp.callTool({name:'read_file_text',arguments:{fileId:fileA.id}}),{code:403});
+  assert.equal((await (await request('me',await login('prior-pending'))).json()).status,'pending');
+  const updatedPolicy=await (await request('admin/member-auto-approval',master)).json();
+  assert.equal((await request('admin/member-auto-approval',master,'POST',{enabled:false,revision:updatedPolicy.revision,spaces:updatedPolicy.spaces})).status,200);
+  assert.equal((await (await request('me',await login('after-disable'))).json()).status,'pending');
+  // A scoped administrator remains restricted to explicitly selected drives.
+  const scopedAdmin=await login('scoped-admin');
+  const scopedId=(await (await request('me',scopedAdmin)).json()).id;
+  const scopedGrant={status:'active',role:'admin',teamRole:'admin',access:true,drivePermissions:[config(true)]};
+  assert.equal((await request('admin/accounts/'+scopedId,master,'POST',scopedGrant)).status,204);
+  await policyPage.getByRole('button',{name:'새로고침',exact:true}).click();
+  await policyPage.getByRole('button',{name:'scoped-admin@example.test 권한 편집',exact:true}).click();
+  const scopedDialog=policyPage.getByRole('dialog',{name:'사용자 권한 편집'});
+  assert.equal(await scopedDialog.getByRole('checkbox',{name:'OCI 읽기',exact:true}).isChecked(),true);
+  assert.equal(await scopedDialog.getByRole('checkbox',{name:'NAVER 시험 읽기',exact:true}).isChecked(),false);
+  assert.equal(await scopedDialog.getByRole('checkbox',{name:'NAVER 시험 읽기',exact:true}).isEnabled(),true);
+  assert.deepEqual((await (await request('folder',scopedAdmin)).json()).roots.map((r:{storageId:number})=>r.storageId),[1]);
+  await adminContext.close();
 });

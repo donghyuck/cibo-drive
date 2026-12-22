@@ -1,3 +1,4 @@
+import { applyMemberAutoApproval, memberAutoApprovalRoutes } from './member-auto-approval.js';
 import { rootScopedPool, withRootAccess, requireEntryRootPermission } from './root-access.js';
 import {transfers} from './mybox-transfer.js';
 import {outbox,smtpEndpoint,type Transport} from './mail-outbox.js';
@@ -159,21 +160,20 @@ export function driveRouter(settings: Settings) {
     const picture = googleProfilePicture(identity.picture);
     const token = randomBytes(32).toString('hex');
     await transaction(db, async (client) => {
-      const account = await client.query(
+      const created = await client.query(
         `INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd,prfl_img_url)
-        VALUES ('https://accounts.google.com',$1,$2,$3,$4,$6) ON CONFLICT(oidc_issuer,oidc_subject)
-        DO UPDATE SET user_eml_addr=excluded.user_eml_addr,prfl_img_url=excluded.prfl_img_url,
-          acnt_stts_cd=CASE WHEN $5 THEN 'active' ELSE user_acnt.acnt_stts_cd END,
-          role_cd=CASE WHEN $5 THEN 'admin' ELSE user_acnt.role_cd END RETURNING acnt_idntfr AS id`,
-        [
-          identity.subject,
-          identity.email,
-          master ? 'active' : 'pending',
-          master ? 'admin' : 'viewer',
-          master,
-          picture,
-        ],
+         VALUES ('https://accounts.google.com',$1,$2,$3,$4,$5)
+         ON CONFLICT(oidc_issuer,oidc_subject) DO NOTHING RETURNING acnt_idntfr AS id`,
+        [identity.subject,identity.email,master?'active':'pending',master?'admin':'viewer',picture],
       );
+      const account=created.rowCount ? created : await client.query(
+        `UPDATE user_acnt SET user_eml_addr=$2,prfl_img_url=$3,
+         acnt_stts_cd=CASE WHEN $4 THEN 'active' ELSE acnt_stts_cd END,
+         role_cd=CASE WHEN $4 THEN 'admin' ELSE role_cd END
+         WHERE oidc_issuer='https://accounts.google.com' AND oidc_subject=$1 RETURNING acnt_idntfr AS id`,
+        [identity.subject,identity.email,picture,master],
+      );
+      if(created.rowCount&&!master) await applyMemberAutoApproval(client,account.rows[0].id);
       await client.query(
         `INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,prfl_img_url,active_space_idntfr)
          VALUES ($1,$2,now()+interval '8 hours',$3,
@@ -343,10 +343,15 @@ export function driveRouter(settings: Settings) {
   router.use('/admin/backup', backupAdmin(settings.backupDirectory));
   router.use('/admin/indexing', indexOperations(settings));
   router.use('/team/indexing', indexOperations(settings, digest));
+  router.use('/admin/member-auto-approval',memberAutoApprovalRoutes(db));
+  router.get('/admin/accounts/pending-count',async(_req,res)=>{
+    const {rows:[row]}=await db.query("SELECT count(*)::int AS count FROM user_acnt WHERE acnt_stts_cd='pending'");
+    res.json(row);
+  });
   router.get('/admin/accounts', async (_req, res) => {
     const { rows } = await db.query(
       `SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,
-        m.doc_space_idntfr AS space_id,m.trash_purge_yn AS purge,oidc_subject=$1 AS master,
+        m.doc_space_idntfr AS space_id,m.team_role_cd AS "teamRole",m.trash_purge_yn AS purge,oidc_subject=$1 AS master,
         coalesce(m.root_acl_enabled,false) AS "rootAclEnabled",
         coalesce((SELECT jsonb_agg(jsonb_build_object('storageId',s.storage_id,'name',s.display_name,'provider',s.provider,
           'read',CASE WHEN m.root_acl_enabled THEN coalesce(p.can_read,false) ELSE m.acnt_idntfr IS NOT NULL END,
@@ -356,27 +361,51 @@ export function driveRouter(settings: Settings) {
         ) ORDER BY s.storage_id) FROM object_storage s JOIN doc_artcl root ON root.storage_id=s.storage_id
           AND root.doc_space_idntfr=s.owner_space_idntfr AND root.up_artcl_idntfr IS NULL AND root.del_grp_idntfr IS NULL
           LEFT JOIN team_drive_permission p ON p.account_id=a.acnt_idntfr AND p.space_id=s.owner_space_idntfr AND p.storage_id=s.storage_id
-          WHERE s.owner_space_idntfr=coalesce(m.doc_space_idntfr,1)), '[]'::jsonb) AS "drivePermissions"
+          WHERE s.owner_space_idntfr=coalesce(m.doc_space_idntfr,1)), '[]'::jsonb) AS "drivePermissions",
+        coalesce((SELECT jsonb_agg(jsonb_build_object(
+          'spaceId',sp.doc_space_idntfr,'name',sp.doc_space_nm,'access',other.acnt_idntfr IS NOT NULL,
+          'role',coalesce(other.team_role_cd,'viewer'),'purge',coalesce(other.trash_purge_yn,false),
+          'rootAclEnabled',coalesce(other.root_acl_enabled,false),'drives',
+          coalesce((SELECT jsonb_agg(jsonb_build_object('storageId',s.storage_id,'name',s.display_name,'provider',s.provider,
+            'read',CASE WHEN other.root_acl_enabled THEN coalesce(p.can_read,false) ELSE other.acnt_idntfr IS NOT NULL END,
+            'create',CASE WHEN other.root_acl_enabled THEN coalesce(p.can_create,false) ELSE coalesce(other.team_role_cd IN ('admin','editor'),false) END,
+            'update',CASE WHEN other.root_acl_enabled THEN coalesce(p.can_update,false) ELSE coalesce(other.team_role_cd IN ('admin','editor'),false) END,
+            'delete',CASE WHEN other.root_acl_enabled THEN coalesce(p.can_delete,false) ELSE coalesce(other.team_role_cd IN ('admin','editor'),false) END
+          ) ORDER BY s.storage_id) FROM object_storage s JOIN doc_artcl root ON root.storage_id=s.storage_id
+            AND root.doc_space_idntfr=s.owner_space_idntfr AND root.up_artcl_idntfr IS NULL AND root.del_grp_idntfr IS NULL
+            LEFT JOIN team_drive_permission p ON p.account_id=a.acnt_idntfr AND p.space_id=sp.doc_space_idntfr AND p.storage_id=s.storage_id
+            WHERE s.owner_space_idntfr=sp.doc_space_idntfr),'[]'::jsonb)
+        ) ORDER BY sp.doc_space_idntfr) FROM doc_space sp
+          LEFT JOIN doc_space_acs_authrt other ON other.doc_space_idntfr=sp.doc_space_idntfr AND other.acnt_idntfr=a.acnt_idntfr
+          WHERE sp.doc_space_idntfr<>coalesce(m.doc_space_idntfr,1)),'[]'::jsonb) AS "otherSpaces"
         FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.default_yn ORDER BY user_eml_addr`,
       [masterSubject],
     );
     res.json(rows);
   });
   router.post('/admin/accounts/:id', async (req, res) => {
-    const { status, role, access, purge, drivePermissions } = req.body ?? {};
-    const grants = z.array(z.object({storageId:z.number().int().positive(),read:z.boolean(),create:z.boolean(),update:z.boolean(),delete:z.boolean()}).strict().refine(g=>g.read||!(g.create||g.update||g.delete))).max(256).optional().safeParse(drivePermissions);
+    const { status, role, access, purge, drivePermissions, teamRole:requestedTeamRole, additionalSpaces } = req.body ?? {};
+    const driveSchema=z.array(z.object({storageId:z.number().int().positive(),read:z.boolean(),create:z.boolean(),update:z.boolean(),delete:z.boolean()}).strict().refine(g=>g.read||!(g.create||g.update||g.delete))).max(256)
+      .refine(items=>new Set(items.map(g=>g.storageId)).size===items.length);
+    const grants = driveSchema.optional().safeParse(drivePermissions);
+    const other=z.array(z.object({spaceId:z.number().int().positive(),access:z.boolean(),role:z.enum(['viewer','editor','admin']),purge:z.boolean(),drivePermissions:driveSchema}).strict()
+      .refine(space=>space.role!=='viewer'||!space.drivePermissions.some(g=>g.create||g.update||g.delete))).max(50)
+      .refine(items=>new Set(items.map(s=>s.spaceId)).size===items.length).optional().safeParse(additionalSpaces);
+    if(!other.success) throw new HttpError(400,'추가 팀 공간별 권한을 확인하세요.');
     if (!grants.success || (grants.data && new Set(grants.data.map(g=>g.storageId)).size!==grants.data.length))
       throw new HttpError(400,'팀 드라이브별 권한을 확인하세요.');
     if (
       !['active', 'pending', 'suspended'].includes(status) ||
       !['admin', 'editor', 'viewer'].includes(role) ||
+      (requestedTeamRole!==undefined&&!['admin','editor','viewer'].includes(requestedTeamRole)) ||
       typeof access !== 'boolean' || (purge !== undefined && typeof purge !== 'boolean')
     )
       throw new HttpError(400, '계정 설정을 확인하세요.');
     await transaction(db, async (client) => {
       const {rows:[initial]}=await client.query('SELECT doc_space_idntfr AS space FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND default_yn',[req.params.id]);
       const team=initial?.space??1;
-      await lockSpace(client,team);
+      if(other.data?.some(space=>space.spaceId===team)) throw new HttpError(400,'기본 팀 공간 권한을 중복 지정할 수 없습니다.');
+      for(const spaceId of [team,...(other.data??[]).map(s=>s.spaceId)].sort((a,b)=>a-b)) await lockSpace(client,spaceId);
       const account = await client.query(
         'SELECT oidc_subject AS subject,acnt_stts_cd AS status FROM user_acnt WHERE acnt_idntfr=$1 FOR UPDATE',
         [req.params.id],
@@ -397,7 +426,8 @@ export function driveRouter(settings: Settings) {
         );
       const explicit = grants.data ?? (!membership && account.rows[0].subject!==masterSubject ? [] : undefined);
       const hasScopedWrite = explicit ? explicit.some(g=>g.create||g.update||g.delete) : membership?.scoped ? membership.has_write : undefined;
-      const teamRole = role==='admin' || hasScopedWrite===undefined ? role : hasScopedWrite?'editor':'viewer';
+      const teamRole = requestedTeamRole ?? (role==='admin' || hasScopedWrite===undefined ? role : hasScopedWrite?'editor':'viewer');
+      if(teamRole==='viewer'&&hasScopedWrite) throw new HttpError(400,'조회자는 드라이브 쓰기 권한을 부여할 수 없습니다.');
       await client.query(
         'UPDATE user_acnt SET acnt_stts_cd=$1,role_cd=$2 WHERE acnt_idntfr=$3',
         [status, role, req.params.id],
@@ -405,10 +435,9 @@ export function driveRouter(settings: Settings) {
       if (access) {
         const previous = await client.query(
           `UPDATE doc_space_acs_authrt SET team_role_cd=$3,
-             trash_purge_yn=CASE WHEN doc_space_idntfr=1
-               THEN coalesce($2,trash_purge_yn) ELSE trash_purge_yn END
+             trash_purge_yn=CASE WHEN doc_space_idntfr=1 OR $4 THEN coalesce($2,trash_purge_yn) ELSE trash_purge_yn END
            WHERE acnt_idntfr=$1 AND default_yn`,
-          [req.params.id, purge ?? null, teamRole],
+          [req.params.id, purge ?? null, teamRole, requestedTeamRole!==undefined],
         );
         if (!previous.rowCount)
           await client.query(
@@ -437,6 +466,33 @@ export function driveRouter(settings: Settings) {
           'DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND default_yn',
           [req.params.id],
         );
+      }
+      if(other.data){
+        for(const selected of other.data){
+          const exists=await client.query('SELECT 1 FROM doc_space WHERE doc_space_idntfr=$1',[selected.spaceId]);
+          if(!exists.rowCount) throw new HttpError(400,'등록된 팀 공간만 지정할 수 있습니다.');
+          if(!selected.access){
+            await client.query('DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2',[req.params.id,selected.spaceId]);
+            continue;
+          }
+          for(const grant of selected.drivePermissions){
+            const active=await client.query(`SELECT 1 FROM object_storage s JOIN doc_artcl root ON root.storage_id=s.storage_id
+              AND root.doc_space_idntfr=s.owner_space_idntfr AND root.up_artcl_idntfr IS NULL AND root.del_grp_idntfr IS NULL
+              WHERE s.storage_id=$1 AND s.owner_space_idntfr=$2`,[grant.storageId,selected.spaceId]);
+            if(!active.rowCount) throw new HttpError(400,'소속 팀의 활성 드라이브만 지정할 수 있습니다.');
+          }
+          await client.query(`INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd,trash_purge_yn,default_yn,root_acl_enabled)
+            VALUES($1,$2,$3,$4,false,true) ON CONFLICT(acnt_idntfr,doc_space_idntfr) DO UPDATE SET
+            team_role_cd=excluded.team_role_cd,trash_purge_yn=excluded.trash_purge_yn,root_acl_enabled=true`,
+            [req.params.id,selected.spaceId,selected.role,selected.purge]);
+          await client.query('DELETE FROM team_drive_permission WHERE account_id=$1 AND space_id=$2',[req.params.id,selected.spaceId]);
+          for(const grant of selected.drivePermissions.filter(g=>g.read))
+            await client.query(`INSERT INTO team_drive_permission(account_id,space_id,storage_id,can_read,can_create,can_update,can_delete)
+              VALUES($1,$2,$3,true,$4,$5,$6)`,[req.params.id,selected.spaceId,grant.storageId,grant.create,grant.update,grant.delete]);
+        }
+        await client.query(`UPDATE doc_space_acs_authrt SET default_yn=true WHERE acnt_idntfr=$1
+          AND doc_space_idntfr=(SELECT min(doc_space_idntfr) FROM doc_space_acs_authrt WHERE acnt_idntfr=$1)
+          AND NOT EXISTS(SELECT 1 FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND default_yn)`,[req.params.id]);
       }
       await client.query(
         "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES ($1,'account.update',$2)",
