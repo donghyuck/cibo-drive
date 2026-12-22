@@ -355,6 +355,10 @@
   min-height: 2.75rem;
   border-radius: 999px;
 }
+/* Keep the primary action visually distinct from the explanation or form. */
+.plugin-connect-dialog > .plugin-connect-primary { margin-block-start: 16px; }
+.plugin-connect-dialog form > .plugin-connect-primary,
+.plugin-connect-dialog .svn-form-actions { margin-block-start: 6px; }
 .plugin-connection-progress {
   display: inline-flex;
   align-items: center;

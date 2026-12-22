@@ -22,9 +22,10 @@ import {designPreview,locations,makeLocation,markRecent,originFor,pathFor,recent
 export type PersonalHomeRoot = {provider?:'google'|'onedrive'|'mybox';id:string; connectionId:string; folderId:string; name:string};
 type HomeHit = FolderPath & {id:string; name:string; folder?:boolean; href?:string};
 
-export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,personalRoots=[],recentScope,onOpenRecent}:{
+export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,personalRoots=[],recentScope,onOpenRecent,guide}:{
   writable:boolean;manageTeam?:()=>void;connectPersonal:()=>void;roots:StorageRoot[];
   onRoot:(id:string, path?:FolderPath)=>void;personalRoots?:PersonalHomeRoot[];recentScope?:string;
+  guide?:React.ReactNode;
   onOpenRecent?:(file:AvailableRecentFile, trigger:HTMLButtonElement|null)=>void;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
@@ -88,10 +89,11 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
   },[term,roots.length,personalRoots.length,personalRoots.some(root=>(root.provider??'onedrive')==='onedrive')]);
   const [liveRecent]=useState(()=>recentScope ? recentDocuments(recentScope) : []);
 
+  const showTeamDrives = roots.length > 0 || Boolean(manageTeam);
   const groups = [
     { title: '팀 드라이브', personal: false, rows: connected.filter(row => !row.personal), action: manageTeam, actionLabel: '팀 저장소 추가' },
     { title: '개인 드라이브', personal: true, rows: connected.filter(row => row.personal), action: connectPersonal, actionLabel: '개인 저장소 연결' },
-  ];
+  ].filter(group=>group.personal||showTeamDrives);
   const availableDocs=docs.filter(doc=>connected.some(root=>root.id===originFor(doc)));
   const visible=term ? availableDocs.filter(d=>(d.title+'.md '+pathFor(d).join(' / ')).toLocaleLowerCase().includes(term)) :
     recent.flatMap(id=>availableDocs.filter(d=>d.id===id));
@@ -152,11 +154,12 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
   return <WorkspacePage dragHandlers={fileDrop.handlers} title="드라이브" scene="driveHome">
     <div className="ux-findbar workspace-action-bar"><label className="icon-search-field"><Search size={17} aria-hidden/><input type="search" aria-label="파일 이름 또는 폴더 검색" placeholder="파일 이름 또는 폴더로 찾기" value={query} onChange={e=>setQuery(e.target.value)}/></label>{canUpload && <UploadProgressButton state={uploading ? 'pending' : 'idle'} onClick={()=>chooseUpload()}/>}</div>
       {fileDrop.active && <FileDropNotice>파일을 놓고 업로드 위치를 선택하세요</FileDropNotice>}
-      {!term && <section className="drive-overview" aria-labelledby="drive-overview-title">
+      {!term && guide}
+      {!term && <section className="drive-overview" data-personal-only={!showTeamDrives||undefined} aria-labelledby="drive-overview-title">
         <header><h2 id="drive-overview-title">저장소 현황</h2><small>연결된 저장소 {connected.length}개</small></header>
         <dl className="drive-overview-summary">
-          <div><dt><Database size={16}/>팀 드라이브</dt><dd>{groups[0].rows.length}개</dd></div>
-          <div><dt><Cloud size={16}/>개인 드라이브</dt><dd>{groups[1].rows.length}개</dd></div>
+          {showTeamDrives&&<div><dt><Database size={16}/>팀 드라이브</dt><dd>{connected.filter(row=>!row.personal).length}개</dd></div>}
+          <div><dt><Cloud size={16}/>개인 드라이브</dt><dd>{connected.filter(row=>row.personal).length}개</dd></div>
           {designPreview && <div><dt><Search size={16}/>에이전트 읽기 허용</dt><dd>{connected.filter(row=>row.agent).length}개</dd></div>}
         </dl>
         <div className="drive-overview-groups">{groups.map(group=><section key={group.title} aria-label={group.title}>

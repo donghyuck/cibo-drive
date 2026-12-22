@@ -296,11 +296,29 @@ test(
     };
     const owner = await login('owner'),
       editor = await login('editor');
+    const approval = editor.getByRole('region',{name:'관리자 승인 대기'});
+    await approval.waitFor();
+    assert.match(await editor.locator('.approval-shell').evaluate(el=>getComputedStyle(el).backgroundImage),/workspace-ink-approval/);
+    const viewport = editor.viewportSize()!;
+    assert.ok((await editor.locator('.approval-shell').boundingBox())!.height>=viewport.height);
+    assert.equal(await editor.locator('#desktop-sidebar').count(),0);
+    await editor.setViewportSize({width:390,height:844});
+    assert.ok(await approval.isVisible());
+    const statusButton=approval.getByRole('button',{name:'승인 상태 확인'});
+    await statusButton.click();
+    await approval.getByText(/아직 관리자 승인 대기 중입니다/).waitFor();
+    const meUrl=origin+'/api/me';
+    await editor.route(meUrl,route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'fixture unavailable'})}));
+    await statusButton.click();
+    await approval.getByText(/승인 상태를 확인하지 못했습니다/).waitFor();
+    await editor.unroute(meUrl);
+    await editor.setViewportSize(viewport);
+
     const button = (p: Page, name: string) =>
       p.getByRole('button', { name, exact: true });
-    async function openSearchTools(p:Page) {
-      const tools=p.locator('#desktop-sidebar .secondary-search-tools');
-      if(!(await tools.evaluate(el=>(el as HTMLDetailsElement).open))) await tools.locator('summary').click();
+    async function openKnowledge(p:Page) {
+      await p.goto(origin+'/?view=evidence');
+      await p.getByRole('region',{name:'지식 검색'}).waitFor();
     }
     async function openTeamDrive(page: Page) {
       await page.locator('.drive-overview-open').filter({hasText:/^OCI$/}).click();
@@ -425,6 +443,20 @@ test(
       await form.waitFor({state:'hidden'});
     }
     await setAccess('active', true);
+    await statusButton.click();
+    await approval.waitFor({state:'hidden'});
+    const gettingStarted=editor.getByRole('region',{name:'처음 사용하기'});
+    await gettingStarted.getByRole('button',{name:'팀 드라이브 열기'}).waitFor();
+    await gettingStarted.getByRole('button',{name:'안내 접기'}).click();
+    await editor.reload();
+    await gettingStarted.getByRole('button',{name:'안내 열기'}).waitFor();
+    await gettingStarted.getByRole('button',{name:'안내 열기'}).click();
+    await gettingStarted.getByRole('button',{name:'AI Agent 연결 안내'}).click();
+    await editor.getByText('다른 AI 앱 또는 직접 MCP 연결 설정',{exact:true}).click();
+    await editor.getByLabel('연결할 앱').selectOption('cibo-knowledge');
+    await editor.getByText(origin+'/api/knowledge-mcp',{exact:true}).waitFor();
+    await editor.getByRole('button',{name:'작업 공간으로 돌아가기'}).click();
+
     await setting(owner,'자료 유형');
     await button(owner,'자료 유형 추가').click();
     await owner.getByLabel('유형명').fill('교육 운영안');
@@ -435,8 +467,7 @@ test(
     await button(owner,'교육 운영안 편집').waitFor();
     const filterPage = await editor.context().newPage();
     await filterPage.goto(origin);
-    await openSearchTools(filterPage);
-    await button(filterPage,'지식 검색').click();
+    await openKnowledge(filterPage);
     const knowledgeTypes = filterPage.getByRole('listbox',{name:'검색 자료 유형'});
     const knowledgeFilters = filterPage.getByRole('region',{name:'지식 검색'})
       .getByRole('button',{name:/^자료 유형/});
@@ -462,8 +493,7 @@ test(
     });
     assert.equal(activeType.status(),201);
     await filterPage.reload();
-    await openSearchTools(filterPage);
-    await button(filterPage,'지식 검색').click();
+    await openKnowledge(filterPage);
     await knowledgeFilters.click();
     assert.equal(await knowledgeTypes.getByRole('option',{name:'교육 운영안',exact:true}).count(),0);
     await knowledgeTypes.getByRole('option',{name:'지식 검색 시험 유형',exact:true}).click();
@@ -1110,8 +1140,7 @@ test(
     assert.equal(await guideStatus(),'verified');
     await accessible(existing);
     await button(editor, '드라이브').click();
-    await openSearchTools(editor);
-    await button(editor, '지식 검색').click();
+    await openKnowledge(editor);
     const evidencePage = editor.getByRole('region', {
       name: '지식 검색',
     });
@@ -1188,8 +1217,7 @@ test(
       results:originals.map((text,offset)=>({...hit,text,offset})),
     }}));
     await translatedPage.goto(origin);
-    await openSearchTools(translatedPage);
-    await button(translatedPage,'지식 검색').click();
+    await openKnowledge(translatedPage);
     const translatedSearch = translatedPage.getByRole('region',{name:'지식 검색'});
     await translatedSearch.getByLabel('내 문서에 질문하기').fill('복구 정책을 알려줘');
     await translatedSearch.getByRole('button',{name:'검색',exact:true}).click();
@@ -1241,10 +1269,7 @@ test(
     await evidencePage.locator('details.evidence-turn').first()
       .getByRole('button', { name: new RegExp(existing) }).waitFor();
     await button(editor,'드라이브').click();
-    await openSearchTools(editor);
-    await button(editor,'지식 검색').click();
-    assert.equal(await evidencePage.locator('details.evidence-turn').count(),2);
-    await button(editor,'드라이브').click();
+    assert.equal(await editor.locator('#desktop-sidebar').getByRole('button',{name:'지식 검색',exact:true}).count(),0);
     await openTeamDrive(editor);
     await button(editor, existing + ' 작업').click();
     await button(editor,'이름 변경').click();
@@ -1449,8 +1474,8 @@ test(
       ['드라이브','driveHome'], ['키워드 검색','keywordArchive'], ['휴지통','trash'], ['지식 검색','netConnect'],
       ['플러그인','plugins'],
     ]) {
-      if(name==='지식 검색') await openSearchTools(taxonomySearch);
-      await button(taxonomySearch,name).click();
+      if(name==='지식 검색') await openKnowledge(taxonomySearch);
+      else await button(taxonomySearch,name).click();
       const art = taxonomySearch.locator(`.workspace-hero-backdrop[data-scene="${scene}"] img`);
       await art.waitFor({state:'visible'});
       const result = await art.evaluate(async (image:HTMLImageElement)=>{
@@ -2834,6 +2859,22 @@ test(
     await standalone.getByRole('alert').filter({hasText:'문서 공간 접근 권한이 필요합니다.'}).waitFor();
     assert.equal(await reading.count(),0);
     await standalone.close();
+    const personalOnly = await editor.context().newPage();
+    await personalOnly.goto(origin);
+    await personalOnly.locator('.drive-overview[data-personal-only]').waitFor();
+    assert.equal(await personalOnly.locator('.drive-overview').getByRole('region',{name:'팀 드라이브'}).count(),0);
+    assert.equal(await personalOnly.locator('#desktop-sidebar').getByRole('list',{name:'팀 드라이브'}).count(),0);
+    await personalOnly.locator('.drive-overview').getByRole('region',{name:'개인 드라이브'}).waitFor();
+    let gitlabRequests=0;
+    await personalOnly.route('**/api/gitlab/**',route=>{gitlabRequests++;return route.continue()});
+    await personalOnly.route('**/api/gitlab',route=>{gitlabRequests++;return route.continue()});
+    await personalOnly.locator('#desktop-sidebar').getByRole('button',{name:'플러그인',exact:true}).click();
+    await personalOnly.getByText('팀 공간 권한 필요',{exact:true}).waitFor();
+    await personalOnly.getByText('Apache Subversion (SVN)',{exact:true}).waitFor();
+    assert.equal(gitlabRequests,0);
+    assert.equal(await personalOnly.locator('#desktop-sidebar').getByRole('button',{name:'통합 검색',exact:true}).count(),0);
+    assert.equal(await personalOnly.locator('#desktop-sidebar .secondary-search-tools').count(),0);
+    await personalOnly.close();
     assert.equal((await editor.request.get(origin+'/api/search?q='+encodeURIComponent('한글서적'))).status(),403);
     await assert.rejects(call('search_files',{query:'한글서적'}),{code:403});
     await reader.reload();

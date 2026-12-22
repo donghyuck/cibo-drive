@@ -162,8 +162,9 @@ export function PersonalMail({
         >
           {error && <p role="alert">{error}</p>}
           {provider === 'naver' && (
-            <p>네이버 메일에서 IMAP을 켜고 애플리케이션 비밀번호를 발급하세요.</p>
+            <div className="connection-howto"><ol><li>네이버 메일의 환경설정 → POP3/IMAP 설정에서 IMAP/SMTP 사용을 켜세요.</li><li>네이버ID 보안 설정에서 2단계 인증을 설정하고 애플리케이션 비밀번호를 생성하세요.</li><li>메일 주소와 생성한 전용 비밀번호를 아래에 입력하세요.</li></ol><p><a href="https://mail.naver.com/" target="_blank" rel="noopener noreferrer">네이버 메일 열기 ↗</a> · <a href="https://help.naver.com/service/30029/contents/21344" target="_blank" rel="noopener noreferrer">IMAP 설정 방법</a> · <a href="https://help.naver.com/service/5640/contents/8584" target="_blank" rel="noopener noreferrer">애플리케이션 비밀번호 발급</a></p></div>
           )}
+          {provider==='bizbee'&&<p className="connection-howto">회사에서 사용하는 Bizbee 메일 주소와 IMAP 인증 비밀번호를 입력하세요. IMAP 접속이 제한되거나 어떤 비밀번호를 사용해야 할지 모르면 회사 메일 관리자에게 확인하세요. 서버 주소는 Cibo Drive에서 설정합니다. <a href="https://works.bizbee.co.kr/" target="_blank" rel="noopener noreferrer">Bizbee 열기 ↗</a> · <a href="https://help.bizbee.co.kr/" target="_blank" rel="noopener noreferrer">Bizbee 도움말</a></p>}
           <label>
             메일 주소
             <input name="address" type="email" autoComplete="username" required

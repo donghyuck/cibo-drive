@@ -251,9 +251,7 @@ test('web and MCP keep cached question vectors, evidence, and indexing in the cu
   }
   async function openComparison(context: BrowserContext, docs: typeof docsA, otherDocs: typeof docsA) {
     const page = await context.newPage();
-    await page.goto(origin);
-    await page.locator('#desktop-sidebar .secondary-search-tools summary').click();
-    await page.getByRole('button', { name: '지식 검색', exact: true }).click();
+    await page.goto(origin+'/?view=evidence');
     await page.getByRole('button', { name: '문서 비교' }).click();
     assert.equal((await submitQuestion(page)).status(), 200);
     for (const doc of docs) {

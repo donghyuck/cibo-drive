@@ -20,7 +20,6 @@ import {
   Cloud,
   Database,
   Files,
-  Search,
   Plug,
   Trash2,
   Tags,
@@ -268,13 +267,6 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
         </details>
       : <div key={groupName}>{floating && <span className="ux-group">{groupName}</span>}{rows}</div>;
   })}</>;
-  function storageSearchNavigation(navigate: (view: WorkspaceView) => void) {
-    if (designPreview || !canUsePersonal) return null;
-    return <button type="button" title={label('통합 검색','Search across storage')}
-        aria-current={view === 'storage-search' ? 'page' : undefined} onClick={() => navigate('storage-search')}>
-        <Search aria-hidden="true"/><span>{label('통합 검색','Search across storage')}</span>
-      </button>;
-  }
   const navigation = (showChildren: boolean) => (
     <nav aria-label={label('워크스페이스','Workspace')}>
       {(teams.length > 1 || (teams.length === 1 && !user.space_id)) && (
@@ -316,19 +308,11 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
   const profile = <AccountMenu user={user} onSettings={() => select(onSettings)} onLogout={() => select(onLogout)} />;
   const footer = (
     <div className="rail-footer">
-      {(canTrash||canSearch||canUsePersonal) && <nav aria-label={label('보조 메뉴','Secondary navigation')}>
-        {(canSearch||(!designPreview&&canUsePersonal))&&<details className="secondary-search-tools" open={view==='evidence'||view==='storage-search'?true:undefined}>
-          <summary aria-label={label('검색 도구','Search tools')} title={label('검색 도구','Search tools')}><Search aria-hidden="true"/><span>{label('검색 도구','Search tools')}</span><ChevronRight aria-hidden="true"/></summary>
-          {canSearch && <button aria-label={label('지식 검색','Knowledge Search')} title={label('지식 검색','Knowledge Search')}
-            aria-current={view==='evidence'?'page':undefined} onClick={()=>select(()=>onNavigate('evidence'))}>
-            <Search aria-hidden="true"/><span>{label('지식 검색','Knowledge Search')}</span>
-          </button>}
-          {storageSearchNavigation(next=>select(()=>onNavigate(next)))}
-        </details>}
-        {canTrash&&<button aria-label={label('휴지통','Trash')} title={label('휴지통','Trash')}
+      {canTrash && <nav aria-label={label('보조 메뉴','Secondary navigation')}>
+        <button aria-label={label('휴지통','Trash')} title={label('휴지통','Trash')}
           aria-current={view === 'trash' ? 'page' : undefined} onClick={() => select(() => onNavigate('trash'))}>
           <Trash2 aria-hidden="true" /><span>{label('휴지통','Trash')}</span>
-        </button>}
+        </button>
       </nav>}
       {profile}
     </div>

@@ -19,6 +19,8 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
   const [endpoint, setEndpoint] = useState(''),
     [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false);
+  const [client, setClient] = useState('cibo-chatgpt');
+  const selectedEndpoint = client==='cibo-knowledge' ? endpoint.replace(/\/mcp$/, '/knowledge-mcp') : endpoint;
   const command = `codex mcp add cibo-drive-oauth --url '${endpoint}' --oauth-client-id cibo-codex`;
   function copy(value: string, notification: string) {
     return action(async () => {
@@ -31,8 +33,8 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
   }
   useEffect(() => {
     setEndpoint(location.origin + '/api/mcp');
-    void refresh().catch((e) => setMessage(e.message));
-  }, []);
+    if(canIssue) void refresh().catch((e) => setMessage(e.message));
+  }, [canIssue]);
   async function action(work: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -52,20 +54,47 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
         MCP를 지원하는 앱에서 내 문서 공간을 검색하고 파일 본문과 출처를 읽을 수
         있습니다.
       </p>
-      <a className="chatgpt-connect primary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
-        <Plug2 size={16} aria-hidden="true" /> ChatGPT에서 연결
-      </a>
+      <section className="mcp-card connection-instructions" aria-labelledby="chatgpt-first-connection">
+        <h2 id="chatgpt-first-connection">ChatGPT 연결부터 시작하기</h2>
+        <ol>
+          <li>아래 버튼으로 Cibo Drive 플러그인을 열고 연결하거나 설치합니다.</li>
+          <li>Cibo Drive에 로그인한 계정으로 문서 읽기 권한을 승인합니다.</li>
+          <li>ChatGPT에서 Cibo Drive를 선택하고 “팀 자료에서 최근 프로젝트 문서를 찾아 근거와 원문 링크를 알려줘”라고 질문해 보세요.</li>
+        </ol>
+        {!canIssue&&<p role="note">팀 문서를 연결하려면 관리자의 계정 승인과 팀 공간 접근 권한이 필요합니다.</p>}
+        <a className="chatgpt-connect primary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
+          <Plug2 size={16} aria-hidden="true" /> ChatGPT에서 연결
+        </a>
+      </section>
       <details className="mcp-help">
         <summary>폴더 생성 및 파일 업로드 승인</summary>
         <p>편집자와 관리자는 별도 OAuth 연결에서 <code>documents:read documents:write</code>를 요청한 뒤 쓰기 동의란을 선택하세요. 기존 읽기 연결은 계속 사용할 수 있습니다.</p>
         <p>원본이 필요하면 연결 승인 시 원본 다운로드를 허용하세요. 모든 형식의 파일을 주고받으려면 HTTPS로 직접 다운로드·업로드할 수 있는 앱이 필요합니다.</p>
       </details>
-      <details className="mcp-help">
-        <summary>ChatGPT · Claude · Gemini CLI 연결</summary>
-        <p>앱의 원격 MCP 서버 주소에 <code>{endpoint}</code>를 입력하고 OAuth를 선택하세요.</p>
-        <p>공개 클라이언트 ID는 ChatGPT <code>cibo-chatgpt</code>, Claude <code>cibo-claude</code>, Gemini CLI <code>cibo-gemini</code>입니다. 시크릿은 비워 두고 권한 범위로 <code>documents:read</code>를 사용하세요.</p>
-        <p>Cibo Knowledge 읽기 전용 연결은 <code>{endpoint.replace(/\/mcp$/, '/knowledge-mcp')}</code>와 공개 클라이언트 ID <code>cibo-knowledge</code>를 사용합니다. 권한 범위는 <code>documents:read</code>입니다.</p>
-        <p>아이콘 파일을 요청하는 앱에서는 <a href="/icon.png" download="cibo-drive.png">Cibo Drive 아이콘 다운로드</a>를 사용하세요.</p>
+      <details className="mcp-card mcp-help connection-instructions">
+        <summary>다른 AI 앱 또는 직접 MCP 연결 설정</summary>
+        <p>사용할 앱에서 원격 MCP 서버를 추가할 때 아래 값을 복사해 입력하세요. 이 값들은 Cibo Drive에서 제공하는 공개 연결 정보입니다.</p>
+        <label className="connection-client">연결할 앱
+          <select value={client} onChange={event=>setClient(event.target.value)}>
+            <option value="cibo-chatgpt">ChatGPT (직접 MCP 설정)</option>
+            <option value="cibo-knowledge">Cibo Knowledge (읽기 전용)</option>
+            <option value="cibo-claude">Claude</option>
+            <option value="cibo-gemini">Gemini CLI</option>
+            <option value="cibo-codex">Codex</option>
+          </select>
+        </label>
+        <dl className="connection-field-list">
+          {[
+            ['서버 주소',selectedEndpoint,'MCP 서버 URL 또는 Endpoint'],
+            ['연결 방식','Streamable HTTP','원격 HTTP 연결'],
+            ['인증 방식','OAuth','브라우저 로그인 및 권한 승인'],
+            ['클라이언트 ID',client,'앱별 공개 ID · 별도 발급 불필요'],
+            ['권한 범위','documents:read','팀 문서 읽기 전용 Scope'],
+          ].map(([title,value,description])=><div key={title}><dt>{title}<small>{description}</small></dt><dd><code>{value||'확인 중…'}</code><button type="button" disabled={!value||busy} aria-label={title+' 복사'} onClick={()=>void copy(value,title+'를 복사했습니다.')}><Copy size={15}/>복사</button></dd></div>)}
+          <div><dt>클라이언트 시크릿</dt><dd>비워 두세요. 공개 OAuth 클라이언트입니다.</dd></div>
+        </dl>
+        <p>앱 이름은 Cibo Drive로 지정하고 저장한 뒤, 브라우저에서 로그인하고 읽기 권한을 승인하세요. 아이콘을 요청하면 <a href="/icon.png" download="cibo-drive.png">Cibo Drive 아이콘 다운로드</a>를 사용하세요.</p>
+        <p>연결이 완료되면 앱에서 팀 폴더 목록 확인을 요청하세요. 수동 토큰을 요구하는 앱은 아래 수동 토큰 연결 안내를 이용하세요.</p>
       </details>
       <section
         className="mcp-card mcp-codex"
