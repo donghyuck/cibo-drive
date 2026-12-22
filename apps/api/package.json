@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/app.test.ts src/passages.test.ts src/svn-history.test.ts src/google-svn-compare.test.ts src/google-selection.test.ts",
+    "test": "tsx --test src/app.test.ts src/passages.test.ts src/svn-history.test.ts src/google-svn-compare.test.ts src/google-selection.test.ts src/comparison-support.test.ts",
     "build": "tsc",
     "start": "node dist/index.js"
   },

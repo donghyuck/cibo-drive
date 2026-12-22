@@ -258,6 +258,7 @@ test(
       const touchPage=await touchContext.newPage();
       await touchPage.goto(origin);
       const touchBackup=touchPage.getByRole('region',{name:'백업 알림'});
+      await touchPage.getByRole('button',{name:'알림',exact:true}).tap();
       await touchBackup.waitFor();
       await touchPage.getByRole('button',{name:'메뉴 열기',exact:true}).tap();
       const drawer=touchPage.getByRole('dialog',{name:'사이드바'});
@@ -272,6 +273,7 @@ test(
       await touchPage.getByRole('button',{name:'테마 설정',exact:true}).tap();
       await touchPage.getByRole('heading',{name:'테마 설정',exact:true}).waitFor();
       await touchPage.getByRole('button',{name:'작업 공간으로 돌아가기'}).tap();
+      await touchPage.getByRole('button',{name:'알림',exact:true}).tap();
       await touchBackup.waitFor();
     } finally {await touchContext.close();}
     const login = async (subject: string) => {
@@ -312,6 +314,7 @@ test(
       await menu.getByRole('button',{name,exact:true}).click();
     }
     const backupToast = owner.getByRole('region',{name:'백업 알림',exact:true});
+    await button(owner,'알림').click();
     await backupToast.getByRole('alert').waitFor();
     assert.equal(await editor.getByRole('region',{name:'백업 알림',exact:true}).count(),0);
     await backupToast.getByRole('button',{name:'확인',exact:true}).click();
@@ -331,6 +334,7 @@ test(
     }
     await reportBackup('running',newRun);
     await reportBackup('failed',newRun);
+    await button(owner,'알림').click();
     await backupToast.getByRole('alert').waitFor();
     await backupToast.getByRole('button',{name:'확인',exact:true}).click();
     await reportBackup('failed',newRun);

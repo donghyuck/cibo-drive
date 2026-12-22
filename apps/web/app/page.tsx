@@ -5,7 +5,7 @@ import {MailApprovalLink} from './mail-approval';
 import {GoogleApprovalLink} from './google-commit-approval';
 import {ReviewLink} from './ai-history';
 import { SettingSwitch } from './setting-switch';
-import { MemberAutoApprovalSettings } from './member-auto-approval';
+import { MemberAutoApprovalSettings,type AutoApprovalDraft } from './member-auto-approval';
 import { DrivePermissionTable,type DrivePermission } from './member-permissions';
 import { LoadingImage } from './loading-image';
 import { DriveLocale, LanguageSettings, useDriveLanguage } from './drive-language';
@@ -19,7 +19,7 @@ import { ArrowUpRight, X } from 'lucide-react';
 import { CatalogTypes, type CatalogTypeDefinition } from './catalog-fields';
 import { DocumentTypeSettings } from './document-type-settings';
 import { StorageSettings, type StorageRoot } from './storage-settings';
-import { BackupAlert } from './backup-alert';
+import { NotificationCenter } from './notification-center';
 import { UploadSettings } from './upload-settings';
 import { BackupSettings } from './backup-settings';
 import { IndexOperations, ModelUsage } from './index-operations';
@@ -228,6 +228,7 @@ export default function Drive() {
   const [previewNotice,setPreviewNotice]=useState<OperationNotice|null>(null);
   const dismissPreviewNotice=useCallback(()=>setPreviewNotice(null),[]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const memberApprovalDraft=useRef<AutoApprovalDraft|undefined>(undefined);
   const [pendingMemberCount,setPendingMemberCount]=useState(0);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [roots, setRoots] = useState<StorageRoot[]>([]);
@@ -513,6 +514,7 @@ export default function Drive() {
           navigationRequest.current++;setRootLoading(false);setRoots([]);setBrowsedRoot(undefined);setUser(null);
           setFolder(null);
           setAccounts([]);
+          memberApprovalDraft.current=undefined;
           setUploadLimit(undefined);
           setWorkspace('files');
           setSettings(null);
@@ -526,12 +528,9 @@ export default function Drive() {
       {user?.status==='active'&&!designPreview&&<MailApprovalLink key={user.id+':'+user.space_id}/>}
       {user?.status==='active'&&!designPreview&&<GoogleApprovalLink key={user.id}/>}
         {sessionChecked && !readingQuery && canManage && user &&
-          <BackupAlert key={user.id} accountId={user.id} visible={!settingsPanel} onOpen={() => setSettings('backup')} />}
-        {sessionChecked && !readingQuery && canManage && !settingsPanel && pendingMemberCount>0 &&
-          <section className="member-pending-notice" aria-label="멤버 승인 알림">
-            <span role="status">승인 대기 멤버 {pendingMemberCount}명</span>
-            <button type="button" onClick={()=>{setSettings('accounts');void act(async()=>setAccounts(await api('admin/accounts')));}}>승인 검토</button>
-          </section>}
+          <NotificationCenter key={user.id} accountId={user.id} pendingCount={pendingMemberCount} visible={!settingsPanel}
+            onOpenBackup={()=>setSettings('backup')}
+            onOpenMembers={()=>{setSettings('accounts');void act(async()=>setAccounts(await api('admin/accounts')));}}/>}
 
         {sessionChecked && process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
           <p role="note" style={{margin:'8px 16px'}}>디자인 프리뷰 · 샘플 워크스페이스</p>}
@@ -636,7 +635,7 @@ export default function Drive() {
             {settingsPanel === 'document-types' && <DocumentTypeSettings onSaved={setCatalogTypes} />}
             {settingsPanel === 'accounts' && <section className="admin account-settings">
               <h2>{label('멤버 관리','Member management')}</h2>
-              <MemberAutoApprovalSettings/>
+              <MemberAutoApprovalSettings accountId={user.id} draftRef={memberApprovalDraft}/>
               <section className="operation-block">
                 <header><h3>{label('등록된 멤버','Registered members')} · {accounts.filter(a=>a.status==='pending').length}명 승인 대기</h3><button type="button" onClick={()=>void act(async()=>setAccounts(await api('admin/accounts')))}>새로고침</button></header>
                 {accounts.length ? <div className="account-list-scroll" tabIndex={0} aria-label={label('등록된 사용자 목록','Registered users list')}>
