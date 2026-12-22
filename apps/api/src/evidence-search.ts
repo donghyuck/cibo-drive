@@ -11,6 +11,7 @@ import type { EmbeddingProvider } from './embeddings.js';
 import { aiTree, tree } from './drive-reads.js';
 import { HttpError, transaction } from './drive-db.js';
 import { timed } from './mcp-timing.js';
+import { isRootScopedRequest } from './root-access.js';
 import { questionEmbedding } from './question-embedding.js';
 
 export const tokenAccess = (
@@ -103,6 +104,29 @@ const comparesAlternatives =
   /\b(?:versus|vs|or|between)\b|대신|(?:^|\s)중(?:\s|$)|비교|차이|가운데/u;
 const givesCriterion =
   /\b(?:the (?:answer|choice|decision) (?:depends|hinges) on|(?:choose|decide) based on whether|(?:choice|decision) is determined by)\b|(?:선택|판단)(?:은|는|이|가)?[^.!?]{0,25}(?:에 따라|에 달려)/u;
+
+// On RLS-protected passages PostgreSQL cannot always push the expression-GIN
+// predicate beneath the security barrier. Avoid expensive to_tsvector calls
+// on rows that cannot satisfy the existing literal lexemes. Only anchors
+// that the same simple parser emits unchanged are required; the exact
+// original full-text predicate still decides every surviving candidate.
+export const scopedLexicalQueries = `scoped_lexical_queries AS MATERIALIZED (
+  SELECT plainto_tsquery('simple',array_to_string($10::text[],' ')) AS terms_query,
+    plainto_tsquery('simple',array_to_string($11::text[],' ')) AS identifiers_query,
+    ARRAY(SELECT term FROM unnest($10::text[]) AS t(term)
+      WHERE tsvector_to_array(to_tsvector('simple',term))=ARRAY[term] ORDER BY length(term) DESC) AS terms_anchors,
+    ARRAY(SELECT term FROM unnest($11::text[]) AS t(term)
+      WHERE tsvector_to_array(to_tsvector('simple',term))=ARRAY[term] ORDER BY length(term) DESC) AS identifier_anchors
+),`;
+
+export const scopedLexicalPredicate = `(
+  CASE WHEN cardinality($10::text[])=0 OR EXISTS (
+    SELECT 1 FROM unnest(q.terms_anchors) AS t(term) WHERE strpos(s.search_body,term)=0
+  ) THEN false ELSE to_tsvector('simple',s.search_body) @@ q.terms_query END
+  OR CASE WHEN cardinality($11::text[])=0 OR EXISTS (
+    SELECT 1 FROM unnest(q.identifier_anchors) AS t(term) WHERE strpos(s.search_body,term)=0
+  ) THEN false ELSE to_tsvector('simple',s.search_body) @@ q.identifiers_query END
+)`;
 
 export async function searchPassages(
   db: pg.Pool,
@@ -209,7 +233,9 @@ export async function searchPassages(
        FROM unnest(i.emb_vctr,$2::real[]) AS v(x,y)`;
   // Range searches need ranking inside the requested interval. For whole-space
   // searches combine compact semantic candidates with exact lexical matches.
+  const scopedLexical = spaceSearch && isRootScopedRequest();
   const candidates = spaceSearch ? `
+    ${scopedLexical ? scopedLexicalQueries : ''}
     semantic_candidates AS MATERIALIZED (
       SELECT i.artcl_idntfr,i.sctn_sn
       FROM eligible f JOIN doc_sctn_prefix i USING(artcl_idntfr)
@@ -220,10 +246,11 @@ export async function searchPassages(
       SELECT * FROM semantic_candidates
       UNION
       SELECT s.artcl_idntfr,s.sctn_sn FROM eligible f JOIN doc_cmp_sctn s USING(artcl_idntfr)
-      WHERE f.cmp_sctn_ready AND (
+      ${scopedLexical ? 'CROSS JOIN scoped_lexical_queries q' : ''}
+      WHERE f.cmp_sctn_ready AND ${scopedLexical ? scopedLexicalPredicate : `(
         to_tsvector('simple',s.search_body) @@ plainto_tsquery('simple',array_to_string($10::text[],' '))
         OR to_tsvector('simple',s.search_body) @@ plainto_tsquery('simple',array_to_string($11::text[],' '))
-      )
+      )`}
       UNION
       SELECT s.artcl_idntfr,s.sctn_sn FROM eligible f JOIN doc_cmp_sctn s USING(artcl_idntfr)
       WHERE f.cmp_sctn_ready AND s.search_body IS NULL AND s.passage->>'text' IS NOT NULL
