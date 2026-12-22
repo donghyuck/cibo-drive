@@ -67,7 +67,8 @@
   color: #f5f5f1;
 }
 .approval-shell .product-wordmark b { color: #a9d4f2; }
-.approval-masthead-actions { display: flex; align-items: center; gap: 10px; }
+.landing-shell .drive-masthead, .approval-shell .drive-masthead { padding-inline: 26px; }
+:is(.approval-masthead-actions, .public-header-actions) { display: flex; align-items: center; gap: 10px; }
 .approval-shell .approval-masthead-actions button { color: var(--ink); background: var(--surface); border-color: var(--line); }
 .approval-shell .approval-masthead-actions button:hover { background: var(--hover); }
 .shell.approval-shell > .design-preview-main {
@@ -695,6 +696,10 @@ dialog.preview::backdrop {
   color: var(--ink);
   background: var(--surface);
   border-color: var(--line);
+}
+.shell :is(.approval-masthead-actions, .public-header-actions) .theme-switch {
+  padding-inline: 14px;
+  gap: 8px;
 }
 .mobile-bar .theme-switch {
   margin-left: auto;
@@ -1604,7 +1609,7 @@ dialog.preview::backdrop {
 .rail.compact .rail-language {padding-inline:0;}
 .rail.compact .language-selector {font-size:12px;padding-inline:3px;}
 .mobile-bar .language-selector {margin-inline-start:auto;margin-inline-end:46px;}
-@media(max-width:550px){.approval-masthead-actions {gap:5px}.approval-masthead-actions .theme-switch span {display:none}.drive-masthead {padding-inline:12px}.approval-masthead-actions button {padding-inline:8px;font-size:12px}.approval-masthead-actions .language-selector{font-size:12px;padding-inline:5px}}
+@media(max-width:550px){:is(.approval-masthead-actions, .public-header-actions) {gap:6px}.approval-masthead-actions .theme-switch span {display:none}.drive-masthead {padding-inline:12px}.landing-shell .drive-masthead,.approval-shell .drive-masthead {padding-inline:16px}.shell :is(.approval-masthead-actions,.public-header-actions) .theme-switch {padding-inline:10px}.approval-masthead-actions button {padding-inline:8px;font-size:12px}.approval-masthead-actions .language-selector{font-size:12px;padding-inline:5px}}
 .language-settings .language-setting-row {display:flex;width:100%;max-width:none;justify-content:space-between;align-items:center;gap:18px;padding:18px 0;border-bottom:1px solid var(--line);margin:0;}
 .language-settings .language-setting-row small {display:block;color:var(--muted);margin-top:5px;line-height:1.55;}
 .language-settings .language-setting-row select {flex:0 0 auto;width:auto;max-width:45%;min-width:120px;}
