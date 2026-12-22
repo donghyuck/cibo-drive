@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { openSecret, sealSecret } from '../../../scripts/recovery/storage.mjs';
 import { HttpError, transaction } from './drive-db.js';
 import { requestSvnHistory } from './svn-transport.js';
-import { tokenAccess } from './evidence-search.js';
+import { tokenAccess, personalTokenAccess } from './evidence-search.js';
 import { aiTree } from './drive-reads.js';
 import type { Settings } from './drive.js';
 
@@ -75,7 +75,7 @@ export const readInput = {
 };
 const input = z.object(readInput).strict();
 type Query = z.infer<typeof input>;
-type Actor = { id: string; space_id: number };
+type Actor = { id: string; space_id: number | null };
 type Connection = {
   id: string;
   account_id: string;
@@ -294,7 +294,6 @@ export function gitlab(settings: Settings) {
     .map(address);
   const configured =
     env.CIBO_STORAGE_BINDING_MODE !== 'recovery' &&
-    !!origins.length &&
     /^[a-f0-9]{64}$/i.test(env.CIBO_STORAGE_MASTER_KEY ?? '');
   const call = async (
     origin: string,
@@ -303,12 +302,12 @@ export function gitlab(settings: Settings) {
     params: Params = {},
     binary = false,
   ) => {
-    if (!configured || !origins.includes(origin))
+    if (!configured)
       throw new HttpError(
         403,
-        '관리자가 허용한 HTTPS GitLab 서버를 선택하세요.',
+        'GitLab 연결 설정을 확인하세요.',
       );
-    const url = new URL('/api/v4/' + endpoint, origin);
+    const url = new URL('/api/v4/' + endpoint, address(origin));
     for (const [key, value] of Object.entries(params))
       if (value !== undefined) url.searchParams.set(key, String(value));
     return (settings.gitlabRead ?? gitlabRead)(url, token, binary);
@@ -391,10 +390,10 @@ export function gitlab(settings: Settings) {
   }
   async function projects(u: Actor, review = false, labelId?: string) {
     const { rows } = await db.query(
-      `SELECT p.id AS "bindingId",p.connection_id AS "connectionId",p.project_id::text AS "projectId",p.project_path AS path,c.origin,p.review_enabled AS "reviewEnabled",
+      `SELECT p.id AS "bindingId",p.connection_id AS "connectionId",p.project_id::text AS "projectId",p.project_path AS path,c.origin,p.space_id IS NULL AS personal,p.review_enabled AS "reviewEnabled",
     ARRAY(SELECT label FROM gitlab_project_label x WHERE x.project=p.id ORDER BY label) AS labels
     FROM gitlab_project p JOIN gitlab_connection c ON c.id=p.connection_id
-    WHERE c.account_id=$1 AND p.space_id=$2 AND (NOT $3 OR p.review_enabled)
+    WHERE c.account_id=$1 AND (p.space_id=$2 OR p.space_id IS NULL) AND (NOT $3 OR p.review_enabled)
     AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM gitlab_project_label t WHERE t.project=p.id AND t.label=$4)) ORDER BY p.project_path`,
       [u.id, u.space_id, review, labelId ?? null],
     );
@@ -413,7 +412,8 @@ export function gitlab(settings: Settings) {
     );
     return {
       configured,
-      origins,
+      hasTeam: u.space_id!==null,
+      origins:u.space_id===null?[]:origins,
       accounts: accounts.rows,
       labels: choices.rows,
       projects: await projects(u),
@@ -459,17 +459,19 @@ export function gitlab(settings: Settings) {
   }
   async function attach(u: Actor, raw: unknown) {
     const q = parse(
-      z.object({ connectionId: z.uuid(), projectId: number }).strict(),
+      z.object({ connectionId: z.uuid(), projectId: number, personal: z.boolean().optional() }).strict(),
       raw,
     );
     const c = await account(u, q.connectionId);
     const p = parse(project, (await client(c)('projects/' + q.projectId)).body);
     if (p.id !== q.projectId) throw missing();
-    const {
-      rows: [result],
-    } = await db.query(
-      'INSERT INTO gitlab_project(connection_id,space_id,project_id,project_path) SELECT id,$2,$3,$4 FROM gitlab_connection WHERE id=$1 AND account_id=$5 AND sealed_token=$6 ON CONFLICT(connection_id,space_id,project_id) DO UPDATE SET project_path=excluded.project_path RETURNING id',
-      [c.id, u.space_id, p.id, p.path_with_namespace, u.id, c.sealed_token],
+    const space = q.personal ? null : u.space_id;
+    const conflict = space === null
+      ? '(connection_id,project_id) WHERE space_id IS NULL'
+      : '(connection_id,space_id,project_id)';
+    const { rows: [result] } = await db.query(
+      `INSERT INTO gitlab_project(connection_id,space_id,project_id,project_path) SELECT id,$2,$3,$4 FROM gitlab_connection WHERE id=$1 AND account_id=$5 AND sealed_token=$6 ON CONFLICT ${conflict} DO UPDATE SET project_path=excluded.project_path RETURNING id`,
+      [c.id, space, p.id, p.path_with_namespace, u.id, c.sealed_token],
     );
     if (!result) throw missing();
     return result;
@@ -477,11 +479,12 @@ export function gitlab(settings: Settings) {
   async function configure(u: Actor, id: string, raw: unknown) {
     const q = parse(selection, raw);
     await transaction(db, async (tx) => {
-      const { rowCount } = await tx.query(
-        'UPDATE gitlab_project p SET review_enabled=$3 FROM gitlab_connection c WHERE p.id=$1 AND p.space_id=$2 AND c.id=p.connection_id AND c.account_id=$4',
+      const { rows:[updated] } = await tx.query(
+        'UPDATE gitlab_project p SET review_enabled=$3 FROM gitlab_connection c WHERE p.id=$1 AND (p.space_id=$2 OR p.space_id IS NULL) AND c.id=p.connection_id AND c.account_id=$4 RETURNING p.space_id',
         [id, u.space_id, q.reviewEnabled, u.id],
       );
-      if (!rowCount) throw missing();
+      if (!updated) throw missing();
+      if (updated.space_id === null && q.labels.length) throw invalid();
       const ids = [...new Set(q.labels)];
       await tx.query('DELETE FROM gitlab_project_label WHERE project=$1', [id]);
       const result = await tx.query(
@@ -499,7 +502,7 @@ export function gitlab(settings: Settings) {
           [id, u.id],
         )
       : await db.query(
-          'DELETE FROM gitlab_project p USING gitlab_connection c WHERE p.id=$1 AND p.connection_id=c.id AND c.account_id=$2 AND p.space_id=$3',
+          'DELETE FROM gitlab_project p USING gitlab_connection c WHERE p.id=$1 AND p.connection_id=c.id AND c.account_id=$2 AND (p.space_id=$3 OR p.space_id IS NULL)',
           [id, u.id, u.space_id],
         );
     if (!r.rowCount) throw missing();
@@ -508,7 +511,7 @@ export function gitlab(settings: Settings) {
     const q = parse(input, {bindingId,kind:'file',path:file});
     const resolve = async () => {
       const {rows:[row]} = await db.query<Connection & {project_id:string}>(
-        'SELECT c.*,p.project_id FROM gitlab_project p JOIN gitlab_connection c ON c.id=p.connection_id WHERE p.id=$1 AND p.space_id=$2 AND c.account_id=$3',
+        'SELECT c.*,p.project_id FROM gitlab_project p JOIN gitlab_connection c ON c.id=p.connection_id WHERE p.id=$1 AND (p.space_id=$2 OR p.space_id IS NULL) AND c.account_id=$3',
         [bindingId,u.space_id,u.id]);
       if (!row) throw missing();
       return row;
@@ -527,7 +530,7 @@ export function gitlab(settings: Settings) {
     const q = parse(input, raw);
     const query = () =>
       db.query<Connection & { project_id: string; project_path: string }>(
-        'SELECT c.*,p.project_id,p.project_path FROM gitlab_project p JOIN gitlab_connection c ON c.id=p.connection_id WHERE p.id=$1 AND p.space_id=$2 AND c.account_id=$3 AND (NOT $4 OR p.review_enabled)',
+        'SELECT c.*,p.project_id,p.project_path FROM gitlab_project p JOIN gitlab_connection c ON c.id=p.connection_id WHERE p.id=$1 AND (p.space_id=$2 OR p.space_id IS NULL) AND c.account_id=$3 AND (NOT $4 OR p.review_enabled)',
         [q.bindingId, u.space_id, u.id, review],
       );
     const {
@@ -591,6 +594,11 @@ export function gitlab(settings: Settings) {
     };
   }
   async function authorize(hash: string, u: Actor) {
+    if (u.space_id === null) {
+      const result=await db.query(`SELECT 1 FROM (${personalTokenAccess('$1')}) a WHERE a.status='active' AND a.member=$2`,[hash,u.id]);
+      if (!result.rowCount) throw missing();
+      return;
+    }
     if (
       !(
         await db.query(
@@ -653,6 +661,10 @@ export function gitlabRoutes(settings: Settings) {
   const svc = gitlab(settings),
     router = express.Router();
   const user = (r: express.Response) => r.locals.user as Actor;
+  router.use((_req,res,next) => {
+    if (res.locals.user.status !== 'active') throw new HttpError(403, '활성 계정이 필요합니다.');
+    next();
+  });
   router.get('/', async (_req, res) => res.json(await svc.catalog(user(res))));
   router.post('/probe', async (req, res) =>
     res.json(await svc.probe(req.body?.origin)),

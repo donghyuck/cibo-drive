@@ -225,6 +225,7 @@ export function driveRouter(settings: Settings) {
   router.use('/personal-mail', personalMail(settings).router);
   router.use('/svn-folder-sync',svnFolderPull(settings,digest));
   router.use('/personal-svn', personalSvn(settings,settings.personalSvnDirectories));
+  router.use('/gitlab',gitlabRoutes(settings));
   router.use('/mcp-tokens', tokenRoutes(db));
   router.get('/me', async (_req, res) => {
     const user = res.locals.user;
@@ -512,7 +513,6 @@ export function driveRouter(settings: Settings) {
       throw new HttpError(403, '문서 공간 권한이 필요합니다.');
     next();
   });
-  router.use('/gitlab',gitlabRoutes(settings));
   router.use('/labels',driveLabels(db,personal.labelTrail));
   router.use('/svn-commit',svnPush(settings));
   router.use('/ai-jobs',aiJobs(settings));

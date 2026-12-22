@@ -2980,9 +2980,9 @@ test(
     await personalOnly.route('**/api/gitlab/**',route=>{gitlabRequests++;return route.continue()});
     await personalOnly.route('**/api/gitlab',route=>{gitlabRequests++;return route.continue()});
     await personalOnly.locator('#desktop-sidebar').getByRole('button',{name:'플러그인',exact:true}).click();
-    await personalOnly.getByText('팀 공간 권한 필요',{exact:true}).waitFor();
+    await personalOnly.getByRole('region',{name:'GitLab',exact:true}).getByText('GitLab',{exact:true}).first().waitFor();
     await personalOnly.getByText('Apache Subversion (SVN)',{exact:true}).waitFor();
-    assert.equal(gitlabRequests,0);
+    assert.ok(gitlabRequests>0);
     assert.equal(await personalOnly.locator('#desktop-sidebar').getByRole('button',{name:'통합 검색',exact:true}).count(),0);
     assert.equal(await personalOnly.locator('#desktop-sidebar .secondary-search-tools').count(),0);
     assert.equal(await personalOnly.locator('#desktop-sidebar .language-selector').count(),0);
@@ -2990,7 +2990,7 @@ test(
     await personalOnly.locator('.language-settings').getByLabel('표시 언어').selectOption('en');
     await personalOnly.getByRole('button',{name:'Back to workspace'}).click();
     await personalOnly.getByRole('heading',{name:'Plugins',exact:true}).waitFor();
-    await personalOnly.getByText('Team workspace required',{exact:true}).waitFor();
+    await personalOnly.getByRole('region',{name:'GitLab',exact:true}).getByText('GitLab',{exact:true}).first().waitFor();
     await personalOnly.getByText('Microsoft OneDrive',{exact:true}).first().waitFor();
     await setting(personalOnly,'Language');
     await personalOnly.locator('.language-settings').getByLabel('Display language').selectOption('ko');

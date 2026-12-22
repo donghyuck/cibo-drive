@@ -24,10 +24,12 @@ type Project = {
   path: string;
   origin: string;
   reviewEnabled: boolean;
+  personal: boolean;
   labels: string[];
 };
 type Catalog = {
   configured: boolean;
+  hasTeam: boolean;
   origins: string[];
   accounts: { id: string; origin: string; username: string }[];
   projects: Project[];
@@ -261,7 +263,7 @@ export function PersonalGitLab({
   back: () => void;
   browse: () => void;
 }) {
-  const {t:localizedUi}=useUiLocale();
+  const {t:localizedUi,label}=useUiLocale();
 
   const [data, set] = useState<Catalog>(),
     [error, fail] = useState(''),
@@ -278,6 +280,7 @@ export function PersonalGitLab({
     [l.name, ...(l.aliases ?? [])].some(value => value.toLowerCase().includes(labelQuery.trim().toLowerCase()))
   ) ?? [];
   const [opened, open] = useState<string>();
+  const [personalProject, setPersonalProject] = useState(false);
   const account = data?.accounts.find((c) => c.id === settingsId);
   const linked =
     data?.projects.filter((p) => p.connectionId === settingsId) ?? [];
@@ -302,6 +305,7 @@ export function PersonalGitLab({
     show(undefined);
     open(undefined);
     setEditingLabels(undefined);
+    setPersonalProject(false);
     chooseGroup(undefined);
     search('');
     groupMode(false);
@@ -444,18 +448,14 @@ export function PersonalGitLab({
             <p><LocalizedUiText id="ui.grant-only-read-api-permission-to"/></p>
             <ol className="connection-howto"><li><LocalizedUiText id="ui.select-your-company-s-gitlab-server"/></li><li><LocalizedUiText id="ui.sign-in-to-that-gitlab-server"/></li><li><LocalizedUiText id="ui.copy-the-generated-token-into-the"/></li></ol>
             <p>{data.origins.filter(origin=>origin.startsWith('https://')).map(origin=><span key={origin}><a href={origin} target="_blank" rel="noopener noreferrer">{origin} ↗</a> · </span>)}<a href="https://docs.gitlab.com/user/profile/personal_access_tokens/" target="_blank" rel="noopener noreferrer"><LocalizedUiText id="ui.official-gitlab-token-guide"/></a></p>
-            <label><LocalizedUiText id="ui.server"/><select
-                name="origin"
-                disabled={busy}
-                onChange={() => {
-                  checked(false);
-                  fail('');
-                }}
-              >
-                {data.origins.map((o) => (
-                  <option key={o}>{o}</option>
-                ))}
-              </select>
+            <label><LocalizedUiText id="ui.server"/><input
+                name="origin" type="url" required placeholder="https://gitlab.com"
+                list="gitlab-server-suggestions"
+                defaultValue={data.origins.length===1?data.origins[0]:''}
+                disabled={busy} onChange={()=>{checked(false);fail('');}}/>
+              <datalist id="gitlab-server-suggestions">
+                {[...new Set(['https://gitlab.com',...data.origins])].map(o=><option key={o} value={o}/>)}
+              </datalist>
             </label>
             <button
               type="button"
@@ -549,12 +549,13 @@ export function PersonalGitLab({
             <button disabled={busy}>
               <Search size={15} /> <LocalizedUiText id="ui.find"/></button>
           </form>
+          {data.hasTeam && <label><input type="checkbox" checked={personalProject} onChange={e=>setPersonalProject(e.target.checked)}/>{label('개인 프로젝트로 연결','Connect as personal project')}</label>}
           {hits && (
             <div className="gl-results">
               {!hits.items.length && <p><LocalizedUiText id="ui.no-search-results"/></p>}
               {hits.items.map((h) => {
                 const already = linked.some(
-                  (p) => p.projectId === String(h.id),
+                  (p) => p.projectId === String(h.id) && p.personal === (!data.hasTeam || personalProject),
                 );
                 return (
                   <div className="gl-line" key={h.id}>
@@ -582,10 +583,10 @@ export function PersonalGitLab({
                           void run(async () => {
                             const p = await post('gitlab/projects', {
                               connectionId: settingsId,
-                              projectId: h.id,
+                              projectId: h.id, personal: personalProject,
                             });
                             await reload();
-                            setLabelQuery(''); setEditingLabels(p.id);
+                            if(data.hasTeam&&!personalProject){setLabelQuery(''); setEditingLabels(p.id);}
                           })
                         }
                       >
@@ -614,17 +615,18 @@ export function PersonalGitLab({
                 <strong className="gl-path"><GitBranch size={16}/>{p.path}</strong>
                 <button type="button" aria-haspopup="dialog" onClick={()=>open(p.bindingId)}>
                   <Search size={16}/><LocalizedUiText id="ui.browse-project"/></button>
-                <button type="button" aria-expanded={editingLabels===p.bindingId}
+                {!p.personal && <button type="button" aria-expanded={editingLabels===p.bindingId}
                   disabled={busy} onClick={()=>{setLabelQuery('');setEditingLabels(editingLabels===p.bindingId?undefined:p.bindingId)}}>
                   <Tags size={16}/>{editingLabels===p.bindingId?localizedUi("ui.close-labels"):p.labels.length?localizedUi("ui.change-labels"):localizedUi("ui.assign-labels")}
-                </button>
+                </button>}
+                {p.personal && <small>{label('개인 프로젝트','Personal project')}</small>}
               </div>
-              <div className="gl-tabs gl-assigned">
+              {!p.personal && <div className="gl-tabs gl-assigned">
                 {data.labels.filter(l=>p.labels.includes(l.id)).map(l=>
                   <button type="button" key={l.id} onClick={()=>{setLabelQuery('');setEditingLabels(p.bindingId)}}><Tags size={14}/>{l.name}</button>)}
                 {!p.labels.length && <small><LocalizedUiText id="ui.assign-the-same-shared-labels-as"/></small>}
-              </div>
-              {editingLabels===p.bindingId && <div className="gl-label-picker">
+              </div>}
+              {!p.personal && editingLabels===p.bindingId && <div className="gl-label-picker">
                 <small><LocalizedUiText id="ui.links-to-drive-materials-with-the"/></small>
                 {data.labels.length ? <>
                   <input type="search" placeholder={localizedUi("ui.search-label-names-or-aliases")} aria-label={localizedUi("ui.search-shared-labels")} value={labelQuery} onChange={e=>setLabelQuery(e.target.value)}/>
