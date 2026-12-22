@@ -17,6 +17,7 @@ import { driveRouter } from './drive.js';
 import { indexNext, type EmbeddingProvider } from './embeddings.js';
 import { extractNext } from './document-text.js';
 import { objectStorage } from './object-storage.js';
+import { scopedLexicalQueries, scopedLexicalPredicate } from './evidence-search.js';
 
 test('drive-specific approval preserves existing access and enforces CRUD plus web/MCP revocation', {timeout:90000}, async t => {
   for (const address of [process.env.DATABASE_URL!,process.env.S3_ENDPOINT!])
@@ -48,6 +49,26 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.deepEqual(capability,{rolcreaterole:false,rolsuper:false});
   await migrate(db);
   await migrate(db);
+  // The prefilter must preserve every match from the original simple parser.
+  const lexicalQueries = scopedLexicalQueries.replaceAll('$10','$1').replaceAll('$11','$2');
+  const lexicalPredicate = scopedLexicalPredicate.replaceAll('$10','$1').replaceAll('$11','$2');
+  const bodies = ['nas ds925+ seagate 4tb', 'synology nas ds925', '한국자산관리공사 유지보수',
+    '한국자산관리공사-유지보수', 'spring framework 5.3.37', 'https://spring.io/nas',
+    '20251219 2023-09-15', 'nas@example.test', '', null];
+  for (const [terms, identifiers] of [
+    [['nas','ds925'], ['seagate','4tb']], [['한국자산관리공사','유지보수'], []],
+    [['spring','framework'], ['20251219']], [['nas'], ['2023','09','15']], [[], []],
+    [['spring.io'], ['nas@example.test']],
+  ]) {
+    const {rows} = await db.query(`WITH ${lexicalQueries} samples AS (
+      SELECT lower(normalize(body,NFC)) AS search_body FROM unnest($3::text[]) body
+    ) SELECT search_body, COALESCE(
+      to_tsvector('simple',search_body) @@ plainto_tsquery('simple',array_to_string($1::text[],' ')) OR
+      to_tsvector('simple',search_body) @@ plainto_tsquery('simple',array_to_string($2::text[],' ')),false) AS expected,
+      COALESCE(${lexicalPredicate},false) AS actual FROM samples s CROSS JOIN scoped_lexical_queries q`,
+      [terms, identifiers, bodies]);
+    for (const row of rows) assert.equal(row.actual,row.expected,JSON.stringify({terms,identifiers,row}));
+  }
   const {rows:[visibilityPolicy]}=await db.query("SELECT obj_description(oid,'pg_policy') AS marker,pg_get_expr(polqual,polrelid) AS visibility FROM pg_policy WHERE polrelid='doc_sctn_idx'::regclass AND polname='scoped_document'");
   assert.equal(visibilityPolicy.marker,'072: uncorrelated visible parent document set');
   assert.match(visibilityPolicy.visibility,/IN.*SELECT/is);
