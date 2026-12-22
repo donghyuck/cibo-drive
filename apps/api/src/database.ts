@@ -35,9 +35,10 @@ export async function migrate(db: pg.Pool) {
     )).rowCount;
     const needsPersonalSvn = !(await client.query("SELECT to_regclass(current_schema() || '.personal_svn_connection') AS tab")).rows[0].tab;
     const needsSvnPolicy = !(await client.query("SELECT to_regclass(current_schema() || '.svn_access_policy') AS tab")).rows[0].tab;
+    const needsPersonalGitlab = !(await client.query("SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass(current_schema() || '.mcp_acs_tkn') AND conname='personal_mcp_read_only'")).rowCount;
     // Acquire before DDL: an older backup may still be copying its snapshot.
     if (needsStorageId || needsTeamMembership || needsWebTeamScope || needsTeamStorageManagement ||
-        needsPersonalDrives || needsPersonalDriveFolders || needsPersonalUploadSearch || needsPersonalDriveTrash || needsAccountAvatar || needsPersonalSvn || needsSvnPolicy)
+        needsPersonalDrives || needsPersonalDriveFolders || needsPersonalUploadSearch || needsPersonalDriveTrash || needsAccountAvatar || needsPersonalSvn || needsSvnPolicy || needsPersonalGitlab)
       await client.query('SELECT pg_advisory_xact_lock(73041, 16)');
     const catalog = await client.query(`
       SELECT relname FROM pg_class
@@ -316,6 +317,8 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/073-personal-drive-renewal.sql',import.meta.url),'utf8'));
     if (!(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid='user_acnt'::regclass AND attname='onboarding_seen_at' AND NOT attisdropped")).rowCount)
       await client.query(await readFile(new URL('../migrations/074-onboarding-first-access.sql',import.meta.url),'utf8'));
+    if (needsPersonalGitlab)
+      await client.query(await readFile(new URL('../migrations/075-personal-gitlab.sql',import.meta.url),'utf8'));
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);
     await client.query('COMMIT');

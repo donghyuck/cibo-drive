@@ -167,8 +167,10 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
         rfrsh_tkn_sha256=$4, rfrsh_expry_dt=now()+interval '90 days',
         pkce_challenge=NULL, oauth_redirect_url=NULL
         WHERE ${condition} AND t.oauth_rsrc_url=$2 AND t.oauth_clnt_id=$${refresh ? 5 : 7}
-        AND EXISTS (SELECT 1 FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
-          WHERE a.acnt_idntfr=t.acnt_idntfr AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=t.doc_space_idntfr)
+        AND EXISTS (SELECT 1 FROM user_acnt a
+          WHERE a.acnt_idntfr=t.acnt_idntfr AND a.acnt_stts_cd='active' AND (
+          (t.doc_space_idntfr IS NULL AND t.oauth_clnt_id IS DISTINCT FROM 'cibo-knowledge') OR
+          EXISTS (SELECT 1 FROM doc_space_acs_authrt m WHERE m.acnt_idntfr=a.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr)))
         RETURNING t.tkn_idntfr,t.wrt_aprv_yn,t.edit_aprv_yn,t.trash_aprv_yn`,
           [
             proofHash,
@@ -237,8 +239,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
       redirect.searchParams.set('error', 'access_denied');
       return res.json({ redirect: redirect.href });
     }
-    if (user.status !== 'active' || !user.space_id)
-      throw new HttpError(403, '활성 계정과 문서 공간 접근권한이 필요합니다.');
+    if (user.status !== 'active' || (!user.space_id && request.client_id === 'cibo-knowledge'))
+      throw new HttpError(403, '활성 계정과 필요한 문서 공간 접근권한이 필요합니다.');
     if (req.body.spaceId !== undefined && req.body.spaceId !== user.space_id)
       throw new HttpError(403, '선택한 팀이 변경되었습니다.');
     if (req.body.approve !== true)
@@ -246,17 +248,20 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
     const write = request.scope?.split(' ').includes(writeScope) ?? false;
     const edit = request.scope?.split(' ').includes(editScope) ?? false;
     const trash = request.scope?.split(' ').includes(trashScope) ?? false;
+    if (!user.space_id && (write || edit || trash || req.body.approveOriginals === true))
+      throw new HttpError(403,'개인 GitLab 연결은 읽기 전용입니다.');
     if (trash && req.body.approveTrash !== true) throw new HttpError(403,'휴지통 관리 승인이 필요합니다.');
     if(edit && req.body.approveEdit !== true) throw new HttpError(403,'기존 항목 편집 승인이 필요합니다.');
     if (write && (req.body.approveWrite !== true || !['editor','admin'].includes(user.role)))
       throw new HttpError(403, '활성 편집자 또는 관리자의 별도 쓰기 승인이 필요합니다.');
     const code = secret();
     await transaction(db, async (client) => {
-      const locked = await client.query(
-        `SELECT m.team_role_cd AS role_cd FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
-         WHERE a.acnt_idntfr=$1 AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=$2
-         FOR UPDATE OF a FOR SHARE OF m`, [user.id,user.space_id],
-      );
+      const locked = user.space_id === null
+        ? await client.query("SELECT role_cd FROM user_acnt WHERE acnt_idntfr=$1 AND acnt_stts_cd='active' FOR UPDATE",[user.id])
+        : await client.query(
+          `SELECT m.team_role_cd AS role_cd FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr)
+           WHERE a.acnt_idntfr=$1 AND a.acnt_stts_cd='active' AND m.doc_space_idntfr=$2
+           FOR UPDATE OF a FOR SHARE OF m`, [user.id,user.space_id]);
       if (!locked.rowCount || (write && !['admin','editor'].includes(locked.rows[0].role_cd)))
         throw new HttpError(403,'현재 계정으로 요청한 권한을 승인할 수 없습니다.');
       await client.query(

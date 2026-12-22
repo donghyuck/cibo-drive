@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core';
 import { migrate } from './database.js';
 import { driveRouter } from './drive.js';
 import { objectStorage } from './object-storage.js';
+import { gitlabRead } from './gitlab.js';
 
 test(
   'GitLab private connection, project mapping, browsing and live agent revocation',
@@ -35,7 +36,7 @@ test(
       ...process.env,
       CIBO_STORAGE_BINDING_MODE: 'managed',
       CIBO_STORAGE_MASTER_KEY: 'c'.repeat(64),
-      CIBO_GITLAB_ORIGINS:'https://gitlab.example.test',
+      CIBO_GITLAB_ORIGINS:'',
       CIBO_GOOGLE_DRIVE_CLIENT_SECRET: 'fixture-secret',
     };
     const storage = objectStorage(env, db);
@@ -49,6 +50,7 @@ test(
     });
     const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
 
+await assert.rejects(gitlabRead(new URL('https://127.0.0.1/api/v4/user'),''),{status:502});
 const host='https://gitlab.example.test';
 const project={id:32,path_with_namespace:'team/goe',default_branch:'main'};
 const token='synthetic-'+randomUUID();
@@ -106,7 +108,7 @@ await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,te
 for(const c of [owner,other])await c.request.post(origin+'/api/teams/active',{headers,data:{spaceId:1}});
 const url=origin+'/api/gitlab';
 const send=(route:string,data:object)=>owner.request.post(url+route,{data,headers});
-assert.equal((await send('/connections',{origin:'https://unapproved.test',token})).status(),403);
+assert.equal((await send('/connections',{origin:'http://unapproved.test',token})).status(),400);
 assert.equal(visited.length,0);
 assert.equal((await send('/connections',{origin:host,token:'wide-token'})).status(),403);
 const label=await (await owner.request.post(origin+'/api/labels',{headers,data:{label:{name:'경기도교육청',aliases:['GOE'],color:'blue',inherit:true,description:''}}})).json();
@@ -121,7 +123,7 @@ const version=page.getByRole('region',{name:'버전 관리',exact:true});
 await version.getByText('Apache Subversion (SVN)',{exact:true}).waitFor();
 await version.getByRole('button',{name:'GitLab 연결',exact:true}).waitFor();
 await shot('version');
-await btn('GitLab 연결').click();await shot('connect');
+await btn('GitLab 연결').click();await page.getByLabel('서버',{exact:true}).fill(host);await shot('connect');
 await btn('토큰 없이 서버 연결 확인').click();await btn('서버 응답 확인됨').waitFor();
 await page.getByLabel('개인 액세스 토큰',{exact:true}).fill(token);
 await btn('확인 후 연결').click();
@@ -168,5 +170,69 @@ gate.resolve();assert.ok((await pending).isError);
 assert.deepEqual((await call('list_gitlab_projects')).structuredContent.projects,[]);
 assert.equal((await owner.request.delete(url+'/connections/'+catalog.accounts[0].id,{headers})).status(),204);
 assert.equal((await db.query('select count(*)::int n from gitlab_project_label')).rows[0].n,0);
+// New independent account, no team membership, direct server address, web and MCP.
+const personal=await browser.newContext({locale:'ko-KR'});
+await personal.request.post(origin+'/api/login',{headers,data:{credential:'personal'}});
+await db.query("UPDATE user_acnt SET acnt_stts_cd='active' WHERE oidc_subject='personal'");
+const personalPage=await personal.newPage();personalPage.setDefaultTimeout(5000);
+await personalPage.route('https://**',route=>route.abort());
+await personalPage.goto(origin);
+await personalPage.locator('.drive-overview[data-personal-only]').waitFor();
+await personalPage.locator('#desktop-sidebar').getByRole('button',{name:'플러그인',exact:true}).click();
+await personalPage.getByRole('button',{name:'GitLab 연결',exact:true}).click();
+await personalPage.getByLabel('서버',{exact:true}).fill(host);
+await personalPage.getByRole('button',{name:'토큰 없이 서버 연결 확인',exact:true}).click();
+await personalPage.getByRole('button',{name:'서버 응답 확인됨',exact:true}).waitFor();
+await personalPage.getByLabel('개인 액세스 토큰',{exact:true}).fill(token);
+await personalPage.getByRole('button',{name:'확인 후 연결',exact:true}).click();
+await personalPage.getByRole('button',{name:'찾기',exact:true}).click();
+await personalPage.getByRole('button',{name:'프로젝트 연결',exact:true}).click();
+await personalPage.getByText('개인 프로젝트',{exact:true}).waitFor();
+const personalCatalog=await (await personal.request.get(url)).json();
+const personalId=personalCatalog.projects[0].bindingId;
+assert.equal(personalCatalog.projects[0].personal,true);
+assert.deepEqual(personalCatalog.projects[0].labels,[]);
+assert.ok(!JSON.stringify(personalCatalog).includes(token));
+assert.equal((await personal.request.put(url+'/projects/'+personalId,{headers,data:{labels:[label.id],reviewEnabled:true}})).status(),400);
+assert.equal(await personalPage.getByRole('button',{name:'라벨 지정',exact:true}).count(),0);
+await personalPage.getByRole('button',{name:'프로젝트 조회',exact:true}).click();
+await personalPage.getByRole('dialog').getByRole('button',{name:/README.md/}).click();
+await personalPage.getByText('hello',{exact:true}).waitFor();
+await personalPage.keyboard.press('Escape');
+assert.equal((await owner.request.post(url+'/read',{headers,data:{bindingId:personalId,kind:'tree'}})).status(),404);
+const personalBearer=await (await personal.request.post(origin+'/api/mcp-tokens',{headers,data:{name:'personal-gitlab'}})).json();
+const invoke=async(bearer:string,method:string,params:object={})=>(await personal.request.post(origin+'/api/mcp',{headers:{Authorization:'Bearer '+bearer,Accept:'application/json, text/event-stream'},data:{jsonrpc:'2.0',id:1,method,params}})).json();
+const list=(await invoke(personalBearer.token,'tools/list')).result.tools;
+assert.deepEqual(list.map((tool:{name:string})=>tool.name).sort(),['list_gitlab_projects','read_gitlab_project']);
+const personalFile={bindingId:personalId,kind:'file',path:'README.md'};
+assert.ok((await invoke(personalBearer.token,'tools/call',{name:'read_gitlab_project',arguments:personalFile})).result.isError);
+personalPage.once('dialog',d=>d.accept());
+await personalPage.getByRole('switch',{name:'team/goe 에이전트 조회'}).click();
+await personalPage.getByRole('switch',{checked:true}).waitFor();
+assert.equal((await invoke(personalBearer.token,'tools/call',{name:'read_gitlab_project',arguments:personalFile})).result.structuredContent.items[0].text,'hello');
+const verifier='a'.repeat(64);
+const auth={client_id:'cibo-chatgpt',response_type:'code',redirect_uri:'https://chatgpt.com/connector_platform_oauth_redirect',state:'test-state',code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',scope:'documents:read',resource:origin+'/api/mcp'};
+const consent=await personal.request.post(origin+'/api/oauth/approve',{headers,data:{...auth,approve:true,spaceId:null}});
+assert.equal(consent.status(),200);
+const code=new URL((await consent.json()).redirect).searchParams.get('code')!;
+const redeem=await personal.request.post(origin+'/api/oauth/token',{form:{client_id:auth.client_id,resource:auth.resource,grant_type:'authorization_code',code,redirect_uri:auth.redirect_uri,code_verifier:verifier}});
+assert.equal(redeem.status(),200);
+const oauth=await redeem.json();
+assert.equal((await invoke(oauth.access_token,'tools/call',{name:'list_gitlab_projects'})).result.structuredContent.projects[0].bindingId,personalId);
+assert.ok((await call('read_gitlab_project',personalFile)).isError);
+const refresh=await personal.request.post(origin+'/api/oauth/token',{form:{client_id:auth.client_id,resource:auth.resource,grant_type:'refresh_token',refresh_token:oauth.refresh_token}});
+assert.equal(refresh.status(),200);
+const refreshed=await refresh.json();
+assert.equal((await invoke(refreshed.access_token,'tools/call',{name:'list_gitlab_projects'})).result.structuredContent.projects[0].bindingId,personalId);
+assert.equal((await personal.request.post(origin+'/api/oauth/approve',{headers,data:{...auth,scope:'documents:read documents:write',approve:true,approveWrite:true,spaceId:null}})).status(),403);
+await personal.request.put(url+'/projects/'+personalId,{headers,data:{labels:[],reviewEnabled:false}});
+assert.ok((await invoke(refreshed.access_token,'tools/call',{name:'read_gitlab_project',arguments:personalFile})).result.isError);
+await personal.request.delete(origin+'/api/mcp-tokens/'+personalBearer.id,{headers});
+assert.equal((await personal.request.post(origin+'/api/mcp',{headers:{Authorization:'Bearer '+personalBearer.token,Accept:'application/json, text/event-stream'},data:{jsonrpc:'2.0',id:1,method:'tools/list'}})).status(),401);
+await db.query("UPDATE user_acnt SET acnt_stts_cd='pending' WHERE oidc_subject='personal'");
+assert.equal((await personal.request.get(url)).status(),403);
+assert.equal((await personal.request.post(origin+'/api/mcp',{headers:{Authorization:'Bearer '+refreshed.access_token,Accept:'application/json, text/event-stream'},data:{jsonrpc:'2.0',id:1,method:'tools/list'}})).status(),403);
+await personal.close();
+
 }catch(e){await shot('failure');throw e}
 });

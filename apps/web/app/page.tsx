@@ -584,9 +584,9 @@ export default function Drive() {
           <section className="welcome">
             <h1>{({'cibo-chatgpt':'ChatGPT','cibo-knowledge':'Cibo Knowledge','cibo-claude':'Claude','cibo-gemini':'Gemini CLI','cibo-codex':'Codex'} as Record<string,string>)[oauthRequest.client_id] || localizedUi("ui.mcp-app")} {wantsWrite ? localizedUi("ui.read-and-write") : localizedUi("ui.read-2")} <LocalizedUiText id="ui.access-approval"/></h1>
             <p>
-              {user.email} <LocalizedUiText id="ui.account-s"/> {user.teams?.find(team=>team.id===user.space_id)?.name ?? localizedUi("ui.team-document-workspace")} <LocalizedUiText id="ui.search-and-read-access-will-be"/></p>
+              {user.space_id ? <>{user.email} <LocalizedUiText id="ui.account-s"/> {user.teams?.find(team=>team.id===user.space_id)?.name ?? localizedUi("ui.team-document-workspace")} <LocalizedUiText id="ui.search-and-read-access-will-be"/></> : <>{user.email} · {label('개인 GitLab 프로젝트 읽기 권한을 승인합니다. 플러그인에서 에이전트 접근을 허용한 프로젝트만 조회할 수 있습니다.','Approve read access to your personal GitLab projects. Only projects enabled for agent access in Plugins can be read.')}</>}</p>
             <p><LocalizedUiText id="ui.after-approval-you-will-return-to"/> <code>{oauthRequest.redirect_uri}</code><LocalizedUiText id="ui.disconnect-in-mcp-connection-settings"/></p>
-             {knowledgeConnection ? <p><LocalizedUiText id="ui.cibo-knowledge-only-uses-filename-search"/></p> : <label><input type="checkbox" checked={approveOriginals} onChange={e => setApproveOriginals(e.target.checked)} /><LocalizedUiText id="ui.allow-downloading-original-team-files-all"/></label>}
+             {knowledgeConnection ? <p><LocalizedUiText id="ui.cibo-knowledge-only-uses-filename-search"/></p> : user.space_id && <label><input type="checkbox" checked={approveOriginals} onChange={e => setApproveOriginals(e.target.checked)} /><LocalizedUiText id="ui.allow-downloading-original-team-files-all"/></label>}
              {wantsTrash && <label><input type="checkbox" checked={approveTrash} onChange={e => setApproveTrash(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-moving-files-and-folders-to"/></label>}
              {wantsEdit && <label><input type="checkbox" checked={approveEdit} onChange={e => setApproveEdit(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-renaming-and-moving-existing-files"/></label>}
              {wantsWrite && <label><input type="checkbox" checked={approveWrite} onChange={e => setApproveWrite(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-this-app-to-create-folders"/></label>}
@@ -597,7 +597,7 @@ export default function Drive() {
                   className={approve ? 'primary' : undefined}
                   disabled={
                     approving ||
-                    (approve && (user.status !== 'active' || !user.space_id || (wantsTrash && !approveTrash) || (wantsEdit && !approveEdit) || (wantsWrite && (!approveWrite || user.role === 'viewer'))))
+                    (approve && (user.status !== 'active' || (!user.space_id && (knowledgeConnection || wantsWrite || wantsEdit || wantsTrash)) || (wantsTrash && !approveTrash) || (wantsEdit && !approveEdit) || (wantsWrite && (!approveWrite || user.role === 'viewer'))))
                   }
                   onClick={() =>
                     void act(async () => {
@@ -605,7 +605,7 @@ export default function Drive() {
                       try {
                         const { redirect } = await post('oauth/approve', {
                           ...oauthRequest,
-                          approve, approveOriginals: !knowledgeConnection && approveOriginals, approveWrite, approveEdit, approveTrash, spaceId:user.space_id,
+                          approve, approveOriginals: !!user.space_id && !knowledgeConnection && approveOriginals, approveWrite, approveEdit, approveTrash, spaceId:user.space_id,
                         });
                         location.replace(redirect);
                       } finally {
@@ -638,7 +638,7 @@ export default function Drive() {
             {settingsPanel === 'theme' && <ThemeSettings />}
             {settingsPanel === 'language' && <LanguageSettings />}
             {settingsPanel === 'mcp' && designPreview && <AgentScopePreview/>}
-            {settingsPanel === 'mcp' && <McpConnections key={user.space_id} canIssue={canSearch} spaceId={user.space_id} />}
+            {settingsPanel === 'mcp' && <McpConnections key={user.space_id} canIssue={user.status==='active'} spaceId={user.space_id} />}
             {settingsPanel === 'storage' && (designPreview ? <LocationSettings personal={false} changed={refreshRoots}/> : <StorageSettings onRootsChanged={refreshRoots} />)}
             {settingsPanel === 'team-storage' && (designPreview ? <LocationSettings personal={false} changed={refreshRoots}/> : <StorageSettings team onRootsChanged={refreshRoots} />)}
             {settingsPanel === 'backup' && <BackupSettings />}
@@ -690,7 +690,7 @@ export default function Drive() {
                 setRecentPreview(file);
               }}/>}
             {!designPreview && user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
-              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')+':'+(personalSettings?.request??'')} mode={workspace} active={!settingsPanel} accountId={user.id} hasTeam={canSearch} onMode={setWorkspace} notice={connectionNotice} googleNotice={googleNotice} onConnections={updatePersonalRoots} initialSettingsId={personalSettings?.id} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
+              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')+':'+(personalSettings?.request??'')} mode={workspace} active={!settingsPanel} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} googleNotice={googleNotice} onConnections={updatePersonalRoots} initialSettingsId={personalSettings?.id} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
               : !designPreview && workspace === 'trash' && !canTrash && user.status === 'active' ?
                 <PersonalTrashPage onBack={() => {setDriveHome(true);setWorkspace('files');}} />
               : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout

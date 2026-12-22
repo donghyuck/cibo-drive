@@ -59,11 +59,10 @@ const providerName=(id:string)=>id==='mybox'?'NAVER MYBOX':id==='google'?'Google
 const providerIcon=(id:string)=>id==='mybox'?<MyboxIcon/>:id==='google'?<GoogleDriveLogo/>:<OneDriveLogo/>;
 const connectionName=(entry:Connection)=>(entry.provider==='mybox'?'MYBOX':entry.provider==='google'?'Google Drive':'OneDrive')+(entry.rootName?' · '+entry.rootName:'');
 
-export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountId, hasTeam, onMode, notice, googleNotice, initialConnection, initialRoot, initialSettingsId, onConnections }: {
+export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountId, onMode, notice, googleNotice, initialConnection, initialRoot, initialSettingsId, onConnections }: {
   mode: PersonalWorkspace;
   active: boolean;
   accountId:string;
-  hasTeam:boolean;
   initialConnection?:string;initialRoot?:string;initialSettingsId?:string;
   onMode: (mode: PersonalWorkspace) => void;
   onConnections: (connections: Connection[]) => void;
@@ -269,7 +268,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
     {!settings&&<header><h2>{label('버전 관리','Version control')}</h2></header>}
     {showSvn && <PersonalSvn active={workspaceActive} tab={pluginTab} onConnected={showNewConnection} onBrowse={() => browseConnections('version', pluginQuery)}
       onManage={(id)=>managePlugin('version', '', id)} settingsId={settings?.id} onSettingsBack={closeSettings}/>}
-    {showGitLab&&(hasTeam?<PersonalGitLab tab={pluginTab} settingsId={settings?.id} onManage={id=>managePlugin('version','gitlab',id)} back={closeSettings} browse={()=>browseConnections('version','gitlab')}/>:<article className="plugin-card" aria-label="GitLab"><span className="mail-provider-logo"><img src="/providers/gitlab.svg" width={26} height={26} alt=""/></span><div><strong>GitLab</strong><p>{label('GitLab 프로젝트를 팀 문서 라벨 및 검색과 연결하려면 팀 공간 접근 권한이 필요합니다. 관리자에게 사용할 팀 공간의 권한을 요청한 후 다시 연결하세요. 개인 SVN 연결은 팀 공간 없이도 사용할 수 있습니다.','GitLab project integration requires access to a team workspace. Ask your administrator to grant access, then connect. Personal SVN remains available without a team workspace.')}</p></div><span className="personal-muted">{label('팀 공간 권한 필요','Team workspace required')}</span></article>)}
+    {showGitLab&&<PersonalGitLab tab={pluginTab} settingsId={settings?.id} onManage={id=>managePlugin('version','gitlab',id)} back={closeSettings} browse={()=>browseConnections('version','gitlab')}/>}
     </section>}
     {showMail && <PersonalMail tab={pluginTab} onConnected={showNewConnection} onBrowse={() => browseConnections('mail', pluginQuery)}
       providers={mailProviders}

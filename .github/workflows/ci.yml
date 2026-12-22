@@ -70,3 +70,5 @@ jobs:
         run: node --env-file=.env --import tsx --test apps/api/src/team-search-scope.integration.test.ts
       - name: Verify personal drive plugin and cross-storage search
         run: node --env-file=.env --import tsx --test --test-concurrency=1 apps/api/src/personal-drive.integration.test.ts apps/api/src/google-drive.integration.test.ts apps/api/src/mybox.integration.test.ts
+      - name: Verify personal and team GitLab connections and MCP isolation
+        run: node --env-file=.env --import tsx --test apps/api/src/gitlab.integration.test.ts
