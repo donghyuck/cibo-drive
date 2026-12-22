@@ -75,7 +75,7 @@ declare global {
   }
 }
 
-const accountRoles = { viewer: '조회', editor: '편집', admin: '관리자' };
+const accountRoles = { viewer: '조회자', editor: '편집자', admin: '관리자' };
 const accountStatuses = { pending: '승인 대기', active: '활성', suspended: '정지' };
 
 function AccountForm({
@@ -91,15 +91,23 @@ function AccountForm({
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   function setDrivePermission(storageId:number, key:'read'|'create'|'update'|'delete', enabled:boolean) {
-    set(current=>({...current,rootAclEnabled:true,drivePermissions:current.drivePermissions?.map(root=>root.storageId!==storageId ? root :
-      {...root,[key]:enabled,...(key==='read'&&!enabled?{create:false,update:false,delete:false}:{})})}));
+    set(current=>{
+      const joined = !!current.space_id;
+      const drivePermissions = current.drivePermissions?.map(root=>{
+        const permission = joined ? root : {...root,read:false,create:false,update:false,delete:false};
+        return root.storageId!==storageId ? permission : {
+          ...permission,[key]:enabled,...(key==='read'&&!enabled?{create:false,update:false,delete:false}:{})
+        };
+      });
+      return {...current,space_id:current.space_id??(key==='read'&&enabled?1:null),rootAclEnabled:true,drivePermissions};
+    });
   }
   return (
     <tr>
       <th scope="row">{account.email}</th>
-      <td>{account.rootAclEnabled && account.role!=='admin' ? '드라이브별 권한' : accountRoles[account.role]}</td>
+      <td>{accountRoles[account.role]}{account.rootAclEnabled && account.role!=='admin' && <small className="account-role-detail">드라이브별 권한 적용</small>}</td>
       <td><span className="account-status" data-status={account.status}>{accountStatuses[account.status]}</span></td>
-      <td>{account.space_id ? '허용' : '미허용'}</td>
+      <td>{account.space_id ? <>허용<small className="account-role-detail">{account.role==='admin'?'전체 드라이브':(account.drivePermissions?.filter(root=>root.read).length??0)+'개 드라이브 접근'}</small></> : '미허용'}</td>
       <td>
         <EditButton label={account.email + ' 권한 편집'} onClick={() => {
           set(account);
@@ -139,32 +147,33 @@ function AccountForm({
         </select>
       </label>
       <label>
-        역할{' '}
+        팀 공간 기본 역할{' '}
         <select className="form-select"
           disabled={a.master}
           value={a.role}
           onChange={(e) => set({ ...a, role: e.target.value as Role })}
         >
-          <option value="viewer">조회</option>
-          <option value="editor">편집</option>
+          <option value="viewer">조회자</option>
+          <option value="editor">편집자</option>
           <option value="admin">관리자</option>
         </select>
+        <small className="account-role-detail">조회자는 팀 공간에서 문서를 탐색·검색·열람하는 기본 역할입니다. 편집자는 기본 편집 역할이며, 드라이브별 권한을 설정하면 각 드라이브의 읽기·생성·수정·삭제 범위가 적용됩니다. 관리자는 팀 전체를 관리합니다.</small>
       </label>
-      <SettingSwitch label="공간 접근" description="이 계정에 기본 팀 문서 공간 접근을 허용합니다."
+      <SettingSwitch label="팀 공간 접근" description="팀 공간 이용을 승인합니다. 개별 드라이브의 접근 허용은 아래에서 선택하세요."
           checked={!!a.space_id}
           onChange={(e) => set({ ...a, space_id: e.target.checked ? 1 : null })}
       />
-      {!!a.space_id && a.drivePermissions && <section className="account-drive-permissions">
-        <h4>팀 드라이브별 권한</h4>
-        <p>읽기 권한을 허용한 드라이브에서 생성·수정·삭제를 개별 설정합니다.</p>
+      {!!a.drivePermissions?.length && <section className="account-drive-permissions">
+        <h4>팀 드라이브별 공간 접근 및 권한</h4>
+        <p>{a.role==='admin' ? '관리자는 팀 공간 접근 승인 시 등록된 모든 드라이브를 관리합니다.' : '접근 허용을 선택하면 해당 드라이브의 탐색·검색·원문 열람이 가능하며 팀 공간 접근도 승인됩니다. 생성·수정·삭제는 드라이브별로 별도 선택합니다.'}</p>
         <div className="account-list-scroll">
           <table className="account-list">
-            <thead><tr><th>팀 드라이브</th><th>읽기</th><th>생성</th><th>수정</th><th>삭제</th></tr></thead>
+            <thead><tr><th>팀 드라이브</th><th>접근 허용<br/>(읽기)</th><th>생성</th><th>수정</th><th>삭제</th></tr></thead>
             <tbody>{a.drivePermissions.map(root=><tr key={root.storageId}>
               <th scope="row">{root.name}<small>{root.provider}</small></th>
               {(['read','create','update','delete'] as const).map((key,index)=><td key={key}>
                 <input type="checkbox" aria-label={root.name+' '+['읽기','생성','수정','삭제'][index]}
-                  checked={root[key]} disabled={key!=='read'&&!root.read}
+                  checked={!!a.space_id&&(a.role==='admin'||root[key])} disabled={a.role==='admin'||(key!=='read'&&(!a.space_id||!root.read))}
                   onChange={event=>setDrivePermission(root.storageId,key,event.target.checked)}/>
               </td>)}
             </tr>)}</tbody>
@@ -582,9 +591,9 @@ export default function Drive() {
                   <table className="account-list">
                     <thead><tr>
                       <th scope="col">{label('이메일','Email')}</th>
-                      <th scope="col">{label('역할','Role')}</th>
+                      <th scope="col">{label('팀 공간 역할','Workspace role')}</th>
                       <th scope="col">{label('상태','Status')}</th>
-                      <th scope="col">{label('공간 접근','Workspace access')}</th>
+                      <th scope="col">{label('팀 공간·드라이브 접근','Workspace & drive access')}</th>
                       <th scope="col">{label('관리','Manage')}</th>
                     </tr></thead>
                     <tbody>{accounts.map(account => <AccountForm key={account.id} account={account} save={async next => {

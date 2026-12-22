@@ -118,8 +118,10 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   await page.getByRole('button',{name:'member@example.test 권한 편집',exact:true}).click();
   const approval=page.getByRole('dialog',{name:'사용자 권한 편집'});
   await approval.getByLabel('상태').selectOption('active');
-  await approval.getByLabel('공간 접근').setChecked(true);
+  assert.equal(await approval.getByLabel('팀 공간 접근').isChecked(),false);
   await approval.getByRole('checkbox',{name:'OCI 읽기',exact:true}).check();
+  assert.equal(await approval.getByLabel('팀 공간 접근').isChecked(),true);
+  assert.equal(await approval.getByRole('checkbox',{name:'NAVER 시험 읽기',exact:true}).isChecked(),false);
   await approval.getByRole('checkbox',{name:'NAVER 시험 읽기',exact:true}).check();
   for(const action of ['생성','수정','삭제']) await approval.getByRole('checkbox',{name:'NAVER 시험 '+action,exact:true}).check();
   const approved=page.waitForResponse(r=>r.url().endsWith('/api/admin/accounts/'+memberId)&&r.request().method()==='POST');
