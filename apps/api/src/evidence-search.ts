@@ -122,7 +122,7 @@ export async function searchPassages(
   if (concept) {
     const {rows} = await timed('concept_lookup', () => db.query((credential.kind==='mcp'?aiTree:tree) + `,
       permitted AS (${access})
-      SELECT f.artcl_idntfr AS "fileId", f.artcl_nm AS name, f.path, f.cn_ver_no AS revision,
+      SELECT f.artcl_idntfr AS "fileId", f.artcl_nm AS name, f.path, f.cn_ver_no AS revision,f.storage_id AS "storageId",f.reg_dt AS "registeredAt",
         os.display_name AS root, 1 AS score, 1 AS "rankScore",
         jsonb_strip_nulls(jsonb_build_object('segment',e.segment,'offset',e."offset",'text',substr(source->>'text',e."offset"+1,650),
           'unit',source->>'unit','start',source->'start','end',source->'end','chapterTitle',source->'chapterTitle',
@@ -320,7 +320,7 @@ export async function searchPassages(
           ORDER BY relevance DESC,p.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
         )
         SELECT r.artcl_idntfr AS "fileId",r.artcl_nm AS name,r.path,r.score,r.relevance AS "rankScore",
-          r.cn_ver_no AS revision,r.passage,os.display_name AS root
+          r.cn_ver_no AS revision,a.storage_id AS "storageId",a.reg_dt AS "registeredAt",r.passage,os.display_name AS root
         FROM ranked r JOIN doc_artcl a USING(artcl_idntfr) JOIN object_storage os USING(storage_id)
         ORDER BY r.relevance DESC,r.score DESC,r.artcl_idntfr,r.sctn_sn`,
         [

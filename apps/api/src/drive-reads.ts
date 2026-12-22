@@ -233,6 +233,7 @@ export async function searchFiles(
   const { rows } = await db.query(
     (ai?aiTree:tree) +
       ` SELECT ${fields},path[1:cardinality(path)-1] AS location,
+    ${ai ? 'cn_ver_no AS revision,storage_id AS "storageId",' : ''}
     (SELECT max(rcd_dt) FROM chg_hstry WHERE trgt_idntfr=artcl_idntfr) AS modified_at ${cards ? ',up_artcl_idntfr AS parent_id'+cardFields('tree','$7') : ''}${ancestry} ${query ? ",matched_title_alias" : ""}${includeNotes ? ",note_match" : ""} FROM tree
     CROSS JOIN LATERAL (SELECT lower(normalize(artcl_nm, NFC)) AS filename) n
     ${aliasJoin}

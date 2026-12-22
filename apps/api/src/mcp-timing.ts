@@ -8,6 +8,7 @@ type Phase =
   | 'embedding_usage'
   | 'embedding'
   | 'concept_lookup'
+  | 'identity_lookup'
   | 'database_search'
   | 'evidence_projection'
   | 'first_read'
@@ -22,6 +23,7 @@ type Trace = {
   parallel?: Array<{index:number; ms:number; stages:Trace['stages']; vectorCache?:Trace['vectorCache']}>;
   resultReady?: number;
   evidence?: Array<{fileHash: string; citationHash: string; textHash: string}>;
+  discovery?: Array<{index?:number;status?:string;fileHashes:string[]}>;
 };
 export const mcpTrace = new AsyncLocalStorage<Trace>();
 
@@ -61,4 +63,11 @@ export function recordMcpEvidence(items: {fileId: string; previewUrl: string; te
     citationHash: digest(item.previewUrl),
     textHash: digest(item.text),
   }));
+}
+
+// Distinguish authorized document metadata returned from actual evidence text.
+export function recordMcpDiscovery(targets:{index?:number;status?:string;fileIds:string[]}[]) {
+  const trace=mcpTrace.getStore();
+  if(!trace)return;
+  trace.discovery=targets.map(({fileIds,...target})=>({...target,fileHashes:[...new Set(fileIds)].map(id=>createHash('sha256').update(id).digest('hex'))}));
 }

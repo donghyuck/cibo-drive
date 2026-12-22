@@ -191,6 +191,18 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
     if(previousSearchCache===undefined) delete process.env.CIBO_SEARCH_CACHE;
     else process.env.CIBO_SEARCH_CACHE=previousSearchCache;
   }
+  const factArgs={questions:['OCI 납품 검수 기한','NAVER 납품 검수 기한'],hints:[{filenameTerms:['OCI','근거']},{filenameTerms:['NAVER','근거']}],
+    fields:[{label:'검수 기한',aliases:['납품 후']}],limit:3};
+  const facts=await mcp.callTool({name:'search_comparison_evidence',arguments:factArgs});
+  assert.notEqual(facts.isError,true);
+  const targets=facts.structuredContent?.targets as Array<{identity:{status:string};documents:Array<{fileId:string;fieldCoverage:Array<{excerpt:string}>}>}>;
+  assert.deepEqual(targets.map(target=>target.identity.status),['unique_filename_match','unique_filename_match']);
+  assert.deepEqual(targets.map(target=>target.documents[0].fileId),[fileA.id,fileB.id]);
+  assert.match(targets[0].documents[0].fieldCoverage[0].excerpt,/10일/);
+  assert.match(targets[1].documents[0].fieldCoverage[0].excerpt,/7일/);
+  const staleRevision=await mcp.callTool({name:'read_file_text',arguments:{fileId:fileA.id,expectedRevision:999}});
+  assert.equal(staleRevision.isError,true);
+  assert.equal(staleRevision.structuredContent?.error?.code,'CONFLICT');
   const initialPassage=await mcp.callTool({name:'search_passages',arguments:warmQuestion});
   assert.match(JSON.stringify(initialPassage),new RegExp(fileA.id));
   assert.match(JSON.stringify(initialPassage),new RegExp(fileB.id));
@@ -222,6 +234,9 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.equal(read.isError,true);
   const allowedRead=await mcp.callTool({name:'read_file_text',arguments:{fileId:fileB.id}});
   assert.notEqual(allowedRead.isError,true);
+  const remainingFacts=await mcp.callTool({name:'search_comparison_evidence',arguments:factArgs});
+  assert.ok(!JSON.stringify(remainingFacts).includes(fileA.id));
+  assert.match(JSON.stringify(remainingFacts),new RegExp(fileB.id));
   const remainingBatch=await batch();
   assert.notEqual(remainingBatch.isError,true);
   assert.ok(!JSON.stringify(remainingBatch).includes(fileA.id));
@@ -263,9 +278,11 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   await adminContext.request.post(origin+'/api/login',{headers:{Origin:origin},data:{credential:'master'}});
   const policyPage=await adminContext.newPage();
   await policyPage.goto(origin);
+  await policyPage.getByRole('button',{name:'알림',exact:true}).click();
   await policyPage.getByRole('region',{name:'멤버 승인 알림'}).getByRole('button',{name:'승인 검토'}).click();
   const form=policyPage.locator('.member-auto-approval');
   await form.getByRole('switch',{name:'모든 신규 Google 계정 자동 승인'}).check();
+  assert.ok(await form.getByRole('button',{name:'자동 승인 설정 저장'}).isDisabled());
   const teamName=(await db.query('SELECT doc_space_nm FROM doc_space WHERE doc_space_idntfr=1')).rows[0].doc_space_nm;
   await form.getByRole('switch',{name:teamName+' 공간 접근',exact:true}).check();
   await form.getByRole('checkbox',{name:'OCI 읽기',exact:true}).check();
@@ -275,6 +292,13 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   await form.getByRole('checkbox',{name:'두 번째 저장소 생성',exact:true}).check();
   await form.getByRole('checkbox',{name:'두 번째 저장소 삭제',exact:true}).check();
   await form.getByRole('switch',{name:'두 번째 팀 휴지통 비우기 권한'}).check();
+  // The unsaved form is explicitly marked and survives internal settings navigation.
+  const settingsNav=policyPage.getByRole('navigation',{name:'설정 메뉴'});
+  await settingsNav.getByRole('button',{name:'계정',exact:true}).click();
+  await settingsNav.getByRole('button',{name:'멤버 관리',exact:true}).click();
+  await form.getByRole('switch',{name:'모든 신규 Google 계정 자동 승인'}).waitFor();
+  assert.equal(await form.getByRole('switch',{name:'모든 신규 Google 계정 자동 승인'}).isChecked(),true);
+  assert.ok(await form.getByText(/저장하지 않은 변경|저장하지 않은 설정/).first().isVisible());
   const savedPolicy=policyPage.waitForResponse(r=>r.url().endsWith('/api/admin/member-auto-approval')&&r.request().method()==='POST');
   await form.getByRole('button',{name:'자동 승인 설정 저장'}).click();
   assert.equal((await savedPolicy).status(),200);
@@ -330,4 +354,24 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.equal(await scopedDialog.getByRole('checkbox',{name:'NAVER 시험 읽기',exact:true}).isEnabled(),true);
   assert.deepEqual((await (await request('folder',scopedAdmin)).json()).roots.map((r:{storageId:number})=>r.storageId),[1]);
   await adminContext.close();
+
+  // Exact filename date/version boundaries are checked by the actual PG query,
+  // including a misleading longer digit sequence and a v10 sibling.
+  const precise=await createEntry({...storage,db},{id:legacy,space_id:1},rootA,'식별 보고서 2025.12.19 v1.txt',Buffer.from('정확한 대상'));
+  await createEntry({...storage,db},{id:legacy,space_id:1},rootA,'식별 보고서 202512190 v10.txt',Buffer.from('유사 대상'));
+  const legacyIssued=await request('mcp-tokens',oldSession,'POST',{name:'identity fixture'});
+  assert.equal(legacyIssued.status,201);
+  const legacyToken=(await legacyIssued.json()).token;
+  const identityMcp=new Client({name:'identity-fixture',version:'1'});
+  await identityMcp.connect(new StreamableHTTPClientTransport(new URL(origin+'/api/mcp'),{requestInit:{headers:{Authorization:'Bearer '+legacyToken}}}));
+  t.after(()=>identityMcp.close());
+  const identityResult=await identityMcp.callTool({name:'search_comparison_evidence',arguments:{
+    questions:['2025년 12월 19일 보고서','버전 v1 보고서'],
+    hints:[{filenameTerms:['식별 보고서','2025-12-19']},{filenameTerms:['식별 보고서','v1']}],
+    limit:1
+  }});
+  assert.notEqual(identityResult.isError,true);
+  const resolved=identityResult.structuredContent?.targets as Array<{identity:{status:string;fileId:string}}>;
+  assert.deepEqual(resolved.map(target=>target.identity.status),['unique_filename_match','unique_filename_match']);
+  assert.deepEqual(resolved.map(target=>target.identity.fileId),[precise.id,precise.id]);
 });
