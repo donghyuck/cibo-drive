@@ -1,7 +1,7 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import { ContentSkeleton } from './content-skeleton';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, post } from './drive-api';
-import { useDriveLocale } from './drive-language';
 
 export const indexLabels = {
   extraction_failed: '본문 추출 실패',
@@ -60,17 +60,19 @@ function MetricBars({
   format?: (value:number) => string;
   values: Metric[];
 }) {
+  const {t:localizedUi,text:localize}=useUiLocale();
+
   const maximum = Math.max(...values.map((item) => item.value ?? 0), Number.EPSILON);
   return (
     <section className="metric-panel" data-summary={false} aria-label={title}>
       <h3>{title}</h3>
       <dl>
         {values.map((item) => (
-          <div key={item.label} data-tone={item.tone}>
+          <div key={localize(item.label)} data-tone={item.tone}>
             <dt>
-              <span>{item.label}</span>
+              <span>{localize(item.label)}</span>
               <strong>
-                {item.value === null ? '미산정' : format ? format(item.value) : item.value.toLocaleString()+(unit??'')}
+                {item.value === null ? localizedUi("ui.not-estimated") : format ? format(item.value) : item.value.toLocaleString()+(unit??'')}
               </strong>
             </dt>
             <dd
@@ -105,11 +107,13 @@ export function ModelUsage(){
     return ()=>controller.abort();
   },[tick]);
   return <section className="admin index-operations">
-    <header><h2>RAG 및 LLM 토큰 사용량</h2><button onClick={()=>{fail('');setRows(undefined);refresh(n=>n+1)}}>새로고침</button></header>
-    {error?<p role="alert">{error}</p>:rows?<UsageReport rows={rows}/>:<p role="status">사용량을 불러오는 중…</p>}
+    <header><h2><LocalizedUiText id="ui.rag-and-llm-token-usage"/></h2><button onClick={()=>{fail('');setRows(undefined);refresh(n=>n+1)}}><LocalizedUiText id="ui.refresh"/></button></header>
+    {error?<p role="alert"><UiMessage text={error}/></p>:rows?<UsageReport rows={rows}/>:<p role="status"><LocalizedUiText id="ui.loading-usage"/></p>}
   </section>
 }
 function UsageReport({rows}:{rows:UsageRow[]}) {
+  const {t:localizedUi,text:localize}=useUiLocale();
+
   const [selection,setSelection] = useState('');
   const keys = [...new Set(rows.map(row=>JSON.stringify([row.provider,row.model,row.dimensions])))];
   const chosen = keys.includes(selection) ? selection : '';
@@ -122,36 +126,35 @@ function UsageReport({rows}:{rows:UsageRow[]}) {
     ['추정 비용 (USD)',priced?usd(cost)+(priced<requests?' · 일부 미산정':''):'미산정'],
   ];
 
-  const heading = '모델별 토큰 및 비용';
+  const heading = localize('모델별 토큰 및 비용');
   function byPurpose(key:'tokens'|'usd') {
     return Object.entries(purposes).filter(([purpose])=>visible.some(r=>r.purpose===purpose)).map(([purpose,label])=>{
       const group=visible.filter(row=>row.purpose===purpose);
-      return {label,value:!group.some(row=>key==='usd'?Number(row.priced)>0:Number(row.unknown)<Number(row.requests))
+      return {label:localize(label),value:!group.some(row=>key==='usd'?Number(row.priced)>0:Number(row.unknown)<Number(row.requests))
         ? null : group.reduce((sum,row)=>sum+Number(row[key]),0)};
     });
   }
   return (
     <section aria-label={heading}>
-      <p>현재 팀의 문서 색인, 질문 검색 및 LLM 추론에 사용한 누적 토큰과 추정 비용입니다.</p>
+      <p><LocalizedUiText id="ui.total-tokens-and-estimated-costs-for"/></p>
       {rows.length === 0 ? (
-        <p>집계를 시작한 뒤 기록된 요청이 없습니다.</p>
+        <p><LocalizedUiText id="ui.no-requests-recorded-since-tracking-started"/></p>
       ) : (
         <>
-          <label className="usage-filter">모델 필터
-            <select className="form-select" aria-label="모델 필터" value={chosen} onChange={event=>setSelection(event.currentTarget.value)}>
-              <option value="">전체 모델</option>
+          <label className="usage-filter"><LocalizedUiText id="ui.filter-by-model"/><select className="form-select" aria-label={localizedUi("ui.filter-by-model")} value={chosen} onChange={event=>setSelection(event.currentTarget.value)}>
+              <option value=""><LocalizedUiText id="ui.all-models"/></option>
               {keys.map(key=>{
                 const [provider,model,dimensions]=JSON.parse(key);
-                return <option key={key} value={key}>{model} · {provider} · {dimensions ? dimensions+'차원' : 'LLM 추론'}</option>;
+                return <option key={key} value={key}>{model} · {provider} · {dimensions ? dimensions+localizedUi("ui.dimensions") : localizedUi("ui.llm-inference")}</option>;
               })}
             </select>
           </label>
           <div className="usage-summary">
-            {stats.map(([label,value])=><dl key={label}><dt>{label}</dt><dd>{value}</dd></dl>)}
+            {stats.map(([label,value])=><dl key={label}><dt>{localize(label)}</dt><dd>{value}</dd></dl>)}
           </div>
           <div className="metric-grid">
-            <MetricBars title="용도별 토큰" unit="개" values={byPurpose('tokens')}/>
-            <MetricBars title="용도별 추정 비용 (USD)" format={usd} values={byPurpose('usd')}/>
+            <MetricBars title={localizedUi("ui.tokens-by-purpose")} unit={localizedUi("ui.items-2")} values={byPurpose('tokens')}/>
+            <MetricBars title={localizedUi("ui.estimated-cost-by-purpose-usd")} format={usd} values={byPurpose('usd')}/>
           </div>
           <ul className="index-list index-grid">
             {visible.map((r) => (
@@ -165,21 +168,17 @@ function UsageReport({rows}:{rows:UsageRow[]}) {
               >
                 <div>
                   <strong>{r.model}</strong> · {r.provider} ·{' '}
-                  {r.dimensions ? r.dimensions.toLocaleString()+'차원' : 'LLM 추론'}
+                  {r.dimensions ? r.dimensions.toLocaleString()+localizedUi("ui.dimensions") : localizedUi("ui.llm-inference")}
                   <p>
-                    {purposes[r.purpose]}{' '}
-                    · 토큰 {Number(r.unknown)===Number(r.requests)?'미보고':Number(r.tokens).toLocaleString()+'개'} · 추정 비용{' '}
-                    {Number(r.priced) ? usd(Number(r.usd)) : '미산정'}
-                    {Number(r.priced)>0&&Number(r.priced)<Number(r.requests)&&' · 일부 미산정'}
+                    {localize(purposes[r.purpose])}{' '}<LocalizedUiText id="ui.tokens"/> {Number(r.unknown)===Number(r.requests)?localizedUi("ui.not-reported"):Number(r.tokens).toLocaleString()+localizedUi("ui.items-2")} <LocalizedUiText id="ui.estimated-cost"/>{' '}
+                    {Number(r.priced) ? usd(Number(r.usd)) : localizedUi("ui.not-estimated")}
+                    {Number(r.priced)>0&&Number(r.priced)<Number(r.requests)&&localizedUi("ui.some-unestimated")}
                   </p>
                 </div>
               </li>
             ))}
           </ul>
-          <small>
-            모델 제공자가 보고한 토큰만 집계합니다. 비용은 요청 당시 단가로
-            계산한 USD 추정치입니다.
-          </small>
+          <small><LocalizedUiText id="ui.only-tokens-reported-by-model-providers"/></small>
         </>
       )}
     </section>
@@ -209,6 +208,8 @@ const statusGroups = [
 type StatusGroup = typeof statusGroups[number];
 
 export function IndexOperations({canRetry}: {canRetry:boolean}) {
+  const {t:localizedUi,text:localize}=useUiLocale();
+
   const { label } = useDriveLocale();
   const path = canRetry ? 'admin/indexing' : 'team/indexing';
   const [root, setRoot] = useState('');
@@ -305,21 +306,19 @@ export function IndexOperations({canRetry}: {canRetry:boolean}) {
     });
   }
   const pager=pages>1&&<>
-    <button aria-label="첫 페이지" disabled={busy||current===1} onClick={()=>jump(1)}>«</button>
-    <button aria-label="이전 페이지" disabled={busy||current===1} onClick={()=>jump(current-1)}>‹</button>
+    <button aria-label={localizedUi("ui.first-page")} disabled={busy||current===1} onClick={()=>jump(1)}>«</button>
+    <button aria-label={localizedUi("ui.previous-page")} disabled={busy||current===1} onClick={()=>jump(current-1)}>‹</button>
     {Array.from({length:Math.min(5,pages)},(_,i)=>start+i).map(n=><button
-      key={n} aria-label={n+'페이지'} aria-current={n===current?'page':undefined}
+      key={n} aria-label={n+localizedUi("ui.page")} aria-current={n===current?'page':undefined}
       disabled={busy} onClick={()=>jump(n)}>{n}</button>)}
-    <button aria-label="다음 페이지" disabled={busy||current===pages} onClick={()=>jump(current+1)}>›</button>
-    <button aria-label="마지막 페이지" disabled={busy||current===pages} onClick={()=>jump(pages)}>»</button>
+    <button aria-label={localizedUi("ui.next-page")} disabled={busy||current===pages} onClick={()=>jump(current+1)}>›</button>
+    <button aria-label={localizedUi("ui.last-page")} disabled={busy||current===pages} onClick={()=>jump(pages)}>»</button>
   </>;
   return (
     <section className="admin index-operations">
       <header>
         <h2>{label('색인 현황','Indexing status')}</h2>
-        <button disabled={busy} onClick={() => void act(async()=>{await load(offset,group);select([])})}>
-          새로고침
-        </button>
+        <button disabled={busy} onClick={() => void act(async()=>{await load(offset,group);select([])})}><LocalizedUiText id="ui.refresh"/></button>
       </header>
         <label className="usage-filter">
           {label('저장소 루트', 'Storage root')}
@@ -333,51 +332,51 @@ export function IndexOperations({canRetry}: {canRetry:boolean}) {
             {roots.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
-      {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
-      {busy && !result && <ContentSkeleton layout="indexing" label="색인 상태를 불러오는 중…" />}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
+      {notice && <p role="status"><UiMessage text={notice}/></p>}
+      {busy && !result && <ContentSkeleton layout="indexing" label={localizedUi("ui.loading-indexing-status")} />}
       {result && !result.enabled && (
-        <p>서버에 임베딩 모델을 설정하면 임베딩 대기열을 처리합니다.</p>
+        <p><LocalizedUiText id="ui.configure-an-embedding-model-on-the"/></p>
       )}
       {result && <section className="metric-panel index-status-filter" data-summary="true"
-        aria-label={root?'선택한 루트의 색인 상태':'전체 문서 색인 상태'}>
+        aria-label={root?localizedUi("ui.selected-root-indexing-status"):localizedUi("ui.all-document-indexing-status")}>
         <div className="index-filter-heading">
-          <h3>{root?'선택한 루트의 색인 상태':'전체 문서 색인 상태'}</h3>
-          {group&&<button type="button" disabled={busy} onClick={()=>filter(null)}>전체 보기</button>}
+          <h3>{root?localizedUi("ui.selected-root-indexing-status"):localizedUi("ui.all-document-indexing-status")}</h3>
+          {group&&<button type="button" disabled={busy} onClick={()=>filter(null)}><LocalizedUiText id="ui.view-all"/></button>}
         </div>
         <div className="index-status-cards">
           {statusGroups.map(g=><button type="button" key={g.title} data-tone={g.statuses[0]}
             aria-pressed={group===g} disabled={busy} onClick={()=>filter(group===g?null:g)}>
-            <span>{g.title}</span><strong>{groupCount(g).toLocaleString()}개</strong>
+            <span>{localize(g.title)}</span><strong>{groupCount(g).toLocaleString()}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></strong>
           </button>)}
         </div>
       </section>}
       {canRetry&&result&&(available.length>0||selected.length>0)&&<div className="index-batch">
         <label><input type="checkbox" disabled={busy||!available.length||selected.length+available.filter(i=>!chosen(i)).length>500}
-          checked={available.length>0&&available.every(chosen)} onChange={e=>toggle(available,e.target.checked)}/>이 페이지 처리 가능 문서 선택</label>
-        {!!selected.length&&<button disabled={busy} onClick={()=>select([])}>선택 해제</button>}
-        <button className="primary" disabled={busy||!selected.length} onClick={reprocess}>선택 {selected.length}개 일괄 재처리</button>
-        <small>미색인 및 실패 문서만 최대 500개까지 선택할 수 있습니다. 암호화 여부는 추출 시 확인합니다.</small>
+          checked={available.length>0&&available.every(chosen)} onChange={e=>toggle(available,e.target.checked)}/><LocalizedUiText id="ui.select-eligible-documents-on-this-page"/></label>
+        {!!selected.length&&<button disabled={busy} onClick={()=>select([])}><LocalizedUiText id="ui.clear-selection"/></button>}
+        <button className="primary" disabled={busy||!selected.length} onClick={reprocess}><LocalizedUiText id="ui.select"/> {selected.length}<LocalizedUiText id="ui.items-batch-reprocess" englishLeadingSpace/></button>
+        <small><LocalizedUiText id="ui.select-up-to-500-documents-that"/></small>
       </div>}
-      {result && !result.entries.length && <p role="status">{group?group.title+' 상태의 문서가 없습니다.':'표시할 문서가 없습니다.'}</p>}
+      {result && !result.entries.length && <p role="status">{group?localize(group.title)+localizedUi("ui.documents-in-this-state"):localizedUi("ui.no-documents-to-display")}</p>}
       {result && result.entries.length > 0 && (
         <section className="operation-block" data-readonly={!canRetry||undefined}>
           <div className="index-page-heading" ref={listStart}>
-            <h3>문서별 색인 상태{group&&<small> · {group.title}</small>}</h3>
-            <span aria-live="polite">{offset+1}–{offset+result.entries.length} / 전체 {count.toLocaleString()}개</span>
-            <select className="form-select" aria-label="페이지당 표시 개수" disabled={busy} value={limit}
+            <h3><LocalizedUiText id="ui.indexing-status-by-document"/>{group&&<small> · {localize(group.title)}</small>}</h3>
+            <span aria-live="polite">{offset+1}–{offset+result.entries.length} <LocalizedUiText id="ui.total-2"/> {count.toLocaleString()}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></span>
+            <select className="form-select" aria-label={localizedUi("ui.items-per-page")} disabled={busy} value={limit}
               onChange={e=>{setBusy(true);setError('');setNotice('');setOffset(0);setResult(null);setLimit(Number(e.target.value))}}>
-              {[20,50,100].map(n=><option key={n} value={n}>{n}개씩</option>)}
+              {[20,50,100].map(n=><option key={n} value={n}>{n}<LocalizedUiText id="ui.per-page" englishLeadingSpace/></option>)}
             </select>
           </div>
-          {pages>1&&<nav className="index-pager" aria-label="색인 목록 상단 페이지">{pager}</nav>}
-          <div className="operation-column-head" aria-hidden="true"><span>문서</span><span>색인 상태</span>{canRetry&&<span>작업</span>}</div>
-          <ul className="index-list operation-index-rows" aria-label="문서별 색인 상태">
+          {pages>1&&<nav className="index-pager" aria-label={localizedUi("ui.index-list-top-pagination")}>{pager}</nav>}
+          <div className="operation-column-head" aria-hidden="true"><span><LocalizedUiText id="ui.document"/></span><span><LocalizedUiText id="ui.indexing-status"/></span>{canRetry&&<span><LocalizedUiText id="ui.actions"/></span>}</div>
+          <ul className="index-list operation-index-rows" aria-label={localizedUi("ui.indexing-status-by-document")}>
           {result.entries.map((item) => (
             <li key={item.id}>
               <div>
                 {canRetry&&eligible(item)?<label className="index-check">
-                  <input type="checkbox" aria-label={item.name+' 재처리 선택'} checked={chosen(item)}
+                  <input type="checkbox" aria-label={item.name+localizedUi("ui.select-for-reprocessing")} checked={chosen(item)}
                     disabled={busy||(!chosen(item)&&selected.length>=500)} onChange={e=>toggle([item],e.target.checked)}/>
                   <strong>{item.name}</strong>
                 </label>:<strong>{item.name}</strong>}
@@ -390,9 +389,9 @@ export function IndexOperations({canRetry}: {canRetry:boolean}) {
               </div>
               <div className="operation-row-status">
                 <span className="operation-state">
-                  {indexLabels[item.status]}
+                  {localize(indexLabels[item.status])}
                   {item.passages !== null &&
-                    ` · ${item.indexed}/${item.passages} 문단`}
+                    localizedUi("ui.0-1-passages", item.indexed, item.passages)}
                 </span>
               </div>
               {canRetry && <div className="operation-row-action">
@@ -400,7 +399,7 @@ export function IndexOperations({canRetry}: {canRetry:boolean}) {
                 (result.enabled && item.status === 'failed')) && (
                 <button
                   disabled={busy}
-                  aria-label={item.name + ' 재시도'}
+                  aria-label={item.name + localizedUi("ui.retry-2")}
                   onClick={() =>
                     void act(async () => {
                       await post('admin/indexing/' + item.id + '/retry', {
@@ -411,16 +410,14 @@ export function IndexOperations({canRetry}: {canRetry:boolean}) {
                       setNotice(item.name + ' 재시도를 대기열에 등록했습니다.');
                     })
                   }
-                >
-                  재시도
-                </button>
+                ><LocalizedUiText id="ui.retry"/></button>
               )}
               </div>}
             </li>
           ))}
         </ul></section>
       )}
-      {result&&pages>1&&<nav className="index-pager" aria-label="색인 목록 하단 페이지">{pager}</nav>}
+      {result&&pages>1&&<nav className="index-pager" aria-label={localizedUi("ui.index-list-bottom-pagination")}>{pager}</nav>}
     </section>
   );
 }

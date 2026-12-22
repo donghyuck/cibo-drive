@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { useEffect, useState } from 'react';
 import type { DriveLanguage } from './drive-language';
 import { CitedText, type Citation } from './cited-text';
@@ -43,6 +44,8 @@ export function DocumentSources({
   slides?: boolean;
   openPage: (n: number) => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const [offset, setOffset] = useState(source?.segment ?? 0),
     [result, setResult] = useState<TextPage | null>(null),
     [error, setError] = useState(''),
@@ -79,34 +82,34 @@ export function DocumentSources({
       setError((e as Error).message);
     }
   }
-  if (error) return <p role="alert">{error}</p>;
+  if (error) return <p role="alert"><UiMessage text={error}/></p>;
   if (!result || result.status === 'processing')
     return (
       <p role="status">
-        {result ? '본문을 추출하고 있습니다.' : '추출 결과를 불러오는 중…'}
+        {result ? localizedUi("ui.extracting-text") : localizedUi("ui.loading-extraction-results")}
       </p>
     );
   if (result.status === 'empty')
     return (
-      <p>추출할 텍스트가 없습니다. 이미지 속 글자는 원본에서 확인하세요.</p>
+      <p><LocalizedUiText id="ui.no-extractable-text-check-the-original"/></p>
     );
   if (result.status === 'failed')
     return (
       <div>
-        <p role="alert">{result.reason ?? '본문 추출에 실패했습니다.'}</p>
+        <p role="alert">{result.reason ?? localizedUi("ui.text-extraction-failed")}</p>
         {writable && (
-          <button onClick={() => void retry()}>추출 다시 시도</button>
+          <button onClick={() => void retry()}><LocalizedUiText id="ui.retry-extraction"/></button>
         )}
       </div>
     );
   return (
-    <section className="source-sections" aria-label="출처별 본문">
+    <section className="source-sections" aria-label={localizedUi("ui.text-by-source")}>
       {result.segments.map((s, i) => (
         <article key={offset + i}>
-          {slides ? <strong>슬라이드 {s.start}</strong> : s.unit === 'page' ? (
+          {slides ? <strong><LocalizedUiText id="ui.slide"/> {s.start}</strong> : s.unit === 'page' ? (
             <button
               onClick={() => openPage(s.start)}
-              aria-label={sourceLocation(s) + ' 원본 보기'}
+              aria-label={sourceLocation(s) + localizedUi("ui.view-original")}
             >
               {sourceLocation(s)} ↗
             </button>
@@ -123,18 +126,14 @@ export function DocumentSources({
           <button
             disabled={!offset}
             onClick={() => setOffset(Math.max(0, offset - 10))}
-          >
-            이전 구간
-          </button>
+          ><LocalizedUiText id="ui.previous-section"/></button>
           <span>
             {offset + 1}–{offset + result.segments.length} / {result.total}
           </span>
           <button
             disabled={result.nextOffset === null}
             onClick={() => setOffset(result.nextOffset!)}
-          >
-            다음 구간
-          </button>
+          ><LocalizedUiText id="ui.next-section"/></button>
         </footer>
       )}
     </section>

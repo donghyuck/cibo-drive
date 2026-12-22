@@ -148,7 +148,23 @@ test(
     });
     t.after(() => browser.close());
     // A fixture credential exercises the redesigned sign-in entry without a live Google account.
-    const signInContext = await browser.newContext();
+    const languagePage=await browser.newPage({locale:'en-US'});
+    await languagePage.goto(origin);
+    await languagePage.getByRole('button',{name:'Sign in',exact:true}).waitFor();
+    await languagePage.getByRole('combobox',{name:'Display language'}).selectOption('ko');
+    await languagePage.getByRole('button',{name:'로그인',exact:true}).waitFor();
+    await languagePage.reload();
+    await languagePage.getByRole('button',{name:'로그인',exact:true}).waitFor();
+    await languagePage.getByRole('combobox',{name:'표시 언어'}).selectOption('en');
+    await languagePage.getByRole('button',{name:'Sign in',exact:true}).waitFor();
+    await languagePage.goto(origin+'/about.html');
+    await languagePage.getByRole('heading',{name:'Find team documents and read the originals'}).waitFor();
+    await languagePage.goto(origin+'/privacy.html');
+    await languagePage.getByRole('heading',{name:'Privacy policy',exact:true}).waitFor();
+    await languagePage.goto(origin+'/terms.html');
+    await languagePage.getByRole('heading',{name:'Terms of service',exact:true}).waitFor();
+    await languagePage.close();
+    const signInContext = await browser.newContext({locale:'ko-KR'});
     await signInContext.route('https://accounts.google.com/gsi/client', route =>
       route.fulfill({ contentType: 'application/javascript', body: `
         let onCredential;
@@ -237,19 +253,19 @@ test(
     await landing.locator('#desktop-sidebar .account-menu > summary').click();
     await landing.getByRole('button',{name:'설정',exact:true}).click();
     await landing.getByRole('button',{name:'언어',exact:true}).click();
-    await landing.getByLabel('표시 언어').selectOption('en');
+    await landing.locator('.language-settings').getByLabel('표시 언어').selectOption('en');
     await landing.getByRole('heading',{name:'Language',exact:true}).waitFor();
     assert.equal(await landing.locator('html').getAttribute('lang'),'en');
     await landing.reload();
     await landing.locator('#desktop-sidebar summary[aria-label="Account menu"]').click();
     await landing.getByRole('button',{name:'Settings',exact:true}).click();
     await landing.getByRole('button',{name:'Language',exact:true}).click();
-    assert.equal(await landing.getByLabel('Display language').inputValue(),'en');
-    await landing.getByLabel('Display language').selectOption('ko');
+    assert.equal(await landing.locator('.language-settings').getByLabel('Display language').inputValue(),'en');
+    await landing.locator('.language-settings').getByLabel('Display language').selectOption('ko');
     await landing.getByRole('heading',{name:'언어',exact:true}).waitFor();
     assert.equal(await landing.locator('html').getAttribute('lang'),'ko');
     await signInContext.close();
-    const touchContext=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    const touchContext=await browser.newContext({locale:'ko-KR',viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     try {
       const loginResponse=await touchContext.request.post(origin+'/api/login',{
         headers:{Origin:origin},data:{credential:'owner'},
@@ -277,7 +293,7 @@ test(
       await touchBackup.waitFor();
     } finally {await touchContext.close();}
     const login = async (subject: string) => {
-      const ctx = await browser.newContext();
+      const ctx = await browser.newContext({locale:'ko-KR'});
       await ctx.route(avatar, route => route.abort());
       const response = await ctx.request.post(origin + '/api/login', {
         headers: { Origin: origin },
@@ -327,6 +343,13 @@ test(
     await approvalContrast();
     await editor.getByRole('button',{name:'야간 테마로 전환'}).click();
     await editor.locator('.approval-shell[data-appearance="night"]').waitFor();
+    await editor.getByRole('combobox',{name:'표시 언어'}).selectOption('en');
+    await editor.getByRole('heading',{name:'Awaiting administrator approval'}).waitFor();
+    await editor.getByRole('button',{name:'Check approval status'}).click();
+    await editor.getByText(/Still awaiting administrator approval/).waitFor();
+    await editor.getByRole('combobox',{name:'Display language'}).selectOption('ko');
+    await approval.waitFor();
+
 
     const meUrl=origin+'/api/me';
     await editor.route(meUrl,route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'fixture unavailable'})}));
@@ -479,6 +502,17 @@ test(
     await approval.waitFor({state:'hidden'});
     const gettingStarted=editor.getByRole('region',{name:'처음 사용하기'});
     await gettingStarted.getByRole('button',{name:'팀 드라이브 열기'}).waitFor();
+    const desktopLanguage=editor.locator('#desktop-sidebar .language-selector');
+    await desktopLanguage.selectOption('en');
+    await editor.getByRole('region',{name:'Getting started'}).getByRole('button',{name:'Open team drive'}).waitFor();
+    await editor.getByRole('region',{name:'Team drives',exact:true}).waitFor();
+    await editor.getByRole('region',{name:'Getting started'}).getByRole('button',{name:'AI connection guide'}).click();
+    await editor.getByRole('heading',{name:'Install and connect the ChatGPT plugin'}).waitFor();
+    await editor.getByRole('link',{name:/Download plugin ZIP/}).waitFor();
+    await editor.getByRole('button',{name:'Back to workspace'}).click();
+    await desktopLanguage.selectOption('ko');
+    await gettingStarted.getByRole('button',{name:'팀 드라이브 열기'}).waitFor();
+
     await gettingStarted.getByRole('button',{name:'안내 접기'}).click();
     await editor.reload();
     await gettingStarted.getByRole('button',{name:'안내 열기'}).waitFor();
@@ -561,11 +595,18 @@ test(
       await publicAbout.setViewportSize({width,height:850});
       await publicAbout.goto(origin+'/about.html');
       const aboutHero = publicAbout.locator('.archive-hero');
-      await aboutHero.locator('.archive-photo').evaluate((image: HTMLImageElement)=>image.decode());
+      await publicAbout.locator('.public-site:has(.archive-about)').waitFor();
       const title = aboutHero.getByRole('heading',{name:/팀 문서를 찾고/});
       assert.ok(await title.isVisible());
-      assert.equal(await aboutHero.locator('.archive-photo').evaluate(el=>getComputedStyle(el).objectFit),'cover');
+      const background=await publicAbout.locator('.public-site').evaluate(el=>({image:getComputedStyle(el).backgroundImage,size:getComputedStyle(el).backgroundSize,height:el.getBoundingClientRect().height}));
+      assert.match(background.image,/workspace-net-connect/);assert.ok(background.size.includes('cover')&&background.height>=850);
       assert.ok(await publicAbout.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      const aboutLink=publicAbout.getByRole('link',{name:'서비스 이용약관',exact:true});
+      const beforeHover=await aboutLink.evaluate(el=>({background:getComputedStyle(el).backgroundColor,padding:parseFloat(getComputedStyle(el).paddingInlineStart),radius:parseFloat(getComputedStyle(el).borderRadius)}));
+      assert.ok(beforeHover.padding>=8&&beforeHover.radius>=6);
+      await aboutLink.hover();
+      await publicAbout.waitForFunction(before=>getComputedStyle(document.querySelector('.archive-navigation a[href="/terms"]')!).backgroundColor!==before,beforeHover.background);
+
     }
     await publicAbout.close();
     await button(editor,'목록 보기').click();
@@ -790,7 +831,7 @@ test(
     await owner.getByText('파일당 업로드 한도를 36 MiB로 저장했습니다.').waitFor();
     await editor.reload();
     await openTeamDrive(editor);
-    await editor.getByText(/파일당 최대 36 MiB/).first().waitFor({state:'attached'});
+    await editor.getByText(/파일당 최대 약 37.75 MB/).first().waitFor({state:'attached'});
     await limitField.fill('35');
     await button(owner, '한도 저장').click();
     await owner.getByText('파일당 업로드 한도를 35 MiB로 저장했습니다.').waitFor();
@@ -2913,6 +2954,12 @@ test(
     assert.equal(gitlabRequests,0);
     assert.equal(await personalOnly.locator('#desktop-sidebar').getByRole('button',{name:'통합 검색',exact:true}).count(),0);
     assert.equal(await personalOnly.locator('#desktop-sidebar .secondary-search-tools').count(),0);
+    await personalOnly.locator('#desktop-sidebar .language-selector').selectOption('en');
+    await personalOnly.getByRole('heading',{name:'Plugins',exact:true}).waitFor();
+    await personalOnly.getByText('Team workspace required',{exact:true}).waitFor();
+    await personalOnly.getByText('Microsoft OneDrive',{exact:true}).first().waitFor();
+    await personalOnly.locator('#desktop-sidebar .language-selector').selectOption('ko');
+
     await personalOnly.close();
     assert.equal((await editor.request.get(origin+'/api/search?q='+encodeURIComponent('한글서적'))).status(),403);
     await assert.rejects(call('search_files',{query:'한글서적'}),{code:403});
@@ -3165,12 +3212,19 @@ sys.stdout.buffer.write(buf.getvalue())
     await shareDialog.getByLabel('만료 시각').fill('14:30');
     await shareDialog.getByRole('button',{name:'링크 만들기'}).click();
     const address=shareDialog.getByLabel('외부 공유 주소');
-    const visitor=await browser.newPage();
+    const visitor=await browser.newPage({locale:'ko-KR'});
     visitor.setDefaultTimeout(8000);
 
     await visitor.goto(await address.inputValue());
     await visitor.getByText(/슬라이드 1.*발표 개요.*슬라이드 2.*공유 결론/s).waitFor();
     assert.equal(await visitor.getByRole('button',{name:'원본 다운로드'}).count(),0);
+    await visitor.getByRole('combobox',{name:'표시 언어'}).selectOption('en');
+    await visitor.getByRole('combobox',{name:'Display language'}).waitFor();
+    await visitor.getByText(/Read only/).waitFor();
+    await visitor.getByText(/슬라이드 1.*발표 개요.*슬라이드 2.*공유 결론/s).waitFor();
+    await visitor.getByRole('combobox',{name:'Display language'}).selectOption('ko');
+    await visitor.getByRole('combobox',{name:'표시 언어'}).waitFor();
+
     await button(rootPage,'접근 이력 새로고침').click();
     await shareDialog.getByText('접근 이력 · 최근 1건').click();
     await shareDialog.getByText('열람 요청 · 허용').waitFor();

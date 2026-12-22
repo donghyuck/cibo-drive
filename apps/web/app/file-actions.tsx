@@ -1,3 +1,4 @@
+import { useDriveLocale as useUiLocale, UiText as LocalizedUiText } from './drive-language';
 import {LabelButton} from './drive-labels';
 import { useEffect, useRef } from 'react';
 import {
@@ -32,6 +33,8 @@ export function FileActions({
   close: () => void;
   choose: (action: FileAction) => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const panel = ref.current!;
@@ -59,7 +62,7 @@ export function FileActions({
     <dialog
       ref={ref}
       className="file-actions"
-      aria-label={item.name + ' 작업'}
+      aria-label={item.name + localizedUi("ui.actions-2")}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -78,12 +81,12 @@ export function FileActions({
     >
       <button onClick={() => choose('open')}>
         {item.folder ? <FolderOpen /> : <Eye />}
-        {item.folder ? '폴더 열기' : '미리보기'}
+        {item.folder ? localizedUi("ui.open-folder-2") : localizedUi("ui.preview")}
       </button>
       <LabelButton items={[item]} menu close={close}/>
-      {details && <button onClick={()=>{details();close()}}><Info/>상세정보</button>}
-      {share && !item.folder && <button onClick={()=>{share();close()}}><Share2/>외부 공유</button>}
-      {copyLink && !item.folder && <button onClick={()=>{copyLink();close()}}><Link/>링크 복사</button>}
+      {details && <button onClick={()=>{details();close()}}><Info/><LocalizedUiText id="ui.details"/></button>}
+      {share && !item.folder && <button onClick={()=>{share();close()}}><Share2/><LocalizedUiText id="ui.external-sharing"/></button>}
+      {copyLink && !item.folder && <button onClick={()=>{copyLink();close()}}><Link/><LocalizedUiText id="ui.copy-link"/></button>}
       {!item.folder && /\.(pdf|epub|md)$/i.test(item.name) && (
         <a
           href={'/?' + new URLSearchParams({ read: '1', file: item.id })}
@@ -91,14 +94,11 @@ export function FileActions({
           rel="noopener noreferrer"
           onClick={close}
         >
-          <BookOpen />
-          전용 뷰어
-        </a>
+          <BookOpen /><LocalizedUiText id="ui.dedicated-reader"/></a>
       )}
       {!item.folder && (
         <button onClick={() => choose('question')}>
-          <MessageCircleQuestion />이 문서에 질문하기
-        </button>
+          <MessageCircleQuestion /><LocalizedUiText id="ui.ask-about-this-document"/></button>
       )}
       {!item.folder && (
         <a
@@ -106,28 +106,20 @@ export function FileActions({
           download
           onClick={close}
         >
-          <ArrowDownToLine />
-          원본 다운로드
-        </a>
+          <ArrowDownToLine /><LocalizedUiText id="ui.download-original"/></a>
       )}
       {(updateAllowed||deleteAllowed) && (
         <>
           <hr />
           {updateAllowed&&<button onClick={() => choose('rename')}>
-            <Pencil />
-            이름 변경
-          </button>}
+            <Pencil /><LocalizedUiText id="ui.rename"/></button>}
           {updateAllowed&&createAllowed&&<button onClick={() => choose('move')}>
-            <FolderInput />
-            폴더로 이동
-          </button>}
+            <FolderInput /><LocalizedUiText id="ui.move-to-folder"/></button>}
           {updateAllowed&&(item.svn?.address || item.svn?.canDisconnect) && (
-            <button onClick={() => choose('disconnect')}><Unlink />SVN 연결 해제</button>
+            <button onClick={() => choose('disconnect')}><Unlink /><LocalizedUiText id="ui.disconnect-svn"/></button>
           )}
           {deleteAllowed&&<button className="trash-action"  onClick={() => choose('trash')}>
-            <Trash2 />
-            휴지통으로 이동
-          </button>}
+            <Trash2 /><LocalizedUiText id="ui.move-to-trash"/></button>}
         </>
       )}
     </dialog>

@@ -1,8 +1,8 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import { useEffect, useState, type FormEvent } from 'react';
 import { BookOpen, BrainCircuit, Layers3 } from 'lucide-react';
 import { api, post } from './drive-api';
 import { SettingSwitch } from './setting-switch';
-import { useDriveLocale } from './drive-language';
 
 type Kind = 'embedding' | 'inference';
 type Profile = {
@@ -27,6 +27,8 @@ function ModelForm({
   value: Profile;
   saved: (next: Profile) => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const { label } = useDriveLocale();
   const embed = kind === 'embedding';
   const [active, toggle] = useState(value.enabled);
@@ -124,7 +126,7 @@ function ModelForm({
           fail('');
         }}
       />
-      {!active && value.model && <small>저장된 모델 · {value.model}</small>}
+      {!active && value.model && <small><LocalizedUiText id="ui.saved-model"/> {value.model}</small>}
       {active && (
         <fieldset disabled={busy}>
           <label>
@@ -136,7 +138,7 @@ function ModelForm({
               value={model}
               onChange={(e) => select(e.target.value)}
               placeholder={
-                embed ? 'text-embedding-3-small' : '서버에서 지원하는 모델 ID'
+                embed ? 'text-embedding-3-small' : localizedUi("ui.model-id-supported-by-server")
               }
             />
           </label>
@@ -154,9 +156,7 @@ function ModelForm({
               />
             </label>
           )}
-          <label className="model-key">
-            API 키
-            <input
+          <label className="model-key"><LocalizedUiText id="ui.api-key"/><input
               type="password"
               name="key"
               autoComplete="new-password"
@@ -164,60 +164,54 @@ function ModelForm({
               maxLength={2048}
               placeholder={
                 preview
-                  ? '미리보기에서는 키를 입력하지 않습니다'
+                  ? localizedUi("ui.do-not-enter-a-key-in")
                   : value.configured
-                    ? '등록됨 · 변경할 때만 입력'
-                    : 'API 키 입력'
+                    ? localizedUi("ui.registered-enter-only-to-change")
+                    : localizedUi("ui.enter-api-key")
               }
             />
           </label>
           <label>
-            {embed ? '임베딩 단가' : '입력 단가'} (USD / 100만 토큰)
-            <input
+            {embed ? localizedUi("ui.embedding-rate") : localizedUi("ui.input-rate")} <LocalizedUiText id="ui.usd-million-tokens"/><input
               name="inputRate"
               type="number"
               min="0"
               max="1000000"
               step="any"
               defaultValue={value.inputRate ?? ''}
-              placeholder={embed ? '자동 단가 또는 미산정' : '미산정'}
+              placeholder={embed ? localizedUi("ui.automatic-rate-or-not-estimated") : localizedUi("ui.not-estimated")}
             />
           </label>
           {!embed && (
-            <label>
-              출력 단가 (USD / 100만 토큰)
-              <input
+            <label><LocalizedUiText id="ui.output-rate-usd-million-tokens"/><input
                 name="outputRate"
                 type="number"
                 min="0"
                 max="1000000"
                 step="any"
                 defaultValue={value.outputRate ?? ''}
-                placeholder="미산정"
+                placeholder={localizedUi("ui.not-estimated")}
               />
             </label>
           )}
         </fieldset>
       )}
       {reindex && (
-        <p role="status">
-          모델이나 차원을 변경하면 모든 팀의 문서를 다시 색인합니다. 토큰 비용이
-          발생할 수 있습니다.
-        </p>
+        <p role="status"><LocalizedUiText id="ui.changing-the-model-or-dimensions-reindexes"/></p>
       )}
-      {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
+      {notice && <p role="status"><UiMessage text={notice}/></p>}
       <footer>
         <small>
           {active
-            ? '저장 시 테스트 문장을 전송하며 비용이 발생할 수 있습니다.'
-            : '기존 모델과 키는 유지됩니다.'}
+            ? localizedUi("ui.saving-sends-a-test-sentence-and")
+            : localizedUi("ui.existing-models-and-keys-are-retained")}
         </small>
         <button
           className="primary"
           disabled={busy || (!active && !value.enabled)}
         >
-          {busy ? '처리 중…' : active ? '검증 후 저장' : '사용 중지'}
+          {busy ? localizedUi("ui.processing-2") : active ? localizedUi("ui.verify-and-save") : localizedUi("ui.disable")}
         </button>
       </footer>
     </form>
@@ -243,11 +237,8 @@ export function ModelSettings() {
   }, []);
   return (
     <section className="admin model-settings">
-      <p>
-        모든 팀에 적용됩니다. 모델별 API 키는 암호화해 저장하며, 단가 변경은
-        이후 사용량에 반영합니다.
-      </p>
-      {!data && !error && <p role="status">설정을 불러오는 중…</p>}
+      <p><LocalizedUiText id="ui.applies-to-all-teams-model-api"/></p>
+      {!data && !error && <p role="status"><LocalizedUiText id="ui.loading-settings"/></p>}
       {data && (
         <>
           {(['embedding', 'inference'] as const).map((kind) => (
@@ -290,11 +281,11 @@ export function ModelSettings() {
                 }
               }}
             />
-            {notice && <p role="status">{notice}</p>}
+            {notice && <p role="status"><UiMessage text={notice}/></p>}
           </section>
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
     </section>
   );
 }

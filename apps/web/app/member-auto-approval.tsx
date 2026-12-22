@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {useEffect,useState} from 'react';
 import {api,post} from './drive-api';
 import {SettingSwitch} from './setting-switch';
@@ -18,6 +19,8 @@ function normalize(policy:Policy):Policy {
   })};
 }
 export function MemberAutoApprovalSettings({accountId,draftRef}:{accountId:string;draftRef:{current:AutoApprovalDraft|undefined}}) {
+  const {t:localizedUi}=useUiLocale();
+
   const [policy,setPolicy]=useState<Policy>();
   const [savedPolicy,setSavedPolicy]=useState<Policy>();
   const [busy,setBusy]=useState(false);
@@ -82,44 +85,44 @@ export function MemberAutoApprovalSettings({accountId,draftRef}:{accountId:strin
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
   return <section className="operation-block member-auto-approval">
-    <header><div><h3>신규 가입 자동 승인</h3>
-      {savedPolicy&&<small className="account-role-detail">현재 적용: {savedPolicy.enabled?'켜짐':'꺼짐'}</small>}</div>
+    <header><div><h3><LocalizedUiText id="ui.automatic-approval-for-signups"/></h3>
+      {savedPolicy&&<small className="account-role-detail"><LocalizedUiText id="ui.currently-applied"/> {savedPolicy.enabled?localizedUi("ui.on"):localizedUi("ui.off")}</small>}</div>
       {policy&&<div className="member-approval-actions">
-        {dirty&&savedPolicy&&<button type="button" disabled={busy} onClick={()=>{setPolicy(savedPolicy);draftRef.current=undefined;setError('');setMessage('');}}>변경 취소</button>}
-        <button type="button" className="primary" disabled={busy||!dirty||(policy.enabled&&!policy.spaces.length)} onClick={()=>void save()}>자동 승인 설정 저장</button>
+        {dirty&&savedPolicy&&<button type="button" disabled={busy} onClick={()=>{setPolicy(savedPolicy);draftRef.current=undefined;setError('');setMessage('');}}><LocalizedUiText id="ui.discard-changes"/></button>}
+        <button type="button" className="primary" disabled={busy||!dirty||(policy.enabled&&!policy.spaces.length)} onClick={()=>void save()}><LocalizedUiText id="ui.save-automatic-approval-settings"/></button>
       </div>}
     </header>
-    {error&&<p role="alert">{error}</p>}
+    {error&&<p role="alert"><UiMessage text={error}/></p>}
     {policy?<fieldset disabled={busy}>
-      <SettingSwitch label="모든 신규 Google 계정 자동 승인"
-        description="켜면 처음 로그인하는 Google 계정에 아래 팀 공간과 드라이브 권한을 부여합니다. 기존 승인 대기·정지 계정은 기존 상태가 유지됩니다."
+      <SettingSwitch label={localizedUi("ui.automatically-approve-all-new-google-accounts")}
+        description={localizedUi("ui.when-enabled-first-time-google-accounts")}
         checked={policy.enabled} onChange={e=>{setPolicy({...policy,enabled:e.target.checked});setMessage('');}}/>
-      {dirty&&<p className="member-approval-warning" role="status">아직 저장하지 않은 변경입니다. 상단 저장 버튼을 누르면 운영 설정에 반영됩니다.</p>}
-      {policy.enabled&&!policy.spaces.length&&<p className="member-approval-warning">자동 승인할 팀 공간을 선택해야 저장할 수 있습니다.</p>}
-      {policy.enabled&&<p className="member-approval-warning" role="note">공개 로그인 화면에서 가입하는 모든 신규 Google 계정이 선택된 권한을 받습니다.</p>}
-      <h4>기본 접근 가능 팀 공간</h4>
+      {dirty&&<p className="member-approval-warning" role="status"><LocalizedUiText id="ui.changes-have-not-been-saved-select"/></p>}
+      {policy.enabled&&!policy.spaces.length&&<p className="member-approval-warning"><LocalizedUiText id="ui.select-a-team-workspace-for-automatic"/></p>}
+      {policy.enabled&&<p className="member-approval-warning" role="note"><LocalizedUiText id="ui.all-new-google-accounts-signing-up"/></p>}
+      <h4><LocalizedUiText id="ui.default-accessible-team-workspaces"/></h4>
       {policy.catalog.map(space=>{
         const selected=policy.spaces.find(s=>s.spaceId===space.spaceId);
         return <div key={space.spaceId} className="member-policy-space">
-          <SettingSwitch label={space.name+' 공간 접근'} description="자동 승인된 신규 멤버에게 이 팀 공간의 멤버십을 부여합니다."
+          <SettingSwitch label={space.name+localizedUi("ui.workspace-access")} description={localizedUi("ui.grant-automatically-approved-members-membership-in")}
             checked={!!selected} onChange={e=>selectSpace(space,e.target.checked)}/>
           {selected&&<div className="member-policy-details">
-            <label>팀 공간 역할 <select className="form-select" aria-label={space.name+' 팀 공간 역할'}
+            <label><LocalizedUiText id="ui.workspace-role"/> <select className="form-select" aria-label={space.name+localizedUi("ui.workspace-role-2")}
               value={selected.role} onChange={e=>setRole(space.spaceId,e.target.value as Role)}>
-              <option value="viewer">조회자</option><option value="editor">편집자</option><option value="admin">팀 관리자</option>
+              <option value="viewer"><LocalizedUiText id="ui.viewer"/></option><option value="editor"><LocalizedUiText id="ui.editor"/></option><option value="admin"><LocalizedUiText id="ui.team-administrator"/></option>
             </select></label>
-            <p className="account-role-detail">팀 관리자는 해당 팀 저장소를 관리할 수 있습니다. 서비스 운영자 권한은 별도 설정합니다.</p>
+            <p className="account-role-detail"><LocalizedUiText id="ui.team-administrators-can-manage-their-team"/></p>
             <section className="account-drive-permissions">
               <DrivePermissionTable roots={selected.drives} allowWrites={selected.role!=='viewer'}
                 onChange={(id,key,enabled)=>setDrive(space.spaceId,id,key,enabled)}/>
             </section>
-            <SettingSwitch label={space.name+' 휴지통 비우기 권한'} description="삭제를 허용한 드라이브의 휴지통에서 영구 삭제할 수 있습니다."
+            <SettingSwitch label={space.name+localizedUi("ui.empty-trash-permission-2")} description={localizedUi("ui.permanently-delete-items-from-trash-in")}
               checked={selected.role==='admin'||selected.purge} disabled={selected.role!=='editor'}
               onChange={e=>updateSpace(space.spaceId,s=>({...s,purge:e.target.checked}))}/>
           </div>}
         </div>;
       })}
-      {message&&<span role="status">{message}</span>}
-    </fieldset>:!error&&<p role="status">자동 승인 설정을 불러오는 중…</p>}
+      {message&&<span role="status"><UiMessage text={message}/></span>}
+    </fieldset>:!error&&<p role="status"><LocalizedUiText id="ui.loading-automatic-approval-settings"/></p>}
   </section>;
 }

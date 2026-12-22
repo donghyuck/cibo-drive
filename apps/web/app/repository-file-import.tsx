@@ -1,3 +1,4 @@
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, FolderOpen, ArrowLeft, FolderInput } from 'lucide-react';
 import { api, post } from './drive-api';
@@ -28,6 +29,8 @@ export function RepositoryFileImport({
   close: () => void;
   updated: (n: number) => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const dialog = useRef<HTMLDialogElement>(null);
   const [provider, choose] = useState<Provider>('svn');
   const [repos, setRepos] = useState<Repo[]>([]);
@@ -172,20 +175,19 @@ export function RepositoryFileImport({
     >
       <header>
         <h2 id="repo-files-title">
-          {review ? '가져올 파일 확인' : '외부 저장소에서 파일 가져오기'}
+          {review ? localizedUi("ui.review-files-to-import") : localizedUi("ui.import-file-from-external-storage")}
         </h2>
-        <CloseButton label="닫기" disabled={busy} onClick={close} />
+        <CloseButton label={localizedUi("ui.close")} disabled={busy} onClick={close} />
       </header>
       <div className="repo-target">
-        <FolderInput size={16} />
-        저장 위치 <strong>{destination}</strong>
+        <FolderInput size={16} /><LocalizedUiText id="ui.storage-location-2"/> <strong>{destination}</strong>
       </div>
       {!review ? (
         <div className="repo-source">
           <div
             className="segmented-control"
             role="group"
-            aria-label="버전 관리"
+            aria-label={localizedUi("ui.version-control")}
           >
             {(['svn', 'gitlab'] as const).map((p) => (
               <button
@@ -209,13 +211,11 @@ export function RepositoryFileImport({
           </div>
           <select
             className="form-select"
-            aria-label="리포지토리"
+            aria-label={localizedUi("ui.repository")}
             value={id}
             onChange={(e) => change(provider, e.target.value)}
           >
-            <option value="" disabled>
-              리포지토리 선택
-            </option>
+            <option value="" disabled><LocalizedUiText id="ui.select-repository"/></option>
             {repos.map((repo) => (
               <option key={repo.id} value={repo.id}>
                 {repo.label}
@@ -228,11 +228,9 @@ export function RepositoryFileImport({
       )}
       {!review && id && (
         <div className="repo-search-row">
-        <nav aria-label="저장소 경로">
+        <nav aria-label={localizedUi("ui.repository-path")}>
           <button disabled={!directory} onClick={() => navigate('')}>
-            <FolderOpen size={16} />
-            최상위
-          </button>
+            <FolderOpen size={16} /><LocalizedUiText id="ui.top-level"/></button>
           {parts.map((part, i) => (
             <button
               key={i}
@@ -244,14 +242,14 @@ export function RepositoryFileImport({
             </button>
           ))}
         </nav>
-        <input type="search" aria-label="파일명 검색" placeholder={provider==='gitlab'?'현재 페이지 파일명 검색':'현재 폴더 파일명 검색'} value={query} onChange={e=>search(e.target.value)}/>
+        <input type="search" aria-label={localizedUi("ui.search-filename")} placeholder={provider==='gitlab'?localizedUi("ui.search-filenames-on-this-page"):localizedUi("ui.search-filenames-in-current-folder")} value={query} onChange={e=>search(e.target.value)}/>
         </div>
       )}
       {error && (
         <div role="alert">
           {error}
           {!review && (
-            <button onClick={() => reload((n) => n + 1)}>다시 조회</button>
+            <button onClick={() => reload((n) => n + 1)}><LocalizedUiText id="ui.fetch-again"/></button>
           )}
         </div>
       )}
@@ -259,14 +257,14 @@ export function RepositoryFileImport({
         {!review && !listing && !error && (
           <p role="status">
             {!id && repos.length
-              ? '리포지토리를 선택하세요.'
-              : '목록을 불러오는 중…'}
+              ? localizedUi("ui.choose-repository")
+              : localizedUi("ui.loading-list")}
           </p>
         )}
         {!review && listing && !listing.items.length && (
-          <p>이 폴더는 비어 있습니다.</p>
+          <p><LocalizedUiText id="ui.this-folder-is-empty"/></p>
         )}
-        {!review && listing && query.trim() && !visible.some(item=>!item.folder) && <p>일치하는 파일이 없습니다.</p>}
+        {!review && listing && query.trim() && !visible.some(item=>!item.folder) && <p><LocalizedUiText id="ui.no-matching-files"/></p>}
         {visible.map((item) => {
           const name = basename(item.path);
           const checked = selected.some((x) => x.path === item.path);
@@ -287,7 +285,7 @@ export function RepositoryFileImport({
                 type="checkbox"
                 checked={checked}
                 disabled={busy}
-                aria-label={item.path + ' 선택'}
+                aria-label={item.path + localizedUi("ui.select-3")}
                 onChange={() => {
                   toggle(item);
                   if (review && selected.length === 1) setReview(false);
@@ -308,26 +306,19 @@ export function RepositoryFileImport({
           <button
             disabled={page === 1 || !listing}
             onClick={() => setPage(page - 1)}
-          >
-            이전
-          </button>
+          ><LocalizedUiText id="ui.previous"/></button>
           {page}
           <button
             disabled={!listing?.nextPage}
             onClick={() => setPage(listing!.nextPage!)}
-          >
-            다음
-          </button>
+          ><LocalizedUiText id="ui.next"/></button>
         </div>
       )}
-      <small>
-        선택한 파일만 한 번 복사합니다. 폴더를 연결하거나 같은 이름의 파일을 덮어쓰지 않습니다.
-        {provider === 'gitlab' ? ' · 기본 브랜치' : ''}
+      <small><LocalizedUiText id="ui.copy-only-the-selected-files-once"/>{provider === 'gitlab' ? localizedUi("ui.default-branch-2") : ''}
       </small>
       <footer>
         {busy ? (
-          <span role="status">
-            가져오는 중 {done} / {selected.length}
+          <span role="status"><LocalizedUiText id="ui.importing"/> {done} / {selected.length}
           </span>
         ) : review ? (
           <button
@@ -337,13 +328,9 @@ export function RepositoryFileImport({
               reload((n) => n + 1);
             }}
           >
-            <ArrowLeft size={15} />
-            다시 선택
-          </button>
+            <ArrowLeft size={15} /><LocalizedUiText id="ui.choose-again"/></button>
         ) : (
-          <button disabled={!selected.length} onClick={() => setSelected([])}>
-            선택 해제
-          </button>
+          <button disabled={!selected.length} onClick={() => setSelected([])}><LocalizedUiText id="ui.clear-selection"/></button>
         )}
         <button
           className="primary"
@@ -355,8 +342,7 @@ export function RepositoryFileImport({
               setReview(true);
             }
           }}
-        >
-          선택한 파일 {selected.length}개 {review ? '가져오기' : '확인'}
+        ><LocalizedUiText id="ui.selected-files"/> {selected.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/> {review ? localizedUi("ui.import") : localizedUi("ui.confirm")}
         </button>
       </footer>
     </dialog>

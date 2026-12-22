@@ -1,8 +1,8 @@
+import { UiMessage, useDriveLocale } from './drive-language';
 import { useEffect, useState } from 'react';
 import { ChevronRight, Plus, ArrowLeft, Check } from 'lucide-react';
 import { PluginConnectDialog } from './plugin-directory';
 import { DriveFolderIcon } from './drive-folder-icon';
-import { useDriveLocale } from './drive-language';
 import { api, post } from './drive-api';
 import type { Connection } from './personal-drives';
 
@@ -92,7 +92,7 @@ export function FolderLinks({
           'Changing or disconnecting a folder keeps your account and files intact.',
         )}
       </p>
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p role="status"><UiMessage text={notice}/></p>}
       {choice && (
         <FolderLinkDialog
           entry={entry}
@@ -368,7 +368,7 @@ export function FolderLinkDialog({
           </small>
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
       <footer className="folder-link-buttons">
         {impact && !removing && (
           <button

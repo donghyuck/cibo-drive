@@ -1,3 +1,4 @@
+import { UiMessage, useDriveLocale as useUiLocale, UiText as LocalizedUiText } from './drive-language';
 import { useEffect, useState, useRef } from 'react';
 import { api, post } from './drive-api';
 const labels = {
@@ -124,6 +125,8 @@ export function CommitPanel({
   fileIds?: string[];
   exclude: (entry: Entry) => void;
 }) {
+  const {t:localizedUi,language}=useUiLocale();
+
   const [plan, set] = useState<Preview>();
   const [selected, select] = useState<string[]>([]);
   const [message, edit] = useState<string>();
@@ -205,55 +208,46 @@ export function CommitPanel({
   }
   return (
     <section className="drive-commit">
-      {!commit.ready && !commit.text && <p role="status">커밋 상태 확인 중…</p>}
+      {!commit.ready && !commit.text && <p role="status"><LocalizedUiText id="ui.checking-commit-status"/></p>}
       {commit.text && <p role="status">{commit.text}</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
       {!commit.active &&
         commit.ready &&
         (pending ? (
-          <button disabled={busy} onClick={() => run('verify')}>
-            전송 없이 결과 다시 확인
-          </button>
+          <button disabled={busy} onClick={() => run('verify')}><LocalizedUiText id="ui.recheck-result-without-sending"/></button>
         ) : !plan ? (
           <button disabled={busy} onClick={() => run('preview')}>
-            {busy ? '두 저장소 확인 중…' : 'SVN 커밋 검토'}
+            {busy ? localizedUi("ui.checking-both-stores") : localizedUi("ui.review-svn-commit")}
           </button>
         ) : (
           <>
             <b>
-              {plan.author} · SVN r{plan.revision} 기준
-            </b>
+              {plan.author} · SVN r{plan.revision} <LocalizedUiText id="ui.base"/></b>
             <small>
               {fileIds
-                ? '선택한 파일과 필요한 상위 폴더만 커밋합니다.'
-                : '폴더 변경은 하위 항목과 함께 선택됩니다. 선택한 항목만 커밋합니다.'}
+                ? localizedUi("ui.commit-only-selected-files-and-necessary")
+                : localizedUi("ui.folder-changes-are-selected-together-with")}
             </small>
             {!plan.entries.length ? (
-              <p>커밋할 변경이 없습니다.</p>
+              <p><LocalizedUiText id="ui.no-changes-to-commit"/></p>
             ) : (
               <>
                 <div className="commit-tools">
-                  <strong>
-                    선택 가능 {available.length}개 · 보류{' '}
-                    {plan.entries.length - available.length}개
-                  </strong>
+                  <strong><LocalizedUiText id="ui.available-to-select"/> {available.length}<LocalizedUiText id="ui.items-deferred" englishLeadingSpace/>{' '}
+                    {plan.entries.length - available.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></strong>
                   {!fileIds && adds.length > 0 && (
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => choose(adds)}
-                    >
-                      신규 추가만 선택
-                    </button>
+                    ><LocalizedUiText id="ui.select-new-additions-only"/></button>
                   )}
                   {chosen.length > 0 && (
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => choose([])}
-                    >
-                      선택 해제
-                    </button>
+                    ><LocalizedUiText id="ui.clear-selection"/></button>
                   )}
                 </div>
                 <div className="commit-list">
@@ -276,21 +270,17 @@ export function CommitPanel({
                           <b>{labels[e.action]}</b>{' '}
                           {e.from && e.from !== e.path ? e.from + ' → ' : ''}
                           {e.path}
-                          {e.exported ? ' · Office 변환' : ''}
-                          {e.reason && <small>보류 · {e.reason}</small>}
+                          {e.exported ? localizedUi("ui.office-conversion") : ''}
+                          {e.reason && <small><LocalizedUiText id="ui.deferred"/> {e.reason}</small>}
                         </span>
                       </label>
                       {!/[*\n]/.test(e.path + (e.from ?? '')) && (
-                        <button disabled={busy} onClick={() => exclude(e)}>
-                          동기화 제외
-                        </button>
+                        <button disabled={busy} onClick={() => exclude(e)}><LocalizedUiText id="ui.exclude-from-sync"/></button>
                       )}
                     </div>
                   ))}
                 </div>
-                <label className="commit-message">
-                  커밋 메시지
-                  <textarea
+                <label className="commit-message"><LocalizedUiText id="ui.commit-message"/><textarea
                     maxLength={1000}
                     disabled={busy}
                     value={message ?? suggested}
@@ -303,13 +293,11 @@ export function CommitPanel({
                       type="checkbox"
                       checked={confirmDelete}
                       onChange={(e) => confirm(e.target.checked)}
-                    />{' '}
-                    SVN에서 선택한 항목을 삭제합니다
-                  </label>
+                    />{' '}<LocalizedUiText id="ui.delete-selected-items-from-svn"/></label>
                 )}
-                {!chosen.length && <small>커밋할 항목을 선택하세요.</small>}
+                {!chosen.length && <small><LocalizedUiText id="ui.select-items-to-commit"/></small>}
                 {chosen.length > 100 && (
-                  <small>한 번에 100개까지 선택하세요.</small>
+                  <small><LocalizedUiText id="ui.select-up-to-100-at-once"/></small>
                 )}
                 <button
                   className="svn-primary"
@@ -321,24 +309,21 @@ export function CommitPanel({
                     (deletion && !confirmDelete)
                   }
                   onClick={() => run('approve')}
-                >
-                  선택한 {chosen.length}개 SVN 커밋
-                </button>
+                ><LocalizedUiText id="ui.selected"/> {chosen.length}<LocalizedUiText id="ui.svn-commit-items" englishLeadingSpace/></button>
               </>
             )}
           </>
         ))}
       {commit.history.length > 0 && (
         <details>
-          <summary>최근 커밋 이력</summary>
+          <summary><LocalizedUiText id="ui.recent-commit-history"/></summary>
           {commit.history.map((h) => (
             <details key={h.id}>
               <summary>
-                {h.revision ? 'r' + h.revision : '확인 필요'} · {h.author} ·{' '}
-                {new Date(h.at).toLocaleString('ko-KR')} · {h.paths.length}개
-              </summary>
+                {h.revision ? 'r' + h.revision : localizedUi("ui.review-needed")} · {h.author} ·{' '}
+                {new Date(h.at).toLocaleString(language)} · {h.paths.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></summary>
               <p>{h.message}</p>
-              {!!h.skipped && <small>보류 {h.skipped}개</small>}
+              {!!h.skipped && <small><LocalizedUiText id="ui.deferred-2"/> {h.skipped}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></small>}
               {h.paths.map((p) => (
                 <small key={p}>{p}</small>
               ))}

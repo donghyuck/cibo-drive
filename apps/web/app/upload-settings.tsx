@@ -1,7 +1,11 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { useEffect, useState } from 'react';
 import { api, post } from './drive-api';
+import {formatStorageBytes} from './storage-usage';
 
 export function UploadSettings({onSaved}: {onSaved?: (limitMiB:number) => void}) {
+  const {t:localizedUi,label}=useUiLocale();
+
   const [limit, setLimit] = useState('');
   const [max, setMax] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -21,7 +25,7 @@ export function UploadSettings({onSaved}: {onSaved?: (limitMiB:number) => void})
     return () => controller.abort();
   }, []);
   return (
-    <section aria-label="업로드 설정">
+    <section aria-label={localizedUi("ui.upload-settings")}>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -33,7 +37,7 @@ export function UploadSettings({onSaved}: {onSaved?: (limitMiB:number) => void})
             setLimit(String(p.limitMiB));
             onSaved?.(p.limitMiB);
             setMessage(
-              `파일당 업로드 한도를 ${p.limitMiB} MiB로 저장했습니다.`,
+              label(`파일당 업로드 한도를 ${p.limitMiB} MiB로 저장했습니다.`,`Saved the upload limit at ${p.limitMiB} MiB.`),
             );
           } catch (e) {
             setMessage((e as Error).message);
@@ -42,8 +46,7 @@ export function UploadSettings({onSaved}: {onSaved?: (limitMiB:number) => void})
           }
         }}
       >
-        <label>
-          파일당 업로드 한도 (MiB){' '}
+        <label><LocalizedUiText id="ui.file-upload-limit-mib"/>{' '}
           <input
             type="number"
             min={1}
@@ -58,9 +61,10 @@ export function UploadSettings({onSaved}: {onSaved?: (limitMiB:number) => void})
             }}
           />
         </label>
-        <button disabled={!max || busy}>한도 저장</button>
+        {limit&&<small>{label('사용자 화면 표시','Displayed to users')}: {formatStorageBytes(Number(limit)*1024**2,2)}</small>}
+        <button disabled={!max || busy}><LocalizedUiText id="ui.save-limit"/></button>
       </form>
-      {message && <p role="status">{message}</p>}
+      {message && <p role="status"><UiMessage text={message}/></p>}
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { SettingSwitch } from './setting-switch';
 import { useEffect, useRef, useState } from 'react';
 import { Copy, RefreshCw, X } from 'lucide-react';
@@ -18,7 +19,7 @@ function localDate(days: number) {
   date.setDate(date.getDate() + days);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
-const timestamp = (value: string) => new Date(value).toLocaleString('ko-KR');
+const timestamp = (value: string,language:string) => new Date(value).toLocaleString(language);
 
 export function TeamShareDialog({
   file,
@@ -27,6 +28,8 @@ export function TeamShareDialog({
   file: { id: string; name: string };
   close: () => void;
 }) {
+  const {t:localizedUi,language}=useUiLocale();
+
   const dialog = useRef<HTMLDialogElement>(null);
   const [date, setDate] = useState(() => localDate(7));
   const [time, setTime] = useState('23:59');
@@ -87,25 +90,22 @@ export function TeamShareDialog({
     <dialog
       ref={dialog}
       className="ux-dialog team-share"
-      aria-label="외부 공유"
+      aria-label={localizedUi("ui.external-sharing")}
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) close();
       }}
     >
       <header>
-        <h2>외부 공유</h2>
-        <button aria-label="외부 공유 닫기" disabled={busy} onClick={close}>
+        <h2><LocalizedUiText id="ui.external-sharing"/></h2>
+        <button aria-label={localizedUi("ui.close-external-sharing")} disabled={busy} onClick={close}>
           <X size={17} />
         </button>
       </header>
       <strong>{file.name}</strong>
-      <p>
-        링크를 가진 누구나 로그인 없이 추출된 본문을 읽을 수 있습니다. 파일을 교체하거나 휴지통에
-        넣으면 공유가 종료됩니다.
-      </p>
+      <p><LocalizedUiText id="ui.anyone-with-the-link-can-read"/></p>
       {download && /[.]pptx$/i.test(file.name) && (
-        <p>원본에는 숨긴 슬라이드와 발표자 노트도 포함될 수 있습니다.</p>
+        <p><LocalizedUiText id="ui.original-files-may-include-hidden-slides"/></p>
       )}
       <form
         onSubmit={(e) => {
@@ -113,8 +113,7 @@ export function TeamShareDialog({
           void update(create);
         }}
       >
-        <label>
-          만료일{' '}
+        <label><LocalizedUiText id="ui.expiration-date"/>{' '}
           <input
             required
             type="date"
@@ -123,24 +122,21 @@ export function TeamShareDialog({
             onChange={(e) => setDate(e.target.value)}
           />
         </label>
-        <label>
-          만료 시각 <input required type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+        <label><LocalizedUiText id="ui.expiration-time"/> <input required type="time" value={time} onChange={(e) => setTime(e.target.value)} />
         </label>
-        <SettingSwitch label="원본 다운로드 허용" description="공유 링크를 가진 사람이 원본 파일을 내려받을 수 있습니다."
+        <SettingSwitch label={localizedUi("ui.allow-original-download")} description={localizedUi("ui.anyone-with-the-share-link-can")}
             checked={download}
             onChange={(e) => setDownload(e.target.checked)}
         />
-        <button className="primary" disabled={busy}>
-          링크 만들기
-        </button>
+        <button className="primary" disabled={busy}><LocalizedUiText id="ui.create-link"/></button>
       </form>
-      <small>기기 현지 시간 기준으로 선택한 분이 끝날 때까지 유효합니다.</small>
+      <small><LocalizedUiText id="ui.valid-through-the-end-of-the"/></small>
       {issued && (
         <section>
-          <p>이 주소는 지금만 표시됩니다. 창을 닫거나 새 링크를 만들기 전에 복사하세요.</p>
+          <p><LocalizedUiText id="ui.this-url-is-shown-only-now"/></p>
           <div>
             <input
-              aria-label="외부 공유 주소"
+              aria-label={localizedUi("ui.external-share-url")}
               readOnly
               value={issued.url}
               onFocus={(e) => e.target.select()}
@@ -155,48 +151,42 @@ export function TeamShareDialog({
                 }
               }}
             >
-              <Copy size={15} />
-              복사
-            </button>
+              <Copy size={15} /><LocalizedUiText id="ui.copy"/></button>
           </div>
         </section>
       )}
-      {error && <p role="alert">{error}</p>}
-      {message && <span role="status">{message}</span>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
+      {message && <span role="status"><UiMessage text={message}/></span>}
       <header>
-        <h3>공유 링크 및 접근 이력</h3>
-        <button aria-label="접근 이력 새로고침" disabled={busy} onClick={() => void update()}>
+        <h3><LocalizedUiText id="ui.share-links-and-access-history"/></h3>
+        <button aria-label={localizedUi("ui.refresh-access-history")} disabled={busy} onClick={() => void update()}>
           <RefreshCw size={16} />
         </button>
       </header>
-      {!links.length && !error && <p>{busy ? '불러오는 중…' : '생성한 링크가 없습니다.'}</p>}
+      {!links.length && !error && <p>{busy ? localizedUi("ui.loading") : localizedUi("ui.no-share-links-created")}</p>}
       {links.map((link) => (
         <section key={link.id}>
           <header>
             <strong>
-              {{ active: '공유 중', expired: '만료됨', revoked: '취소됨' }[link.status]} ·{' '}
-              {link.allowDownload ? '다운로드 허용' : '열람 전용'}
+              {{ active: localizedUi("ui.sharing"), expired: localizedUi("ui.expired-2"), revoked: localizedUi("ui.revoked") }[link.status]} ·{' '}
+              {link.allowDownload ? localizedUi("ui.download-permitted") : localizedUi("ui.view-only")}
             </strong>
             {link.status === 'active' && (
-              <button disabled={busy} onClick={() => void update(() => revoke(link.id))}>
-                공유 취소
-              </button>
+              <button disabled={busy} onClick={() => void update(() => revoke(link.id))}><LocalizedUiText id="ui.revoke-share"/></button>
             )}
           </header>
           <p>
-            {link.creator} · {timestamp(link.createdAt)} 생성
-            <br />
-            {timestamp(link.expiresAt)} 만료
-          </p>
+            {link.creator} · {timestamp(link.createdAt,language)} <LocalizedUiText id="ui.create-2"/><br />
+            {timestamp(link.expiresAt,language)} <LocalizedUiText id="ui.expired"/></p>
           <details>
-            <summary>접근 이력 · 최근 {link.history.length}건</summary>
-            {!link.history.length && <p>접근 기록이 없습니다.</p>}
+            <summary><LocalizedUiText id="ui.recent-access-history"/> {link.history.length}<LocalizedUiText id="ui.items" englishLeadingSpace/></summary>
+            {!link.history.length && <p><LocalizedUiText id="ui.no-access-records"/></p>}
             {link.history.map((event, index) => (
               <div key={index}>
-                <time dateTime={event.at}>{timestamp(event.at)}</time>
+                <time dateTime={event.at}>{timestamp(event.at,language)}</time>
                 <span>
-                  {event.action === 'view' ? '열람' : '다운로드'} 요청 ·{' '}
-                  {event.allowed ? '허용' : '차단'}
+                  {event.action === 'view' ? localizedUi("ui.view-2") : localizedUi("ui.download")} <LocalizedUiText id="ui.request"/>{' '}
+                  {event.allowed ? localizedUi("ui.allowed") : localizedUi("ui.blocked")}
                 </span>
               </div>
             ))}

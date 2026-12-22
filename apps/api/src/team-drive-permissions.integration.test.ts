@@ -133,7 +133,7 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   };
   const browser=await chromium.launch({channel:'chrome',headless:true});
   t.after(()=>browser.close());
-  const browserContext=await browser.newContext();
+  const browserContext=await browser.newContext({locale:'ko-KR'});
   await browserContext.request.post(origin+'/api/login',{headers:{Origin:origin},data:{credential:'master'}});
   const page=await browserContext.newPage();
   await page.goto(origin);
@@ -299,7 +299,7 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   const {rows:[otherStorage]}=await db.query("INSERT INTO object_storage(display_name,provider,connection_state,owner_space_idntfr) VALUES('두 번째 저장소','naver','active',2) RETURNING storage_id");
   await db.query("INSERT INTO doc_artcl(doc_space_idntfr,storage_id,artcl_nm) VALUES(2,$1,'두 번째 저장소')",[otherStorage.storage_id]);
 
-  const adminContext=await browser.newContext();
+  const adminContext=await browser.newContext({locale:'ko-KR'});
   await adminContext.request.post(origin+'/api/login',{headers:{Origin:origin},data:{credential:'master'}});
   const policyPage=await adminContext.newPage();
   await policyPage.goto(origin);

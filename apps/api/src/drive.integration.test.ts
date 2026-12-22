@@ -1703,7 +1703,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
       headless: true,
     });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage({locale:'ko-KR'});
       let corruptCover = false;
       await page.exposeFunction(
         'getCards',

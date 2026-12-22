@@ -1,8 +1,8 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import { DriveFolderIcon } from './drive-folder-icon';
 import { useEffect, useState } from 'react';
 import { GitBranch } from 'lucide-react';
 import { api, post } from './drive-api';
-import { useDriveLocale } from './drive-language';
 import { SettingSwitch } from './setting-switch';
 import { PluginConnectDialog } from './plugin-directory';
 
@@ -94,7 +94,7 @@ export function GoogleReviewSwitch({
           } else void save(false);
         }}
       />
-      {!confirm && error && <small role="alert">{error}</small>}
+      {!confirm && error && <small role="alert"><UiMessage text={error}/></small>}
       {confirm && (
         <PluginConnectDialog
           title={label('에이전트 검토 허용', 'Allow agent review')}
@@ -112,7 +112,7 @@ export function GoogleReviewSwitch({
               )}
             </p>
           </div>
-          {error && <p role="alert">{error}</p>}
+          {error && <p role="alert"><UiMessage text={error}/></p>}
           <footer className="folder-link-buttons">
             <button type="button" disabled={saving} onClick={close}>
               {label('취소', 'Cancel')}
@@ -197,7 +197,7 @@ export function GoogleReviewSettings({ path }: { path: string }) {
                   )
                 }
               />
-              <button className="commit-access-link" type="button" onClick={()=>setAccess(b)}>SVN 커밋 권한</button>
+              <button className="commit-access-link" type="button" onClick={()=>setAccess(b)}><LocalizedUiText id="ui.svn-commit-permission"/></button>
             </li>
           ))}
         </ul>
@@ -223,6 +223,8 @@ type CommitAccess = {
 export function GoogleCommitAccess({path,root,id,name,close,changed}:{
   path:string;root:string;id:string;name:string;close:()=>void;changed:()=>void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const url=path+'/svn/'+id+'/commit-access?'+new URLSearchParams({root});
   const [data,setData]=useState<CommitAccess>();
   const [enabled,toggle]=useState(false);
@@ -247,24 +249,24 @@ export function GoogleCommitAccess({path,root,id,name,close,changed}:{
       changed();
     }catch(e){fail((e as Error).message);setSaving(false)}
   }
-  return <PluginConnectDialog title="SVN 커밋 권한" icon={<GitBranch size={24}/>} busy={saving} onClose={close}>
+  return <PluginConnectDialog title={localizedUi("ui.svn-commit-permission")} icon={<GitBranch size={24}/>} busy={saving} onClose={close}>
     <div className="google-commit-access">
       <strong>{name}</strong>
       {data && <>
         <small>{[data.address.replace(/\/$/,''),data.directory].filter(Boolean).join('/')}</small>
-        <small>SVN 계정 · {data.author}</small>
-        <SettingSwitch label="이 프로젝트의 SVN 커밋 허용" checked={enabled}
-          description="연결된 폴더와 모든 하위 폴더에 적용됩니다."
+        <small><LocalizedUiText id="ui.svn-account"/> {data.author}</small>
+        <SettingSwitch label={localizedUi("ui.allow-svn-commits-for-this-project")} checked={enabled}
+          description={localizedUi("ui.applies-to-linked-folders-and-all")}
           disabled={saving||!!error} onChange={e=>toggle(e.target.checked)}/>
-        <p>직접 승인한 변경만 내 SVN 계정으로 전송합니다. 에이전트 조회와 SVN에서 받기는 별도로 관리합니다.</p>
+        <p><LocalizedUiText id="ui.only-changes-you-approve-are-sent"/></p>
       </>}
-      {!data&&!error&&<p role="status">SVN 저장소 확인 중…</p>}
-      {error&&<p role="alert">{error}</p>}
+      {!data&&!error&&<p role="status"><LocalizedUiText id="ui.checking-svn-repository"/></p>}
+      {error&&<p role="alert"><UiMessage text={error}/></p>}
       <footer className="folder-link-buttons">
-        <button type="button" disabled={saving} onClick={close}>취소</button>
-        {error?<button type="button" onClick={()=>retry(n=>n+1)}>다시 확인</button>:
+        <button type="button" disabled={saving} onClick={close}><LocalizedUiText id="ui.cancel"/></button>
+        {error?<button type="button" onClick={()=>retry(n=>n+1)}><LocalizedUiText id="ui.check-again"/></button>:
         <button type="button" className="primary" disabled={!data||enabled===data.enabled||saving}
-          onClick={()=>void save()}>{saving?'저장 중…':'권한 저장'}</button>}
+          onClick={()=>void save()}>{saving?localizedUi("ui.saving"):localizedUi("ui.save-permissions")}</button>}
       </footer>
     </div>
   </PluginConnectDialog>

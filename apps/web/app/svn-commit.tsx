@@ -1,3 +1,4 @@
+import { useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from './drive-language';
 import { SyncMeter } from './svn-progress';
 import { useSyncTask } from './svn-sync-task';
 import {
@@ -25,7 +26,6 @@ import {
   X,
 } from 'lucide-react';
 import { api, post } from './drive-api';
-import { useDriveLocale } from './drive-language';
 import { DriveFolderIcon } from './drive-folder-icon';
 import { DocumentIcon } from './document-art';
 import {
@@ -454,6 +454,8 @@ export function SvnFileCommit({
   items: { id: string; name: string; folder: boolean }[];
   row?: boolean;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const m = useContext(scopeContext);
   if (!m?.status?.canPush || m.loading || m.busy) return null;
   const ids = new Set(items.filter((i) => !i.folder).map((i) => i.id));
@@ -469,17 +471,17 @@ export function SvnFileCommit({
   return (
     <>
       {!row && items.length > files.length && (
-        <small>커밋 제외 {items.length - files.length}개</small>
+        <small><LocalizedUiText id="ui.exclude-from-commit"/> {items.length - files.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></small>
       )}
       <button
         type="button"
         className={row ? 'team-svn-commit' : 'svn-primary'}
-        aria-label={row ? items[0].name + ' SVN 커밋' : undefined}
+        aria-label={row ? items[0].name + localizedUi("ui.svn-commit-2") : undefined}
         disabled={files.length > 100}
         title={
           files.length > 100
-            ? '최대 100개까지 선택하세요.'
-            : '선택한 파일의 커밋 검토'
+            ? localizedUi("ui.select-up-to-100-items")
+            : localizedUi("ui.review-commit-for-selected-files")
         }
         onClick={(e) => {
           e.stopPropagation();
@@ -487,7 +489,7 @@ export function SvnFileCommit({
         }}
       >
         <ArrowUp size={14} />
-        {row ? '커밋' : 'SVN 커밋 ' + files.length + '개'}
+        {row ? localizedUi("ui.commit") : localizedUi("ui.svn-commit-3") + files.length + localizedUi("ui.items-2")}
       </button>
     </>
   );
@@ -624,9 +626,7 @@ export function SvnBar({ compact = false }: { compact?: boolean }) {
         )}
       </div>
       {status && !status.canPush && (
-        <small>
-          커밋 사용 불가 · SVN 연결 설정의 커밋 권한과 본인 계정을 확인하세요.
-        </small>
+        <small><LocalizedUiText id="ui.commit-unavailable-check-commit-permission-and"/></small>
       )}
       {m.notice && !m.opened && <small aria-live="polite">{m.notice}</small>}
     </section>
@@ -876,10 +876,7 @@ function ReviewDialog({ m }: { m: Model }) {
             </div>
           )}
           {send && m.fileIds && (
-            <p className="svn-hint">
-              선택한 파일만 검토합니다. 커밋 내용을 확인한 후 승인하면 SVN에
-              반영됩니다.
-            </p>
+            <p className="svn-hint"><LocalizedUiText id="ui.review-selected-files-only-approve-reviewed"/></p>
           )}
           {send && (
             <div className="svn-options">

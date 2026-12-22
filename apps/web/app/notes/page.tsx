@@ -1,4 +1,5 @@
 'use client';
+import { UiMessage, UiText as LocalizedUiText } from '../drive-language';
 
 import {useEffect,useState} from 'react';
 import {api,filePreviewUrl} from '../drive-api';
@@ -17,8 +18,8 @@ export default function NotePage() {
   },[]);
   return <main className="document-note-page">
     <a href="/">Cibo Drive</a>
-    {error?<p role="alert">{error}</p>:!note?<p role="status">문서 노트를 불러오는 중…</p>:
-      <article><p>{note.fileName} · 문서 노트</p><h1>{note.title}</h1>
-        <NoteContent note={note}/><p><a href={filePreviewUrl(note.fileId)}>문서 열기</a></p></article>}
+    {error?<p role="alert"><UiMessage text={error}/></p>:!note?<p role="status"><LocalizedUiText id="ui.loading-document-notes"/></p>:
+      <article><p>{note.fileName} <LocalizedUiText id="ui.document-notes-2"/></p><h1>{note.title}</h1>
+        <NoteContent note={note}/><p><a href={filePreviewUrl(note.fileId)}><LocalizedUiText id="ui.open-document"/></a></p></article>}
   </main>;
 }

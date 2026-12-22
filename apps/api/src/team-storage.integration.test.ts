@@ -157,7 +157,7 @@ test(
     const browser = await chromium.launch({ channel: 'chrome' });
     closeBrowser = () => browser.close();
     async function signIn(subject: string) {
-      const context = await browser.newContext();
+      const context = await browser.newContext({locale:'ko-KR'});
       assert.equal(
         (
           await context.request.post(origin + '/api/login', {

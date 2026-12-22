@@ -109,8 +109,7 @@ test('read-only SVN status, nested badges, tabs and safe selection', async (t) =
   app.use(express.static('apps/web/out'));
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
-  const page = await browser.newPage({
-    viewport: { width: 1320, height: 860 },
+  const page = await browser.newPage({locale:'ko-KR',viewport: { width: 1320, height: 860 },
   });
   page.setDefaultTimeout(5500);
   const login = await page.request.post(origin + '/api/login', {

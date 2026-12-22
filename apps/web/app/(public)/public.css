@@ -155,3 +155,38 @@ a.archive-primary:hover { background: #094f3c; }
   .archive-about .archive-intro { width: 100%; padding-block-start: min(56vw, 220px); }
   .archive-about .archive-index section { grid-template-columns: 1fr; }
 }
+
+.public-site:has(.archive-about) {display:flex;flex-direction:column;min-height:100dvh;background:linear-gradient(110deg,#0a0b0de0,#11131999 65%,#0a0b0d99),url('../workspace-net-connect.webp') center / cover fixed no-repeat;color:#f5f5f1}
+.public-site:has(.archive-about) .archive-rail {position:relative;min-height:0;display:flex;align-items:center;flex-wrap:wrap;gap:16px;padding:12px 22px;border:0}
+.public-site:has(.archive-about) .public-brand {flex-direction:row;align-items:center;font-size:20px;color:#f5f5f1}
+.public-site:has(.archive-about) .public-brand img {width:28px;height:28px;border-radius:6px}
+.public-site:has(.archive-about) .archive-navigation {display:flex;gap:16px;margin:0 0 0 auto;padding:0;border:0;flex-wrap:wrap}
+.public-site:has(.archive-about) .archive-navigation a {color:#eee;min-height:34px}
+.public-site:has(.archive-about) main.public-document {background:transparent;flex:1;width:min(1120px,100%);margin-inline:auto}
+.public-site:has(.archive-about) .archive-about .archive-hero {background:transparent;min-height:0}
+.public-site:has(.archive-about) .archive-about .archive-hero::before {display:none}
+.public-site:has(.archive-about) .archive-intro {width:100%;max-width:100%;padding:48px 24px 28px;text-align:center}
+.public-site:has(.archive-about) .archive-intro p {margin-inline:auto;color:#eee}
+.public-site:has(.archive-about) .archive-actions {justify-content:center}
+.public-site:has(.archive-about) .archive-index {background:var(--surface);color:var(--ink);border-radius:16px;padding:4px 24px 16px;margin:10px 24px 32px}
+.public-site:has(.archive-about) .archive-index section:first-child {border-top:0}
+.archive-rail .language-selector {margin-top:10px;max-width:100%;}
+.public-site:has(.archive-about) .archive-rail .language-selector {margin-top:0;}
+@media (max-width:660px){.public-site:has(.archive-about) .archive-rail {padding:12px 16px;gap:10px}.public-site:has(.archive-about) .archive-navigation {order:3;width:100%;margin:0;gap:10px}.public-site:has(.archive-about) .archive-intro {padding:28px 18px}.public-site:has(.archive-about) .archive-index {margin:8px 14px 24px;padding:8px 18px}}
+
+/* Public navigation uses padded hit areas in both the reading and full-background layouts. */
+.archive-navigation a {
+  padding: 8px 12px;
+  border-radius: 8px;
+  min-height: 40px;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.archive-navigation a:hover {background:var(--hover);color:var(--ink);text-decoration:none;}
+.archive-navigation a[aria-current] {background:var(--active);text-decoration:none;}
+.public-brand {padding:6px 8px;border-radius:10px;}
+.public-site:has(.archive-about) .archive-navigation a {padding:7px 12px;min-height:36px;}
+.public-site:has(.archive-about) .archive-navigation a:is(:hover,[aria-current]) {background:#ffffff22;color:#fff;}
+.public-site:has(.archive-about) .public-brand:hover {background:#ffffff18;color:#fff;}
+@media(prefers-reduced-motion:reduce){.archive-navigation a{transition:none}}
+@media(min-width:851px){.public-site:not(:has(.archive-about)){grid-template-columns:clamp(200px,16vw,236px) minmax(0,1fr)}}
+html[lang="en"] .archive-about .archive-intro h1 {letter-spacing:-.04em;font-size:clamp(34px,4.1vw,64px)}

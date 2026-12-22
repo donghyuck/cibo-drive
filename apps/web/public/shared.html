@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -9,7 +9,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'"
     />
-    <title>공유 문서 · Cibo Drive</title>
+    <title>Shared document · Cibo Drive</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -64,6 +64,7 @@
       button:disabled {
         opacity: 0.45;
       }
+      select {font: inherit;color:inherit;background:light-dark(white,#202226);border:1px solid light-dark(#9ba7b5,#515865);border-radius:8px;padding:6px 10px;}
       [hidden] {
         display: none;
       }
@@ -73,17 +74,18 @@
   <body>
     <header>
       <strong>Cibo Drive</strong>
+      <select id="language" aria-label="Display language"><option value="en" lang="en">English</option><option value="ko" lang="ko">한국어</option></select>
       <form hidden method="post" action="/api/shared/download">
-        <input type="hidden" name="token" /><button>원본 다운로드</button>
+        <input type="hidden" name="token" /><button>Download original</button>
       </form>
     </header>
-    <p id="status" role="status">공유 링크를 확인하고 있습니다.</p>
+    <p id="status" role="status">Checking the shared link.</p>
     <main hidden>
       <h1></h1>
       <p id="description"></p>
       <article></article>
-      <nav aria-label="본문 이동">
-        <button id="prev">이전 구간</button><button id="next">다음 구간</button>
+      <nav aria-label="Document navigation">
+        <button id="prev">Previous section</button><button id="next">Next section</button>
       </nav>
     </main>
   </body>

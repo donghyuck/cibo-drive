@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import {MyboxConnect,MyboxPermissions,MyboxIcon} from './mybox';
 import {PersonalGitLab} from './personal-gitlab';
 import {DriveLabelScope,LabelButton,FolderLabelMenu,LabelDetails,LabelMarks,CurrentLabels} from './drive-labels';
@@ -15,7 +16,6 @@ import { DocumentArt, DocumentIcon } from './document-art';
 import { ArrowLeft, ArrowUpRight, ChevronRight, Cloud, FolderPlus, Plus, Search, Eye, Trash2, X } from 'lucide-react';
 import { useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, apiResponse, filePreviewUrl, post, uploadFile } from './drive-api';
-import { useDriveLocale } from './drive-language';
 import {PersonalRowMenu} from './personal-row-menu';
 import {PersonalFileChange} from './personal-file-change';
 import {PersonalDocumentPreview} from './personal-document-preview';
@@ -175,7 +175,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
         : notice === 'denied' ? label('OneDrive 연결을 취소했습니다.', 'OneDrive connection canceled.')
           : label('OneDrive 연결에 실패했습니다. 다시 시도하세요.', 'Could not connect OneDrive. Try again.')}
     </p>}
-    {error && !driveDialog && <p role="alert">{error}</p>}
+    {error && !driveDialog && <p role="alert"><UiMessage text={error}/></p>}
     {driveDialog==='mybox'?<MyboxConnect replace={replacing} close={()=>{setDriveDialog(undefined);setReplacing(undefined)}} connected={entry=>{
       setDriveDialog(undefined);
       setCatalog(c=>c&&({...c,connections:[...c.connections.filter(x=>x.id!==replacing?.id),entry]}));
@@ -186,7 +186,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
       <p><a href={driveDialog==='google'?'https://drive.google.com/':'https://onedrive.live.com/'} target="_blank" rel="noopener noreferrer">{label(providerName(driveDialog)+' 계정 열기', 'Open '+providerName(driveDialog))} ↗</a></p>
       {driveDialog==='google'&&<label className="google-connect-write"><input type="checkbox" disabled={busy} checked={syncOnConnect} onChange={e=>setSyncOnConnect(e.target.checked)}/>{label('파일 업로드·폴더 생성 및 SVN 동기화 쓰기 권한 요청','Request write access for uploads, folder creation and SVN sync')}</label>}
       <p>{driveDialog==='google'&&syncOnConnect?label('Google Drive 전체 읽기·쓰기 권한을 한 번에 요청합니다. 동기화는 폴더 연결 후 선택한 작업을 확인할 때만 실행됩니다.','Request read and write access to your entire Google Drive together. Sync runs only when you confirm selected actions.'):driveDialog==='google'?label('Google에서 드라이브 전체 읽기 권한을 요청합니다. 폴더 선택 후 Cibo Drive에는 선택한 폴더와 하위 항목만 표시됩니다. 파일을 수정하지 않습니다.','Google requests read access to your entire Drive. After setup Cibo shows only the selected folder and its contents. Files are not modified.'):label('Microsoft에 로그인한 뒤 Cibo Drive에서 사용할 폴더를 선택하세요.', 'Sign in to Microsoft, then choose the folders to use in Cibo Drive.')}</p>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
       <button type="button" className="plugin-connect-primary preview-primary" disabled={busy} onClick={() => connectDrive(driveDialog)}>
         {busy ? <PluginConnectionProgress>{label('로그인 화면을 여는 중…', 'Opening sign-in…')}</PluginConnectionProgress>
           : label('연결', 'Connect')}
@@ -279,7 +279,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
           </button>
         )}
       </WorkspaceHero>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
       {mode === 'personal' && !error && !catalog && <p role="status">{label('연결 목록을 불러오는 중…','Loading connections…')}</p>}
       {mode === 'personal' && catalog && !active && (
         catalog.connections.length ? <ul className="personal-list">
@@ -302,6 +302,8 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
 function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }: {
   accountId:string; initialRoot?:string; connection: Connection; onBack: () => void; onChange: (connection: Connection) => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const { label } = useDriveLocale();
   const [folder, setFolder] = useState<string>();
   const [ancestors,setAncestors]=useState<DriveRoot[]>([]);
@@ -552,7 +554,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
         setUploadProgress(undefined);
       }, async file => {
         if (file.size > 16 * 1024 ** 2)
-          throw new Error(label('파일당 최대 16 MiB까지 올릴 수 있습니다.', 'Files can be up to 16 MiB.'));
+          throw new Error(label(`파일당 최대 약 ${fileSize(16*1024**2)}까지 올릴 수 있습니다.`, `Files can be up to approx. ${fileSize(16*1024**2)}.`));
         const query = new URLSearchParams({name:file.name, folder:destination.folder, root:destination.root});
         const uploaded = await uploadFile(path + '/upload?' + query, file, setUploadProgress);
         if (uploaded?.immediatelySearchable === false)
@@ -715,17 +717,17 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           {root && <button type="button" disabled={busy} onClick={() => { changeFolder(); setAdding(false); }}>
             {label('취소','Cancel')}
           </button>}
-        </> : selected.length ? <div className="personal-bulk-actions" role="group" aria-label="선택한 항목 작업">
-        {selected.length===1 && <button disabled={busy} onClick={e=>openItem(selected[0],e.currentTarget)}><Eye size={16}/>{selected[0].folder?'폴더 열기':'미리보기'}</button>}
+        </> : selected.length ? <div className="personal-bulk-actions" role="group" aria-label={localizedUi("ui.selected-item-actions")}>
+        {selected.length===1 && <button disabled={busy} onClick={e=>openItem(selected[0],e.currentTarget)}><Eye size={16}/>{selected[0].folder?localizedUi("ui.open-folder-2"):localizedUi("ui.preview")}</button>}
         <LabelButton items={selected}/>
         {selectedId && selected.every(i=>!i.folder) && <>
-          <button disabled={busy} onClick={()=>void navigator.clipboard.writeText(selected.map(i=>new URL(fileUrl(path,selectedId,i.id,'open'),location.origin).href).join('\n')).then(()=>notify({message:'링크를 복사했습니다.'})).catch(()=>setError('링크를 복사할 수 없습니다.'))}>링크 복사</button>
-          {!google&&(selected.length===1?<a href={fileUrl(path,selectedId,selected[0].id,'download')} download={selected[0].name}>다운로드</a>:
-            <button disabled={busy} onClick={()=>void run(()=>downloadZip(selected.map(i=>({name:i.name,path:fileUrl(path,selectedId,i.id,'download').slice('/api/'.length)})),'개인 문서.zip'))}>ZIP 다운로드</button>)}
+          <button disabled={busy} onClick={()=>void navigator.clipboard.writeText(selected.map(i=>new URL(fileUrl(path,selectedId,i.id,'open'),location.origin).href).join('\n')).then(()=>notify({message:'링크를 복사했습니다.'})).catch(()=>setError('링크를 복사할 수 없습니다.'))}><LocalizedUiText id="ui.copy-link"/></button>
+          {!google&&(selected.length===1?<a href={fileUrl(path,selectedId,selected[0].id,'download')} download={selected[0].name}><LocalizedUiText id="ui.download"/></a>:
+            <button disabled={busy} onClick={()=>void run(()=>downloadZip(selected.map(i=>({name:i.name,path:fileUrl(path,selectedId,i.id,'download').slice('/api/'.length)})),'개인 문서.zip'))}><LocalizedUiText id="ui.download-zip-2"/></button>)}
         </>}
         {tab==='files' && permissions?.permissions?.canEditFiles && selected.every(i=>!i.folder && i.trashVersion && (!google||i.canRename)) && <>
-          {selected.length===1 && <button disabled={busy} onClick={()=>setFileChange('name')}>이름 변경</button>}
-          {!google&&<button disabled={busy} onClick={()=>setFileChange('move')}>이동</button>}
+          {selected.length===1 && <button disabled={busy} onClick={()=>setFileChange('name')}><LocalizedUiText id="ui.rename"/></button>}
+          {!google&&<button disabled={busy} onClick={()=>setFileChange('move')}><LocalizedUiText id="ui.move"/></button>}
         </>}
         {canChooseItems && selected.every(item=>item.trashVersion && (!google||item.canTrash)) && <>
         <button type="button" disabled={busy || !checked.size} onClick={()=>openTrash()}>
@@ -733,9 +735,9 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
         </button>
         </>}
         {!!commitIds.length && <>
-          {selected.length>commitIds.length&&<small>커밋 제외 {selected.length-commitIds.length}개</small>}
-          {commitIds.length>100&&<small>최대 100개까지 선택하세요.</small>}
-          <button type="button" className="svn-primary" disabled={busy||loading||commitIds.length>100} onClick={()=>svn.requestCommit(commitIds)}>SVN 커밋 {commitIds.length}개</button>
+          {selected.length>commitIds.length&&<small><LocalizedUiText id="ui.exclude-from-commit"/> {selected.length-commitIds.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></small>}
+          {commitIds.length>100&&<small><LocalizedUiText id="ui.select-up-to-100-items"/></small>}
+          <button type="button" className="svn-primary" disabled={busy||loading||commitIds.length>100} onClick={()=>svn.requestCommit(commitIds)}><LocalizedUiText id="ui.svn-commit"/> {commitIds.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></button>
         </>}
         {checked.size > 0 && <button type="button" disabled={busy} onClick={() => setChecked(new Set())}>{label('선택 해제','Clear selection')}</button>}
 
@@ -746,8 +748,8 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           onChange={v=>{setQuery(v);setChecked(new Set())}} expanded={scopeOpen} toggle={()=>setScopeOpen(v=>!v)} count={Number(rootSearch)+Number(!!formatFilter)}/>}
         </div>
         {!selecting&&scopeOpen&&!selected.length&&<div className="drive-filter-fields">
-          {!google && tab==='files' && <select className="form-select drive-search-scope" aria-label="파일 검색 범위" value={rootSearch?'root':'folder'} onChange={event=>{setRootSearch(event.target.value==='root');setFormatFilter('');setChecked(new Set())}}>
-            <option value="folder">현재 폴더</option><option value="root">연결된 폴더 전체</option></select>}
+          {!google && tab==='files' && <select className="form-select drive-search-scope" aria-label={localizedUi("ui.file-search-scope")} value={rootSearch?'root':'folder'} onChange={event=>{setRootSearch(event.target.value==='root');setFormatFilter('');setChecked(new Set())}}>
+            <option value="folder"><LocalizedUiText id="ui.current-folder"/></option><option value="root"><LocalizedUiText id="ui.all-linked-folders"/></option></select>}
           <select className="form-select" aria-label={label('파일 형식','File format')} value={formatFilter} onChange={e=>setFormatFilter(e.target.value)}>
             <option value="">{label('모든 형식','All formats')}</option>
             {[...new Set([...formats,...(formatFilter?[formatFilter]:[])])].map(f=><option key={f}>{f}</option>)}
@@ -772,8 +774,8 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
       </div>}
       {fileDrop.active && <FileDropNotice>{label('이 폴더에 파일 놓기','Drop files in this folder')}</FileDropNotice>}
       {selecting && <p className="personal-muted">{label('이 폴더와 하위 항목을 Cibo Drive에서 사용할 수 있습니다.', 'Cibo Drive can access this folder and its descendants.')}</p>}
-      {error && <p role="alert">{error}</p>}
-      {remoteKey && (remote?.key!==remoteKey?<p role="status">{vendor} 검색 중…</p>:remote.warning && <p role="alert">{remote.warning}</p>)}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
+      {remoteKey && (remote?.key!==remoteKey?<p role="status">{vendor} <LocalizedUiText id="ui.searching"/></p>:remote.warning && <p role="alert">{remote.warning}</p>)}
       {uploadWarning && <p role="status">{uploadWarning}</p>}
       {loading && previewRows && <small aria-live="polite">{label('최근 목록 표시 중 · 변경 확인 중…','Showing recent listing · Checking for changes…')}</small>}
       {loading && !previewRows && <ContentSkeleton layout={layout} label={label('폴더를 불러오는 중…', 'Loading folder…')}/>}
@@ -791,7 +793,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           {!selecting && selectedId && layout==='list' && shown.length>0 ? <FileTable team personalListing writable={false} sortKey={sortKey} descending={descending} sort={sort}
             rows={shown.map(item=>({...item,registered_at:item.createdAt}))} thumbnailSrc={item=>item.folder||google||mybox||previewRows?undefined:fileUrl(path,selectedId,item.id,'thumbnail')}
             rowProps={item=>({'data-catalog-selected':checked.has(item.id)||undefined} as React.HTMLAttributes<HTMLElement>)}
-            selection={item=>checkbox(item)} selectAll={<input type="checkbox" aria-label="모두 선택" checked={!!selectable.length && selected.length===selectable.length}
+            selection={item=>checkbox(item)} selectAll={<input type="checkbox" aria-label={localizedUi("ui.select-all")} checked={!!selectable.length && selected.length===selectable.length}
               ref={el=>{if(el)el.indeterminate=selected.length>0&&selected.length<selectable.length}} onChange={e=>{setSelectedFile(undefined);setChecked(new Set(e.target.checked?selectable.map(i=>i.id):[]))}}/>}
             open={(item,body)=>{const commitButton=!loading&&svn.commitButton(item);return <><button disabled={loading||item.available===false} aria-label={item.name} aria-description={item.svnLinked?label('SVN 연결됨','Connected to SVN'):undefined} title={item.svnLinked?item.name+' · SVN':item.name} onClick={e=>openItem(item,e.currentTarget)}>{body}</button>{commitButton||(!loading&&svn.target?.binding&&svn.badge(item))}</>}}
             actions={itemMenu}/>
@@ -828,7 +830,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           location={tab === 'recent' ? recent.find(item => item.id === inspected.id)?.path.join(' / ') : (remoteKey && root?[root.name]:currentPath).join(' / ')}
           onClose={() => { setDetailsOpen(false);setSelectedFile(undefined); lastRow.current?.focus(); }} />}
         {detailsOpen && (!inspected || inspected.folder) && <PreviewDetailsPanel onClose={()=>setDetailsOpen(false)}>
-          <h3>{inspected?.name || (selected.length?selected.length+'개 선택됨':result?.current.name)}</h3>
+          <h3>{inspected?.name || (selected.length?selected.length+localizedUi("ui.selected-2"):result?.current.name)}</h3>
           <LabelDetails items={inspected?[inspected]:selected}/>{inspected?.folder && <p>{currentPath.join(' / ')}</p>}
         </PreviewDetailsPanel>}
       </div>}
@@ -1105,7 +1107,7 @@ function StorageSearch() {
         !result.results.some(hit=>hit.href.startsWith('/api/personal-drives/'))
         ? label('팀 문서 결과 표시됨 · 개인 드라이브 확인 중', 'Team results shown · checking personal drives')
         : label('저장소를 검색하는 중…', 'Searching storage…')}</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
       {(error || !!result?.failures.length) && !busy && <button type="button" onClick={()=>void submit(undefined,true)}>{label('다시 시도','Try again')}</button>}
       {result?.failures.map(({ source, reason }, index) => <p key={source + index} role="status">{source} · {reason}</p>)}
       {result && !busy && !result.results.length && <p>{label('검색 결과가 없습니다.', 'No results.')}</p>}

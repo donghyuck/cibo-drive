@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {createPortal} from 'react-dom';
 import { LoadingStatus } from './loading-status';
 import { ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
@@ -66,6 +67,8 @@ export function EpubReader({
   outlineTarget?: HTMLElement | null;
   singlePage?: boolean;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const path = 'files/' + encodeURIComponent(fileId);
   const [book, setBook] = useState<Contents | null>(null),
     [index, setIndex] = useState(0);
@@ -274,9 +277,9 @@ export function EpubReader({
     setIndex(i);
     if (book) saveReading(book.revision, book.chapters[i].number);
   }
-  if (error) return <p role="alert">{error}</p>;
+  if (error) return <p role="alert"><UiMessage text={error}/></p>;
   if (!book || book.status === 'processing')
-    return <LoadingStatus preview>책의 목차와 본문을 준비하고 있습니다.</LoadingStatus>;
+    return <LoadingStatus preview><LocalizedUiText id="ui.preparing-the-book-s-contents-and"/></LoadingStatus>;
   if (book.status === 'failed')
     return (
       <div>
@@ -292,15 +295,13 @@ export function EpubReader({
                 setError((e as Error).message);
               }
             }}
-          >
-            다시 추출
-          </button>
+          ><LocalizedUiText id="ui.extract-again"/></button>
         )}
       </div>
     );
   if (!chapter)
     return (
-      <p>읽을 수 있는 텍스트가 없습니다. 원본을 전자책 리더에서 확인하세요.</p>
+      <p><LocalizedUiText id="ui.no-readable-text-open-the-original"/></p>
     );
   function turn(direction: number) {
     if (!book || !chapter || !text || !flow.current) return;
@@ -316,28 +317,24 @@ export function EpubReader({
   const atEnd = !text || (index === book.chapters.length - 1 && pages.first + pages.visible >= pages.count);
   const preferences=(<div className="reader-preferences">
           <button
-            aria-label="어두운 배경"
+            aria-label={localizedUi("ui.dark-background")}
             aria-pressed={night}
-            title="읽기 배경 전환"
+            title={localizedUi("ui.switch-reading-background")}
             onClick={toggleTheme}
           >
             {night ? <Moon size={17} /> : <Sun size={17} />}
           </button>
-          <div className="ebook-size" role="group" aria-label="본문 글자 크기">
+          <div className="ebook-size" role="group" aria-label={localizedUi("ui.text-size")}>
             <button
-              aria-label="글자 작게"
+              aria-label={localizedUi("ui.smaller-text")}
               disabled={fontSize <= 16}
               onClick={() => resize(fontSize - 2)}
-            >
-              가−
-            </button>
+            ><LocalizedUiText id="ui.a"/></button>
             <button
-              aria-label="글자 크게"
+              aria-label={localizedUi("ui.larger-text")}
               disabled={fontSize >= 26}
               onClick={() => resize(fontSize + 2)}
-            >
-              가＋
-            </button>
+            ><LocalizedUiText id="ui.a-2"/></button>
           </div>
         </div>);
   return (
@@ -361,10 +358,10 @@ export function EpubReader({
       }}
     >
       <div className="ebook-controls">
-        {book.chapters.length>0 && <ReaderOutline label="챕터 목차" target={outlineTarget}>
+        {book.chapters.length>0 && <ReaderOutline label={localizedUi("ui.chapter-contents")} target={outlineTarget}>
           {book.chapters.map((ch,i)=><button type="button" key={ch.number} aria-current={i===index?'location':undefined}
             onClick={()=>go(i)}><span>{ch.tocPath?.join(' › ')||ch.title}</span>
-            <small>{ch.title!=='구간 '+ch.number?'구간 '+ch.number:''}</small></button>)}
+            <small>{ch.title!=='구간 '+ch.number?localizedUi("ui.section-2")+ch.number:''}</small></button>)}
         </ReaderOutline>}
         <span className="current-chapter">{chapter.title}</span>
         {singlePage && outlineTarget ? createPortal(preferences,outlineTarget) : preferences}
@@ -374,7 +371,7 @@ export function EpubReader({
         ref={stage}
         tabIndex={0}
         role="region"
-        aria-label="책 본문"
+        aria-label={localizedUi("ui.book-text")}
         onTouchStart={(e) => {
           touch.current =
             e.touches.length === 1
@@ -401,7 +398,7 @@ export function EpubReader({
       >
         <div className="book-sheet">
           {text === null ? (
-            <LoadingStatus preview>챕터를 불러오는 중…</LoadingStatus>
+            <LoadingStatus preview><LocalizedUiText id="ui.loading-chapter"/></LoadingStatus>
           ) : (
             <div className="book-clip">
               <article
@@ -413,7 +410,7 @@ export function EpubReader({
                 }}
               >
                 <header className="book-opening">
-                  <small>{chapter.title !== '구간 '+chapter.number ? '구간 '+chapter.number : ''}</small>
+                  <small>{chapter.title !== '구간 '+chapter.number ? localizedUi("ui.section-2")+chapter.number : ''}</small>
                   <h3>{chapter.title}</h3>
                 </header>
                 {text.map((part, i) => (
@@ -442,29 +439,26 @@ export function EpubReader({
           )}
         </div>
         {singlePage && <>
-          <button type="button" className="ebook-edge ebook-edge-prev" aria-label="이전 페이지"
+          <button type="button" className="ebook-edge ebook-edge-prev" aria-label={localizedUi("ui.previous-page")}
             disabled={atStart} onClick={()=>turn(-1)}><ChevronLeft aria-hidden="true" /></button>
-          <button type="button" className="ebook-edge ebook-edge-next" aria-label="다음 페이지"
+          <button type="button" className="ebook-edge ebook-edge-next" aria-label={localizedUi("ui.next-page")}
             disabled={atEnd} onClick={()=>turn(1)}><ChevronRight aria-hidden="true" /></button>
         </>}
       </div>
-      <nav className="ebook-turn" aria-label="전자책 본문 이동">
+      <nav className="ebook-turn" aria-label={localizedUi("ui.ebook-navigation")}>
         <button
           disabled={atStart}
           onClick={() => turn(-1)}
         >
-          <ChevronLeft size={16} aria-hidden="true" /> 이전
-        </button>
-        <span role="status">
-          구간 {index + 1} / {book.chapters.length}
+          <ChevronLeft size={16} aria-hidden="true" /> <LocalizedUiText id="ui.previous"/></button>
+        <span role="status"><LocalizedUiText id="ui.section"/> {index + 1} / {book.chapters.length}
           {text &&
-            ` · 현재 구간 ${pages.first + 1}${pages.visible === 2 && pages.first + 1 < pages.count ? '–' + Math.min(pages.first + 2, pages.count) : ''} / ${pages.count}쪽`}
+            localizedUi("ui.section-0-1-2-pages", pages.first + 1, pages.visible === 2 && pages.first + 1 < pages.count ? '–' + Math.min(pages.first + 2, pages.count) : '', pages.count)}
         </span>
         <button
           disabled={atEnd}
           onClick={() => turn(1)}
-        >
-          다음 <ChevronRight size={16} aria-hidden="true" />
+        ><LocalizedUiText id="ui.next"/> <ChevronRight size={16} aria-hidden="true" />
         </button>
       </nav>
     </section>

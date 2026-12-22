@@ -1,3 +1,4 @@
+import { UiMessage, useDriveLocale as useUiLocale, UiText as LocalizedUiText } from './drive-language';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './drive-api';
 
@@ -6,6 +7,8 @@ type Place={id:string;name:string;folder:boolean};
 type Listing={entries:Place[];cursor:string|null};
 
 export function PersonalFileChange({mode,items,path,root,close,changed}:{mode:'name'|'move';items:Item[];path:string;root:Place;close:()=>void;changed:(ids:string[],message?:string)=>void}){
+  const {t:localizedUi}=useUiLocale();
+
   const dialog=useRef<HTMLDialogElement>(null);
   const [name,setName]=useState(items[0].name);
   const [trail,setTrail]=useState([root]);
@@ -39,18 +42,18 @@ export function PersonalFileChange({mode,items,path,root,close,changed}:{mode:'n
     }
     finally{setBusy(false)}
   }
-  return <dialog ref={dialog} className="ux-dialog" aria-label={mode==='name'?'이름 변경':'파일 이동'} onCancel={e=>{e.preventDefault();if(!busy)close()}}>
-    <form onSubmit={e=>{e.preventDefault();void submit()}}><h2>{mode==='name'?'이름 변경':'파일 이동'}</h2>
-      {mode==='name'?<label>파일 이름<input autoFocus value={name} required maxLength={200} onChange={e=>setName(e.target.value)}/></label>:
+  return <dialog ref={dialog} className="ux-dialog" aria-label={mode==='name'?localizedUi("ui.rename"):localizedUi("ui.move-file")} onCancel={e=>{e.preventDefault();if(!busy)close()}}>
+    <form onSubmit={e=>{e.preventDefault();void submit()}}><h2>{mode==='name'?localizedUi("ui.rename"):localizedUi("ui.move-file")}</h2>
+      {mode==='name'?<label><LocalizedUiText id="ui.filename"/><input autoFocus value={name} required maxLength={200} onChange={e=>setName(e.target.value)}/></label>:
         <><p>{trail.map(i=>i.name).join(' / ')}</p>
-          {trail.length>1 && <button type="button" disabled={busy} onClick={()=>setTrail(trail.slice(0,-1))}>상위 폴더</button>}
+          {trail.length>1 && <button type="button" disabled={busy} onClick={()=>setTrail(trail.slice(0,-1))}><LocalizedUiText id="ui.parent-folder"/></button>}
           {listing?.entries.filter(i=>i.folder).map(i=><button type="button" disabled={busy} key={i.id} onClick={()=>setTrail([...trail,i])}>{i.name}</button>)}
           {listing?.cursor && <button type="button" disabled={busy} onClick={async()=>{
             setBusy(true);try{const next:Listing=await api(folderUrl(listing.cursor!));setListing({entries:[...listing.entries,...next.entries],cursor:next.cursor})}catch(e){setError((e as Error).message)}finally{setBusy(false)}
-          }}>더 불러오기</button>}</>}
-      {error && <p role="alert">{error}</p>}
-      <footer><button type="button" disabled={busy} onClick={close}>닫기</button>
-        <button disabled={busy || (mode==='move'?!listing:!name.trim())}>{mode==='move'?'여기로 이동':'이름 저장'}</button></footer>
+          }}><LocalizedUiText id="ui.load-more"/></button>}</>}
+      {error && <p role="alert"><UiMessage text={error}/></p>}
+      <footer><button type="button" disabled={busy} onClick={close}><LocalizedUiText id="ui.close"/></button>
+        <button disabled={busy || (mode==='move'?!listing:!name.trim())}>{mode==='move'?localizedUi("ui.move-here"):localizedUi("ui.save-name")}</button></footer>
     </form>
   </dialog>;
 }

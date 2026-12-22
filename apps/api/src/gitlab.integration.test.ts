@@ -78,8 +78,8 @@ app.use('/api',driveRouter({...storage,db,origin,serverEnv:env,clientId:'test',m
     app.use(express.static('apps/web/out'));
     const browser = await chromium.launch({ channel: 'chrome' });
     t.after(() => browser.close());
-    const owner = await browser.newContext(),
-      other = await browser.newContext();
+    const owner = await browser.newContext({locale:'ko-KR'}),
+      other = await browser.newContext({locale:'ko-KR'});
     const headers = { Origin: origin };
     for (const [context, subject] of [
       [owner, 'owner'],

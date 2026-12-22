@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from 'react';
+import { useState, type DragEvent,type ReactNode } from 'react';
 import { Upload } from 'lucide-react';
 
 export function useFileDrop(enabled: boolean, onFiles: (files: File[]) => void) {
@@ -26,7 +26,7 @@ export function useFileDrop(enabled: boolean, onFiles: (files: File[]) => void) 
   };
 }
 
-export function FileDropNotice({ children }: { children: string }) {
+export function FileDropNotice({ children }: { children: ReactNode }) {
   return <div className="upload-zone" data-dragging role="status">
     <Upload size={17} aria-hidden="true"/><span>{children}</span>
   </div>;

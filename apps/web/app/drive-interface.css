@@ -1597,3 +1597,11 @@ dialog.preview::backdrop {
 }
 .personal-file-list[data-layout="grid"] .personal-file-checkbox:empty { display: none; }
 .personal-trash-targets { max-height: 40dvh; overflow: auto; overflow-wrap: anywhere; }
+
+.language-selector {min-width:0;padding:5px 8px;border:1px solid var(--line);border-radius:8px;min-height:34px;color:var(--ink);background:var(--surface);font-size:13px;}
+.rail-language {padding-inline:8px;}
+.rail-language .language-selector {width:100%;}
+.rail.compact .rail-language {padding-inline:0;}
+.rail.compact .language-selector {font-size:12px;padding-inline:3px;}
+.mobile-bar .language-selector {margin-inline-start:auto;margin-inline-end:46px;}
+@media(max-width:550px){.approval-masthead-actions {gap:5px}.approval-masthead-actions .theme-switch span {display:none}.drive-masthead {padding-inline:12px}.approval-masthead-actions button {padding-inline:8px;font-size:12px}.approval-masthead-actions .language-selector{font-size:12px;padding-inline:5px}}

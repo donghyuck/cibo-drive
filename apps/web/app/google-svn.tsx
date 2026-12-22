@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import { CommitPanel, useGoogleCommit } from './google-commit';
 import {
   GoogleProgress,
@@ -25,7 +26,6 @@ import {
 import { api, post } from './drive-api';
 import { SvnDirectoryPicker } from './svn-directory-picker';
 import { fileSize } from './file-table';
-import { useDriveLocale } from './drive-language';
 
 export type GoogleBinding = {
   task?: GoogleTask;
@@ -244,9 +244,7 @@ export function useGoogleSvn(target: Target | undefined, revision?: number) {
           requestCommit([entry.id]);
         }}
       >
-        <ArrowUp size={14} />
-        커밋
-      </button>
+        <ArrowUp size={14} /><LocalizedUiText id="ui.commit"/></button>
     );
   }
   const [notice, setNotice] = useState<{
@@ -333,6 +331,8 @@ function ChangeNotice({
   notice: NonNullable<ReturnType<typeof useGoogleSvn>['notice']>;
   close: () => void;
 }) {
+  const {t:localizedUi}=useUiLocale();
+
   const panel = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = panel.current!;
@@ -358,7 +358,7 @@ function ChangeNotice({
         <button
           className="svn-x"
           type="button"
-          aria-label="닫기"
+          aria-label={localizedUi("ui.close")}
           onClick={close}
         >
           <X size={16} />
@@ -368,11 +368,11 @@ function ChangeNotice({
         {notice.items.map((row) => (
           <article key={row.path}>
             {row.path !== notice.name && <small>{row.path}</small>}
-            {row.pairedPath && <small>연관 경로 · {row.pairedPath}</small>}
+            {row.pairedPath && <small><LocalizedUiText id="ui.related-path"/> {row.pairedPath}</small>}
             <strong>{row.reason}</strong>
             {row.recommendation && (
               <>
-                <b>권장 작업 · {row.recommendation.title}</b>
+                <b><LocalizedUiText id="ui.recommended-action"/> {row.recommendation.title}</b>
                 <p>{row.recommendation.reason}</p>
               </>
             )}
@@ -380,9 +380,7 @@ function ChangeNotice({
         ))}
       </section>
       <footer>
-        <button type="button" onClick={close}>
-          확인
-        </button>
+        <button type="button" onClick={close}><LocalizedUiText id="ui.confirm"/></button>
       </footer>
     </dialog>
   );
@@ -397,7 +395,9 @@ export function GoogleSvnBar({
   changed: () => void;
   reviewChanged: (id: string, enabled: boolean) => void;
 }) {
-  const { label } = useDriveLocale();
+  const {t:localizedUi}=useUiLocale();
+
+  const { label,language } = useDriveLocale();
   const { target, rows, error, loading, refresh, checkedAt } = model;
   const menu = useAnchoredPopover('end');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -675,7 +675,7 @@ export function GoogleSvnBar({
       {binding ? (
         <section
           className={sync.active ? 'svn-bar syncing' : 'svn-bar'}
-          aria-label="SVN 변경 상태"
+          aria-label={localizedUi("ui.svn-change-status")}
         >
           <div className="svn-origin">
             <GitBranch size={16} />
@@ -683,11 +683,11 @@ export function GoogleSvnBar({
             {checkedAt && !sync.active && (
               <time
                 dateTime={checkedAt}
-                title={new Date(checkedAt).toLocaleString('ko-KR')}
+                title={new Date(checkedAt).toLocaleString(language)}
               >
                 {model.updating
-                  ? '갱신 중'
-                  : new Date(checkedAt).toLocaleTimeString('ko-KR') + ' 기준'}
+                  ? localizedUi("ui.refreshing")
+                  : new Date(checkedAt).toLocaleTimeString(language) + localizedUi("ui.base-3")}
               </time>
             )}
             <span title={binding.address + ' / ' + binding.path}>
@@ -697,17 +697,15 @@ export function GoogleSvnBar({
           {sync.active && sync.task ? (
             <>
               <GoogleProgress task={sync.task} offline={sync.offline} />
-              <button className="svn-primary" type="button" onClick={showTask}>
-                진행 상황
-              </button>
+              <button className="svn-primary" type="button" onClick={showTask}><LocalizedUiText id="ui.progress"/></button>
             </>
           ) : (
             <>
               <div className="svn-totals" aria-live="polite">
                 {loading ? (
-                  <span className="svn-loading">변경 확인 중…</span>
+                  <span className="svn-loading"><LocalizedUiText id="ui.checking-changes"/></span>
                 ) : error ? (
-                  <span data-tone="check">비교 미완료</span>
+                  <span data-tone="check"><LocalizedUiText id="ui.comparison-incomplete"/></span>
                 ) : (
                   categories.slice(0, 3).map((tone) => {
                     const Icon = icons[tone];
@@ -738,7 +736,7 @@ export function GoogleSvnBar({
                 />
                 <button
                   className="svn-refresh"
-                  aria-label="SVN 다시 비교"
+                  aria-label={localizedUi("ui.compare-svn-again")}
                   disabled={loading || model.updating}
                   onClick={sync.task?.status === 'unknown' ? changed : refresh}
                 >
@@ -750,9 +748,7 @@ export function GoogleSvnBar({
                     loading || !!error || sync.task?.status === 'unknown'
                   }
                   onClick={() => review()}
-                >
-                  동기화
-                </button>
+                ><LocalizedUiText id="ui.sync"/></button>
                 <button
                   type="button"
                   onClick={() => {
@@ -763,10 +759,9 @@ export function GoogleSvnBar({
                     show('review');
                   }}
                 >
-                  {commit.active ? '커밋 진행 상황' : 'SVN 커밋'}
+                  {commit.active ? localizedUi("ui.commit-progress") : localizedUi("ui.svn-commit")}
                 </button>
-                <button type="button" onClick={() => exclusions()}>
-                  동기화 제외 {binding.ignore?.length ?? 0}
+                <button type="button" onClick={() => exclusions()}><LocalizedUiText id="ui.exclude-from-sync"/> {binding.ignore?.length ?? 0}
                 </button>
                 {rootLink && (
                   <>
@@ -794,22 +789,16 @@ export function GoogleSvnBar({
                         menu.setOpen(e.currentTarget.matches(':popover-open'))
                       }
                     >
-                      <button type="button" onClick={() => exclusions()}>
-                        동기화 제외 목록
-                      </button>
+                      <button type="button" onClick={() => exclusions()}><LocalizedUiText id="ui.sync-exclusions"/></button>
                       <button type="button" disabled={commit.active||sync.active}
-                        onClick={()=>{menu.close();setEditAccess(true)}}>
-                        SVN 커밋 권한
-                      </button>
+                        onClick={()=>{menu.close();setEditAccess(true)}}><LocalizedUiText id="ui.svn-commit-permission"/></button>
                       <button
                         type="button"
                         onClick={() => {
                           menu.close();
                           show('remove');
                         }}
-                      >
-                        SVN 연결 해제
-                      </button>
+                      ><LocalizedUiText id="ui.disconnect-svn"/></button>
                     </div>
                   </>
                 )}
@@ -825,19 +814,16 @@ export function GoogleSvnBar({
             </>
           )}
           {!rootLink && (
-            <small>
-              현재 폴더와 하위 항목 기준 · 상위 폴더 ‘{binding.folderName}’ 제외
-              규칙 {binding.ignore?.length ?? 0}개 상속
-            </small>
+            <small><LocalizedUiText id="ui.current-folder-and-children-parent-folder"/>{binding.folderName}<LocalizedUiText id="ui.exclusion-rules"/> {binding.ignore?.length ?? 0}<LocalizedUiText id="ui.inherited-2" englishLeadingSpace/></small>
           )}
-          {error && <small role="alert">{error}</small>}
+          {error && <small role="alert"><UiMessage text={error}/></small>}
         </section>
       ) : (
         <div className="google-svn-start">
           <button
             type="button"
-            title="SVN 연결"
-            aria-label="SVN 연결"
+            title={localizedUi("ui.svn-connection")}
+            aria-label={localizedUi("ui.svn-connection")}
             onClick={() => show('link')}
           >
             <Link2 size={15} /> <span>{label('SVN 연결', 'Connect SVN')}</span>
@@ -861,19 +847,19 @@ export function GoogleSvnBar({
             <div>
               <h2 id="google-svn-title">
                 {mode === 'link'
-                  ? 'SVN 연결'
+                  ? localizedUi("ui.svn-connection")
                   : mode === 'ignore'
-                    ? '동기화 제외 목록'
+                    ? localizedUi("ui.sync-exclusions")
                     : mode === 'remove'
-                      ? 'SVN 연결 해제'
+                      ? localizedUi("ui.disconnect-svn")
                       : {
-                          choose: 'SVN 동기화',
-                          confirm: '선택 작업 확인',
-                          backups: 'Google Drive 백업',
-                          staged: 'SVN 커밋 후보',
-                          commit: fileIds ? '파일 SVN 커밋' : 'SVN 커밋',
-                          authorize: 'Google Drive 쓰기 권한',
-                          done: sync.active ? '동기화 진행 상황' : '작업 결과',
+                          choose: localizedUi("ui.svn-sync"),
+                          confirm: localizedUi("ui.review-selected-actions"),
+                          backups: localizedUi("ui.google-drive-backup"),
+                          staged: localizedUi("ui.svn-commit-candidates"),
+                          commit: fileIds ? localizedUi("ui.file-svn-commit") : localizedUi("ui.svn-commit"),
+                          authorize: localizedUi("ui.google-drive-write-access"),
+                          done: sync.active ? localizedUi("ui.sync-progress-2") : localizedUi("ui.operation-results"),
                         }[step]}
               </h2>
               <p>
@@ -887,7 +873,7 @@ export function GoogleSvnBar({
             </div>
             <button
               className="svn-x"
-              aria-label="닫기"
+              aria-label={localizedUi("ui.close")}
               disabled={busy}
               onClick={close}
             >
@@ -896,10 +882,8 @@ export function GoogleSvnBar({
           </header>
           {mode === 'link' ? (
             <>
-              <label>
-                리포지토리
-                <select
-                  aria-label="SVN 리포지토리"
+              <label><LocalizedUiText id="ui.repository"/><select
+                  aria-label={localizedUi("ui.svn-repository")}
                   disabled={busy || !repos?.length}
                   value={repo?.id ?? ''}
                   onChange={(e) => {
@@ -909,17 +893,17 @@ export function GoogleSvnBar({
                   }}
                 >
                   <option value="">
-                    {!repos ? '연결 목록 확인 중…' : '리포지토리 선택'}
+                    {!repos ? localizedUi("ui.checking-connections") : localizedUi("ui.select-repository")}
                   </option>
                   {repos?.map((r) => (
                     <option value={r.id} key={r.id}>
-                      {r.address} · {r.username || '익명'}
+                      {r.address} · {r.username || localizedUi("ui.anonymous")}
                     </option>
                   ))}
                 </select>
               </label>
               <div className="repository-picker">
-                <strong>SVN 폴더</strong>
+                <strong><LocalizedUiText id="ui.svn-folder"/></strong>
                 {repo ? (
                   <ul className="svn-folder-tree">
                     <SvnDirectoryPicker
@@ -935,8 +919,8 @@ export function GoogleSvnBar({
                 ) : (
                   <p>
                     {repos?.length === 0
-                      ? '플러그인에서 SVN 계정을 먼저 연결하세요.'
-                      : '등록된 리포지토리를 선택하면 폴더가 표시됩니다.'}
+                      ? localizedUi("ui.connect-an-svn-account-in-plugins")
+                      : localizedUi("ui.choose-a-registered-repository-to-see")}
                   </p>
                 )}
               </div>
@@ -945,30 +929,21 @@ export function GoogleSvnBar({
                 aria-live="polite"
                 aria-atomic="true"
               >
-                <strong>선택 경로</strong>
+                <strong><LocalizedUiText id="ui.selected-path"/></strong>
                 <span>
                   {repo && directory !== null
                     ? [repoName(repo.address), directory]
                         .filter(Boolean)
                         .join('/')
-                    : '연결할 SVN 폴더를 선택하세요.'}
+                    : localizedUi("ui.choose-an-svn-folder-to-link")}
                 </span>
               </div>
-              <p className="svn-hint">
-                숨김 항목을 제외한 하위 폴더와 파일을 비교합니다. 원본은
-                변경되지 않습니다.
-              </p>
+              <p className="svn-hint"><LocalizedUiText id="ui.compare-subfolders-and-files-excluding-hidden"/></p>
             </>
           ) : mode === 'ignore' ? (
             <div className="sync-ignore">
-              <p>
-                연결 폴더 ‘{binding?.folderName ?? name}’와 모든 하위 폴더의
-                변경 목록, 에이전트 검토, 동기화에서 제외합니다. 기존 커밋
-                후보에서도 빠지며 원본은 유지됩니다.
-              </p>
-              <label htmlFor="sync-exclusions">
-                제외 규칙 · 한 줄에 하나씩
-              </label>
+              <p><LocalizedUiText id="ui.linked-folder"/>{binding?.folderName ?? name}<LocalizedUiText id="ui.and-all-descendants-are-excluded-from"/></p>
+              <label htmlFor="sync-exclusions"><LocalizedUiText id="ui.exclusion-rules-one-per-line"/></label>
               <textarea
                 id="sync-exclusions"
                 spellCheck={false}
@@ -976,36 +951,19 @@ export function GoogleSvnBar({
                 onChange={(e) => setRules(e.target.value)}
                 placeholder={'임시작업/\n*.tmp\n/03. 보고/초안.docx'}
               />
-              <small>
-                예를 들어 임시작업/ 규칙은 모든 하위 경로의 임시작업 폴더를,
-                *.tmp 규칙은 해당 확장자의 파일을 제외합니다. /로 시작하면 연결
-                폴더 기준입니다. 규칙을 지우고 저장하면 다시 비교합니다.
-              </small>
+              <small><LocalizedUiText id="ui.for-example-temp-excludes-matching-folders"/></small>
             </div>
           ) : mode === 'remove' ? (
-            <p>
-              이 폴더의 SVN 연결과 비교 기준만 삭제합니다. 양쪽 파일과 계정은
-              유지됩니다.
-            </p>
+            <p><LocalizedUiText id="ui.remove-this-folder-s-svn-connection"/></p>
           ) : step === 'authorize' ? (
             <div className="sync-choices">
-              <p>
-                기존과 같은 Google 계정을 선택하세요. 기존 파일의 수정과 이동을
-                위해 Google Drive 전체 쓰기 권한을 요청합니다. 연결 폴더와
-                에이전트 검토 설정은 유지됩니다.
-              </p>
-              <p>
-                권한을 허용해도 작업은 자동 실행되지 않습니다. 돌아온 뒤 다시
-                비교하고 선택하세요.
-              </p>
+              <p><LocalizedUiText id="ui.select-the-same-google-account-full"/></p>
+              <p><LocalizedUiText id="ui.granting-access-does-not-run-operations"/></p>
             </div>
           ) : step === 'staged' || step === 'commit' ? (
             <div className="sync-choices">
               {step === 'commit' && !fileIds && !rootLink && (
-                <p>
-                  연결한 상위 폴더 ‘{binding?.folderName}’ 전체를 검토합니다.
-                  선택한 항목만 커밋합니다.
-                </p>
+                <p><LocalizedUiText id="ui.review-the-entire-linked-parent-folder"/>{binding?.folderName}<LocalizedUiText id="ui.only-selected-items-are-committed"/></p>
               )}
               <CommitPanel
                 key={commit.url + commit.query}
@@ -1021,10 +979,7 @@ export function GoogleSvnBar({
                 }
               />
               {step === 'staged' && staged.length > 0 && (
-                <p>
-                  저장한 후보 · 후보에서만 빼거나 이후 동기화에서도 제외할 수
-                  있습니다.
-                </p>
+                <p><LocalizedUiText id="ui.saved-candidates-remove-from-candidates-or"/></p>
               )}
               {step === 'staged' &&
                 staged.map((c) => (
@@ -1032,16 +987,14 @@ export function GoogleSvnBar({
                     <span>
                       {c.from ? c.from + ' → ' : ''}
                       {c.target}
-                      {c.stale && ' · 재검토 필요'}
+                      {c.stale && localizedUi("ui.review-again")}
                     </span>
                     <button
                       onClick={() => {
                         setChoices([{ path: c.path, action: 'unstage' }]);
                         setStep('confirm');
                       }}
-                    >
-                      후보에서 제외
-                    </button>
+                    ><LocalizedUiText id="ui.remove-from-candidates"/></button>
                     {!/[*\n]/.test(c.path + (c.from ?? '')) && (
                       <button
                         onClick={() =>
@@ -1053,21 +1006,19 @@ export function GoogleSvnBar({
                             pairedPath: c.from,
                           })
                         }
-                      >
-                        동기화 제외
-                      </button>
+                      ><LocalizedUiText id="ui.exclude-from-sync"/></button>
                     )}
                   </div>
                 ))}
             </div>
           ) : step === 'backups' ? (
             <div className="sync-choices">
-              <p>기존 파일을 유지하고 원래 위치에 별도 복구본을 만듭니다.</p>
+              <p><LocalizedUiText id="ui.keep-the-existing-file-and-create"/></p>
               {backups.map((b) => (
                 <div key={b.id}>
                   <span>
                     {b.path}
-                    <small>{new Date(b.at).toLocaleString('ko-KR')}</small>
+                    <small>{new Date(b.at).toLocaleString(language)}</small>
                   </span>
                   <button
                     disabled={!result?.writable}
@@ -1075,36 +1026,25 @@ export function GoogleSvnBar({
                       setChoices([{ path: b.id, action: 'restore' }]);
                       setStep('confirm');
                     }}
-                  >
-                    복구본 만들기
-                  </button>
+                  ><LocalizedUiText id="ui.create-restored-copy"/></button>
                 </div>
               ))}
             </div>
           ) : step === 'confirm' ? (
             <div className="sync-choices">
-              <p>
-                선택한 {choices.length}개 작업만 처리합니다. SVN 커밋과 원본
-                삭제는 실행하지 않습니다.
-              </p>
+              <p><LocalizedUiText id="ui.selected"/> {choices.length}<LocalizedUiText id="ui.operations-only-svn-commits-and-original" englishLeadingSpace/></p>
               {choices.some(
                 (c) => c.action === 'stage' || c.action === 'receive',
               ) && (
-                <p>
-                  가져오기{' '}
-                  {choices.filter((c) => c.action === 'receive').length}개 ·
-                  커밋 후보 등록{' '}
-                  {choices.filter((c) => c.action === 'stage').length}개 · 제외
-                  규칙 {binding?.ignore?.length ?? 0}개 적용
-                </p>
+                <p><LocalizedUiText id="ui.import"/>{' '}
+                  {choices.filter((c) => c.action === 'receive').length}<LocalizedUiText id="ui.items-add-to-commit-candidates" englishLeadingSpace/>{' '}
+                  {choices.filter((c) => c.action === 'stage').length}<LocalizedUiText id="ui.items-exclusion-rules" englishLeadingSpace/> {binding?.ignore?.length ?? 0}<LocalizedUiText id="ui.items-applied" englishLeadingSpace/></p>
               )}
               {choices.some((c) => requiresWrite(c.action)) && (
-                <p>
-                  필요한 상위 폴더도 생성됩니다. 덮어쓰기와 이동 전에는 내 드라이브의 비공개 백업 폴더에 사본을 보관합니다.
-                </p>
+                <p><LocalizedUiText id="ui.required-parent-folders-are-created-before"/></p>
               )}
               {choices.some((c) => c.action === 'copy') && (
-                <p>기존 파일을 보존하고 새 파일로 SVN 연결을 전환합니다.</p>
+                <p><LocalizedUiText id="ui.keep-the-existing-file-and-switch"/></p>
               )}
               {choices.map((c) => (
                 <div key={c.path}>
@@ -1122,7 +1062,7 @@ export function GoogleSvnBar({
                 </div>
               ))}
               {snapshot !== result?.snapshot && (
-                <p role="alert">비교 결과가 변경됐습니다. 다시 선택하세요.</p>
+                <p role="alert"><LocalizedUiText id="ui.comparison-results-changed-select-again"/></p>
               )}
             </div>
           ) : step === 'done' ? (
@@ -1130,16 +1070,11 @@ export function GoogleSvnBar({
               {sync.active && sync.task ? (
                 <>
                   <GoogleProgress task={sync.task} offline={sync.offline} />
-                  <p>
-                    창을 닫아도 동기화는 계속됩니다. 상단 SVN 상태 표시줄에서
-                    진행 상황을 확인하세요.
-                  </p>
+                  <p><LocalizedUiText id="ui.sync-continues-if-you-close-this"/></p>
                 </>
               ) : (
-                <p>
-                  완료 {outcomes.filter((r) => r.ok).length}개 · 확인 필요{' '}
-                  {taskChoices.length - outcomes.filter((r) => r.ok).length}개
-                </p>
+                <p><LocalizedUiText id="ui.done"/> {outcomes.filter((r) => r.ok).length}<LocalizedUiText id="ui.items-review-needed" englishLeadingSpace/>{' '}
+                  {taskChoices.length - outcomes.filter((r) => r.ok).length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></p>
               )}
               {sync.task?.error && <p role="alert">{sync.task.error}</p>}
               {taskChoices.map((c, index) => {
@@ -1149,19 +1084,19 @@ export function GoogleSvnBar({
                     <span>
                       {c.action === 'restore'
                         ? (backups.find((b) => b.id === c.path)?.path ??
-                          '복구본')
+                          localizedUi("ui.restored-copy"))
                         : c.path}
                       <small>{labels[c.action]}</small>
                     </span>
                     <strong>
                       {r?.ok
-                        ? (r.name ?? '완료')
+                        ? (r.name ?? localizedUi("ui.done"))
                         : (r?.message ??
                           (sync.active
                             ? index === sync.task?.index
-                              ? '처리 중'
-                              : '대기 중'
-                            : '다시 비교 필요'))}
+                              ? localizedUi("ui.processing")
+                              : localizedUi("ui.waiting")
+                            : localizedUi("ui.compare-again-required")))}
                     </strong>
                   </div>
                 );
@@ -1169,7 +1104,7 @@ export function GoogleSvnBar({
             </div>
           ) : (
             <>
-              <div className="svn-tabs" role="group" aria-label="비교 결과">
+              <div className="svn-tabs" role="group" aria-label={localizedUi("ui.comparison-results")}>
                 {categories.map((tone) => {
                   const Icon = icons[tone];
                   return (
@@ -1189,24 +1124,21 @@ export function GoogleSvnBar({
                 <input
                   type="search"
                   className="plain-search-input"
-                  aria-label="비교 경로 검색"
-                  placeholder="파일명 또는 경로 검색"
+                  aria-label={localizedUi("ui.search-comparison-paths")}
+                  placeholder={localizedUi("ui.search-filename-or-path")}
                   value={q}
                   onChange={(e) => search(e.target.value)}
                 />
-                <button onClick={() => exclusions()}>
-                  제외 목록 {binding?.ignore?.length ?? 0}
+                <button onClick={() => exclusions()}><LocalizedUiText id="ui.exclusion-list"/> {binding?.ignore?.length ?? 0}
                 </button>
                 <small>
-                  {rootLink ? '전체' : '현재 폴더'} {rows.length}개 · 하위 포함
-                  · 숨김 제외
-                </small>
+                  {rootLink ? localizedUi("ui.total") : localizedUi("ui.current-folder")} {rows.length}<LocalizedUiText id="ui.items-includes-descendants-hidden-excluded" englishLeadingSpace/></small>
               </div>
               {tab === 'check' && visibleChecks.length > 0 && (
                 <div
                   className="sync-advice-groups"
                   role="group"
-                  aria-label="권장 작업별 보기"
+                  aria-label={localizedUi("ui.view-by-recommended-action")}
                 >
                   {(Object.keys(groups) as AdviceGroup[]).map((k) => {
                     const count =
@@ -1232,13 +1164,13 @@ export function GoogleSvnBar({
                 data-receive={tab === 'receive' || undefined}
                 data-advice={tab === 'check' || undefined}
               >
-                <table aria-label="Google Drive와 SVN 비교">
+                <table aria-label={localizedUi("ui.compare-google-drive-and-svn")}>
                   <thead>
                     <tr>
                       <th>
                         {tab === 'receive' && receivable.length > 0 ? (
                           <input
-                            aria-label="표시된 신규 항목 모두 받기"
+                            aria-label={localizedUi("ui.import-all-displayed-new-items")}
                             type="checkbox"
                             checked={allPicked}
                             ref={(el) => {
@@ -1251,14 +1183,14 @@ export function GoogleSvnBar({
                             onChange={(e) => selectReceives(e.target.checked)}
                           />
                         ) : (
-                          '유형'
+                          localizedUi("ui.type")
                         )}
                       </th>
-                      <th>상대 경로</th>
+                      <th><LocalizedUiText id="ui.relative-path"/></th>
                       <th>Google Drive</th>
                       <th>SVN</th>
-                      <th>{tab === 'check' ? '권장 작업과 근거' : '상태'}</th>
-                      <th>{tab !== 'same' ? '처리 방법' : '동기화 제외'}</th>
+                      <th>{tab === 'check' ? localizedUi("ui.recommended-action-and-evidence") : localizedUi("ui.status")}</th>
+                      <th>{tab !== 'same' ? localizedUi("ui.action") : localizedUi("ui.exclude-from-sync")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1276,7 +1208,7 @@ export function GoogleSvnBar({
                               row.actions?.includes('receive') && (
                                 <input
                                   type="checkbox"
-                                  aria-label={row.path + ' 받기'}
+                                  aria-label={row.path + localizedUi("ui.import-2")}
                                   disabled={!result?.writable}
                                   checked={selected === 'receive'}
                                   onChange={(e) =>
@@ -1350,8 +1282,8 @@ export function GoogleSvnBar({
                                     }}
                                   >
                                     {result?.writable
-                                      ? '권장안 적용 · 새 파일로 받기'
-                                      : '쓰기 권한 연결 후 받기'}
+                                      ? localizedUi("ui.apply-recommendation-import-as-new-file")
+                                      : localizedUi("ui.connect-write-access-to-import")}
                                   </button>
                                 ) : (
                                   suggested &&
@@ -1372,8 +1304,8 @@ export function GoogleSvnBar({
                                       }
                                     >
                                       {selected === suggested
-                                        ? '권장안 선택됨'
-                                        : '권장안 선택'}
+                                        ? localizedUi("ui.recommendation-selected")
+                                        : localizedUi("ui.select-recommendation")}
                                     </button>
                                   )
                                 )}
@@ -1393,14 +1325,14 @@ export function GoogleSvnBar({
                                     }
                                   >
                                     {!result?.writable
-                                      ? '쓰기 권한 연결'
+                                      ? localizedUi("ui.connect-write-access")
                                       : selected
-                                        ? '받기 선택됨'
-                                        : '받기 선택'}
+                                        ? localizedUi("ui.import-selected")
+                                        : localizedUi("ui.select-import")}
                                   </button>
                                 ) : row.actions?.length ? (
                                   <select
-                                    aria-label={row.path + ' 처리 방법'}
+                                    aria-label={row.path + localizedUi("ui.action-2")}
                                     value={selected}
                                     onChange={(e) =>
                                       choose(
@@ -1409,7 +1341,7 @@ export function GoogleSvnBar({
                                       )
                                     }
                                   >
-                                    <option value="">보류</option>
+                                    <option value=""><LocalizedUiText id="ui.deferred-2"/></option>
                                     {row.actions.map((a) => (
                                       <option
                                         key={a}
@@ -1420,13 +1352,13 @@ export function GoogleSvnBar({
                                       >
                                         {labels[a]}
                                         {a === row.recommendation?.action
-                                          ? ' (권장)'
+                                          ? localizedUi("ui.recommended")
                                           : ''}
                                       </option>
                                     ))}
                                   </select>
                                 ) : (
-                                  <span>보류</span>
+                                  <span><LocalizedUiText id="ui.deferred-2"/></span>
                                 )}
                               </>
                             )}
@@ -1435,12 +1367,10 @@ export function GoogleSvnBar({
                             ) && (
                               <button
                                 className="sync-exclude"
-                                title="제외 목록에 추가"
-                                aria-label={row.path + ' 제외 목록에 추가'}
+                                title={localizedUi("ui.add-to-exclusions")}
+                                aria-label={row.path + localizedUi("ui.add-to-exclusions-2")}
                                 onClick={() => exclusions(row)}
-                              >
-                                동기화 제외
-                              </button>
+                              ><LocalizedUiText id="ui.exclude-from-sync"/></button>
                             )}
                           </td>
                         </tr>
@@ -1449,22 +1379,21 @@ export function GoogleSvnBar({
                   </tbody>
                 </table>
                 {!filtered.length && (
-                  <p className="svn-empty">해당 항목이 없습니다.</p>
+                  <p className="svn-empty"><LocalizedUiText id="ui.no-matching-items"/></p>
                 )}
               </div>
               <p className="svn-hint">
                 {(choices.length > 100 || bulk.length > 100) &&
-                  '한 번에 최대 100개까지 선택하세요. '}
+                  localizedUi("ui.select-up-to-100-items-at-2")}
                 {!result?.writable &&
-                  '읽기 전용 · 가져오기와 이동에는 쓰기 권한이 필요합니다. '}
+                  localizedUi("ui.read-only-write-access-is-required")}
                 {pairs.size > 0 &&
                   tab === 'check' &&
-                  `확인 필요 ${counts('check')}개 경로 중 ${pairs.size * 2}개는 이동·이름 변경 후보 ${pairs.size}쌍으로 묶었습니다. `}
-                {checkedAt && new Date(checkedAt).toLocaleString('ko-KR')} 기준
-                ·{' '}
+                  localizedUi("ui.grouped-1-of-0-paths-needing", counts('check'), pairs.size * 2, pairs.size)}
+                {checkedAt && new Date(checkedAt).toLocaleString(language)} <LocalizedUiText id="ui.base-2"/>{' '}
                 {tab === 'receive'
-                  ? '선택한 파일과 필요한 상위 폴더만 가져옵니다. 폴더 선택 시 폴더만 생성됩니다.'
-                  : '선택하지 않은 항목은 보류됩니다.'}
+                  ? localizedUi("ui.import-only-selected-files-and-required")
+                  : localizedUi("ui.unselected-items-are-deferred")}
               </p>
             </>
           )}
@@ -1472,7 +1401,7 @@ export function GoogleSvnBar({
             <p role="alert">
               {failure}{' '}
               {mode === 'link' && !repos && (
-                <button onClick={() => retry((n) => n + 1)}>다시 시도</button>
+                <button onClick={() => retry((n) => n + 1)}><LocalizedUiText id="ui.try-again"/></button>
               )}
             </p>
           )}
@@ -1495,18 +1424,16 @@ export function GoogleSvnBar({
                         }}
                       >
                         {tab === 'receive'
-                          ? '신규 항목 모두 받기'
-                          : '신규 커밋 후보 모두 선택'}{' '}
+                          ? localizedUi("ui.import-all-new-items")
+                          : localizedUi("ui.select-all-new-commit-candidates")}{' '}
                         {bulk.length}
                       </button>
                     )}
                   {choices.length > 0 && (
-                    <button onClick={() => setChoices([])}>선택 해제</button>
+                    <button onClick={() => setChoices([])}><LocalizedUiText id="ui.clear-selection"/></button>
                   )}
                   {!result?.writable && (
-                    <button onClick={() => setStep('authorize')}>
-                      쓰기 권한 연결
-                    </button>
+                    <button onClick={() => setStep('authorize')}><LocalizedUiText id="ui.connect-write-access"/></button>
                   )}
                   {rootLink && (
                     <button
@@ -1517,16 +1444,15 @@ export function GoogleSvnBar({
                       }}
                     >
                       {staged.length
-                        ? '커밋 후보 ' + staged.length
-                        : 'SVN 커밋·이력'}
+                        ? localizedUi("ui.commit-candidates") + staged.length
+                        : localizedUi("ui.svn-commits-and-history")}
                     </button>
                   )}
                   {backups.length > 0 && (
                     <button
                       disabled={!!choices.length}
                       onClick={() => setStep('backups')}
-                    >
-                      백업 {backups.length}
+                    ><LocalizedUiText id="ui.backup"/> {backups.length}
                     </button>
                   )}
                 </div>
@@ -1540,7 +1466,7 @@ export function GoogleSvnBar({
                   }
                   onClick={() => setStep('confirm')}
                 >
-                  {receiveOnly ? '선택한 항목 받기' : '선택 검토'}{' '}
+                  {receiveOnly ? localizedUi("ui.import-selected-items") : localizedUi("ui.review-selection")}{' '}
                   {choices.length}
                 </button>
               </>
@@ -1560,9 +1486,7 @@ export function GoogleSvnBar({
                     setStep('choose');
                     fail('');
                   }}
-                >
-                  이전
-                </button>
+                ><LocalizedUiText id="ui.previous"/></button>
               )}
             {mode === 'review' && step === 'confirm' && (
               <button
@@ -1572,7 +1496,7 @@ export function GoogleSvnBar({
                 }
                 onClick={() => void apply()}
               >
-                {busy ? '처리 중…' : '선택 작업 실행'}
+                {busy ? localizedUi("ui.processing-2") : localizedUi("ui.run-selected-actions")}
               </button>
             )}
             {mode === 'review' && step === 'authorize' && (
@@ -1580,16 +1504,14 @@ export function GoogleSvnBar({
                 className="svn-primary"
                 disabled={busy}
                 onClick={() => void authorize()}
-              >
-                Google에서 허용
-              </button>
+              ><LocalizedUiText id="ui.allow-in-google"/></button>
             )}
             <button onClick={close} disabled={busy}>
               {mode === 'review'
                 ? step === 'done' && sync.active
-                  ? '백그라운드에서 계속'
-                  : '닫기'
-                : '취소'}
+                  ? localizedUi("ui.continue-in-background")
+                  : localizedUi("ui.close")
+                : localizedUi("ui.cancel")}
             </button>
             {mode !== 'review' && (
               <button
@@ -1600,12 +1522,12 @@ export function GoogleSvnBar({
                 onClick={() => void save()}
               >
                 {busy
-                  ? '처리 중…'
+                  ? localizedUi("ui.processing-2")
                   : mode === 'link'
-                    ? '연결하고 비교'
+                    ? localizedUi("ui.connect-and-compare")
                     : mode === 'ignore'
-                      ? '저장 후 다시 비교'
-                      : '연결 해제'}
+                      ? localizedUi("ui.save-and-compare-again")
+                      : localizedUi("ui.disconnect")}
               </button>
             )}
           </footer>

@@ -1,3 +1,4 @@
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { SettingSwitch } from './setting-switch';
 import {EditButton} from './workspace-buttons';
 import { useContext, useRef, useState } from 'react';
@@ -7,6 +8,8 @@ import { api, post } from './drive-api';
 const blank = {name:'', description:'', terms:'', active:true};
 
 export function DocumentTypeSettings({onSaved}: {onSaved: (types: React.ContextType<typeof CatalogTypes>)=>void}) {
+  const {t:localizedUi}=useUiLocale();
+
   const definitions = useContext(CatalogTypes);
   const dialog = useRef<HTMLDialogElement>(null);
   const [id,setId] = useState('');
@@ -22,15 +25,15 @@ export function DocumentTypeSettings({onSaved}: {onSaved: (types: React.ContextT
     dialog.current?.showModal();
   }
   return <section className="admin document-type-settings">
-    <h2>자료 유형</h2>
-    <p>모든 문서 공간에 공통 적용됩니다. 분류 단어는 새로 올리거나 선택해 재처리한 문서에 적용됩니다.</p>
+    <h2><LocalizedUiText id="ui.document-types"/></h2>
+    <p><LocalizedUiText id="ui.applies-across-all-document-workspaces-classification"/></p>
     <section className="operation-block">
-      <header><h3>등록된 자료 유형</h3><button type="button" disabled={busy} onClick={()=>choose('')}>자료 유형 추가</button></header>
-      <div className="operation-column-head" aria-hidden="true"><span>자료 유형</span><span>상태</span><span>작업</span></div>
+      <header><h3><LocalizedUiText id="ui.registered-document-types"/></h3><button type="button" disabled={busy} onClick={()=>choose('')}><LocalizedUiText id="ui.add-document-type"/></button></header>
+      <div className="operation-column-head" aria-hidden="true"><span><LocalizedUiText id="ui.document-types"/></span><span><LocalizedUiText id="ui.status"/></span><span><LocalizedUiText id="ui.actions"/></span></div>
       <ul className="operation-list operation-columns">{definitions.map(type=><li key={type.id}>
         <div><strong>{type.name}</strong><small>{type.description}</small></div>
-        <span className="operation-state">{type.active?'사용 중':'비활성'}</span>
-        <EditButton label={type.name + ' 편집'} disabled={busy} onClick={()=>choose(type.id)}/>
+        <span className="operation-state">{type.active?localizedUi("ui.used-2"):localizedUi("ui.inactive-2")}</span>
+        <EditButton label={type.name + localizedUi("ui.edit-3")} disabled={busy} onClick={()=>choose(type.id)}/>
       </li>)}</ul>
     </section>
     <dialog className="ux-dialog operation-editor" ref={dialog} aria-labelledby="type-editor-title" onCancel={event=>{if(busy)event.preventDefault();}}>
@@ -50,23 +53,22 @@ export function DocumentTypeSettings({onSaved}: {onSaved: (types: React.ContextT
         setStatus({message:(error as Error).message,error:true});
       } finally { setBusy(false); }
     }}>
-      <h3 id="type-editor-title">{id?'자료 유형 편집':'새 자료 유형'}</h3>
-      {status?.error && <p role="alert">{status.message}</p>}
-      <label>유형명<input autoFocus required maxLength={80} value={form.name} onChange={event=>setForm({...form,name:event.target.value})}/></label>
-      <label>설명<input required maxLength={500} value={form.description} onChange={event=>setForm({...form,description:event.target.value})}/></label>
+      <h3 id="type-editor-title">{id?localizedUi("ui.edit-document-type"):localizedUi("ui.new-document-type")}</h3>
+      {status?.error && <p role="alert"><UiMessage text={status.message}/></p>}
+      <label><LocalizedUiText id="ui.type-name"/><input autoFocus required maxLength={80} value={form.name} onChange={event=>setForm({...form,name:event.target.value})}/></label>
+      <label><LocalizedUiText id="ui.description"/><input required maxLength={500} value={form.description} onChange={event=>setForm({...form,description:event.target.value})}/></label>
       {id!=='unclassified' && <>
-        <label>분류 단어 (한 줄에 하나, 최대 30개)
-          <textarea rows={5} value={form.terms} onChange={event=>setForm({...form,terms:event.target.value})}/>
+        <label><LocalizedUiText id="ui.classification-terms-one-per-line-up"/><textarea rows={5} value={form.terms} onChange={event=>setForm({...form,terms:event.target.value})}/>
         </label>
-        <SettingSwitch label="자동 분류에 사용" description="새 파일이나 재처리하는 파일의 자동 분류 후보에 이 자료 유형을 포함합니다."
+        <SettingSwitch label={localizedUi("ui.use-for-automatic-classification")} description={localizedUi("ui.include-this-type-as-an-automatic")}
           checked={form.active} onChange={event=>setForm({...form,active:event.target.checked})}/>
       </>}
       <footer>
-        <button type="button" disabled={busy} onClick={()=>dialog.current?.close()}>취소</button>
-        <button className="primary" disabled={busy}>{id?'변경사항 저장':'자료 유형 추가'}</button>
+        <button type="button" disabled={busy} onClick={()=>dialog.current?.close()}><LocalizedUiText id="ui.cancel"/></button>
+        <button className="primary" disabled={busy}>{id?localizedUi("ui.save-changes"):localizedUi("ui.add-document-type")}</button>
       </footer>
     </form>
     </dialog>
-    {status && !status.error && <p role="status">{status.message}</p>}
+    {status && !status.error && <p role="status"><UiMessage text={status.message}/></p>}
   </section>;
 }

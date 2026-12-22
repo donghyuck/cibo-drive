@@ -1,10 +1,10 @@
+import { UiText as LocalizedUiText, useDriveLocale } from './drive-language';
 import { LoadingImage } from './loading-image';
 import keywordWelcome from './keyword-welcome.webp';
 import { Check, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './drive-api';
 import { keywordKey } from './catalog-fields';
-import { useDriveLocale } from './drive-language';
 import { ContentSkeleton } from './content-skeleton';
 import { WorkspaceHero } from './workspace-hero';
 import { KeywordRelations } from './keyword-relations';
@@ -76,9 +76,9 @@ export function KeywordExplorer({teamScope,folderId, folderName, scope, onScopeC
           </div>
         </div>
         {teamScope ? <label className="keyword-scope">
-          <span>검색 범위</span>
+          <span><LocalizedUiText id="ui.search-scope-2"/></span>
           <select className="form-select" value={teamScope.selected} onChange={event=>{teamScope.onChange(event.target.value);setShowAll(false);}}>
-            <option value="">현재 팀의 모든 드라이브</option>
+            <option value=""><LocalizedUiText id="ui.all-drives-in-the-current-team"/></option>
             {teamScope.roots.map(root=><option key={root.id} value={root.id}>{root.name}</option>)}
           </select>
         </label> : <label className="keyword-scope">

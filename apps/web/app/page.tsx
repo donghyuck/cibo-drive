@@ -1,4 +1,5 @@
 'use client';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, LanguageSelector, LanguageSettings, useDriveLocale } from './drive-language';
 import {ModelSettings} from './model-settings';
 
 import {MailApprovalLink} from './mail-approval';
@@ -8,7 +9,6 @@ import { SettingSwitch } from './setting-switch';
 import { MemberAutoApprovalSettings,type AutoApprovalDraft } from './member-auto-approval';
 import { DrivePermissionTable,type DrivePermission } from './member-permissions';
 import { LoadingImage } from './loading-image';
-import { DriveLocale, LanguageSettings, useDriveLanguage } from './drive-language';
 import { OperationNoticeContext, OperationToast, type OperationNotice } from './operation-toast';
 import { EditButton } from './workspace-buttons';
 import { ContentSkeleton } from './content-skeleton';
@@ -89,6 +89,8 @@ function AccountForm({
   account: Account;
   save: (a: Account) => Promise<void>;
 }) {
+  const {t:localizedUi,text:localize}=useUiLocale();
+
   const [a, set] = useState(account);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -112,13 +114,13 @@ function AccountForm({
   return (
     <tr>
       <th scope="row">{account.email}</th>
-      <td>{account.space_id?accountRoles[account.teamRole??account.role]:'미승인'}{account.role==='admin'&&<small className="account-role-detail">서비스 운영자</small>}{account.rootAclEnabled&&<small className="account-role-detail">드라이브별 권한 적용</small>}</td>
-      <td><span className="account-status" data-status={account.status}>{accountStatuses[account.status]}</span></td>
-      <td>{account.space_id ? <>허용<small className="account-role-detail">{(account.drivePermissions?.filter(root=>root.read).length??0)+'개 드라이브 접근'}</small></> : '미허용'}</td>
+      <td>{account.space_id?localize(accountRoles[account.teamRole??account.role]):localizedUi("ui.unapproved")}{account.role==='admin'&&<small className="account-role-detail"><LocalizedUiText id="ui.service-operator"/></small>}{account.rootAclEnabled&&<small className="account-role-detail"><LocalizedUiText id="ui.drive-specific-permissions-applied"/></small>}</td>
+      <td><span className="account-status" data-status={account.status}>{localize(accountStatuses[account.status])}</span></td>
+      <td>{account.space_id ? <><LocalizedUiText id="ui.allowed"/><small className="account-role-detail">{(account.drivePermissions?.filter(root=>root.read).length??0)+localizedUi("ui.drives-accessible")}</small></> : localizedUi("ui.not-allowed")}</td>
       <td>
-        {account.status==='pending' ? <button type="button" className="primary" aria-label={account.email+' 권한 편집'} onClick={()=>{
+        {account.status==='pending' ? <button type="button" className="primary" aria-label={account.email+localizedUi("ui.edit-permissions")} onClick={()=>{
           set(account);setError('');dialog.current?.showModal();
-        }}>승인 검토</button> : <EditButton label={account.email + ' 권한 편집'} onClick={() => {
+        }}><LocalizedUiText id="ui.review-approval"/></button> : <EditButton label={account.email + localizedUi("ui.edit-permissions")} onClick={() => {
           set(account);
           setError('');
           dialog.current?.showModal();
@@ -139,71 +141,68 @@ function AccountForm({
               setBusy(false);
             }
           }}>
-            <h3 id={titleId}>사용자 권한 편집</h3>
+            <h3 id={titleId}><LocalizedUiText id="ui.edit-user-permissions"/></h3>
             <p className="account-editor-email">{a.email}</p>
-            {error && <p role="alert">{error}</p>}
+            {error && <p role="alert"><UiMessage text={error}/></p>}
             <fieldset disabled={busy}>
-      <label>
-        상태{' '}
+      <label><LocalizedUiText id="ui.status"/>{' '}
         <select className="form-select"
           disabled={a.master}
           value={a.status}
           onChange={(e) => set({ ...a, status: e.target.value as Status })}
         >
-          <option value="pending">승인 대기</option>
-          <option value="active">활성</option>
-          <option value="suspended">정지</option>
+          <option value="pending"><LocalizedUiText id="ui.awaiting-approval"/></option>
+          <option value="active"><LocalizedUiText id="ui.active"/></option>
+          <option value="suspended"><LocalizedUiText id="ui.suspended"/></option>
         </select>
       </label>
-      <label>
-        계정 기본 역할{' '}
+      <label><LocalizedUiText id="ui.default-account-role"/>{' '}
         <select className="form-select"
           disabled={a.master}
           value={a.role}
           onChange={(e) => set({ ...a, role: e.target.value as Role })}
         >
-          <option value="viewer">조회자</option>
-          <option value="editor">편집자</option>
-          <option value="admin">관리자</option>
+          <option value="viewer"><LocalizedUiText id="ui.viewer"/></option>
+          <option value="editor"><LocalizedUiText id="ui.editor"/></option>
+          <option value="admin"><LocalizedUiText id="ui.administrator"/></option>
         </select>
-        <small className="account-role-detail">계정 관리자는 서비스 운영 권한을 가집니다. 문서 접근은 각 팀 공간의 역할과 드라이브별 권한으로 결정됩니다.</small>
+        <small className="account-role-detail"><LocalizedUiText id="ui.account-administrators-have-service-operations-permissions"/></small>
       </label>
-      <label>팀 공간 역할
-        <select className="form-select" aria-label="팀 공간 역할" value={a.teamRole??a.role} disabled={a.master}
+      <label><LocalizedUiText id="ui.workspace-role"/><select className="form-select" aria-label={localizedUi("ui.workspace-role")} value={a.teamRole??a.role} disabled={a.master}
           onChange={e=>{const teamRole=e.target.value as Role;set(current=>({...current,teamRole,rootAclEnabled:true,
             drivePermissions:teamRole==='viewer'?current.drivePermissions?.map(root=>({...root,create:false,update:false,delete:false})):current.drivePermissions}));}}>
-          <option value="viewer">조회자</option><option value="editor">편집자</option><option value="admin">팀 관리자</option>
+          <option value="viewer"><LocalizedUiText id="ui.viewer"/></option><option value="editor"><LocalizedUiText id="ui.editor"/></option><option value="admin"><LocalizedUiText id="ui.team-administrator"/></option>
         </select>
-        <small className="account-role-detail">조회자는 팀 공간의 문서 탐색·검색·원문 열람 역할입니다. 실제 접근 및 편집 가능 드라이브는 아래 권한으로 지정합니다.</small>
+        <small className="account-role-detail"><LocalizedUiText id="ui.viewers-can-browse-search-and-read"/></small>
       </label>
-      <SettingSwitch label="팀 공간 접근" description="팀 공간 이용을 승인합니다. 개별 드라이브의 접근 허용은 아래에서 선택하세요."
+      <SettingSwitch label={localizedUi("ui.team-workspace-access")} description={localizedUi("ui.approve-use-of-the-workspace-select")}
           checked={!!a.space_id}
           onChange={(e) => set({ ...a, space_id: e.target.checked ? 1 : null })}
       />
       {!!a.drivePermissions?.length && <section className="account-drive-permissions">
-        <h4>팀 드라이브별 공간 접근 및 권한</h4>
-        <p>접근 허용을 선택하면 해당 드라이브의 탐색·검색·원문 열람이 가능하며 팀 공간 접근도 승인됩니다. 관리자 역할에도 선택한 드라이브 권한 범위가 적용될 수 있습니다.</p>
+        <h4><LocalizedUiText id="ui.access-and-permissions-by-team-drive"/></h4>
+        <p><LocalizedUiText id="ui.allowing-access-enables-browsing-searching-and"/></p>
         <DrivePermissionTable roots={a.drivePermissions} active={!!a.space_id} onChange={setDrivePermission}/>
       </section>}
-      <SettingSwitch label="휴지통 비우기 권한"  description="휴지통에서 파일과 폴더를 영구 삭제할 수 있습니다."
+      <SettingSwitch label={localizedUi("ui.empty-trash-permission")}  description={localizedUi("ui.permanently-delete-files-and-folders-in")}
         disabled={!a.space_id || (a.teamRole??a.role) === 'admin'}
         checked={!!a.space_id && ((a.teamRole??a.role) === 'admin' || !!a.purge)}
         onChange={e=>set({...a,purge:e.target.checked})}/>
       {!!a.otherSpaces?.length && <section className="account-drive-permissions">
-        <h4>다른 팀 공간 권한</h4>
+        <h4><LocalizedUiText id="ui.other-team-workspace-permissions"/></h4>
         {a.otherSpaces.map(space=><div className="member-policy-space" key={space.spaceId}>
-          <SettingSwitch label={space.name+' 공간 접근'} description="이 팀 공간에 대한 멤버십과 접근 범위를 설정합니다."
+          <SettingSwitch label={space.name+localizedUi("ui.workspace-access")} description={localizedUi("ui.configure-membership-and-access-in-this")}
             checked={space.access} onChange={e=>{const enabled=e.target.checked;updateOtherSpace(space.spaceId,current=>({...current,access:enabled}));}}/>
           {space.access&&<div className="member-policy-details">
-            <label>{space.name} 역할 <select className="form-select" aria-label={space.name+' 역할'} value={space.role}
+            <label>{space.name} <LocalizedUiText id="ui.role"/> <select className="form-select" aria-label={space.name+localizedUi("ui.role-2")} value={space.role}
               onChange={e=>{const role=e.target.value as Role;updateOtherSpace(space.spaceId,current=>({...current,role,purge:role==='admin'||(role==='editor'&&current.purge),rootAclEnabled:true,
                 drives:role==='viewer'?current.drives.map(root=>({...root,create:false,update:false,delete:false})):current.drives}));}}>
-              <option value="viewer">조회자</option><option value="editor">편집자</option><option value="admin">팀 관리자</option>
+              <option value="viewer"><LocalizedUiText id="ui.viewer"/></option><option value="editor"><LocalizedUiText id="ui.editor"/></option><option value="admin"><LocalizedUiText id="ui.team-administrator"/></option>
             </select></label>
             <DrivePermissionTable roots={space.drives} allowWrites={space.role!=='viewer'}
               onChange={(storageId,key,enabled)=>updateOtherSpace(space.spaceId,current=>({...current,rootAclEnabled:true,drives:current.drives.map(root=>root.storageId!==storageId?root:
                 {...root,[key]:enabled,...(key==='read'&&!enabled?{create:false,update:false,delete:false}:{})})}))}/>
-            <SettingSwitch label={space.name+' 휴지통 비우기 권한'} description="삭제 권한이 있는 드라이브에서 휴지통을 비울 수 있습니다."
+            <SettingSwitch label={space.name+localizedUi("ui.empty-trash-permission-2")} description={localizedUi("ui.empty-trash-in-drives-with-delete")}
               checked={space.role==='admin'||space.purge} disabled={space.role!=='editor'}
               onChange={e=>{const purge=e.target.checked;updateOtherSpace(space.spaceId,current=>({...current,purge}));}}/>
           </div>}
@@ -211,8 +210,8 @@ function AccountForm({
       </section>}
             </fieldset>
             <footer>
-              <button type="button" disabled={busy} onClick={()=>dialog.current?.close()}>취소</button>
-              <button className="primary" disabled={busy}>저장</button>
+              <button type="button" disabled={busy} onClick={()=>dialog.current?.close()}><LocalizedUiText id="ui.cancel"/></button>
+              <button className="primary" disabled={busy}><LocalizedUiText id="ui.save"/></button>
             </footer>
           </form>
         </dialog>
@@ -221,6 +220,8 @@ function AccountForm({
   );
 }
 export default function Drive() {
+  const {t:localizedUi}=useUiLocale();
+
   const [user, setUser] = useState<Account | null>(null);
   const [personalHome,setPersonalHome]=useState<{ownerId:string; roots:PersonalHomeRoot[]}>();
   const personalHomeRoots = personalHome?.ownerId === user?.id ? personalHome?.roots ?? [] : [];
@@ -289,7 +290,7 @@ export default function Drive() {
     }
   }
   const theme = useDriveAppearance();
-  const locale = useDriveLanguage();
+  const locale = useDriveLocale();
   const {label} = locale;
   const [signingIn, setSigningIn] = useState(false);
   const signInDialog = useRef<HTMLDialogElement>(null);
@@ -501,14 +502,13 @@ export default function Drive() {
     setOpenPersonalRoot(undefined);setPreviewNotice(null);
   }
   return (
-    <DriveLocale.Provider value={locale}>
     <OperationNoticeContext.Provider value={setPreviewNotice}>
     <DriveTheme.Provider value={theme}>
     <CatalogTypes.Provider value={canSearch || canManage ? catalogTypes : []}>
     <div data-appearance={theme.appearance} style={theme.style} className={(!sessionChecked || (user && readingQuery && !approvalPending) ? 'shell reading-shell' : approvalPending ? 'shell approval-shell' : user ? 'shell drive-shell' : 'shell landing-shell') + ' design-preview-shell'}>
       {sessionChecked && (!user || readingQuery || approvalPending) && <header className="drive-masthead">
         <span className="product-wordmark"><LoadingImage src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
-        {sessionChecked && (!user || approvalPending) && <div className="approval-masthead-actions"><ThemeSwitch />{approvalPending&&<button type="button" onClick={()=>void act(logout)}>{label('로그아웃','Sign out')}</button>}</div>}
+        {sessionChecked && (!user || approvalPending || readingQuery) && <div className="approval-masthead-actions"><LanguageSelector/><ThemeSwitch />{approvalPending&&<button type="button" onClick={()=>void act(logout)}>{label('로그아웃','Sign out')}</button>}</div>}
       </header>}
       {sessionChecked && user && !readingQuery && !approvalPending && <Sidebar user={user} view={settingsPanel==='plugins' ? 'plugins' : settingsPanel ? 'settings' : workspace}
         canUsePersonal={user.status === 'active'} canSearch={canSearch} canTrash={canTrash || (!designPreview && personalHomeRoots.length > 0)} roots={canSearch ? roots : []}
@@ -536,9 +536,9 @@ export default function Drive() {
             onOpenMembers={()=>{setSettings('accounts');void act(async()=>setAccounts(await api('admin/accounts')));}}/>}
 
         {sessionChecked && process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
-          <p role="note" style={{margin:'8px 16px'}}>디자인 프리뷰 · 샘플 워크스페이스</p>}
-        {message && <p role="alert">{message}</p>}
-        {!sessionChecked && <section className="session-landing" aria-label="Cibo Drive 시작">
+          <p role="note" style={{margin:'8px 16px'}}><LocalizedUiText id="ui.design-preview-sample-workspace"/></p>}
+        {message && <p role="alert"><UiMessage text={message}/></p>}
+        {!sessionChecked && <section className="session-landing" aria-label={localizedUi("ui.starting-cibo-drive")}>
           <LoadingStatus>{readingQuery ? label('전용 뷰어를 여는 중…','Opening document reader…') : label('세션을 확인하는 중…','Checking session…')}</LoadingStatus>
         </section>}
         {sessionChecked && !user && (
@@ -555,9 +555,9 @@ export default function Drive() {
             />}
             {signingIn && <dialog className="login-dialog" ref={signInDialog} aria-labelledby="login-title"
               onClose={() => setSigningIn(false)}>
-              <header><h2 id="login-title">Cibo Drive 로그인</h2>
-                <button aria-label="닫기" onClick={() => signInDialog.current?.close()}><X size={18}/></button></header>
-              <p>{!clientId ? 'Google 로그인 설정을 확인해 주세요.' : loginError ? 'Google 로그인 화면을 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.' : !ready ? 'Google 로그인을 불러오는 중…' : '팀 공간에 등록할 Google 계정을 선택하세요.'}</p>
+              <header><h2 id="login-title">{label('Cibo Drive 로그인','Sign in to Cibo Drive')}</h2>
+                <button aria-label={label('닫기','Close')} onClick={() => signInDialog.current?.close()}><X size={18}/></button></header>
+              <p>{!clientId ? label('Google 로그인 설정을 확인해 주세요.','Check the Google sign-in configuration.') : loginError ? label('Google 로그인 화면을 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.','Could not load Google sign-in. Please try again.') : !ready ? label('Google 로그인을 불러오는 중…','Loading Google sign-in…') : label('Cibo Drive에서 사용할 Google 계정을 선택하세요.','Choose the Google account to use with Cibo Drive.')}</p>
               <div ref={login} />
             </dialog>}
           </section>
@@ -573,22 +573,17 @@ export default function Drive() {
             }):undefined}/>
         ) : user && readingQuery ? (
           user.status === 'active' && user.space_id ? <ReadingRoom query={readingQuery} accountId={user.id}/> :
-            <p role="alert">문서 공간 접근 권한이 필요합니다.</p>
+            <p role="alert"><LocalizedUiText id="ui.document-workspace-access-is-required"/></p>
         ) : user && oauthRequest ? (
           <section className="welcome">
-            <h1>{({'cibo-chatgpt':'ChatGPT','cibo-knowledge':'Cibo Knowledge','cibo-claude':'Claude','cibo-gemini':'Gemini CLI','cibo-codex':'Codex'} as Record<string,string>)[oauthRequest.client_id] || 'MCP 앱'} {wantsWrite ? '읽기 및 쓰기' : '읽기'} 권한 승인</h1>
+            <h1>{({'cibo-chatgpt':'ChatGPT','cibo-knowledge':'Cibo Knowledge','cibo-claude':'Claude','cibo-gemini':'Gemini CLI','cibo-codex':'Codex'} as Record<string,string>)[oauthRequest.client_id] || localizedUi("ui.mcp-app")} {wantsWrite ? localizedUi("ui.read-and-write") : localizedUi("ui.read-2")} <LocalizedUiText id="ui.access-approval"/></h1>
             <p>
-              {user.email} 계정의 {user.teams?.find(team=>team.id===user.space_id)?.name ?? '팀 문서 공간'} 검색과 본문 읽기를
-              허용합니다.
-            </p>
-            <p>
-              승인 후 돌아갈 주소는 <code>{oauthRequest.redirect_uri}</code>입니다.
-              연결은 MCP 연결 화면에서 해제할 수 있습니다.
-            </p>
-             {knowledgeConnection ? <p>Cibo Knowledge는 파일명 검색, 본문 검색 및 텍스트 읽기 권한만 사용합니다.</p> : <label><input type="checkbox" checked={approveOriginals} onChange={e => setApproveOriginals(e.target.checked)} />팀 문서의 원본 파일 다운로드 허용 (모든 형식)</label>}
-             {wantsTrash && <label><input type="checkbox" checked={approveTrash} onChange={e => setApproveTrash(e.target.checked)} disabled={user.role === 'viewer'} />파일과 폴더의 휴지통 이동 및 복원을 허용합니다.</label>}
-             {wantsEdit && <label><input type="checkbox" checked={approveEdit} onChange={e => setApproveEdit(e.target.checked)} disabled={user.role === 'viewer'} />기존 파일·폴더의 이름 변경과 이동, 파일 원본 교체를 허용합니다.</label>}
-             {wantsWrite && <label><input type="checkbox" checked={approveWrite} onChange={e => setApproveWrite(e.target.checked)} disabled={user.role === 'viewer'} />이 앱의 폴더 생성과 파일 업로드를 허용합니다.</label>}
+              {user.email} <LocalizedUiText id="ui.account-s"/> {user.teams?.find(team=>team.id===user.space_id)?.name ?? localizedUi("ui.team-document-workspace")} <LocalizedUiText id="ui.search-and-read-access-will-be"/></p>
+            <p><LocalizedUiText id="ui.after-approval-you-will-return-to"/> <code>{oauthRequest.redirect_uri}</code><LocalizedUiText id="ui.disconnect-in-mcp-connection-settings"/></p>
+             {knowledgeConnection ? <p><LocalizedUiText id="ui.cibo-knowledge-only-uses-filename-search"/></p> : <label><input type="checkbox" checked={approveOriginals} onChange={e => setApproveOriginals(e.target.checked)} /><LocalizedUiText id="ui.allow-downloading-original-team-files-all"/></label>}
+             {wantsTrash && <label><input type="checkbox" checked={approveTrash} onChange={e => setApproveTrash(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-moving-files-and-folders-to"/></label>}
+             {wantsEdit && <label><input type="checkbox" checked={approveEdit} onChange={e => setApproveEdit(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-renaming-and-moving-existing-files"/></label>}
+             {wantsWrite && <label><input type="checkbox" checked={approveWrite} onChange={e => setApproveWrite(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-this-app-to-create-folders"/></label>}
             <div className="space-tools">
               {[true, false].map((approve) => (
                 <button
@@ -613,7 +608,7 @@ export default function Drive() {
                     })
                   }
                 >
-                  {approve ? (wantsWrite ? '읽기 및 쓰기 승인' : '읽기 권한 승인') : '거부'}
+                  {approve ? (wantsWrite ? localizedUi("ui.approve-read-and-write") : localizedUi("ui.approve-read-access")) : localizedUi("ui.deny")}
                 </button>
               ))}
             </div>
@@ -649,7 +644,7 @@ export default function Drive() {
               <h2>{label('멤버 관리','Member management')}</h2>
               <MemberAutoApprovalSettings accountId={user.id} draftRef={memberApprovalDraft}/>
               <section className="operation-block">
-                <header><h3>{label('등록된 멤버','Registered members')} · {accounts.filter(a=>a.status==='pending').length}명 승인 대기</h3><button type="button" onClick={()=>void act(async()=>setAccounts(await api('admin/accounts')))}>새로고침</button></header>
+                <header><h3>{label('등록된 멤버','Registered members')} · {accounts.filter(a=>a.status==='pending').length}<LocalizedUiText id="ui.awaiting-approval-2" englishLeadingSpace/></h3><button type="button" onClick={()=>void act(async()=>setAccounts(await api('admin/accounts')))}><LocalizedUiText id="ui.refresh"/></button></header>
                 {accounts.length ? <div className="account-list-scroll" tabIndex={0} aria-label={label('등록된 사용자 목록','Registered users list')}>
                   <table className="account-list">
                     <thead><tr>
@@ -704,12 +699,12 @@ export default function Drive() {
               onRootChange={setBrowsedRoot} roots={roots}
               active={!settingsPanel && !showDriveHome} uploadLimit={uploadLimit} />}</DriveConnectionLayout></div>
             : !showDriveHome && <section className="welcome">
-                <h1>팀 문서 공간</h1>
-                <p>{user.status === 'pending' ? '관리자 승인을 기다리고 있습니다.' :
-                  user.status === 'suspended' ? '정지된 계정입니다.' : user.space_id
+                <h1><LocalizedUiText id="ui.team-document-workspace"/></h1>
+                <p>{user.status === 'pending' ? localizedUi("ui.awaiting-administrator-approval") :
+                  user.status === 'suspended' ? localizedUi("ui.account-suspended") : user.space_id
                     ? label('이 팀에 활성 저장소가 없습니다.','This team has no active storage.')
-                    : '문서 공간 접근 권한이 필요합니다.'}</p>
-                <button onClick={() => void act(refresh)}>새로고침</button>
+                    : localizedUi("ui.document-workspace-access-is-required")}</p>
+                <button onClick={() => void act(refresh)}><LocalizedUiText id="ui.refresh"/></button>
               </section>}
           </div>
           {recentPreview && showDriveHome && !settingsPanel && <div className="workspace recent-preview-host"><FilePreview key={recentPreview.id} file={recentPreview}
@@ -719,8 +714,8 @@ export default function Drive() {
               setPreviewNotice({message:`v${version}으로 복원했습니다.`});
             }}/></div>}
         </>)}
-        {sessionChecked && !user && <nav className="service-links" aria-label="서비스 안내">
-          <a href="/about" target="_blank" rel="noopener">서비스 소개</a><a href="/terms" target="_blank" rel="noopener">서비스 이용약관</a><a href="/privacy" target="_blank" rel="noopener">개인정보 처리방침</a>
+        {sessionChecked && !user && <nav className="service-links" aria-label={label('서비스 안내','Service information')}>
+          <a href="/about" target="_blank" rel="noopener">{label('서비스 소개','About Cibo Drive')}</a><a href="/terms" target="_blank" rel="noopener">{label('서비스 이용약관','Terms of service')}</a><a href="/privacy" target="_blank" rel="noopener">{label('개인정보 처리방침','Privacy policy')}</a>
         </nav>}
       </main>
       <OperationToast notice={previewNotice} onDismiss={dismissPreviewNotice}/>
@@ -728,6 +723,5 @@ export default function Drive() {
     </CatalogTypes.Provider>
     </DriveTheme.Provider>
     </OperationNoticeContext.Provider>
-    </DriveLocale.Provider>
   );
 }

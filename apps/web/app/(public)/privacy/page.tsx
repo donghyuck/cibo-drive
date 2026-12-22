@@ -1,29 +1,30 @@
+import {UiText as LocalizedUiText} from '../../drive-language';
 import { PolicyDocument } from '../policy-document';
 
 export const metadata = {title: '개인정보 처리방침 | Cibo Drive'};
 const sections = [
   { id: "account", title: "로그인과 권한 관리", body: <>
-    <p>Google 로그인 시 검증된 계정 식별자와 이메일 주소를 받아 계정에 연결합니다. Google이 프로필 사진 주소를 제공하면 로그인 세션에 저장하고, 브라우저가 Google에서 사진을 불러와 본인 계정 영역에 표시합니다. 관리자는 가입 상태, 역할과 공간 접근 여부를 관리합니다. 브라우저에는 로그인 유지를 위한 세션 쿠키를 설정하며 세션 유효기간은 8시간입니다. 로그아웃하면 해당 세션이 종료됩니다.</p>
+    <p><LocalizedUiText id="ui.when-you-sign-in-with-google"/></p>
   </> },
   { id: "documents", title: "문서와 작업 이력", body: <>
-    <p>원본 파일은 Oracle Cloud Infrastructure의 비공개 객체 저장소에 보관합니다. 파일명·폴더 경로·크기, 등록자, 변경 작업과 시각, 추출된 본문·출처 위치·썸네일·검색용 벡터는 PostgreSQL에 저장합니다. 문서에 개인정보가 포함되면 해당 내용도 함께 처리됩니다. 같은 팀 공간의 접근 권한을 받은 이용자가 문서를 열람할 수 있습니다.</p>
+    <p><LocalizedUiText id="ui.original-files-are-stored-in-private"/></p>
   </> },
   { id: "providers", title: "질문 검색과 외부 서비스", body: <>
-    <p>운영 서비스는 문서를 색인할 때 추출한 텍스트 문단을, 질문 검색을 할 때 입력한 질문을 OpenAI 임베딩 API로 전송합니다. 자동 색인이 켜져 있으면 업로드 후 별도 질문이 없어도 문단이 전송됩니다. 원본 파일은 Cibo Drive에서 본문을 추출합니다.</p>
-    <p>메일 발송을 허용하면 발송 검토용 초안을 서버 메모리에 최대 15분간 보관합니다. AI의 팀 파일 첨부 요청은 계정별로 따로 허용하며, 이 설정으로 AI가 원본을 다운로드할 수는 없습니다. 사용자가 직접 승인하면 선택한 팀 파일과 본문, 수신자 정보가 발신 메일 서버에 전달됩니다. 메일 제공자의 보관 정책은 별도로 적용됩니다.</p>
-    <p>개인 메일 열람을 허용하면 해당 계정의 메일 본문과 첨부파일 이름이 연결된 MCP 앱에 전달될 수 있습니다. 첨부파일 읽기를 추가로 허용하면 요청한 첨부 문서의 추출 내용이나 이미지도 전달됩니다. 첨부 원본은 팀 드라이브에 자동 저장하지 않습니다. 플러그인 내 연결에서 권한을 해제할 수 있으며, 이미 전달된 정보에는 외부 서비스의 정책이 적용됩니다.</p>
-    <p>ChatGPT 등 외부 도구를 연결해 검색하면 도구는 파일명·경로·관련 본문·출처 링크 등 요청 결과를 받습니다. 해당 도구에 전달된 정보에는 그 제공자의 데이터 처리 정책도 적용됩니다. <a href="https://openai.com/policies/privacy-policy/">OpenAI 개인정보 처리방침</a> · <a href="https://policies.google.com/privacy">Google 개인정보처리방침</a></p>
+    <p><LocalizedUiText id="ui.the-service-sends-extracted-text-passages"/></p>
+    <p><LocalizedUiText id="ui.when-mail-sending-is-allowed-drafts"/></p>
+    <p><LocalizedUiText id="ui.when-personal-mail-reading-is-enabled"/></p>
+    <p><LocalizedUiText id="ui.when-you-search-with-external-tools"/> <a href="https://openai.com/policies/privacy-policy/"><LocalizedUiText id="ui.openai-privacy-policy"/></a> · <a href="https://policies.google.com/privacy"><LocalizedUiText id="ui.google-privacy-policy"/></a></p>
   </> },
   { id: "retention", title: "보관과 삭제", body: <>
-    <p>계정 및 권한 정보는 가입·접근 관리에, 문서와 검색 데이터는 보관·검색·복원에 사용합니다. 휴지통으로 옮긴 원본과 검색 데이터는 복원을 위해 보관하며, 일반 검색과 기존 출처 링크에서는 접근이 차단됩니다. 휴지통 이동은 영구 삭제와 다릅니다. 백업에는 보관 당시의 문서와 계정 정보가 포함될 수 있습니다.</p>
-    <p>파일 내용 교체 시 이전 원본과 버전 번호, 크기, SHA-256, 작성 계정 및 시각을 보관합니다. 과거 원본은 파일당 최근 3개, 서비스 전체 합계 1 GiB 이내에서 유지하며 한도를 넘으면 오래된 버전부터 정리합니다. 변경이 없는 파일의 과거 버전은 이 한도 안에서 계속 보관될 수 있습니다. 이미 생성된 백업에는 백업 시점의 과거 버전도 포함될 수 있습니다.</p>
-    <p>수동 MCP 토큰의 유효기간은 30일입니다. OAuth 접근 토큰은 1시간, 갱신 토큰은 마지막 갱신부터 90일 동안 유효합니다. 서버는 토큰의 해시를 저장하고 요청마다 계정·공간 권한을 확인합니다. 웹의 ‘MCP 연결’에서 해제한 연결은 더 이상 문서를 조회하거나 변경할 수 없습니다.</p>
+    <p><LocalizedUiText id="ui.account-and-permission-information-is-used"/></p>
+    <p><LocalizedUiText id="ui.when-file-content-is-replaced-the"/></p>
+    <p><LocalizedUiText id="ui.manual-mcp-tokens-are-valid-for"/></p>
   </> },
   { id: "requests", title: "열람·정정·삭제 및 처리정지 요청", body: <>
-    <p>가입을 안내한 팀 관리자에게 기존 비공개 연락 경로로 요청해 주세요. 계정 확인에 필요한 이메일과 요청 대상을 알려주시면 본인 여부와 처리 범위를 확인합니다. 공개 이슈나 게시글에 문서 원본, 개인정보 또는 인증 토큰을 올리지 마세요.</p>
+    <p><LocalizedUiText id="ui.contact-the-team-administrator-who-invited"/></p>
   </> },
 ];
 
 export default function Privacy() {
-  return <PolicyDocument title="개인정보 처리방침" introduction="Cibo Drive는 팀원의 신원을 확인하고, 승인된 문서 공간에서 파일을 보관하고 검색할 수 있도록 다음 정보를 처리합니다." sections={sections} />;
+  return <PolicyDocument title={<LocalizedUiText id="ui.privacy-policy"/>} introduction={<LocalizedUiText id="ui.cibo-drive-processes-the-following-information"/>} sections={sections} />;
 }

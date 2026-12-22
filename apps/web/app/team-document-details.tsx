@@ -17,7 +17,7 @@ import {useDriveLocale} from './drive-language';
 
 type Item = DriveFolder['entries'][number];
 function SvnFolderDetails({accountId,svn,id,name,writable,uploadAllowed,updated}:{accountId:string;svn:NonNullable<Item['svn']>;id:string;name:string;writable:boolean;uploadAllowed:boolean;updated?:()=>void}) {
-  const {label}=useDriveLocale();
+  const {label,language,text:localize}=useDriveLocale();
   const group=useId();
   const [disconnect,setDisconnect]=useState(false);
   return <section className="svn-folder-details">
@@ -48,7 +48,7 @@ export function TeamDocumentDetails({selected,currentFolder,updated,location,clo
   noteCount:(item:Item)=>number;onNotesChanged:(id:string,count:number)=>void;
   selected:Item[];location:string;close:()=>void;panelId?:string;
 }){
-  const {label}=useDriveLocale();
+  const {label,language,text:localize}=useDriveLocale();
   const focus=selected.length===1?selected[0]:undefined;
   const panel=useRef<HTMLElement>(null);
   const tabId=useId();
@@ -64,7 +64,7 @@ export function TeamDocumentDetails({selected,currentFolder,updated,location,clo
       panel.current.scrollIntoView({block:'nearest'});
   },[tab,focus?.id]);
   const count=(item:Item)=>item.folder ? item.file_count==null?'—':label(item.file_count+'개 파일',item.file_count+' files') : fileSize(item.size);
-  const date=(item:Item)=>item.registered_at?new Date(item.registered_at).toLocaleDateString('ko-KR'):'—';
+  const date=(item:Item)=>item.registered_at?new Date(item.registered_at).toLocaleDateString(language):'—';
   return <aside ref={panel} id={panelId} className="td-inspector" aria-label={label('선택 세부 정보','Selection details')}>
       <button type="button" className="td-inspector-close" aria-label={label('세부 정보 닫기','Close details')} onClick={close}><X size={16}/></button>
       {focus && <h2 className="td-inspector-name">{focus.name}</h2>}
@@ -96,7 +96,7 @@ export function TeamDocumentDetails({selected,currentFolder,updated,location,clo
           {focus.folder && <AiHistory key={"history:"+focus.id} id={focus.id} updated={updated}/>}
           {focus.folder && <AiFolderSettings key={"policy:"+focus.id} id={focus.id}/>}
           {focus.folder
-            ? <dl><dt>{label('위치','Location')}</dt><dd>{focus.location?.join(' / ') || location}</dd><dt>{label('유형','Type')}</dt><dd>{fileType(focus)}</dd><dt>{label('등록일','Date added')}</dt><dd>{date(focus)}</dd><dt>{label('크기','Size')}</dt><dd>{count(focus)}</dd></dl>
+            ? <dl><dt>{label('위치','Location')}</dt><dd>{focus.location?.join(' / ') || location}</dd><dt>{label('유형','Type')}</dt><dd>{localize(fileType(focus))}</dd><dt>{label('등록일','Date added')}</dt><dd>{date(focus)}</dd><dt>{label('크기','Size')}</dt><dd>{count(focus)}</dd></dl>
             : <div key={focus.id}><FileInformation file={focus}/><DocumentCatalog fileId={focus.id} canClassify={false} compact/></div>}
         </>
         }</div>  : !selected.length && currentFolder ? <>

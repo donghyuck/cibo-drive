@@ -1,9 +1,9 @@
+import { UiMessage, useDriveLocale } from './drive-language';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {CloseButton} from './workspace-buttons';
 import { DocumentCatalog } from './catalog-fields';
 import { ContentSkeleton } from './content-skeleton';
 import { api } from './drive-api';
-import { useDriveLocale } from './drive-language';
 import { fileSize } from './file-table';
 import { indexLabels } from './index-operations';
 
@@ -29,7 +29,7 @@ export function FileInformation({file}: {file: FileReference}) {
     return ()=>request.abort();
   },[file.id]);
 
-  if (error) return <p role="alert">{error}</p>;
+  if (error) return <p role="alert"><UiMessage text={error}/></p>;
   if (!info) return <ContentSkeleton layout="inspector" label={label('파일 정보를 불러오는 중…','Loading file information…')} />;
   return <dl className="file-information-fields">
     <dt>{label('파일 형식','File type')}</dt><dd>{file.name.split('.').pop()?.toUpperCase()}</dd>

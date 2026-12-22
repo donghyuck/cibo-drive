@@ -400,7 +400,7 @@ test(
 
     const browser = await chromium.launch({ channel: 'chrome' });
     closeBrowser = () => browser.close();
-    const context = await browser.newContext();
+    const context = await browser.newContext({locale:'ko-KR'});
     await context.addCookies([
       {
         name: 'cibo_session',

@@ -1,10 +1,10 @@
+import { UiMessage, useDriveLocale } from './drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { Settings2 } from 'lucide-react';
 import { api } from './drive-api';
 import { RepositoryPicker } from './empty-team-folder';
 import type { SyncSettings } from './svn-directory-picker';
 import { CloseButton } from './workspace-buttons';
-import { useDriveLocale } from './drive-language';
 
 export function SvnFolderActions({
   id,
@@ -66,7 +66,7 @@ export function SvnFolderActions({
           </header>
           {error ? (
             <>
-              <p role="alert">{error}</p>
+              <p role="alert"><UiMessage text={error}/></p>
               <button onClick={() => setRetry((n) => n + 1)}>
                 {label('다시 확인', 'Check again')}
               </button>
