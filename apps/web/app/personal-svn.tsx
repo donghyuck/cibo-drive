@@ -148,6 +148,7 @@ export function PersonalSvn({ active, tab, onConnected, onBrowse, onManage, sett
       {busy ? <LoadingStatus>{busy}</LoadingStatus> : notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       <p>{label('저장소 경로가 포함된 HTTPS 서버 주소를 입력하세요. 인증이 필요한 저장소에는 본인의 읽기 전용 계정을 사용하세요.', 'Enter the HTTPS server URL including the repository path. Use your own read-only account if authentication is required.')}</p>
+      <ol className="connection-howto"><li>{label('팀의 SVN 관리자 또는 기존 SVN 클라이언트에서 리포지토리 HTTPS 주소와 경로를 확인하세요.','Get the repository HTTPS URL and path from your SVN administrator or existing client.')}</li><li>{label('저장소 열람에 사용하는 본인 SVN 계정과 비밀번호를 입력하세요. 공개 저장소라면 비워 둘 수 있습니다.','Enter your SVN credentials for read access; leave blank for public repositories.')}</li><li>{label('읽기 전용 연결 테스트로 확인한 뒤 저장하세요.','Test the read-only connection, then save it.')}</li></ol>
       <fieldset disabled={!!busy}>
         <label>{label('SVN 서버 주소', 'SVN server URL')}
           <input name="address" type="url" placeholder="https://svn.example.com/repository/project" required maxLength={2048} />

@@ -1984,12 +1984,5 @@ img[data-image-state="loading"] {
 .member-count-badge {margin-inline-start:auto;min-width:20px;padding:2px 6px;border-radius:10px;background:var(--active);color:var(--accent);font-size:.75rem;text-align:center}
 
 /* Keep web research tools available as secondary navigation. */
-.drive-shell .rail .secondary-search-tools {min-width:0}
-.drive-shell .rail .secondary-search-tools summary {list-style:none;display:grid;grid-template-columns:18px minmax(0,1fr) 14px;align-items:center;gap:9px;min-height:36px;padding:5px 9px;border-radius:7px;cursor:pointer}
-.drive-shell .rail .secondary-search-tools summary::-webkit-details-marker {display:none}
-.drive-shell .rail .secondary-search-tools summary:hover {background:var(--hover)}
-.drive-shell .rail .secondary-search-tools summary svg {width:16px;height:16px}
-.drive-shell .rail .secondary-search-tools[open] summary svg:last-child {transform:rotate(90deg)}
-.drive-shell .rail .secondary-search-tools button {display:grid;grid-template-columns:18px minmax(0,1fr);align-items:center;width:100%;text-align:start;padding-inline-start:20px}
-.drive-shell .rail.compact .secondary-search-tools summary,.drive-shell .rail.compact .secondary-search-tools button {grid-template-columns:1fr;justify-items:center;padding-inline:0}
-.drive-shell .rail.compact .secondary-search-tools summary span,.drive-shell .rail.compact .secondary-search-tools summary svg:last-child,.drive-shell .rail.compact .secondary-search-tools button span {display:none}
+
+.drive-overview[data-personal-only] :is(.drive-overview-summary,.drive-overview-groups) {grid-template-columns:1fr}

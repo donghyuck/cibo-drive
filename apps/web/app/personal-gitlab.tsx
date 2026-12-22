@@ -448,6 +448,8 @@ export function PersonalGitLab({
               개인 액세스 토큰에 read_api 권한만 부여하세요. 같은 서버와 계정을
               다시 등록하면 토큰만 교체됩니다.
             </p>
+            <ol className="connection-howto"><li>아래 목록에서 회사에서 사용하는 GitLab 서버를 선택하세요. 주소가 없다면 관리자에게 등록을 요청하세요.</li><li>해당 GitLab에 로그인하고 프로필 설정의 Access tokens 메뉴에서 개인 액세스 토큰을 생성하세요. 이름은 Cibo Drive, 권한은 read_api를 선택하고 만료일을 지정하세요.</li><li>생성한 토큰을 복사해 아래에 붙여 넣고 연결한 뒤 사용할 프로젝트를 추가하세요.</li></ol>
+            <p>{data.origins.filter(origin=>origin.startsWith('https://')).map(origin=><span key={origin}><a href={origin} target="_blank" rel="noopener noreferrer">{origin} ↗</a> · </span>)}<a href="https://docs.gitlab.com/user/profile/personal_access_tokens/" target="_blank" rel="noopener noreferrer">GitLab 공식 토큰 발급 안내</a></p>
             <label>
               서버
               <select

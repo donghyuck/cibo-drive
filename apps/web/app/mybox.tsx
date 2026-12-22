@@ -87,6 +87,12 @@ export function MyboxConnect({
             'Create a dedicated token in Settings → Account and personal access tokens.',
           )}
         </p>
+        <ol className="connection-howto">
+          <li>{label('MYBOX의 토큰 생성 메뉴에서 이름을 Cibo Drive로 지정하고 유효기간을 선택하세요.','Create a token named Cibo Drive and choose an expiry date.')}</li>
+          <li>{label('생성 직후 한 번 표시되는 토큰을 복사해 아래 입력란에 붙여 넣으세요.','Copy the token displayed once after creation and paste it below.')}</li>
+          <li>{label('연결 후 사용할 폴더와 AI 읽기 권한을 지정하세요.','Select the folders and AI read permissions after connecting.')}</li>
+        </ol>
+        <p><a href="https://help.naver.com/service/5594/contents/25433" target="_blank" rel="noopener noreferrer">{label('MYBOX 공식 토큰 발급 안내','MYBOX token guide')}</a></p>
         <label>
           {label('개인 액세스 토큰', 'Personal access token')}
           <input

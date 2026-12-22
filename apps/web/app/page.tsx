@@ -13,7 +13,6 @@ import { OperationNoticeContext, OperationToast, type OperationNotice } from './
 import { EditButton } from './workspace-buttons';
 import { ContentSkeleton } from './content-skeleton';
 import { LoadingStatus } from './loading-status';
-import { WorkspaceHero } from './workspace-hero';
 import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './drive-theme';
 import { ArrowUpRight, X } from 'lucide-react';
 import { CatalogTypes, type CatalogTypeDefinition } from './catalog-fields';
@@ -24,6 +23,7 @@ import { UploadSettings } from './upload-settings';
 import { BackupSettings } from './backup-settings';
 import { IndexOperations, ModelUsage } from './index-operations';
 import { McpConnections } from './mcp-connections';
+import { ApprovalNotice, GettingStarted } from './first-use';
 import { Sidebar, type WorkspaceView } from './sidebar';
 import { WorkspaceSettings, type SettingsPanel } from './workspace-settings';
 import { FileBrowser, type Folder, type FolderPath } from './file-browser';
@@ -302,6 +302,13 @@ export default function Drive() {
   const [connectionNotice, setConnectionNotice] = useState<'connected' | 'connected-write' | 'denied' | 'failed' | null>(null);
   useEffect(() => {
     const url = new URL(location.href);
+    // Existing search screens remain directly addressable; the sidebar is focused on storage and keywords.
+    const view = url.searchParams.get('view');
+    if (view === 'evidence' || view === 'storage-search') {
+      setWorkspace(view);
+      url.searchParams.delete('view');
+      history.replaceState(null, '', url);
+    }
     const outcome = url.searchParams.get('personalDrive');
     if (outcome === 'connected' || outcome === 'connected-write' || outcome === 'denied' || outcome === 'failed') {
       setGoogleNotice(url.searchParams.get('driveProvider')==='google');
@@ -412,7 +419,7 @@ export default function Drive() {
       setFolder(null);
       setUploadLimit(undefined);
     }
-    if (new URLSearchParams(location.search).get('read') === '1') return;
+    if (new URLSearchParams(location.search).get('read') === '1') return me;
     const current = me.status === 'active' && me.space_id
       ? await api('folder').catch(error => {
           if (error.status === 404) return null;
@@ -427,8 +434,9 @@ export default function Drive() {
       const updatedAccounts = await api('admin/accounts');
       if (request === navigationRequest.current) {setAccounts(updatedAccounts);setPendingMemberCount(updatedAccounts.filter((a:Account)=>a.status==='pending').length);}
     }
+    return me;
   }
-  async function act(fn: () => Promise<void>) {
+  async function act(fn: () => Promise<unknown>) {
     setMessage('');
     try {
       await fn();
@@ -484,17 +492,25 @@ export default function Drive() {
     if (signingIn && !user) signInDialog.current?.showModal();
     if (user) setSigningIn(false);
   }, [signingIn, user]);
+  const approvalPending = sessionChecked && user?.status === 'pending';
+  async function logout() {
+    await post('logout', {});
+    navigationRequest.current++;setRootLoading(false);setRoots([]);setBrowsedRoot(undefined);setUser(null);
+    setFolder(null);setAccounts([]);memberApprovalDraft.current=undefined;setUploadLimit(undefined);
+    setWorkspace('files');setSettings(null);setConnectionNotice(null);setPersonalHome(undefined);
+    setOpenPersonalRoot(undefined);setPreviewNotice(null);
+  }
   return (
     <DriveLocale.Provider value={locale}>
     <OperationNoticeContext.Provider value={setPreviewNotice}>
     <DriveTheme.Provider value={theme}>
     <CatalogTypes.Provider value={canSearch || canManage ? catalogTypes : []}>
-    <div data-appearance={theme.appearance} style={theme.style} className={(!sessionChecked || (user && readingQuery) ? 'shell reading-shell' : user ? 'shell drive-shell' : 'shell landing-shell') + ' design-preview-shell'}>
-      {sessionChecked && (!user || readingQuery) && <header className="drive-masthead">
+    <div data-appearance={theme.appearance} style={theme.style} className={(!sessionChecked || (user && readingQuery && !approvalPending) ? 'shell reading-shell' : approvalPending ? 'shell approval-shell' : user ? 'shell drive-shell' : 'shell landing-shell') + ' design-preview-shell'}>
+      {sessionChecked && (!user || readingQuery || approvalPending) && <header className="drive-masthead">
         <span className="product-wordmark"><LoadingImage src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
-        {sessionChecked && !user && <ThemeSwitch />}
+        {sessionChecked && (!user || approvalPending) && <div className="approval-masthead-actions"><ThemeSwitch />{approvalPending&&<button type="button" onClick={()=>void act(logout)}>{label('로그아웃','Sign out')}</button>}</div>}
       </header>}
-      {sessionChecked && user && !readingQuery && <Sidebar user={user} view={settingsPanel==='plugins' ? 'plugins' : settingsPanel ? 'settings' : workspace}
+      {sessionChecked && user && !readingQuery && !approvalPending && <Sidebar user={user} view={settingsPanel==='plugins' ? 'plugins' : settingsPanel ? 'settings' : workspace}
         canUsePersonal={user.status === 'active'} canSearch={canSearch} canTrash={canTrash || (!designPreview && personalHomeRoots.length > 0)} roots={canSearch ? roots : []}
         currentRoot={workspace==='personal' ? openPersonalRoot?.id : driveHome ? undefined : browsedRoot} personalRoots={personalHomeRoots} onRoot={openHomeLocation}
         switchingTeam={switchingTeam} onTeam={id=>void switchTeam(id)}
@@ -509,20 +525,7 @@ export default function Drive() {
         }}
         onPlugins={() => { if(designPreview) setSettings('plugins'); else {setOpenPersonalRoot(undefined);setWorkspace('plugins');setSettings(null);} }}
         onSettings={() => setSettings('profile')}
-        onLogout={() => void act(async () => {
-          await post('logout', {});
-          navigationRequest.current++;setRootLoading(false);setRoots([]);setBrowsedRoot(undefined);setUser(null);
-          setFolder(null);
-          setAccounts([]);
-          memberApprovalDraft.current=undefined;
-          setUploadLimit(undefined);
-          setWorkspace('files');
-          setSettings(null);
-          setConnectionNotice(null);
-          setPersonalHome(undefined);
-          setOpenPersonalRoot(undefined);
-          setPreviewNotice(null);
-        })} />}
+        onLogout={() => void act(logout)} />}
       <main className="design-preview-main">
       {user?.space_id&&<ReviewLink/>}
       {user?.status==='active'&&!designPreview&&<MailApprovalLink key={user.id+':'+user.space_id}/>}
@@ -559,7 +562,16 @@ export default function Drive() {
             </dialog>}
           </section>
         )}
-        {sessionChecked && (user && readingQuery ? (
+        {sessionChecked && (user && approvalPending ? (
+          <ApprovalNotice key={user.id} email={user.email} check={refresh} rejecting={approving}
+            rejectConnection={oauthRequest?()=>void act(async()=>{
+              setApproving(true);
+              try {
+                const {redirect}=await post('oauth/approve',{...oauthRequest,approve:false,spaceId:user.space_id});
+                location.replace(redirect);
+              } finally {setApproving(false);}
+            }):undefined}/>
+        ) : user && readingQuery ? (
           user.status === 'active' && user.space_id ? <ReadingRoom query={readingQuery} accountId={user.id}/> :
             <p role="alert">문서 공간 접근 권한이 필요합니다.</p>
         ) : user && oauthRequest ? (
@@ -669,7 +681,7 @@ export default function Drive() {
             <ContentSkeleton layout={pendingStorage?.layout} label={label('저장소를 여는 중…','Opening storage…')}/>
           </section>}
           <div className="drive-view" hidden={!!settingsPanel || rootLoading}>
-            {showDriveHome && <DriveHome key={user.id+':'+user.space_id} writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else setWorkspace('plugins');}} roots={roots} personalRoots={personalHomeRoots} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}
+            {showDriveHome && <DriveHome key={user.id+':'+user.space_id} writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else setWorkspace('plugins');}} roots={roots} personalRoots={personalHomeRoots} guide={!designPreview && <GettingStarted key={user.id} accountId={user.id} hasTeam={canSearch} openTeam={canSearch&&roots.length?()=>openHomeLocation(roots[0].id):undefined} openAgent={()=>setSettings('mcp')} openPlugins={()=>{setOpenPersonalRoot(undefined);setWorkspace('plugins');setSettings(null);}}/>} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}
               onOpenRecent={(file,trigger)=>{
                 recordRecentDocument(user.id+':'+user.space_id,{id:file.id,name:file.name,path:file.location,
                   size:file.size,registered_at:file.registered_at,hasThumbnail:file.hasThumbnail});
@@ -677,7 +689,7 @@ export default function Drive() {
                 setRecentPreview(file);
               }}/>}
             {!designPreview && user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
-              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} active={!settingsPanel} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} googleNotice={googleNotice} onConnections={updatePersonalRoots} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
+              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')} mode={workspace} active={!settingsPanel} accountId={user.id} hasTeam={canSearch} onMode={setWorkspace} notice={connectionNotice} googleNotice={googleNotice} onConnections={updatePersonalRoots} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
               : !designPreview && workspace === 'trash' && !canTrash && user.status === 'active' ?
                 <PersonalTrashPage onBack={() => {setDriveHome(true);setWorkspace('files');}} />
               : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout
@@ -691,16 +703,6 @@ export default function Drive() {
               writable={user.role !== 'viewer'} mode={workspace as 'files' | 'keywords' | 'evidence' | 'trash'} onMode={setWorkspace} onSelectRoot={id=>void act(()=>selectRoot(id))}
               onRootChange={setBrowsedRoot} roots={roots}
               active={!settingsPanel && !showDriveHome} uploadLimit={uploadLimit} />}</DriveConnectionLayout></div>
-            : !showDriveHome && user.status === 'pending' ? <section className="welcome approval-welcome" aria-labelledby="approval-title">
-                <WorkspaceHero scene="approval" className="approval-banner">
-                  <h1 id="approval-title">{label('관리자 승인 대기','Awaiting administrator approval')}</h1>
-                </WorkspaceHero>
-                <div className="approval-details">
-                  <p>{label('로그인이 완료되었습니다. 관리자가 계정을 승인하고 팀 문서 공간 접근 권한을 부여하면 Cibo Drive를 이용할 수 있습니다.','You are signed in. Once an administrator approves your account and grants team workspace access, you can use Cibo Drive.')}</p>
-                  <p>{label('승인되면 아래 버튼으로 상태를 확인하세요. 도움이 필요하면 팀 관리자에게 문의해 주세요.','When you receive approval, use the button below to check your status. Contact your team administrator if you need help.')}</p>
-                  <button onClick={() => void act(refresh)}>{label('승인 상태 확인','Check approval status')}</button>
-                </div>
-              </section>
             : !showDriveHome && <section className="welcome">
                 <h1>팀 문서 공간</h1>
                 <p>{user.status === 'pending' ? '관리자 승인을 기다리고 있습니다.' :

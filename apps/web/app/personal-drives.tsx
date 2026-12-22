@@ -58,10 +58,11 @@ const providerName=(id:string)=>id==='mybox'?'NAVER MYBOX':id==='google'?'Google
 const providerIcon=(id:string)=>id==='mybox'?<MyboxIcon/>:id==='google'?<GoogleDriveLogo/>:<OneDriveLogo/>;
 const connectionName=(entry:Connection)=>(entry.provider==='mybox'?'MYBOX':entry.provider==='google'?'Google Drive':'OneDrive')+(entry.rootName?' · '+entry.rootName:'');
 
-export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountId, onMode, notice, googleNotice, initialConnection, initialRoot, onConnections }: {
+export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountId, hasTeam, onMode, notice, googleNotice, initialConnection, initialRoot, onConnections }: {
   mode: PersonalWorkspace;
   active: boolean;
   accountId:string;
+  hasTeam:boolean;
   initialConnection?:string;initialRoot?:string;
   onMode: (mode: PersonalWorkspace) => void;
   onConnections: (connections: Connection[]) => void;
@@ -166,6 +167,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   const active = catalog?.connections.find((item) => item.id === selected);
   if (mode === 'plugins') {
     const content = <>
+    {!settings && <p className="plugin-start-help">{label('연결할 서비스를 선택하세요. Google Drive와 OneDrive는 서비스 계정으로 로그인하고, MYBOX·GitLab 등은 해당 서비스에서 발급한 연결 정보를 입력합니다. 연결 후 사용할 폴더 또는 프로젝트와 AI 에이전트 접근 권한을 설정하세요.','Choose a service. Sign in for Google Drive and OneDrive; enter credentials issued by MYBOX, GitLab or other providers. After connecting, select folders or projects and configure AI access.')}</p>}
     {!settings && <PluginDirectoryToolbar view={pluginTab} category={pluginCategory} query={pluginQuery}
       onView={viewPlugins} onCategory={(category) => changeFilters({ category })} onQuery={(query) => changeFilters({ query })}/>}
     {!settings && notice && <p role={notice.startsWith('connected') ? 'status' : 'alert'}>
@@ -180,6 +182,8 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
       setReplacing(undefined);closeSettings();showNewConnection();open(entry.id);
     }}/>:driveDialog && <PluginConnectDialog title={providerName(driveDialog)}
       icon={providerIcon(driveDialog)} busy={busy} onClose={() => { setDriveDialog(undefined); setError(''); }}>
+      <ol className="connection-howto"><li>{label('아래 연결 버튼으로 서비스 로그인 화면을 엽니다. 별도의 API 키는 필요하지 않습니다.','Select Connect to open the provider sign-in. No separate API key is required.')}</li><li>{label('사용할 개인 계정으로 로그인하고 필요한 권한을 확인하여 허용합니다.','Sign in with the account you want to use and review the permissions.')}</li><li>{label('Cibo Drive로 돌아오면 사용할 폴더를 선택하고 AI 에이전트 권한을 확인하세요.','When you return to Cibo Drive, select folders and review AI permissions.')}</li></ol>
+      <p><a href={driveDialog==='google'?'https://drive.google.com/':'https://onedrive.live.com/'} target="_blank" rel="noopener noreferrer">{label(providerName(driveDialog)+' 계정 열기', 'Open '+providerName(driveDialog))} ↗</a></p>
       {driveDialog==='google'&&<label className="google-connect-write"><input type="checkbox" disabled={busy} checked={syncOnConnect} onChange={e=>setSyncOnConnect(e.target.checked)}/>{label('파일 업로드·폴더 생성 및 SVN 동기화 쓰기 권한 요청','Request write access for uploads, folder creation and SVN sync')}</label>}
       <p>{driveDialog==='google'&&syncOnConnect?label('Google Drive 전체 읽기·쓰기 권한을 한 번에 요청합니다. 동기화는 폴더 연결 후 선택한 작업을 확인할 때만 실행됩니다.','Request read and write access to your entire Google Drive together. Sync runs only when you confirm selected actions.'):driveDialog==='google'?label('Google에서 드라이브 전체 읽기 권한을 요청합니다. 폴더 선택 후 Cibo Drive에는 선택한 폴더와 하위 항목만 표시됩니다. 파일을 수정하지 않습니다.','Google requests read access to your entire Drive. After setup Cibo shows only the selected folder and its contents. Files are not modified.'):label('Microsoft에 로그인한 뒤 Cibo Drive에서 사용할 폴더를 선택하세요.', 'Sign in to Microsoft, then choose the folders to use in Cibo Drive.')}</p>
       {error && <p role="alert">{error}</p>}
@@ -243,7 +247,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
     {!settings&&<header><h2>{label('버전 관리','Version control')}</h2></header>}
     {showSvn && <PersonalSvn active={workspaceActive} tab={pluginTab} onConnected={showNewConnection} onBrowse={() => browseConnections('version', pluginQuery)}
       onManage={(id)=>managePlugin('version', '', id)} settingsId={settings?.id} onSettingsBack={closeSettings}/>}
-    {showGitLab&&<PersonalGitLab tab={pluginTab} settingsId={settings?.id} onManage={id=>managePlugin('version','gitlab',id)} back={closeSettings} browse={()=>browseConnections('version','gitlab')}/>}
+    {showGitLab&&(hasTeam?<PersonalGitLab tab={pluginTab} settingsId={settings?.id} onManage={id=>managePlugin('version','gitlab',id)} back={closeSettings} browse={()=>browseConnections('version','gitlab')}/>:<article className="plugin-card" aria-label="GitLab"><span className="mail-provider-logo"><img src="/providers/gitlab.svg" width={26} height={26} alt=""/></span><div><strong>GitLab</strong><p>{label('GitLab 프로젝트를 팀 문서 라벨 및 검색과 연결하려면 팀 공간 접근 권한이 필요합니다. 관리자에게 사용할 팀 공간의 권한을 요청한 후 다시 연결하세요. 개인 SVN 연결은 팀 공간 없이도 사용할 수 있습니다.','GitLab project integration requires access to a team workspace. Ask your administrator to grant access, then connect. Personal SVN remains available without a team workspace.')}</p></div><span className="personal-muted">{label('팀 공간 권한 필요','Team workspace required')}</span></article>)}
     </section>}
     {showMail && <PersonalMail tab={pluginTab} onConnected={showNewConnection} onBrowse={() => browseConnections('mail', pluginQuery)}
       providers={mailProviders}

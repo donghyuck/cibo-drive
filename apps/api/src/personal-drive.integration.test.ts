@@ -427,7 +427,11 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.getByText('연결된 OneDrive 계정이 없습니다.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'둘러보기',exact:true}).click();
   await page.getByRole('button', { name:'Microsoft OneDrive 연결', exact:true }).click();
-  await page.getByRole('dialog',{name:'Microsoft OneDrive',exact:true}).getByRole('button',{name:'연결',exact:true}).click();
+  const oneDriveDialog = page.getByRole('dialog',{name:'Microsoft OneDrive',exact:true});
+  const connectOneDrive = oneDriveDialog.getByRole('button',{name:'연결',exact:true});
+  assert.ok(await connectOneDrive.evaluate(button=>button.getBoundingClientRect().top-button.previousElementSibling!.getBoundingClientRect().bottom>=12));
+  await oneDriveDialog.getByRole('link',{name:/OneDrive 계정 열기/}).waitFor();
+  await connectOneDrive.click();
   await page.getByText('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.').waitFor();
   await page.getByRole('button',{name:/^OneDrive .* 설정$/}).click();
   await verifyDisconnectAlignment();
@@ -724,8 +728,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   holdIndex = new Promise(resolve => { releaseIndex = resolve; });
   try {
     assert.equal(await nav.getByRole('button',{name:'내 드라이브',exact:true}).count(),0);
-    await page.locator('#desktop-sidebar .secondary-search-tools summary').click();
-    await page.getByRole('button', { name:'통합 검색', exact:true }).click();
+    assert.equal(await page.locator('#desktop-sidebar .secondary-search-tools').count(),0);
+    await page.goto(origin+'/?view=storage-search');
     const searchBox = page.getByRole('textbox', { name:'통합 검색어' });
     await searchBox.focus();
     assert.deepEqual(await searchBox.evaluate(input => [
