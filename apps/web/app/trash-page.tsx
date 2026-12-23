@@ -23,6 +23,9 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
   const [error,setError] = useState('');
   const [loading,setLoading] = useState(true);
   const [target,setTarget] = useState<{id?:string;name:string} | null>(null);
+  useEffect(()=>{
+    if(!canPurge) setTarget(null);
+  },[canPurge]);
   const [purged,setPurged] = useState(0);
   const [reload,setReload] = useState(0);
   useEffect(() => { heading.current?.focus(); }, []);

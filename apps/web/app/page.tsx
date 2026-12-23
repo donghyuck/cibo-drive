@@ -376,25 +376,81 @@ export default function Drive() {
     : key === 'indexing' ? canManageTeam || canViewIndex : key === 'usage' ? canViewIndex
     : key === 'models' || key === 'accounts' || key === 'backup' || key === 'storage' || key === 'document-types' ? canManage : Boolean(user);
   const settingsPanel = settings && canOpenSetting(settings) ? settings : settings ? 'profile' : null;
+  const memberRequest = useRef(0);
+  const appliedMembers = useRef(0);
+  const accessRevision = useRef(0);
+  const loadMembers = useCallback(async (signal?:AbortSignal) => {
+    const request = ++memberRequest.current;
+    const members:Account[] = await api('admin/accounts',{signal});
+    if (signal?.aborted || request < appliedMembers.current) return;
+    appliedMembers.current=request;
+    setAccounts(members);
+    setPendingMemberCount(members.filter(member=>member.status==='pending').length);
+  },[]);
   useEffect(()=>{
     if(!canManage||designPreview){setPendingMemberCount(0);return;}
     const controller=new AbortController();
+    const {signal}=controller;
     let timer:ReturnType<typeof setTimeout>|undefined;
     async function poll(){
-      try{
-        const {count}:{count:number}=await api('admin/accounts/pending-count',{signal:controller.signal});
-        if(controller.signal.aborted) return;
-        setPendingMemberCount(count);
+      try {
         if(settingsPanel==='accounts'){
-          const members:Account[]=await api('admin/accounts',{signal:controller.signal});
-          if(!controller.signal.aborted) setAccounts(members);
+          await loadMembers(signal);
+        } else {
+          const {count}=await api('admin/accounts/pending-count',{signal});
+          if(!signal.aborted) setPendingMemberCount(count);
         }
-      }catch{/* Keep the last observed count while the service is temporarily unavailable. */}
-      finally{if(!controller.signal.aborted) timer=setTimeout(poll,30_000);}
+      } catch(error) {
+        if(!signal.aborted && settingsPanel==='accounts') setMessage((error as Error).message);
+      } finally {
+        if(!signal.aborted) timer=setTimeout(poll,30_000);
+      }
     }
     void poll();
-    return ()=>{controller.abort();clearTimeout(timer);};
-  },[canManage,designPreview,user?.id,settingsPanel]);
+    return ()=>{appliedMembers.current=++memberRequest.current;controller.abort();clearTimeout(timer);};
+  },[canManage,user?.id,user?.space_id,settingsPanel,loadMembers]);
+
+  const spaceId=user?.space_id;
+  useEffect(()=>{
+    if(designPreview || !accountId || !spaceId || !canSearch) return;
+    let pending:AbortController | undefined;
+    let retry:ReturnType<typeof setTimeout> | undefined;
+    const events = new EventSource('/api/me/access-events');
+    async function syncAccess(){
+      clearTimeout(retry);
+      pending?.abort();
+      pending=new AbortController();
+      const {signal}=pending;
+      try {
+        const current:Account=await api('me',{signal});
+        if(signal.aborted) return;
+        accessRevision.current++;
+        setUser(previous=>{
+          if(!previous || previous.id!==accountId || previous.space_id!==spaceId) return previous;
+          const allowed=current.id===accountId && current.space_id===spaceId && current.status==='active';
+          const purge=allowed && Boolean(current.purge);
+          const role=allowed ? current.role : 'viewer';
+          if(previous.purge===purge && previous.role===role) return previous;
+          return {...previous,purge,role};
+        });
+      } catch {
+        if (signal.aborted) return;
+        accessRevision.current++;
+        retry=setTimeout(syncAccess,5000);
+        setUser(previous=>previous && previous.id===accountId && previous.space_id===spaceId
+          ? {...previous,purge:false} : previous);
+      }
+    }
+    events.onmessage=syncAccess;
+    events.onerror=syncAccess;
+    window.addEventListener('focus',syncAccess);
+    return ()=>{
+      clearTimeout(retry);
+      events.close();
+      pending?.abort();
+      window.removeEventListener('focus',syncAccess);
+    };
+  },[accountId,spaceId,canSearch]);
   const showDriveHome = driveHome && workspace === 'files' && user?.status === 'active' &&
     (typeof window === 'undefined' || !new URLSearchParams(window.location.search).has('file'));
   const [oauthRequest, setOAuthRequest] = useState<Record<
@@ -419,14 +475,17 @@ export default function Drive() {
   const [sessionChecked, setSessionChecked] = useState(false);
   const [uploadLimit, setUploadLimit] = useState<number>();
   const login = useRef<HTMLDivElement>(null);
-  async function refresh(refreshAccounts = false) {
+  async function refresh() {
     const request = ++navigationRequest.current;
+    const revision=accessRevision.current;
     const me: Account = await api('me');
     if (request !== navigationRequest.current) return;
     const teamChanged = loadedTeam.current !== me.space_id;
     loadedTeam.current = me.space_id;
     expectTeam(me.space_id);
-    setUser(me);
+    // A live grant change may already have superseded this navigation response.
+    setUser(previous=>previous && previous.id===me.id && previous.space_id===me.space_id &&
+      revision!==accessRevision.current ? {...me,role:previous.role,purge:previous.purge} : me);
     if (teamChanged) {
       setRoots([]);
       setBrowsedRoot(undefined);
@@ -444,10 +503,6 @@ export default function Drive() {
     setRoots(current?.roots ?? []);
     setFolder(previous => current ? (previous ?? current) : null);
     setBrowsedRoot(previous => current ? (previous ?? current.current.id) : undefined);
-    if (refreshAccounts && me.status === 'active' && (me.service_role ?? me.role) === 'admin') {
-      const updatedAccounts = await api('admin/accounts');
-      if (request === navigationRequest.current) {setAccounts(updatedAccounts);setPendingMemberCount(updatedAccounts.filter((a:Account)=>a.status==='pending').length);}
-    }
     return me;
   }
   async function act(fn: () => Promise<unknown>) {
@@ -548,7 +603,7 @@ export default function Drive() {
           <NotificationCenter key={user.id} accountId={user.id} pendingCount={pendingMemberCount} canManage={canManage} visible={!settingsPanel}
             onOpenDrive={id=>{setPersonalSettings({id,request:Date.now()});setOpenPersonalRoot(undefined);setWorkspace('plugins');setSettings(null);}}
             onOpenBackup={()=>setSettings('backup')}
-            onOpenMembers={()=>{setSettings('accounts');void act(async()=>setAccounts(await api('admin/accounts')));}}/>}
+            onOpenMembers={()=>setSettings('accounts')}/>}
 
         {sessionChecked && process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
           <p role="note" style={{margin:'8px 16px'}}><LocalizedUiText id="ui.design-preview-sample-workspace"/></p>}
@@ -631,12 +686,7 @@ export default function Drive() {
         ) : user && <>
           {settingsPanel === 'plugins' && <StoragePlugins onOpen={id=>void act(()=>selectRoot(id))} onChange={refreshRoots}/>}
           {settingsPanel && settingsPanel !== 'plugins' && <WorkspaceSettings panel={settingsPanel} available={canOpenSetting} pendingCount={pendingMemberCount}
-            onSelect={panel => {
-              setSettings(panel);
-              if (panel === 'accounts' && canManage) {
-                void act(async () => setAccounts(await api('admin/accounts')));
-              }
-            }} onClose={() => setSettings(null)}>
+            onSelect={setSettings} onClose={() => setSettings(null)}>
             {settingsPanel === 'profile' && <section className="admin profile-settings">
               <h2>{label('계정','Account')}</h2>
               <dl><dt>{label('이메일','Email')}</dt><dd>{user.email}</dd>
@@ -659,7 +709,7 @@ export default function Drive() {
               <h2>{label('멤버 관리','Member management')}</h2>
               <MemberAutoApprovalSettings accountId={user.id} draftRef={memberApprovalDraft}/>
               <section className="operation-block">
-                <header><h3>{label('등록된 멤버','Registered members')} · {accounts.filter(a=>a.status==='pending').length}<LocalizedUiText id="ui.awaiting-approval-2" englishLeadingSpace/></h3><button type="button" onClick={()=>void act(async()=>setAccounts(await api('admin/accounts')))}><LocalizedUiText id="ui.refresh"/></button></header>
+                <header><h3>{label('등록된 멤버','Registered members')} · {accounts.filter(a=>a.status==='pending').length}<LocalizedUiText id="ui.awaiting-approval-2" englishLeadingSpace/></h3><button type="button" onClick={()=>void act(()=>loadMembers())}><LocalizedUiText id="ui.refresh"/></button></header>
                 {accounts.length ? <div className="account-list-scroll" tabIndex={0} aria-label={label('등록된 사용자 목록','Registered users list')}>
                   <table className="account-list">
                     <thead><tr>
@@ -675,7 +725,9 @@ export default function Drive() {
                         ...((next.rootAclEnabled || !account.space_id) && next.space_id && {drivePermissions:next.drivePermissions?.map(({storageId,read,create,update,delete:remove})=>({storageId,read,create,update,delete:remove}))??[]}),
                         ...(next.otherSpaces?.length?{additionalSpaces:next.otherSpaces.filter(space=>JSON.stringify(space)!==JSON.stringify(account.otherSpaces?.find(previous=>previous.spaceId===space.spaceId))).map(({spaceId,access,role,purge,drives})=>({spaceId,access,role,purge,drivePermissions:drives.map(({storageId,read,create,update,delete:remove})=>({storageId,read,create,update,delete:remove}))}))}:{}),
                       });
-                      await refresh(true);
+                      appliedMembers.current=++memberRequest.current;
+                      await loadMembers();
+                      if(next.id===user.id) await refresh();
                     }} />)}</tbody>
                   </table>
                 </div> : <p>{label('등록된 사용자가 없습니다.','No registered users.')}</p>}
