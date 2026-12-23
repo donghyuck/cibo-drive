@@ -42,7 +42,8 @@ function SvnFolderDetails({accountId,svn,id,name,writable,uploadAllowed,updated}
             </div>}
     </details></section>;
 }
-export function TeamDocumentDetails({selected,currentFolder,updated,location,close,accountId,writable,uploadAllowed=writable,admin,tab,setTab,noteCount,onNotesChanged,panelId='team-document-details'}:{
+export function TeamDocumentDetails({navigation,selected,currentFolder,updated,location,close,accountId,writable,uploadAllowed=writable,admin,tab,setTab,noteCount,onNotesChanged,panelId='team-document-details'}:{
+  navigation?:React.ReactNode;
   currentFolder?:DriveFolder['current'];uploadAllowed?:boolean;updated?:()=>void;accountId:string;writable:boolean;admin:boolean;
   tab:'info'|'notes';setTab:(tab:'info'|'notes')=>void;
   noteCount:(item:Item)=>number;onNotesChanged:(id:string,count:number)=>void;
@@ -60,13 +61,14 @@ export function TeamDocumentDetails({selected,currentFolder,updated,location,clo
   useEffect(()=>{
     if(!panel.current)return;
     panel.current.scrollTop=0;
-    if(tab==='notes' && matchMedia('(max-width: 800px)').matches)
+    if((focus || tab==='notes') && matchMedia('(max-width: 800px)').matches)
       panel.current.scrollIntoView({block:'nearest'});
   },[tab,focus?.id]);
   const count=(item:Item)=>item.folder ? item.file_count==null?'—':label(item.file_count+'개 파일',item.file_count+' files') : fileSize(item.size);
   const date=(item:Item)=>item.registered_at?new Date(item.registered_at).toLocaleDateString(language):'—';
   return <aside ref={panel} id={panelId} className="td-inspector" aria-label={label('선택 세부 정보','Selection details')}>
       <button type="button" className="td-inspector-close" aria-label={label('세부 정보 닫기','Close details')} onClick={close}><X size={16}/></button>
+      {navigation && <div className="inspector-navigation">{navigation}</div>}
       {focus && <h2 className="td-inspector-name">{focus.name}</h2>}
       {fileSelected && <div className="td-inspector-views segmented-control" role="tablist" aria-label={label('파일 세부 정보 보기','File details view')}
         onKeyDown={event=>{

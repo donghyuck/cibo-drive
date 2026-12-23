@@ -1,0 +1,212 @@
+/* A viewed item and a checked item have independent states. */
+.shell {
+  --list-surface:color-mix(in srgb,var(--surface) 95%,var(--ink));
+  --list-rule:color-mix(in srgb,var(--ink) 10%,transparent);
+  --series-0:light-dark(#347fe5,#579aff);
+  --series-1:light-dark(#28a58c,#58c5ae);
+  --series-2:light-dark(#eb9746,#f3ad6e);
+  --series-3:light-dark(#9474de,#ab94ef);
+  --series-4:light-dark(#c45483,#ea94b1);
+}
+.shell :is(.file-table-scroll,.account-list-scroll,.backup-history,.trash-list,.plugin-directory[data-collection=list]:not([data-settings])) {
+  border-radius:14px;background:var(--list-surface);border:1px solid var(--line);
+}
+.shell :is(.file-table,.account-list) :is(th,td){vertical-align:middle;border-color:var(--list-rule)}
+.shell :is(.file-table,.account-list) thead th{height:44px;font-size:var(--text-caption);font-weight:600;color:var(--muted);background:var(--list-surface)}
+.shell :is(.file-table,.account-list) tbody tr {height:56px;font-size:var(--text-body)}
+.shell :is(.file-table,.account-list) tbody tr:is(:hover,:focus-within,[data-inspected=true]),
+.shell :is(.trash-list,.backup-history)>li:is(:hover,:focus-within) {background:var(--hover)}
+.shell :is(.file-table,.account-list) tbody tr[data-catalog-selected=true],
+.shell .workspace .file-grid-card[data-picked=true]{background:var(--active)}
+.shell tr[data-inspected=true]>:first-child {box-shadow:inset 3px 0 var(--accent)}
+.shell .workspace .file-grid-card:is([data-picked=true],[data-inspected=true]){box-shadow:inset 0 0 0 2px var(--accent);border-color:var(--accent)}
+.shell .workspace .file-table .file-table-actions {position:relative;padding-inline:4px}
+.shell .workspace .file-table .file-table-actions .item-menu:has(.quick-info) {
+  position:absolute;right:5px;top:50%;transform:translateY(-50%);width:max-content;
+  border-radius:var(--radius-pill);background:var(--hover);gap:2px;display:flex;align-items:center;z-index:1;
+}
+.shell .workspace .grid .file-grid-card {position:relative}
+.shell .workspace .grid .file-grid-footer .item-menu:has(.quick-info) {
+  position:absolute;inset:7px 7px auto auto;display:flex;align-items:center;gap:2px;
+  padding:2px;border-radius:var(--radius-pill);background:var(--surface);box-shadow:var(--shadow-card);z-index:1;
+}
+.shell .workspace :is(.file-table-actions,.file-grid-footer) .item-menu:has(.quick-info)>button {
+  width:32px;height:32px;min-height:32px;display:inline-grid;place-items:center;
+  padding:0;border:0;border-radius:50%;color:var(--ink);background:transparent;
+}
+.shell .workspace :is(.file-table-actions,.file-grid-footer) .item-menu>button:hover {background:var(--active)}
+@media(hover:hover) and (pointer:fine) and (min-width:761px) {
+  .shell .workspace .file-table tr:not(:hover,:focus-within) .item-menu:has(.quick-info):not(:has([aria-expanded=true])),
+  .shell .workspace .grid .file-grid-card:not(:hover,:focus-within) .item-menu:has(.quick-info):not(:has([aria-expanded=true])),
+  .shell .member-table tr:not(:hover,:focus-within) :is(.workspace-edit,.member-check input:not(:checked,:indeterminate)) {opacity:0}
+  .shell .workspace .file-table tr:is(:hover,:focus-within)>td:nth-last-child(2):has(+.file-table-actions .quick-info):not(.file-table-entry){color:transparent}
+}
+@media(hover:none),(pointer:coarse),(max-width:720px) {
+  .shell .workspace .item-menu:has(.quick-info)>button.quick-info {display:none}
+  .shell .workspace .file-table .file-table-actions .item-menu:has(.quick-info),
+  .shell .workspace .grid .file-grid-footer .item-menu:has(.quick-info){opacity:1;background:transparent}
+  .shell .workspace .grid .file-grid-footer .item-menu:has(.quick-info){background:var(--surface)}
+  .shell .workspace .item-menu:has(.quick-info)>button.icon {width:38px;height:38px}
+}
+.shell .pager-shell {container-type:inline-size;min-width:0;width:100%;grid-column:1/-1;flex:none}
+.shell .ui-pager,.shell .pager-nav,.shell .pager-numbers,.shell .detail-nav,.shell .inspector-navigation,.member-toolbar {
+  display:flex;align-items:center;gap:var(--space-xs);
+}
+.shell .ui-pager {padding:12px 0;flex-wrap:wrap;gap:10px}
+.shell .pager-nav {margin-inline-start:auto}
+.shell .ui-pager small,.detail-nav span {font-size:var(--text-caption);color:var(--muted);white-space:nowrap}
+.shell .ui-pager button,.shell .inspector-navigation .ui-round {
+  padding:0;min-height:32px;height:32px;min-width:32px;width:32px;border:0;border-radius:50%;background:transparent;color:var(--ink)
+}
+.shell .ui-pager button:enabled:hover {background:var(--hover)}
+.shell .ui-pager button[aria-current=page] {background:var(--active);color:var(--link-color)}
+.pager-simple {display:none}
+@container(max-width:600px){
+  .shell .pager-numbers {display:none}
+  .pager-simple {display:inline;font-size:13px}
+  .shell .ui-pager {gap:4px}
+  .shell .ui-pager select {font-size:13px;padding-inline:7px}
+}
+.shell .inspector-navigation {margin:0 28px 14px 0;flex-wrap:wrap;justify-content:space-between}
+.shell .inspector-navigation button.inspector-open {font-size:13px;min-height:32px;border-radius:var(--radius-pill)}
+.shell .workspace[data-team-documents] .td-inspector,.shell .personal-file-details,.member-info {
+  background:var(--surface);border:1px solid var(--line);border-radius:14px;min-width:0;
+}
+.shell .member-toolbar {gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.shell .member-toolbar input[type=search] {flex:1;min-width:140px;max-width:100%;border:1px solid var(--control-line);background:var(--field);color:var(--ink);border-radius:var(--radius-pill)}
+.member-split {display:flex;gap:16px;align-items:start;min-width:0}
+.member-split>.account-list-scroll {flex:1;min-width:0}
+.member-info {width:min(30%,300px);overflow-wrap:anywhere;padding:var(--space-lg)}
+.member-info header {display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;margin-bottom:10px}
+.shell .member-table .member-name,.shell .member-table .member-sort {
+  border:none;background:none;text-align:left;justify-content:flex-start;padding:0;overflow-wrap:anywhere;
+  font-weight:550;color:var(--ink);font-size:inherit;
+}
+.shell .member-name span {display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;background:var(--active);color:var(--link-color)}
+.shell .member-table .member-check {width:38px;text-align:center;padding:4px}
+.shell .account-list .account-status {font-size:12px;white-space:nowrap;padding:4px 8px;border-radius:var(--radius-pill);background:var(--surface-tint-info);color:var(--info)}
+.shell .account-list .account-status[data-status=active]{background:var(--surface-tint-success);color:var(--success)}
+.shell .account-list .account-status[data-status=pending]{background:var(--surface-tint-warning);color:var(--warning)}
+.shell .account-list .account-status[data-status=suspended]{background:var(--surface-tint-error);color:var(--danger)}
+.shell .account-list input[type=checkbox] {
+  appearance:none;box-sizing:border-box;width:18px;height:18px;min-height:18px;min-width:18px;
+  display:inline-grid;place-items:center;vertical-align:middle;margin:0;padding:0;cursor:pointer;
+  border:1.5px solid var(--control-line);background:transparent;border-radius:50%;
+}
+.shell .account-list input:is(:checked,:indeterminate){background:var(--button-fill);color:var(--button-ink);border-color:var(--button-fill)}
+.shell .account-list input:checked:after {content:'';width:8px;height:4px;border:solid currentColor;border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+.shell .account-list input:indeterminate:after {content:'';width:8px;border-bottom:2px solid currentColor}
+.shell .account-list input:disabled {opacity:.36;cursor:not-allowed}
+.shell .account-list:not(.member-table) td{text-align:center;min-width:42px}
+.shell .account-list:not(.member-table) th:not(:first-child){text-align:center}
+.shell .member-table>tbody>tr:has(dialog[open]) {background:var(--hover)}
+@media(max-width:800px){
+  .member-split {flex-direction:column}
+  .member-info,.member-split>.account-list-scroll {width:100%}
+  .member-info {order:-1}
+  .shell .member-table {min-width:0}
+  .shell .member-table>:is(tbody,thead)>tr>:nth-child(3),.shell .member-table>:is(tbody,thead)>tr>:nth-child(5){display:none}
+  .shell .member-table>:is(tbody,thead)>tr>:is(td,th){padding-inline:4px}
+  .shell .member-name span {display:none}
+  .shell .member-table .workspace-edit {font-size:0;gap:0;padding:6px}
+  .shell .account-list:not(.member-table) {min-width:0}
+  .shell .account-list:not(.member-table) :is(th,td){padding:10px 3px;min-width:34px;white-space:normal}
+}
+.shell .collection-view {margin-block:8px;justify-self:end}
+.shell .plugin-directory[data-collection=list]:not([data-settings]) {display:flex;flex-direction:column;gap:0;overflow:visible}
+.shell .plugin-directory[data-collection=list]:not([data-settings]) .plugin-directory-group {display:contents}
+.shell .plugin-directory[data-collection=list]:not([data-settings]) .plugin-card {width:100%;border:0;border-bottom:1px solid var(--list-rule);background:transparent;box-shadow:none;border-radius:0;min-height:64px}
+.shell .plugin-directory[data-collection=list] .plugin-card:hover {background:var(--hover)}
+.shell .trash-list[data-collection=grid],.shell .recent-document-list [data-collection=grid] tbody {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px;
+}
+.shell .trash-list[data-collection=grid] li {display:flex;flex-direction:column;align-items:stretch;gap:12px}
+.shell .recent-document-list [data-collection=grid] .file-table {display:block;min-width:0;width:100%}
+.recent-document-list [data-collection=grid] :is(colgroup,thead){display:none}
+.shell .recent-document-list [data-collection=grid] tr,.shell .trash-list[data-collection=grid] li {min-width:0;border:1px solid var(--line);border-radius:var(--radius-panel);background:var(--surface);padding:12px}
+.shell .recent-document-list [data-collection=grid] tr {display:grid;grid-template-columns:1fr auto auto;align-items:center}
+.shell .recent-document-list [data-collection=grid] td {display:block;min-width:0;border:0;padding:4px}
+.shell .recent-document-list [data-collection=grid] .file-table-entry {grid-column:1/-1}
+.shell .usage-trend {margin-block:20px;padding:var(--space-panel);border-radius:var(--radius-card);border:1px solid var(--line);background:var(--surface)}
+.usage-trend header,.trend-key,.trend-bar {display:flex;align-items:center;gap:10px}
+.usage-trend header {flex-wrap:wrap}
+.usage-trend h3 {margin-inline-end:auto}
+.trend-body {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:center;gap:24px;margin:16px 0}
+.trend-body strong {font-size:26px;font-variant-numeric:tabular-nums}
+.trend-key {font-size:13px;margin:8px 0;overflow-wrap:anywhere}
+.trend-key i {width:10px;height:10px;border-radius:50%;flex:none}
+.trend-key b {margin-inline-start:auto}
+.trend-bar{height:10px;gap:2px;overflow:hidden;border-radius:999px;margin-block:12px}
+.trend-bar span {height:100%}
+.trend-body svg {display:block;width:100%;height:auto}
+.trend-body input[type=range]{width:100%;accent-color:var(--accent)}
+.trend-body output {display:block;text-align:end;font-size:13px}
+@media(max-width:760px){.trend-body{grid-template-columns:1fr}.shell .usage-trend header h3{width:100%}}
+@media(forced-colors:active){.shell .account-list input[type=checkbox]{appearance:auto}}
+.shell .drive-query {flex:1;min-width:0}
+.shell .drive-query input::-webkit-search-cancel-button {appearance:none}
+.shell .workspace .drive-query button.ui-round {width:26px;height:26px;min-width:26px;min-height:26px;border:0;padding:0;border-radius:50%}
+.shell .workspace .drive-query button.ui-round svg {width:15px;height:15px}
+.shell select:disabled {cursor:default}
+.shell .choice-trigger[aria-expanded=true] > svg:last-child {transform:rotate(180deg)}
+.shell dialog:is(.operation-editor,.plugin-connect-dialog,.ux-dialog):not(.preview) {border:none;border-radius:30px;box-shadow:var(--shadow-float);max-height:90dvh}
+.shell dialog.member-editor form>footer {display:flex;gap:4px;flex-wrap:wrap}
+.shell dialog.member-editor form>footer button {flex:1;min-height:44px}
+@media(max-width:600px){
+ .shell dialog:is(.operation-editor,.plugin-connect-dialog,.ux-dialog):not(.preview){
+   margin:auto 0 0;inset:auto 0 0;width:100%;max-width:100%;max-height:94dvh;
+   border-radius:30px 30px 0 0;padding-bottom:max(20px,env(safe-area-inset-bottom));overflow:auto
+ }
+}
+.member-split>.account-list-scroll {container-type:inline-size;min-width:0}
+.shell .member-table {min-width:0;table-layout:auto}
+.shell .member-table>tbody>tr>th {min-width:150px}
+.shell .account-settings .member-table button.member-name {
+  width:100%;max-width:100%;white-space:normal;text-align:left;overflow-wrap:anywhere;
+  background:none;box-shadow:none;border:none;padding:0;justify-content:flex-start;gap:8px;
+}
+@container(max-width:690px) {
+  .shell .member-table>:is(tbody,thead)>tr>:nth-child(5) {display:none}
+  .shell .member-table>:is(tbody,thead)>tr>:is(th,td){padding-inline:6px}
+}
+@container(max-width:540px) {
+  .shell .member-table>:is(tbody,thead)>tr>:nth-child(3){display:none}
+  .shell .member-table>tbody>tr>th {min-width:90px}
+  .shell .member-table .workspace-edit {font-size:0;gap:0;padding:6px}
+  .shell .member-table .member-name span {display:none}
+}
+@container(max-width:360px) {
+  .shell .member-table>:is(tbody,thead)>tr>:is(th,td){padding-inline:3px}
+  .shell .member-table .member-check {width:28px}
+  .shell .member-table .primary {white-space:normal;line-height:1.25;font-size:12px;padding:6px;min-width:52px}
+}
+
+.shell dialog.member-info.member-modal {width:min(480px,calc(100% - 32px));border-radius:30px;padding:var(--space-panel);margin:auto;max-height:90vh}
+@media(max-width:600px){
+  .shell dialog.member-info.member-modal{width:100%;max-width:100%;margin:auto 0 0;border-radius:30px 30px 0 0}
+}
+
+.member-actions,.label-flow {display:flex;align-items:center;justify-content:center;gap:6px}
+.label-flow {flex-wrap:wrap;margin-top:14px;font-size:13px;color:var(--muted)}
+.label-flow strong {border-radius:var(--radius-pill);background:var(--active);color:var(--ink);padding:5px 12px}
+.shell .member-actions>.ui-round {border:none;background:transparent;min-width:32px;width:32px;height:32px}
+.shell .member-actions>.ui-round:hover {background:var(--active)}
+.shell .member-actions .member-menu {position:fixed;inset:auto;margin:0;min-width:155px}
+.shell .member-menu button {display:flex;justify-content:flex-start;width:100%;border:0;background:transparent}
+.shell .member-menu button:hover {background:var(--hover)}
+.shell .drive-controls .detail-mode[role]>button {min-inline-size:0;padding-inline:10px;gap:5px}
+@container(max-width:540px){
+  .shell .member-table .member-actions .workspace-edit {display:none}
+}
+@media(max-width:760px),(hover:none){
+  .shell .workspace[data-team-documents] .td-tile-pick input,
+  .shell .workspace[data-team-documents] .catalog-selection-cell input,
+  .shell .workspace[data-team-documents] .file-table tr .item-menu,
+  .shell .workspace[data-team-documents] .file-grid-footer .item-menu {opacity:1}
+  .shell .workspace[data-team-documents] .items:not(.grid) .item-menu .quick-info {display:none}
+  .shell .workspace[data-team-documents] .td-inspector {order:-1;max-height:70dvh;width:100%}
+  .shell .workspace[data-team-documents] .drive-controls .display {display:flex;flex-wrap:wrap;gap:6px;width:100%}
+  .shell .drive-controls .detail-mode[role]>button {font-size:13px;padding-inline:7px}
+  .shell .drive-controls .detail-mode[role]>button svg {display:none}
+  .shell .drive-query {flex-basis:110px}
+}

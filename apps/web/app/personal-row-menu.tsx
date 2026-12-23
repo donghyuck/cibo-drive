@@ -1,6 +1,6 @@
 import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import {LabelButton} from './drive-labels';
-import {Ellipsis} from 'lucide-react';
+import {Ellipsis,Info} from 'lucide-react';
 import {useAnchoredPopover} from './anchored-popover';
 
 export function PersonalRowMenu({id,google=false,name,inspect,open,folder,original,download,rename,move,trash}:{
@@ -10,7 +10,9 @@ export function PersonalRowMenu({id,google=false,name,inspect,open,folder,origin
   const {t:localizedUi}=useUiLocale();
 
   const menu=useAnchoredPopover('end');
-  return <span className="item-menu"><button ref={menu.trigger} type="button" className="icon" title={localizedUi("ui.item-actions")}
+  return <span className="item-menu">
+    <button type="button" className="quick-info" aria-label={name+' · '+localizedUi("ui.details")} onClick={inspect}><Info size={16}/></button>
+    <button ref={menu.trigger} type="button" className="icon" title={localizedUi("ui.item-actions")}
     aria-label={name+localizedUi("ui.actions-2")} aria-expanded={menu.open} popoverTarget={menu.id}><Ellipsis size={16}/></button>
     <span id={menu.id} ref={menu.panel} popover="auto" className="pd-row-actions" onToggle={e=>menu.setOpen(e.newState==='open')}
       onClick={e=>{if((e.target as Element).closest('button,a'))menu.close()}}>

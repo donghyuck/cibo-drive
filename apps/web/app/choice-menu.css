@@ -120,6 +120,8 @@
       border-width: 0 1.5px 1.5px 0;
       rotate: 45deg;
     }
+    &:open::picker-icon { rotate: 225deg; margin-block-start: 3px; }
+    option:checked {background:var(--active);color:var(--ink);font-weight:550}
     option { display: flex; gap: .75rem; white-space: normal; }
     option:disabled { opacity: .55; }
     option::checkmark { order: 1; margin-inline-start: auto; color: var(--accent); }

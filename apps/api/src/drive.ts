@@ -109,8 +109,13 @@ function digest(req: Request) {
 function hash(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }
-export function driveRouter(settings: Settings) {
-  settings = {...settings, db: rootScopedPool(settings.db)};
+export function driveRouter(runtime: Settings) {
+  // Scope database queries to this router while keeping live model changes shared.
+  const settings: Settings = {
+    ...runtime, db: rootScopedPool(runtime.db),
+    get embeddings() { return runtime.embeddings; },
+    set embeddings(value) { runtime.embeddings = value; },
+  };
   const { db, origin, masterSubject, clientId } = settings;
   const router = express.Router();
   const accessListeners = new Map<string, Set<express.Response>>();

@@ -1,3 +1,6 @@
+import {useListLayout} from './list-controls';
+import {FileLayoutSwitch} from './workspace-buttons';
+import {DetailNavigation, usePage} from './list-controls';
 import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import {MyboxConnect,MyboxPermissions,MyboxIcon} from './mybox';
@@ -77,6 +80,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   const [selected, setSelected] = useState<string|undefined>(initialConnection);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const pluginLayout=useListLayout('cibo.plugins.layout','grid');
   const [pluginTab, setPluginTab] = useState<PluginView>(notice?.startsWith('connected') ? 'connected' : 'browse');
   const [syncOnConnect,setSyncOnConnect]=useState(false);
   const [replacing,setReplacing]=useState<Connection>();
@@ -208,7 +212,8 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
           : label('연결', 'Connect')}
       </button>
     </PluginConnectDialog>}
-    <div className="plugin-directory" data-view={pluginTab} data-settings={settings ? true : undefined}>
+    {!settings&&<FileLayoutSwitch {...pluginLayout}/>}
+    <div className="plugin-directory" data-collection={pluginLayout.layout} data-view={pluginTab} data-settings={settings ? true : undefined}>
     {showStorage && <section className="plugin-directory-group">
     {!settings && <header><h2>{pluginTab === 'browse' ? label('저장소', 'Storage') : label('연결된 저장소','Connected storage')}</h2></header>}
     {!catalog && !error && <ContentSkeleton layout="plugins" label={label('연결 목록을 불러오는 중…','Loading connections…')} />}
@@ -453,6 +458,12 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   function extension(item:Entry){return fileType({...item,registered_at:item.createdAt})}
   function sort(key:FileSortKey){setSortedRecent(true);setDescending(key===sortKey?!descending:key==='date'||key==='size');setSortKey(key)}
   const selected=shown.filter(item=>checked.has(item.id));
+  function clickEntry(entry:Entry,trigger:HTMLButtonElement){
+    if(detailsOpen && !entry.folder && !selecting){
+      lastRow.current=trigger;
+      setSelectedFile(entry.id);
+    }else openItem(entry,trigger);
+  }
   function markOpen(entry:Entry){
     if(tab==='files' && selectedId && !entry.folder){
       recordRecentDocument(recentScope,{id:entry.id,name:entry.name,path:remoteKey && root?[root.name]:currentPath,size:entry.size,registered_at:entry.createdAt,personalPreview:entry.preview});
@@ -474,8 +485,30 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   }
   function eligible(entry:Entry){return !selecting && entry.available!==false && (!entry.folder || google || mybox || !!entry.trashVersion)}
   function checkbox(entry:Entry){return eligible(entry)?<input type="checkbox" className="catalog-select-file" aria-label={label(entry.name+' 선택','Select '+entry.name)} checked={checked.has(entry.id)} disabled={busy||loading} onChange={e=>pick(entry.id,e.target.checked)}/>:null}
-  const selectable=shown.filter(eligible);
+  const listing=usePage(shown,JSON.stringify([locationKey,tab,query,filter,formatFilter,sortKey,descending]));
+  const selectable=listing.items.filter(eligible);
+  const pageSelection=selectable.filter(item=>checked.has(item.id)).length;
+  function selectPage(on:boolean){
+    setSelectedFile(undefined);
+    setChecked(previous=>{
+      const next=new Set(previous);
+      for(const entry of selectable)if(on)next.add(entry.id);else next.delete(entry.id);
+      return next;
+    });
+  }
   const inspected = shown.find(item => item.id === (selectedFile??(selected.length===1?selected[0].id:undefined)));
+  const detailRows=shown.filter(entry=>entry.available!==false);
+  const navigation=inspected && <div className="inspector-navigation">
+    <DetailNavigation index={detailRows.findIndex(entry=>entry.id===inspected.id)} count={detailRows.length}
+      select={index=>{
+        const entry=detailRows[index];
+        setSelectedFile(entry.id);
+        listing.go(Math.floor(shown.indexOf(entry)/listing.size)+1);
+      }}/>
+    <button type="button" disabled={loading||busy} onClick={()=>openItem(inspected)}>
+      {inspected.folder?label('폴더 열기','Open folder'):label('열기','Open')}
+    </button>
+  </div>;
   function showFiles(next: 'files'|'recent') {
     setSelectedFile(undefined);
     setFormatFilter('');setScopeOpen(false);setFileChange(undefined);setQuery('');setRootSearch(false);setFilter('all');setDetailsOpen(false);setPreviewFile(undefined);
@@ -814,17 +847,17 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
       {(result || previewRows || tab === 'recent') && <div ref={fileList} inert={!!previewRows} className="personal-split" data-preview={detailsOpen}>
         <div className="personal-file-list" data-layout={selecting ? 'list' : layout} aria-busy={loading}>
           {!selecting && selectedId && layout==='list' && shown.length>0 ? <FileTable team personalListing writable={false} sortKey={sortKey} descending={descending} sort={sort}
-            rows={shown.map(item=>({...item,registered_at:item.createdAt}))} thumbnailSrc={item=>item.folder||google||mybox||previewRows?undefined:fileUrl(path,selectedId,item.id,'thumbnail')}
-            rowProps={item=>({'data-catalog-selected':checked.has(item.id)||undefined} as React.HTMLAttributes<HTMLElement>)}
-            selection={item=>checkbox(item)} selectAll={<input type="checkbox" aria-label={localizedUi("ui.select-all")} checked={!!selectable.length && selected.length===selectable.length}
-              ref={el=>{if(el)el.indeterminate=selected.length>0&&selected.length<selectable.length}} onChange={e=>{setSelectedFile(undefined);setChecked(new Set(e.target.checked?selectable.map(i=>i.id):[]))}}/>}
-            open={(item,body)=>{const commitButton=!loading&&svn.commitButton(item);return <><button disabled={loading||item.available===false} aria-label={item.name} aria-description={item.svnLinked?label('SVN 연결됨','Connected to SVN'):undefined} title={item.svnLinked?item.name+' · SVN':item.name} onClick={e=>openItem(item,e.currentTarget)}>{body}</button>{commitButton||(!loading&&svn.target?.binding&&svn.badge(item))}</>}}
+            rows={listing.items.map(item=>({...item,registered_at:item.createdAt}))} thumbnailSrc={item=>item.folder||google||mybox||previewRows?undefined:fileUrl(path,selectedId,item.id,'thumbnail')}
+            rowProps={item=>({'data-inspected':detailsOpen&&selectedFile===item.id||undefined,'data-catalog-selected':checked.has(item.id)||undefined} as React.HTMLAttributes<HTMLElement>)}
+            selection={item=>checkbox(item)} selectAll={<input type="checkbox" aria-label={localizedUi("ui.select-all")} checked={!!selectable.length && pageSelection===selectable.length}
+              ref={el=>{if(el)el.indeterminate=pageSelection>0&&pageSelection<selectable.length}} onChange={e=>selectPage(e.target.checked)}/>}
+            open={(item,body)=>{const commitButton=!loading&&svn.commitButton(item);return <><button disabled={loading||item.available===false} aria-label={item.name} aria-description={item.svnLinked?label('SVN 연결됨','Connected to SVN'):undefined} title={item.svnLinked?item.name+' · SVN':item.name} onClick={e=>clickEntry(item,e.currentTarget)}>{body}</button>{commitButton||(!loading&&svn.target?.binding&&svn.badge(item))}</>}}
             actions={itemMenu}/>
           : !selecting && selectedId && layout==='grid' ? <ul className="items grid">
-            {shown.map(entry => <li key={entry.id} className="file-grid-card" data-picked={checked.has(entry.id) || undefined}>
+            {listing.items.map(entry => <li key={entry.id} className="file-grid-card" data-inspected={detailsOpen&&entry.id===selectedFile||undefined} data-picked={checked.has(entry.id) || undefined}>
               {eligible(entry) && <label className="td-tile-pick">{checkbox(entry)}</label>}
               <button type="button" aria-label={entry.name} aria-description={entry.svnLinked?label('SVN 연결됨','Connected to SVN'):undefined} title={entry.svnLinked?entry.name+' · SVN':entry.name} disabled={busy || loading||entry.available===false}
-                onClick={event=>openItem(entry,event.currentTarget)}>
+                onClick={event=>clickEntry(entry,event.currentTarget)}>
                 <span className={entry.folder?'file-icon folder':'file-icon doc'}>
                   {entry.folder ? <span className="cover-glyph" data-svn={entry.svnLinked||undefined}><DriveFolderIcon size={74} /></span>
                     : <span className="personal-provider-icon personal-thumb"><DocumentArt name={entry.name} src={google||mybox||previewRows?undefined:fileUrl(path,selectedId,entry.id,'thumbnail',true)}/></span>}
@@ -839,20 +872,22 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
                 {itemMenu(entry)}
               </footer>
             </li>)}
-          </ul> : shown.map(entry => <div key={entry.id} className="personal-file-select-row">
+          </ul> : listing.items.map(entry => <div key={entry.id} className="personal-file-select-row">
             <button type="button" className="personal-file-row" data-folder={entry.folder} title={entry.name}
-              disabled={busy || loading||entry.available===false} onClick={event=>openItem(entry,event.currentTarget)}>
+              disabled={busy || loading||entry.available===false} onClick={event=>clickEntry(entry,event.currentTarget)}>
               <span className="personal-card-title"><DriveFolderIcon size={20} /><strong>{entry.name}</strong></span>
               <small aria-hidden="true">{label('폴더','Folder')}</small>
             </button>
           </div>)}{!shown.length && !loading && (!remoteKey || remote?.key===remoteKey) && <p>{query||formatFilter ? label('불러온 항목에서 일치하는 파일이 없습니다.','No matches in the loaded items.')
             : tab === 'recent' ? label('최근 열어본 파일이 없습니다.','No recently opened files.')
             : label('이 폴더가 비어 있습니다.','This folder is empty.')}</p>}
+          {listing.controls}
         </div>
-        {!previewFile && detailsOpen && inspected && !inspected.folder && selectedId && <PersonalFileDetails key={selectedId + inspected.id} entry={inspected} path={path} root={selectedId}
+        {!previewFile && detailsOpen && inspected && !inspected.folder && selectedId && <PersonalFileDetails navigation={navigation} key={selectedId + inspected.id} entry={inspected} path={path} root={selectedId}
           location={tab === 'recent' ? recent.find(item => item.id === inspected.id)?.path.join(' / ') : (remoteKey && root?[root.name]:currentPath).join(' / ')}
           onClose={() => { setDetailsOpen(false);setSelectedFile(undefined); lastRow.current?.focus(); }} />}
         {detailsOpen && (!inspected || inspected.folder) && <PreviewDetailsPanel onClose={()=>setDetailsOpen(false)}>
+          {navigation}
           <h3>{inspected?.name || (selected.length?selected.length+localizedUi("ui.selected-2"):result?.current.name)}</h3>
           <LabelDetails items={inspected?[inspected]:selected}/>{inspected?.folder && <p>{currentPath.join(' / ')}</p>}
         </PreviewDetailsPanel>}
@@ -967,8 +1002,8 @@ function PreviewMedia({src, alt, pdf = false, fallback}: {src:string;alt:string;
   </div>;
 }
 
-function PersonalFileDetails({ thumbnailOnly=false, entry, path, root, onClose, location }: {
-  thumbnailOnly?:boolean; entry: Pick<Entry, 'id'|'name'|'preview'> & Partial<Pick<Entry, 'size'|'mimeType'|'createdAt'|'modifiedAt'>>;
+function PersonalFileDetails({ navigation, thumbnailOnly=false, entry, path, root, onClose, location }: {
+  navigation?:ReactNode; thumbnailOnly?:boolean; entry: Pick<Entry, 'id'|'name'|'preview'> & Partial<Pick<Entry, 'size'|'mimeType'|'createdAt'|'modifiedAt'>>;
   path: string; root: string; onClose: () => void; location?: string;
 }) {
   const { label } = useDriveLocale();
@@ -980,6 +1015,7 @@ function PersonalFileDetails({ thumbnailOnly=false, entry, path, root, onClose, 
   const fileType = entry.name.match(/\.([^.]+)$/)?.[1].toUpperCase() ?? entry.mimeType;
   return (
     <PreviewDetailsPanel title={entry.name} onClose={onClose}>
+      {navigation}
       <LabelDetails items={[entry]}/>
       {!mybox&&!google&&<PreviewMedia key={preview} src={!thumbnailOnly && (entry.preview==='pdf' || entry.preview==='image') ? preview : thumbnail} alt={entry.name}
         pdf={!thumbnailOnly && entry.preview === 'pdf'} fallback={!thumbnailOnly && entry.preview === 'image' ? thumbnail : undefined} />}

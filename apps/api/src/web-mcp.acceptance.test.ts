@@ -162,8 +162,10 @@ test(
     const sources=languagePage.getByRole('group',{name:'Source'});
     await sources.getByRole('button',{name:'Personal storage'}).click();
     await languagePage.getByText('Google Drive · OneDrive',{exact:true}).waitFor();
-    await sources.getByRole('button',{name:'GitLab'}).click();
-    await languagePage.getByText('Show me the GitLab projects I connected.',{exact:true}).waitFor();
+    await sources.getByRole('button',{name:'Version control'}).click();
+    await languagePage.getByText('Review open work in GitLab',{exact:true}).waitFor();
+    await sources.getByRole('button',{name:'Mail',exact:true}).click();
+    await languagePage.getByText('Reply to a quote request',{exact:true}).waitFor();
     await languagePage.goto(origin+'/privacy.html');
     await languagePage.getByRole('heading',{name:'Privacy policy',exact:true}).waitFor();
     await languagePage.goto(origin+'/terms.html');
@@ -1451,7 +1453,7 @@ test(
     assert.match(await recentRow.innerText(),/TXT/);
     await recentRow.locator('.document-format-icon').getByText('TXT',{exact:true}).waitFor();
     assert.ok((await recentRow.innerText()).includes(destination));
-    assert.equal(Math.round((await recentRow.boundingBox())!.height),50);
+    assert.equal(Math.round((await recentRow.boundingBox())!.height),56);
     await recentRow.scrollIntoViewIfNeeded();
     const recentPosition=await recentRow.evaluate(row=>row.getBoundingClientRect().top);
     await recentRow.getByRole('cell',{name:'TXT',exact:true}).click();
@@ -2712,7 +2714,7 @@ test(
         gap:title.getBoundingClientRect().left-slot.getBoundingClientRect().right,
       };
     });
-    assert.deepEqual(geometry,{row:50,slot:42,cover:40,gap:13});
+    assert.deepEqual(geometry,{row:56,slot:42,cover:40,gap:13});
     await button(thumbs,'격자 보기').click();
     await thumbs.close();
     const pdfSource = await read('read_file_text',{fileId:pdfId,limit:1});
@@ -3264,7 +3266,7 @@ sys.stdout.buffer.write(buf.getvalue())
     });
     const deckRow=rootPage.getByRole('row').filter({hasText:deckName});
     await deckRow.locator('.document-format-icon').getByText('PPTX').waitFor();
-    assert.equal(await deckRow.evaluate(row=>row.getBoundingClientRect().height),50);
+    assert.equal(await deckRow.evaluate(row=>row.getBoundingClientRect().height),56);
     await button(rootPage,'격자 보기').click();
     const deckCard=rootPage.locator('.file-grid-card').filter({hasText:deckName});
     await deckCard.locator('.document-format-icon').getByText('PPTX').waitFor();

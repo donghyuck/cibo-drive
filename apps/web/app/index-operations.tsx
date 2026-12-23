@@ -96,23 +96,89 @@ const purposes = {
   topic_generation: '주제 후보 생성',
   topic_verification: '주제 근거 검증',
 };
+type DailyRow=UsageRow & {age:number;day:string};
+const groups=Object.keys(purposes) as (keyof typeof purposes)[];
+const seriesColor=(index:number)=>'var(--series-'+index+')';
+
+function UsageTrend({rows}:{rows:DailyRow[]}){
+  const {label,language,text}=useUiLocale();
+  const [days,setDays]=useState(7);
+  const [cost,setCost]=useState(false);
+  const [age,setAge]=useState(0);
+  const selected=rows.filter(r=>r.age<days);
+  const format=(v:number)=>cost?usd(v):v.toLocaleString(language);
+  const known=(row:DailyRow)=>cost?Number(row.priced)>0:Number(row.unknown)<Number(row.requests);
+  const incomplete=selected.some(row=>cost?Number(row.priced)<Number(row.requests):Number(row.unknown)>0);
+  const values=Array.from({length:days},()=>groups.map(()=>0));
+  for(const row of selected){
+    const k=groups.indexOf(row.purpose);
+    if(k>=0&&known(row))values[days-1-row.age][k]+=Number(cost?row.usd:row.tokens);
+  }
+  const sum=(ns:number[])=>ns.reduce((a,b)=>a+b,0);
+  const totals=groups.map((_,k)=>sum(values.map(day=>day[k])));
+  const total=sum(totals),peak=Math.max(...values.map(sum))||1;
+  const x=(i:number)=>600*i/(days-1);
+  const point=(v:number,i:number)=>x(i)+','+(160-150*v/peak);
+  const layers=groups.map((_,k)=>{
+    const low=values.map(row=>sum(row.slice(0,k)));
+    const high=values.map(row=>sum(row.slice(0,k+1)));
+    return [...high.map(point),...low.map(point).reverse()].join(' ');
+  });
+  const date=selected.find(row=>row.age===age)?.day;
+  const measured=selected.some(row=>row.age===age&&known(row));
+  const title=label('일별 사용량','Daily usage');
+  return <section className="usage-trend" aria-label={title}>
+    <header><h3>{title}</h3>
+      <div className="segmented-control" role="group" aria-label={label('지표','Metric')}>
+        <button type="button" aria-pressed={!cost} onClick={()=>setCost(false)}>{label('토큰','Tokens')}</button>
+        <button type="button" aria-pressed={cost} onClick={()=>setCost(true)}>{label('추정 비용','Est. cost')}</button>
+      </div>
+      <Dropdown label={label('조회 기간','Date range')} value={days} onChange={e=>{setDays(Number(e.target.value));setAge(0)}}>
+        {[7,14,30].map(n=><option key={n} value={n}>{label('최근 '+n+'일','Last '+n+' days')}</option>)}
+      </Dropdown>
+    </header>
+    {selected.some(known)?<div className="trend-body">
+      <div><strong>{format(total)}</strong>
+        <div className="trend-bar">{totals.map((v,k)=>v>0&&<span key={k} style={{flex:v,background:seriesColor(k)}}/>)}</div>
+        {groups.map((purpose,k)=>selected.some(row=>row.purpose===purpose)&&
+          <div className="trend-key" key={purpose}><i style={{background:seriesColor(k)}}/>{text(purposes[purpose])}
+            <b>{selected.some(row=>row.purpose===purpose&&known(row))?format(totals[k]):'—'}</b></div>)}
+      </div>
+      <div>
+        <svg viewBox="0 0 600 160" role="img" aria-label={title} onPointerMove={event=>{
+          const box=event.currentTarget.getBoundingClientRect();
+          setAge(Math.min(days-1,Math.max(0,Math.round((box.right-event.clientX)/box.width*(days-1)))));
+        }}>
+          {layers.map((points,k)=><polygon key={k} points={points} fill={seriesColor(k)} opacity=".82"/>)}
+          <line x1={x(days-1-age)} x2={x(days-1-age)} y2="160" stroke="currentColor" strokeDasharray="4 3"/>
+        </svg>
+        <input type="range" min={0} max={days-1} value={days-1-age} aria-label={title} onChange={e=>setAge(days-1-Number(e.target.value))}/>
+        <output>{date??(age?label(age+'일 전',age+' days ago'):label('오늘','Today'))} · {measured?format(sum(values[days-1-age])):label('기록 없음','No data')}</output>
+      </div>
+    </div>:<p>{label('이 기간에 집계된 자료가 없습니다.','No measurements for this period.')}</p>}
+    <small>{label('한국 시간 기준 · 일별 집계 시작 이후의 기록만 표시합니다.','KST · Only recorded daily usage is included.')}
+      {incomplete&&label(' 일부 요청은 집계에서 제외됐습니다.',' Some requests are unreported.')}</small>
+  </section>
+}
+
 export function ModelUsage(){
   const [rows,setRows]=useState<UsageRow[]>();
+  const [daily,setDaily]=useState<DailyRow[]>([]);
   const [error,fail]=useState('');
   const [tick,refresh]=useState(0);
   useEffect(()=>{
     const controller=new AbortController();
     api('admin/indexing/usage',{signal:controller.signal}).then(value=>{
-      if(!controller.signal.aborted)setRows(value.usage);
+      if(!controller.signal.aborted){setRows(value.usage);setDaily(value.daily??[])}
     }).catch(e=>{if(!controller.signal.aborted)fail(e.message)});
     return ()=>controller.abort();
   },[tick]);
   return <section className="admin index-operations">
     <header><h2><LocalizedUiText id="ui.rag-and-llm-token-usage"/></h2><button onClick={()=>{fail('');setRows(undefined);refresh(n=>n+1)}}><LocalizedUiText id="ui.refresh"/></button></header>
-    {error?<p role="alert"><UiMessage text={error}/></p>:rows?<UsageReport rows={rows}/>:<p role="status"><LocalizedUiText id="ui.loading-usage"/></p>}
+    {error?<p role="alert"><UiMessage text={error}/></p>:rows?<UsageReport rows={rows} daily={daily}/>:<p role="status"><LocalizedUiText id="ui.loading-usage"/></p>}
   </section>
 }
-function UsageReport({rows}:{rows:UsageRow[]}) {
+function UsageReport({rows,daily}:{rows:UsageRow[];daily:DailyRow[]}) {
   const {t:localizedUi,text:localize}=useUiLocale();
 
   const [selection,setSelection] = useState('');
@@ -150,6 +216,7 @@ function UsageReport({rows}:{rows:UsageRow[]}) {
               })}
             </Dropdown>
           </label>
+          <UsageTrend rows={daily.filter(row=>!chosen||JSON.stringify([row.provider,row.model,row.dimensions])===chosen)}/>
           <div className="usage-summary">
             {stats.map(([label,value])=><dl key={label}><dt>{localize(label)}</dt><dd>{value}</dd></dl>)}
           </div>

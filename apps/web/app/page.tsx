@@ -1,5 +1,6 @@
 'use client';
-import {Dropdown, Button, ButtonGroup} from './ui-controls';
+import {usePage,DetailNavigation,DetailSurface} from './list-controls';
+import {SearchInput,IconButton,Dropdown, Button, ButtonGroup} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, LanguageSelector, LanguageSettings, useDriveLocale } from './drive-language';
 import {ModelSettings} from './model-settings';
 
@@ -15,7 +16,8 @@ import { EditButton } from './workspace-buttons';
 import { ContentSkeleton } from './content-skeleton';
 import { LoadingStatus } from './loading-status';
 import { DriveTheme, ThemeSettings, ThemeSwitch, useDriveAppearance } from './drive-theme';
-import { ArrowUpRight, X } from 'lucide-react';
+import {useAnchoredPopover} from './anchored-popover';
+import { ArrowUpRight, Ellipsis, X } from 'lucide-react';
 import { CatalogTypes, type CatalogTypeDefinition } from './catalog-fields';
 import { DocumentTypeSettings } from './document-type-settings';
 import { StorageSettings, type StorageRoot } from './storage-settings';
@@ -85,14 +87,23 @@ const accountRoles = { viewer: '조회자', editor: '편집자', admin: '관리�
 const accountStatuses = { pending: '승인 대기', active: '활성', suspended: '정지' };
 
 function AccountForm({
-  account,
+  account, checked, toggle, inspect, current,
   save,
 }: {
   account: Account;
+  checked:boolean; toggle:()=>void; inspect:()=>void; current:boolean;
   save: (a: Account) => Promise<void>;
 }) {
   const {t:localizedUi,text:localize}=useUiLocale();
 
+  const {label}=useDriveLocale();
+  const menu=useAnchoredPopover('end');
+  function editAccount(){
+    menu.close();
+    set(account);
+    setError('');
+    dialog.current?.showModal();
+  }
   const [a, set] = useState(account);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -114,20 +125,27 @@ function AccountForm({
     set(current=>({...current,otherSpaces:current.otherSpaces?.map(space=>space.spaceId===spaceId?update(space):space)}));
   }
   return (
-    <tr>
-      <th scope="row">{account.email}</th>
-      <td>{account.space_id?localize(accountRoles[account.teamRole??account.role]):localizedUi("ui.unapproved")}{account.role==='admin'&&<small className="account-role-detail"><LocalizedUiText id="ui.service-operator"/></small>}{account.rootAclEnabled&&<small className="account-role-detail"><LocalizedUiText id="ui.drive-specific-permissions-applied"/></small>}</td>
+    <tr data-inspected={current||undefined} data-catalog-selected={checked||undefined}>
+      <td className="member-check"><input type="checkbox" checked={checked} onChange={toggle}
+        aria-label={label(account.email+' 선택','Select '+account.email)}/></td>
+      <th scope="row"><button type="button" className="member-name" onClick={inspect}>
+        <span aria-hidden="true">{account.email.slice(0,1).toUpperCase()}</span>{account.email}
+      </button></th>
+      <td>{account.space_id?localize(accountRoles[account.teamRole??account.role]):account.status==='active'?label('개인 사용자','Personal user'):localizedUi("ui.unapproved")}{account.role==='admin'&&<small className="account-role-detail"><LocalizedUiText id="ui.service-operator"/></small>}{account.rootAclEnabled&&<small className="account-role-detail"><LocalizedUiText id="ui.drive-specific-permissions-applied"/></small>}</td>
       <td><span className="account-status" data-status={account.status}>{localize(accountStatuses[account.status])}</span></td>
       <td>{account.space_id ? <><LocalizedUiText id="ui.allowed"/><small className="account-role-detail">{(account.drivePermissions?.filter(root=>root.read).length??0)+localizedUi("ui.drives-accessible")}</small></> : localizedUi("ui.not-allowed")}</td>
       <td>
-        {account.status==='pending' ? <button type="button" className="primary" aria-label={account.email+localizedUi("ui.edit-permissions")} onClick={()=>{
-          set(account);setError('');dialog.current?.showModal();
-        }}><LocalizedUiText id="ui.review-approval"/></button> : <EditButton label={account.email + localizedUi("ui.edit-permissions")} onClick={() => {
-          set(account);
-          setError('');
-          dialog.current?.showModal();
-        }} />}
-        <dialog className="ux-dialog operation-editor" ref={dialog} aria-labelledby={titleId}
+        <div className="member-actions">
+          {account.status==='pending'
+            ? <Button className="primary" aria-label={account.email+localizedUi("ui.edit-permissions")} onClick={editAccount}><LocalizedUiText id="ui.review-approval"/></Button>
+            : <EditButton label={account.email+localizedUi("ui.edit-permissions")} onClick={editAccount}/>}
+          <IconButton label={account.email+' '+label('더보기','More')} ref={menu.trigger} aria-expanded={menu.open} popoverTarget={menu.id}><Ellipsis/></IconButton>
+          <div id={menu.id} ref={menu.panel} popover="auto" className="choice-menu member-menu" onToggle={e=>menu.setOpen(e.newState==='open')}>
+            <button type="button" onClick={()=>{menu.close();inspect()}}>{label('멤버 정보','Member details')}</button>
+            <button type="button" onClick={editAccount}>{label('권한 설정','Permissions')}</button>
+          </div>
+        </div>
+        <dialog className="ux-dialog operation-editor member-editor" ref={dialog} aria-labelledby={titleId}
           onCancel={event => { if (busy) event.preventDefault(); }}>
           <form onSubmit={async event => {
             event.preventDefault();
@@ -376,6 +394,25 @@ export default function Drive() {
     : key === 'indexing' ? canManageTeam || canViewIndex : key === 'usage' ? canViewIndex
     : key === 'models' || key === 'accounts' || key === 'backup' || key === 'storage' || key === 'document-types' ? canManage : Boolean(user);
   const settingsPanel = settings && canOpenSetting(settings) ? settings : settings ? 'profile' : null;
+  const [memberQuery,searchMembers]=useState('');
+  const [pickedMembers,pickMembers]=useState<string[]>([]);
+  const [memberPopup,setMemberPopup]=useState(false);
+  const [memberId,inspectMember]=useState<string>();
+  const [memberOrder,sortMembers]=useState(0);
+  const members=accounts.filter(account=>account.email.toLowerCase().includes(memberQuery.trim().toLowerCase()))
+    .sort((a,b)=>memberOrder ? memberOrder*a.email.localeCompare(b.email) : Number(b.status==='pending')-Number(a.status==='pending'));
+  const memberList=usePage(members,JSON.stringify([accountId,memberQuery,memberOrder]),10);
+  const memberIndex=members.findIndex(account=>account.id===memberId);
+  const member=members[memberIndex];
+  const chosenMembers=accounts.filter(account=>pickedMembers.includes(account.id));
+  const pageCount=memberList.items.filter(account=>pickedMembers.includes(account.id)).length;
+  useEffect(()=>{
+    searchMembers('');pickMembers([]);inspectMember(undefined);sortMembers(0);
+  },[accountId]);
+  async function copyMembers(){
+    await navigator.clipboard.writeText(chosenMembers.map(account=>account.email).join(', '));
+    setPreviewNotice({tone:'success',message:label('이메일 주소를 복사했습니다.','Email addresses copied.')});
+  }
   const memberRequest = useRef(0);
   const appliedMembers = useRef(0);
   const accessRevision = useRef(0);
@@ -710,16 +747,45 @@ export default function Drive() {
               <MemberAutoApprovalSettings accountId={user.id} draftRef={memberApprovalDraft}/>
               <section className="operation-block">
                 <header><h3>{label('등록된 멤버','Registered members')} · {accounts.filter(a=>a.status==='pending').length}<LocalizedUiText id="ui.awaiting-approval-2" englishLeadingSpace/></h3><button type="button" onClick={()=>void act(()=>loadMembers())}><LocalizedUiText id="ui.refresh"/></button></header>
-                {accounts.length ? <div className="account-list-scroll" tabIndex={0} aria-label={label('등록된 사용자 목록','Registered users list')}>
-                  <table className="account-list">
+                <div className="member-toolbar">
+                  <SearchInput aria-label={label('멤버 검색','Search members')} placeholder={label('이메일 검색','Find by email')} value={memberQuery}
+                    onChange={e=>{searchMembers(e.target.value);inspectMember(undefined)}}/>
+                  <div className="segmented-control" role="group" aria-label={label('상세 보기 방식','Detail display')}>
+                    <button type="button" aria-pressed={memberPopup} onClick={()=>setMemberPopup(true)}>{label('팝업','Popup')}</button>
+                    <button type="button" aria-pressed={!memberPopup} onClick={()=>setMemberPopup(false)}>{label('우측 패널','Side panel')}</button>
+                  </div>
+                  {chosenMembers.length>0&&<>
+                    <span>{label(chosenMembers.length+'명 선택',chosenMembers.length+' selected')}</span>
+                    <Button onClick={()=>void act(copyMembers)}>{label('이메일 복사','Copy emails')}</Button>
+                    <Button onClick={()=>pickMembers([])}>{label('선택 해제','Clear selection')}</Button>
+                  </>}
+                </div>
+                <div className="member-split">
+                {members.length ? <div className="account-list-scroll" tabIndex={0} aria-label={label('등록된 사용자 목록','Registered users list')}>
+                  <table className="account-list member-table">
                     <thead><tr>
-                      <th scope="col">{label('이메일','Email')}</th>
+                      <th className="member-check"><input type="checkbox" aria-label={label('이 페이지 전체 선택','Select page')}
+                        checked={pageCount===memberList.items.length} ref={el=>{if(el)el.indeterminate=pageCount>0&&pageCount<memberList.items.length}}
+                        onChange={e=>{
+                          const ids=new Set(pickedMembers);
+                          for(const m of memberList.items)if(e.target.checked)ids.add(m.id);else ids.delete(m.id);
+                          pickMembers([...ids]);
+                        }}/></th>
+                      <th scope="col" aria-sort={memberOrder===1?'ascending':memberOrder===-1?'descending':'none'}>
+                        <button type="button" className="member-sort" onClick={()=>sortMembers(memberOrder===1?-1:1)}>
+                          {label('이메일','Email')}{memberOrder===1?' ↑':memberOrder===-1?' ↓':''}
+                        </button>
+                      </th>
                       <th scope="col">{label('팀 공간 역할','Workspace role')}</th>
                       <th scope="col">{label('상태','Status')}</th>
                       <th scope="col">{label('팀 공간·드라이브 접근','Workspace & drive access')}</th>
                       <th scope="col">{label('관리','Manage')}</th>
                     </tr></thead>
-                    <tbody>{[...accounts].sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending')).map(account => <AccountForm key={account.id} account={account} save={async next => {
+                    <tbody>{memberList.items.map(account => <AccountForm key={account.id} account={account}
+                      current={memberId===account.id} inspect={()=>inspectMember(account.id)}
+                      checked={pickedMembers.includes(account.id)}
+                      toggle={()=>pickMembers(prev=>prev.includes(account.id)?prev.filter(id=>id!==account.id):[...prev,account.id])}
+                      save={async next => {
                       await post('admin/accounts/'+next.id,{status:next.status,role:next.role,teamRole:next.teamRole??next.role,access:!!next.space_id,
                         purge:(next.teamRole??next.role) !== 'admin' && !!next.purge,
                         ...((next.rootAclEnabled || !account.space_id) && next.space_id && {drivePermissions:next.drivePermissions?.map(({storageId,read,create,update,delete:remove})=>({storageId,read,create,update,delete:remove}))??[]}),
@@ -730,7 +796,21 @@ export default function Drive() {
                       if(next.id===user.id) await refresh();
                     }} />)}</tbody>
                   </table>
-                </div> : <p>{label('등록된 사용자가 없습니다.','No registered users.')}</p>}
+                </div> : <p className="empty-state">{memberQuery?label('검색 결과가 없습니다.','No matches.'):label('등록된 사용자가 없습니다.','No registered users.')}</p>}
+                {member&&<DetailSurface modal={memberPopup} close={()=>inspectMember(undefined)} title={label('멤버 정보','Member details')}>
+                  <header><DetailNavigation index={memberIndex} count={members.length} select={index=>{
+                    inspectMember(members[index].id);memberList.go(Math.floor(index/memberList.size)+1);
+                  }}/><IconButton label={label('닫기','Close')} onClick={()=>inspectMember(undefined)}><X/></IconButton></header>
+                  <strong>{member.email}</strong>
+                  <p>{locale.text(accountStatuses[member.status])}</p>
+                  <p>{member.space_id?locale.text(accountRoles[member.teamRole??member.role]):label('팀 공간 없음','No team workspace')}</p>
+                  <h4>{label('접근 가능한 드라이브','Accessible drives')}</h4>
+                  {member.space_id&&member.drivePermissions?.some(root=>root.read)
+                    ?member.drivePermissions.filter(root=>root.read).map(root=><p key={root.storageId}>{root.name}</p>)
+                    :label('없음','None')}
+                </DetailSurface>}
+                </div>
+                {memberList.controls}
               </section>
               {!!user.space_id && <UploadSettings onSaved={setUploadLimit} />}
             </section>}

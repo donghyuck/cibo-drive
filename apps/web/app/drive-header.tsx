@@ -1,7 +1,7 @@
 import {Dropdown, SearchInput} from './ui-controls';
 import type { ComponentProps, ReactNode } from 'react';
 import {
-  ArrowDownAZ,
+  Search, X, ArrowDownAZ,
   ArrowUpZA,
   LockKeyhole,
   PanelRight,
@@ -167,14 +167,18 @@ export function DriveSearch({
   const placeholder = label('파일명 검색', 'Search filenames');
   return (
     <>
-      <SearchInput
-        className="plain-search-input"
+      <div className="icon-search-field drive-query">
+        <Search size={16} aria-hidden/>
+        <SearchInput
         aria-label={name ?? placeholder}
         placeholder={placeholder}
         maxLength={200}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-      />
+        />
+        {value && <button type="button" className="ui-round" aria-label={label('검색 지우기','Clear search')}
+          onClick={e=>{e.currentTarget.parentElement?.querySelector('input')?.focus();onChange('')}}><X size={16}/></button>}
+      </div>
       <button
         type="button"
         className="drive-filter-toggle"
@@ -290,15 +294,14 @@ export function DriveDisplay({
         onChange={layout}
       />
       {details !== undefined && (
-        <button
-          type="button"
-          className="td-details-toggle"
-          aria-expanded={details}
-          onClick={toggleDetails}
-        >
-          <PanelRight size={16} />
-          {label('세부 정보', 'Details')}
-        </button>
+        <div className="detail-mode segmented-control" role="group" aria-label={label('상세 보기 방식','Detail display')}>
+          <button type="button" aria-pressed={!details} onClick={()=>{if(details)toggleDetails?.()}}>
+            {label('팝업','Popup')}
+          </button>
+          <button type="button" className="td-details-toggle" aria-expanded={details} aria-pressed={details} onClick={toggleDetails}>
+            <PanelRight size={16}/>{label('세부 정보','Details')}
+          </button>
+        </div>
       )}
       {children}
     </div>
