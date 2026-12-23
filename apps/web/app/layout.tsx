@@ -12,6 +12,7 @@ import './plugin-directory.css';
 import './content-preview.css';
 import './segmented-control.css';
 import './choice-menu.css';
+import './home-controls.css';
 
 export const metadata: Metadata = {
   title: 'Cibo Drive',

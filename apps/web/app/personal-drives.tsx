@@ -59,7 +59,8 @@ const providerName=(id:string)=>id==='mybox'?'NAVER MYBOX':id==='google'?'Google
 const providerIcon=(id:string)=>id==='mybox'?<MyboxIcon/>:id==='google'?<GoogleDriveLogo/>:<OneDriveLogo/>;
 const connectionName=(entry:Connection)=>(entry.provider==='mybox'?'MYBOX':entry.provider==='google'?'Google Drive':'OneDrive')+(entry.rootName?' · '+entry.rootName:'');
 
-export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountId, onMode, notice, googleNotice, initialConnection, initialRoot, initialSettingsId, onConnections }: {
+export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountId, initialCategory, onMode, notice, googleNotice, initialConnection, initialRoot, initialSettingsId, onConnections }: {
+  initialCategory?:PluginCategory;
   mode: PersonalWorkspace;
   active: boolean;
   accountId:string;
@@ -82,7 +83,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   const [driveDialog, setDriveDialog] = useState<string>();
   const [disconnect, setDisconnect] = useState<string>();
   const [pluginFilters, setPluginFilters] = useState<Record<PluginView, { query: string; category: PluginCategory }>>({
-    browse: { query: '', category: 'all' },
+    browse: { query: '', category: initialCategory ?? 'all' },
     connected: { query: '', category: 'all' },
   });
   const [settings, setSettings] = useState<{ category: Exclude<PluginCategory, 'all'>; id: string; name: string }>();

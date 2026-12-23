@@ -1,4 +1,5 @@
 import { useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
+import {ToggleGroup} from './ui-controls';
 import type { ComponentProps } from 'react';
 import { LayoutGrid, List, Pencil, X } from 'lucide-react';
 
@@ -27,12 +28,12 @@ export function FileLayoutSwitch({ layout, onChange, className }: {
   const { label } = useDriveLocale();
   const listLabel = label('목록 보기', 'List view');
   const gridLabel = label('격자 보기', 'Grid view');
-  return <div className={className + ' segmented-control segmented-control-icons'} role="group" aria-label={label('파일 목록 표시 방식', 'File layout')}>
+  return <ToggleGroup className={className} label={label('파일 목록 표시 방식', 'File layout')}>
     <button type="button" title={listLabel} aria-label={listLabel} aria-pressed={layout === 'list'} onClick={() => onChange('list')}>
       <List size={16} aria-hidden="true" />
     </button>
     <button type="button" title={gridLabel} aria-label={gridLabel} aria-pressed={layout === 'grid'} onClick={() => onChange('grid')}>
       <LayoutGrid size={16} aria-hidden="true" />
     </button>
-  </div>;
+  </ToggleGroup>;
 }

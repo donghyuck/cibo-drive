@@ -1,7 +1,7 @@
 import {useEffect,useId} from 'react';
 
 // Attach to the active surface, including its native dialogs and top-layer menus.
-export function DriveTooltips({team}:{team:boolean}){
+export function DriveTooltips({team,home=false}:{team:boolean;home?:boolean}){
   const id=useId();
   useEffect(()=>{
     let active:HTMLElement|null=null,tip:HTMLElement|null=null,timer:number|undefined;
@@ -16,6 +16,7 @@ export function DriveTooltips({team}:{team:boolean}){
     function target(node:EventTarget|null){
       if(!(node instanceof Element) || node.closest('.keyword-explorer'))return null;
       const el=node.closest<HTMLElement>('button,summary,a[download],a[target="_blank"],[role="option"]');
+      if(home) return el?.matches('[data-tooltip]') ? el : null;
       return el && (el.closest('.workspace-reader,.td-quick-preview') || team && el.closest('.workspace,.td-connection-popup'))?el:null;
     }
     function show(el:HTMLElement|null){
@@ -45,6 +46,6 @@ export function DriveTooltips({team}:{team:boolean}){
       document.removeEventListener('focusin',enter);document.removeEventListener('focusout',leave);
       document.removeEventListener('pointerdown',hide,true);document.removeEventListener('keydown',escape,true);
       window.removeEventListener('resize',hide);};
-  },[id,team]);
+  },[id,team,home]);
   return null;
 }
