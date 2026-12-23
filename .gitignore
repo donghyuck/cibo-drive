@@ -17,3 +17,5 @@ __pycache__/
 
 /apps/web/public/docx-reader/
 /apps/web/public/pptx-reader/
+
+/apps/web/public/fonts/pretendard/

@@ -53,7 +53,7 @@ body,button,input,select,textarea {font-family:var(--font-ui)}
 .shell :is(.mcp-help,.ui-disclosure)>summary {padding:var(--space-md) var(--space-sm);border-radius:var(--radius-item)}
 .shell :is(.mcp-help,.ui-disclosure)>summary:hover {background:var(--hover)}
 .shell :is(.connection-howto,.mcp-help,.settings-content,.plugin-connect-dialog,.public-document) p a,
-.document-note-page a,.shell .ui-link {color:var(--accent);text-underline-offset:.22em}
+.document-note-page a,.shell .ui-link {color:var(--link-color);text-underline-offset:.22em}
 .shell :is(.public-document,.plugin-connect-dialog,.settings-content) a:hover,.document-note-page a:hover {text-decoration:underline}
 progress {accent-color:var(--accent);border-radius:var(--radius-pill);overflow:hidden}
 progress[value]::-webkit-progress-bar {background:var(--hover)}
@@ -131,3 +131,13 @@ body:has(.document-note-page[data-appearance=night]) {color-scheme:dark;backgrou
 .shell.design-preview-shell .design-preview-main .icon-search-field:has(input[aria-invalid=true]) {
   border-color:var(--danger);
 }
+
+.shell.design-preview-shell :is(.home-assistant button,button.primary,button.plugin-connect-primary,.toolbar-upload):enabled:not(:hover):not(:active),
+.shell.design-preview-shell .chatgpt-connect.primary:not(:hover) {
+  background:var(--button-fill);color:var(--button-ink);border-color:transparent;
+}
+.shell .home-assistant {background:var(--hover);border-color:var(--active)}
+.shell .home-services .home-assistant button:hover,.shell .ux-findbar .toolbar-upload:enabled:hover {background:var(--accent-hover);color:var(--on-accent);filter:none}
+.shell .home-services :is(.home-providers button>svg,.home-providers span) {color:var(--link-color)}
+.shell .home-providers button:hover {background:var(--hover)}
+.shell .home-providers button:active {background:var(--active)}

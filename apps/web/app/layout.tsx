@@ -1,3 +1,4 @@
+import Script from 'next/script';
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { LanguageProvider } from './drive-language';
@@ -23,5 +24,5 @@ export const metadata: Metadata = {
 };
 
 export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="en"><body><LanguageProvider><DriveTooltips/>{children}</LanguageProvider></body></html>;
+  return <html lang="en"><body><Script src="/ui-font.js" strategy="afterInteractive"/><LanguageProvider><DriveTooltips/>{children}</LanguageProvider></body></html>;
 }

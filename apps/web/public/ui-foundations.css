@@ -1,7 +1,7 @@
 /* Shared by the application and standalone document viewer. */
 :root {
-  --font-ui: Inter, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
-  --font-heading: "Inter Tight", var(--font-ui);
+  --font-ui: "Pretendard Variable", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --font-heading: var(--font-ui);
   --font-code: "JetBrains Mono", ui-monospace, monospace;
   --text-title: 24px;
   --text-section: 18px;
@@ -23,19 +23,22 @@
   --icon-stroke: 1.7;
 }
 :root, .shell.design-preview-shell[data-appearance], .document-note-page, .shared-document {
-  --bg-canvas: light-dark(#f5f6f7,#101112);
-  --bg-surface: light-dark(#ffffff,#191b1d);
-  --bg-elevated: light-dark(#ffffff,#232629);
-  --bg-input: light-dark(#f4f6f7,#111315);
-  --text-primary: light-dark(#202426,#f1f3f4);
-  --text-secondary: light-dark(#58646c,#abb4ba);
-  --border-default: light-dark(#d8dfe2,#343a3f);
-  --border-control: light-dark(#79878f,#76838b);
-  --bg-hover: light-dark(#e6ecee,#30383c);
-  --bg-selected: light-dark(#d7eff3,#183b43);
-  --accent-primary: light-dark(#006c7c,#69d8eb);
-  --text-on-accent: light-dark(#ffffff,#101112);
-  --accent-hovered: light-dark(#005864,#94e7f3);
+  --bg-canvas: light-dark(#f5f5f7,#000000);
+  --bg-surface: light-dark(#ffffff,#1d1d1f);
+  --bg-elevated: light-dark(#ffffff,#28282b);
+  --bg-input: light-dark(#ffffff,#1d1d1f);
+  --text-primary: light-dark(#1d1d1f,#f5f5f7);
+  --text-secondary: light-dark(#58585e,#b3b3ba);
+  --border-default: light-dark(#dedee3,#38383d);
+  --border-control: light-dark(#85858c,#78787d);
+  --bg-hover: light-dark(#eaf3ff,#1b2f46);
+  --bg-selected: light-dark(#dcecff,#16395d);
+  --link-color: light-dark(#0066cc,#51a9ff);
+  --button-fill: #0071e3;
+  --button-ink: #fff;
+  --accent-primary: light-dark(#0071e3,#2997ff);
+  --text-on-accent: light-dark(#ffffff,#000000);
+  --accent-hovered: light-dark(#005ebb,#65b6ff);
   --status-success: light-dark(#227337,#78db86);
   --status-info: light-dark(#225f9d,#9fcaff);
   --status-warning: light-dark(#885600,#f4c273);
@@ -57,7 +60,7 @@
   --info: var(--status-info);
   --warning: var(--status-warning);
   --danger: var(--status-error);
-  --accent-pressed: light-dark(#004855,#4dc2d7);
+  --accent-pressed: light-dark(#004e9e,#83c5ff);
   --surface-tint-success: light-dark(#eaf6ef,color-mix(in srgb,var(--success) 14%,var(--surface)));
   --surface-tint-info: light-dark(#eaf2ff,color-mix(in srgb,var(--info) 14%,var(--surface)));
   --surface-tint-warning: light-dark(#fff4d9,color-mix(in srgb,var(--warning) 14%,var(--surface)));
