@@ -34,7 +34,7 @@ export function ApprovalNotice({ email, check, rejectConnection, rejecting=false
       {rejectConnection&&<p><button type="button" disabled={checking||rejecting} onClick={rejectConnection}>{rejecting?label('연결 요청 취소 중…','Canceling connection…'):label('연결 요청 거부','Decline connection request')}</button></p>}
       {error&&<p role="alert">{label('승인 상태를 확인하지 못했습니다. 다시 시도해 주세요.','Could not check approval. Please try again.')} {error}</p>}
       <h2>{label('승인되면 이렇게 시작하세요','After approval')}</h2>
-      <ol><li>{label('팀 드라이브 권한이 있으면 허용된 자료를 확인하세요.','If you have team drive access, open Drive to find authorized files.')}</li><li>{label('팀 공간 권한을 받은 경우 설정의 AI Agent 연결에서 ChatGPT를 연결하세요.','With team access, connect ChatGPT in Settings → AI Agent connections.')}</li><li>{label('필요하면 플러그인에서 개인 저장소나 메일을 연결하세요.','Optionally connect personal storage or mail in Plugins.')}</li></ol>
+      <ol><li>{label('팀 드라이브 권한이 있으면 허용된 자료를 확인하세요.','If you have team drive access, open Drive to find authorized files.')}</li><li>{label('드라이브에서 ‘연결 방법 보기’를 누르면 자료별로 질문하는 방법을 볼 수 있어요.','Choose How to connect in Drive for instructions for each service.')}</li><li>{label('필요하면 플러그인에서 개인 저장소나 메일을 연결하세요.','Optionally connect personal storage or mail in Plugins.')}</li></ol>
       <p className="first-use-muted">{label('승인이 지연되면 위 이메일 주소로 가입했다는 사실을 팀 관리자에게 알려주세요.','If approval is delayed, tell your team administrator which email you used.')}</p>
     </div>
   </section>;

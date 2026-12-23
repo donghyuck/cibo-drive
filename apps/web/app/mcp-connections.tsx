@@ -1,3 +1,5 @@
+import {AssistantGuide, ConnectionPath} from './assistant-guide';
+import type {PluginCategory} from './plugin-directory';
 import {Accordion, Dropdown} from './ui-controls';
 import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import { useEffect, useState } from 'react';
@@ -13,7 +15,7 @@ type Connection = {
   originals?: boolean;
   personal?: boolean;
 };
-export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; spaceId: number | null }) {
+export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins:(category:PluginCategory)=>void; canIssue: boolean; spaceId: number | null }) {
   const {t:localizedUi,text:localize,label,language}=useUiLocale();
 
   const [approveOriginals, setApproveOriginals] = useState(false);
@@ -54,27 +56,33 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
   }
   return (
     <section className="admin mcp-connections">
-      <h1><LocalizedUiText id="ui.ai-agent-connections"/></h1>
-      <p><LocalizedUiText id="ui.search-your-workspace-and-read-document"/></p>
+      <h1>{label('ChatGPT와 Claude 연결하기','Connect ChatGPT or Claude')}</h1>
+      <p>{spaceId?label('먼저 자료가 있는 곳을 고르세요. 그다음 질문할 앱을 연결하면 돼요.','Choose where your files are, then connect the app you want to use.'):label('팀 공간 없이도 GitLab을 연결해 질문할 수 있어요. 개인 드라이브와 메일은 웹에서 이용하세요.','You can ask about GitLab without a team workspace. Use the web app for personal drives and mail.')}</p>
+      <ConnectionPath/>
+      <h2>{label('어디에 있는 자료를 찾고 싶나요?','Where are your files?')}</h2>
+      <AssistantGuide team={!!spaceId} openPlugins={openPlugins}/>
       <section className="mcp-card connection-instructions" aria-labelledby="chatgpt-first-connection">
         <h2 id="chatgpt-first-connection"><LocalizedUiText id="ui.install-and-connect-the-chatgpt-plugin"/></h2>
-        <p><LocalizedUiText id="ui.add-the-cibo-drive-installation-file"/></p>
+        <p>{label('이미 추가했다면 아래 ‘ChatGPT에서 연결’을 누르세요. 처음이라면 순서대로 따라 해 보세요.','Already installed it? Choose Connect in ChatGPT below. Otherwise follow these steps.')}</p>
         <div className="connection-actions">
           <a className="chatgpt-connect primary" href={`/downloads/cibo-drive-${chatgptPlugin.packageVersion}.zip`} download><Download size={16} aria-hidden="true"/><LocalizedUiText id="ui.download-plugin-zip"/> {chatgptPlugin.packageVersion}</a>
           <a className="chatgpt-connect connection-secondary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true"/><LocalizedUiText id="ui.open-chatgpt-plugins"/></a>
         </div>
-        <ol>
-          <li><LocalizedUiText id="ui.select-2"/> <strong><LocalizedUiText id="ui.download-plugin-zip-2"/></strong><LocalizedUiText id="ui.above-to-save-the-installation-file"/></li>
-          <li><LocalizedUiText id="ui.in-chatgpt-s-sidebar-choose"/> <strong><LocalizedUiText id="ui.plugins-add-upload-plugin-archive"/></strong><LocalizedUiText id="ui.text-4"/></li>
-          <li><LocalizedUiText id="ui.select-the-downloaded-zip-and-click"/> <strong><LocalizedUiText id="ui.add-plugin"/></strong><LocalizedUiText id="ui.text-5"/></li>
-          <li><LocalizedUiText id="ui.open-the-app-connection-in-your"/></li>
-          <li><strong><LocalizedUiText id="ui.try-in-chat"/></strong>{spaceId?<LocalizedUiText id="ui.or-select-cibo-drive-in-the"/>:label(' 를 선택한 다음 “연결된 GitLab 프로젝트를 보여줘”라고 질문해 보세요.',' and ask “Show my connected GitLab projects.”')}</li>
+        <ol className="assistant-steps">
+          <li>{label('‘플러그인 ZIP 다운로드’를 눌러 파일을 받으세요. 압축은 풀지 마세요.','Download the plugin ZIP and leave it zipped.')}</li>
+          <li>{label('ChatGPT에서 다음 메뉴를 차례로 눌러 받은 파일을 고르세요.','In ChatGPT, follow this path and choose the file you downloaded.')} <strong><LocalizedUiText id="ui.plugins-add-upload-plugin-archive"/></strong></li>
+          <li>{label('Cibo Drive를 추가한 뒤 앱 연결을 누르세요. 지금 쓰는 계정으로 로그인하고 읽기를 승인하세요.','Add Cibo Drive and choose Connect. Sign in with this account and approve read access.')}</li>
+          <li>{label('새 채팅에서 Cibo Drive를 선택하고 위의 예시처럼 질문하세요.','Select Cibo Drive in a new chat and try the example above.')}</li>
         </ol>
-        {!spaceId&&<p role="note">{label('개인 GitLab 프로젝트를 조회할 수 있습니다. 팀 문서 접근은 관리자 승인이 필요합니다.','You can read personal GitLab projects. Team document access requires administrator approval.')}</p>}
-        <p><LocalizedUiText id="ui.if-you-have-already-added-the"/></p>
         <a className="chatgpt-connect connection-secondary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
           <Plug2 size={16} aria-hidden="true" /> <LocalizedUiText id="ui.connect-in-chatgpt"/></a>
       </section>
+      <Accordion className="mcp-help" title={label('Claude에서 연결하려면?','How do I connect Claude?')}>
+        <p>{label('Claude의 커넥터 설정에서 새 연결을 추가하세요. 이름은 Cibo Drive로 적고, 서버 주소에는 아래 주소를 복사해 넣으세요. 로그인한 뒤 읽기를 허용하세요.','Add a connector named Cibo Drive in Claude. Paste the address below and sign in with the same account to allow reading.')}</p>
+        <div className="mcp-command"><code>{endpoint}</code><button type="button" disabled={!endpoint} onClick={()=>void copy(endpoint,label('주소를 복사했습니다.','Address copied.'))}><Copy size={15}/>{label('주소 복사','Copy address')}</button></div>
+        <a className="ui-link" href="https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities" target="_blank" rel="noopener noreferrer">{label('Claude 공식 연결 안내','Claude connector guide')} <ExternalLink size={15}/></a>
+        <p>{label('클라이언트 ID를 묻는다면 cibo-claude를 입력하세요.','If asked for a client ID, enter cibo-claude.')}</p>
+      </Accordion>
       {spaceId && <Accordion className="mcp-help" title={<LocalizedUiText id="ui.approve-folder-creation-and-file-uploads"/>}>
         <p><LocalizedUiText id="ui.editors-and-administrators-can-request"/> <code>documents:read documents:write</code><LocalizedUiText id="ui.in-a-separate-oauth-connection-and"/></p>
         <p><LocalizedUiText id="ui.allow-original-downloads-when-approving-the"/></p>

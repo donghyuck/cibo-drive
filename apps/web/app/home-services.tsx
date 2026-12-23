@@ -1,3 +1,4 @@
+import {AssistantGuide} from './assistant-guide';
 import {Cloud, Mail, GitBranch, MessagesSquare, ArrowRight} from 'lucide-react';
 import {useDriveLocale} from './drive-language';
 import {Accordion, Link} from './ui-controls';
@@ -23,15 +24,14 @@ export function HomeServices({team,openAgent,openPlugins,empty}:{
     </>}
     <div className="home-assistant">
       <MessagesSquare aria-hidden/>
-      <div><strong>{label('어시스턴트로 질문하기','Ask an assistant')}</strong>
-        <p>{team ? label('“두 기획서의 일정을 근거와 원문 링크와 함께 비교해 줘.”','“Compare the schedules in both proposals and cite the original files.”')
-          :label('GitLab에서 에이전트 조회를 허용한 프로젝트의 변경 이력을 ChatGPT나 Claude에 물어보세요.','Ask ChatGPT or Claude about changes in GitLab projects enabled for agent access.')}</p>
+      <div><strong>{label('ChatGPT나 Claude에서 내 자료를 찾으려면?','How can I find my files with ChatGPT or Claude?')}</strong>
+        <p>{team ? label('읽을 수 있는 팀 문서는 파일 이름을 몰라도 찾을 수 있어요. 개인 저장소는 서비스마다 허용하는 방법이 달라요.','Describe a team document even if you forget its name. Personal storage permissions vary by service.')
+          :label('개인 공간에서는 GitLab 프로젝트를 연결하고 질문할 수 있어요. 아래에서 서비스별 사용 방법을 확인하세요.','In your personal workspace you can ask about connected GitLab projects. See how each service works below.')}</p>
       </div>
       <button type="button" onClick={openAgent}>{label('연결 방법 보기','How to connect')}</button>
     </div>
-    <Accordion title={label('사용 안내','How to get started')}>
-      <p>{team?label('팀 드라이브에서 문서를 연 후 어시스턴트 연결을 승인하고 문서 내용에 관해 질문하세요.','Open a team document, authorize your assistant and ask about its contents.'):
-        label('플러그인에서 개인 드라이브에 로그인하고 사용할 폴더를 선택하세요. GitLab은 서버 주소와 읽기 전용 토큰을 등록한 다음 프로젝트를 선택하세요. 팀 문서가 필요하면 관리자에게 권한을 요청하세요.','Sign in to your personal drive in Plugins and choose a folder. For GitLab, enter the server URL and a read-only token, then choose a project. Ask your administrator for team access.')}</p>
+    <Accordion title={label('내 자료를 어디까지 읽을 수 있나요?','Which files can my assistant read?')}>
+      <AssistantGuide team={team} openPlugins={openPlugins}/>
       <Link href="/about" target="_blank" rel="noopener noreferrer">{label('서비스 소개','About Cibo Drive')}</Link>
     </Accordion>
   </div>;

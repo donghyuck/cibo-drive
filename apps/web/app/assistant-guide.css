@@ -1,0 +1,71 @@
+.shell .about-guide {
+  width:min(880px,calc(100% - 32px));margin:0 auto 48px;
+  border:1px solid var(--line);border-radius:var(--radius-card);background:var(--surface);
+  padding:clamp(16px,4vw,40px);color:var(--ink);box-shadow:var(--shadow-card);
+}
+.public-site .archive-about .archive-hero .archive-intro h1 {
+  font-size:clamp(30px,4vw,50px);line-height:1.23;letter-spacing:-.045em;text-wrap:balance;
+}
+.public-site .archive-about .archive-hero .archive-intro p {margin:16px auto;max-width:36em;text-wrap:pretty}
+.public-site .archive-about .archive-actions .archive-button {
+  border-radius:var(--radius-pill);color:white;background:#181a20b3;border:1px solid #ffffff7a;
+}
+.public-site .archive-about .archive-actions .archive-primary {background:var(--button-fill);color:var(--button-ink);border-color:transparent}
+.public-site .archive-about .archive-actions .archive-button:hover {background:var(--accent-hover);color:var(--on-accent)}
+.shell .connection-path {
+  list-style:none;display:flex;align-items:flex-start;justify-content:space-around;
+  padding:0;margin:20px 0 28px;gap:8px;
+}
+.shell .connection-path li {
+  position:relative;display:grid;justify-items:center;gap:8px;flex:1;text-align:center;
+  color:var(--ink);font-size:14px;font-weight:600;line-height:1.4;margin:0;padding:0;word-break:keep-all;
+}
+.connection-path li:not(:last-child)::after {
+  content:'';position:absolute;inset-inline-start:calc(50% + 30px);top:22px;
+  width:calc(100% - 52px);border-top:1px dashed var(--control-line);
+}
+.connection-path svg {width:44px;height:44px;padding:11px;border-radius:50%;background:var(--active);color:var(--link-color)}
+.shell .about-guide h2,.shell .mcp-connections>h2 {font-size:19px;margin:16px 0}
+.shell .assistant-guide {container-type:inline-size;min-width:0;color:var(--ink);margin-block:12px 20px}
+.shell .assistant-guide .guide-sources[role] {
+  display:inline-flex;max-width:100%;gap:0;overflow:hidden;align-items:stretch;
+  border-radius:var(--radius-pill);border:1px solid var(--control-line);background:var(--field);
+}
+.shell .assistant-guide .guide-sources[role]>button {
+  display:flex;align-items:center;justify-content:center;gap:6px;flex:1 1 auto;min-width:0;
+  border:0;border-radius:0;padding:7px 14px;min-height:var(--control-size);font-size:14px;
+  color:var(--muted);background:transparent;white-space:nowrap;
+}
+.shell .guide-sources button+button {box-shadow:inset 1px 0 var(--line)}
+.shell .assistant-guide .guide-sources button:hover {background:var(--hover)}
+.shell .assistant-guide .guide-sources button[aria-pressed=true] {background:var(--active);color:var(--ink);font-weight:600}
+.guide-sources button:focus-visible {outline-offset:-3px}
+.shell .guide-content,.shell .about-guide p,.shell .mcp-connections .assistant-steps {
+  font-size:15px;line-height:1.7;word-break:keep-all;overflow-wrap:anywhere;
+}
+.shell .assistant-guide .guide-content p,.shell .about-guide p {margin:10px 0;color:var(--ink);font-size:15px;line-height:1.7}
+.shell .guide-content ol,.shell .mcp-connections .assistant-steps {padding-inline-start:24px;margin-block:16px}
+.shell .guide-content li,.shell .assistant-steps li {padding-inline-start:5px;margin-block:9px}
+.guide-content li::marker,.assistant-steps li::marker {color:var(--link-color);font-weight:600}
+.shell .guide-example {display:flex;align-items:flex-start;gap:12px;padding:16px;border-radius:var(--radius-panel);background:var(--hover);margin-top:16px}
+.guide-example svg {color:var(--link-color);margin-top:3px;flex:none}
+.shell .guide-content .guide-example p {margin:4px 0 0}
+.shell .guide-shortcut {border-radius:var(--radius-pill);color:var(--link-color);margin-block:8px}
+.shell .guide-links {display:flex;flex-wrap:wrap;gap:12px;margin-bottom:20px}
+.shell .guide-links a {display:inline-flex;align-items:center;gap:6px;padding:8px 0;color:var(--link-color)}
+.about-guide details {border-top:1px solid var(--line)}
+.about-guide summary {padding:14px 0;font-weight:600}
+.shell .mcp-command code {overflow-wrap:anywhere;min-width:0}
+@container (max-width:440px){
+  .shell .assistant-guide .guide-sources[role] {display:flex}
+  .shell .assistant-guide .guide-sources[role]>button {font-size:13px;padding:8px 4px;white-space:normal;word-break:keep-all}
+  .shell .guide-sources svg {display:none}
+}
+.shell .assistant-guide .guide-sources[role]>button[aria-pressed=true] {color:var(--ink);background:var(--active)}
+.shell .admin.mcp-connections>h1 {font-size:var(--text-title);line-height:1.35;text-wrap:balance}
+.shell .mcp-connections .mcp-command code {white-space:normal;word-break:break-all}
+.shell .mcp-connections .mcp-command {flex-wrap:wrap}
+@media(max-width:640px){
+  .shell .assistant-guide .guide-sources[role] {width:100%}
+  .shell .connection-path li {font-size:13px}
+}
