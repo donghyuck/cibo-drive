@@ -162,8 +162,10 @@ test(
     const sources=languagePage.getByRole('group',{name:'Source'});
     await sources.getByRole('button',{name:'Personal storage'}).click();
     await languagePage.getByText('Google Drive · OneDrive',{exact:true}).waitFor();
-    await sources.getByRole('button',{name:'GitLab'}).click();
-    await languagePage.getByText('Show me the GitLab projects I connected.',{exact:true}).waitFor();
+    await sources.getByRole('button',{name:'Version control'}).click();
+    await languagePage.getByText('Review open work in GitLab',{exact:true}).waitFor();
+    await sources.getByRole('button',{name:'Mail',exact:true}).click();
+    await languagePage.getByText('Reply to a quote request',{exact:true}).waitFor();
     await languagePage.goto(origin+'/privacy.html');
     await languagePage.getByRole('heading',{name:'Privacy policy',exact:true}).waitFor();
     await languagePage.goto(origin+'/terms.html');
@@ -1451,7 +1453,7 @@ test(
     assert.match(await recentRow.innerText(),/TXT/);
     await recentRow.locator('.document-format-icon').getByText('TXT',{exact:true}).waitFor();
     assert.ok((await recentRow.innerText()).includes(destination));
-    assert.equal(Math.round((await recentRow.boundingBox())!.height),50);
+    assert.equal(Math.round((await recentRow.boundingBox())!.height),56);
     await recentRow.scrollIntoViewIfNeeded();
     const recentPosition=await recentRow.evaluate(row=>row.getBoundingClientRect().top);
     await recentRow.getByRole('cell',{name:'TXT',exact:true}).click();
@@ -2408,17 +2410,63 @@ test(
       409,
     );
     await setting(owner,'멤버 관리');
+    // Keep this same web document and OAuth client for all grant transitions.
+    await editor.goto(origin);
+    await openTeamDrive(editor);
+    await button(editor,'휴지통').click();
+    const trash = editor.getByRole('region', { name: '휴지통', exact: true });
+    const emptyTrash=button(editor,'휴지통 비우기');
+    await trash.getByText('이관',{exact:true}).first().waitFor();
+    assert.equal(await emptyTrash.count(),0);
+    const editorAccount = (await (await editor.request.get(origin+'/api/me')).json()).id;
     async function setPurgeGrant(enabled: boolean) {
+      // Hold an old list response until the save and its authoritative read complete.
+      const captured=Promise.withResolvers<void>();
+      const release=Promise.withResolvers<void>();
+      const delivered=Promise.withResolvers<void>();
+      await owner.route(accountUrl,async route=>{
+        const snapshot=await route.fetch();
+        captured.resolve();
+        await release.promise;
+        await route.fulfill({response:snapshot});
+        delivered.resolve();
+      },{times:1});
+      await owner.locator('.account-settings').getByRole('button',{name:'새로고침',exact:true}).first().click();
+      await captured.promise;
+      const permission=form.getByLabel('휴지통 비우기 권한',{exact:true});
+      try {
+        await openAccessEditor();
+        await permission.setChecked(enabled);
+        await setAccess('active', true);
+      } finally {
+        release.resolve();
+      }
+      await delivered.promise;
+      await owner.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
       await openAccessEditor();
-      await form.getByLabel('휴지통 비우기 권한',{exact:true}).setChecked(enabled);
-      await setAccess('active', true);
-      await openAccessEditor();
-      assert.equal(await form.getByLabel('휴지통 비우기 권한',{exact:true}).isChecked(), enabled);
+      assert.equal(await permission.isChecked(),enabled);
       await owner.getByRole('dialog',{name:'사용자 권한 편집'}).press('Escape');
+      await emptyTrash.waitFor({state:enabled?'visible':'hidden'});
+      const grant=(await db.query(
+        "SELECT trash_purge_yn,drive_root_allowed(acnt_idntfr,1,1,'purge') AS effective FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND doc_space_idntfr=1",
+        [editorAccount])).rows[0];
+      assert.deepEqual(grant,{trash_purge_yn:enabled,effective:enabled});
+      const account=(await (await owner.request.get(accountUrl)).json()).find((a:{id:string})=>a.id===editorAccount);
+      assert.equal(account.purge,enabled);
+      assert.equal((await (await editor.request.get(origin+'/api/me')).json()).purge,enabled);
+      assert.equal((await purge(editor,'preview',selected)).status(),enabled?200:403);
+      const entries=(await editCall('list_trash',{})).entries as {id:string}[];
+      assert.ok(entries.some(entry=>entry.id===container));
+      assert.ok(!(await editing.listTools()).tools.some(tool=>tool.name.includes('purge')));
+      const invalid=await editing.callTool({name:'preview_trash_action',arguments:{id:container,action:'purge'}});
+      assert.ok(invalid.isError);
     }
     await setPurgeGrant(true);
     const delegated = await (await purge(editor, 'preview', selected)).json();
+    await trash.getByRole('button', { name: '이관 선택 삭제' }).click();
+    await trash.getByRole('button',{name:'삭제 확정'}).waitFor();
     await setPurgeGrant(false);
+    await trash.getByRole('button',{name:'삭제 확정'}).waitFor({state:'hidden'});
     assert.equal(
       (
         await purge(editor, 'confirm', { ...selected, token: delegated.token })
@@ -2426,10 +2474,7 @@ test(
       403,
     );
     await setPurgeGrant(true);
-    await editor.reload();
-    await openTeamDrive(editor);
-    await button(editor, '휴지통').click();
-    const trash = editor.getByRole('region', { name: '휴지통', exact: true });
+    assert.equal(await trash.getByRole('button',{name:'삭제 확정'}).count(),0);
     await trash.getByRole('button', { name: '이관 선택 삭제' }).click();
     await trash.getByText(/과거 버전/).waitFor();
     await trash.getByRole('button', { name: '삭제 확정' }).click();
@@ -2669,7 +2714,7 @@ test(
         gap:title.getBoundingClientRect().left-slot.getBoundingClientRect().right,
       };
     });
-    assert.deepEqual(geometry,{row:50,slot:42,cover:40,gap:13});
+    assert.deepEqual(geometry,{row:56,slot:42,cover:40,gap:13});
     await button(thumbs,'격자 보기').click();
     await thumbs.close();
     const pdfSource = await read('read_file_text',{fileId:pdfId,limit:1});
@@ -3221,7 +3266,7 @@ sys.stdout.buffer.write(buf.getvalue())
     });
     const deckRow=rootPage.getByRole('row').filter({hasText:deckName});
     await deckRow.locator('.document-format-icon').getByText('PPTX').waitFor();
-    assert.equal(await deckRow.evaluate(row=>row.getBoundingClientRect().height),50);
+    assert.equal(await deckRow.evaluate(row=>row.getBoundingClientRect().height),56);
     await button(rootPage,'격자 보기').click();
     const deckCard=rootPage.locator('.file-grid-card').filter({hasText:deckName});
     await deckCard.locator('.document-format-icon').getByText('PPTX').waitFor();

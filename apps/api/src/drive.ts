@@ -109,10 +109,16 @@ function digest(req: Request) {
 function hash(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }
-export function driveRouter(settings: Settings) {
-  settings = {...settings, db: rootScopedPool(settings.db)};
+export function driveRouter(runtime: Settings) {
+  // Scope database queries to this router while keeping live model changes shared.
+  const settings: Settings = {
+    ...runtime, db: rootScopedPool(runtime.db),
+    get embeddings() { return runtime.embeddings; },
+    set embeddings(value) { runtime.embeddings = value; },
+  };
   const { db, origin, masterSubject, clientId } = settings;
   const router = express.Router();
+  const accessListeners = new Map<string, Set<express.Response>>();
   const personal = personalDriveRoutes(settings, digest);
   router.use('/oauth', oauthProtocolRoutes(settings));
   router.get('/mcp-downloads', async (req, res) => {
@@ -227,6 +233,24 @@ export function driveRouter(settings: Settings) {
   router.use('/personal-svn', personalSvn(settings,settings.personalSvnDirectories));
   router.use('/gitlab',gitlabRoutes(settings));
   router.use('/mcp-tokens', tokenRoutes(db));
+  // Invalidation only. The browser always fetches current permissions via /me.
+  router.get('/me/access-events', (_req, res) => {
+    const user = res.locals.user;
+    if (user.status !== 'active' || !user.space_id) return res.sendStatus(204);
+    const listeners = accessListeners.get(user.id) ?? new Set<express.Response>();
+    accessListeners.set(user.id, listeners);
+    listeners.add(res);
+    res.set({'Content-Type':'text/event-stream','Cache-Control':'private, no-store, no-transform'});
+    res.write('retry: 2000\ndata: refresh\n\n');
+    const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), 25000);
+    const renew = setTimeout(() => res.end(), 300000);
+    res.once('close', () => {
+      clearInterval(heartbeat);
+      clearTimeout(renew);
+      listeners.delete(res);
+      if (!listeners.size) accessListeners.delete(user.id);
+    });
+  });
   router.get('/me', async (_req, res) => {
     const user = res.locals.user;
     const teams = user.status === 'active'
@@ -505,6 +529,9 @@ export function driveRouter(settings: Settings) {
         [res.locals.user.id, req.params.id],
       );
     });
+    for (const listener of accessListeners.get(req.params.id.toLowerCase()) ?? []) {
+      listener.write('data: refresh\n\n');
+    }
     res.sendStatus(204);
   });
 

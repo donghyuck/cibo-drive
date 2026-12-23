@@ -1,3 +1,6 @@
+import {useListLayout} from './list-controls';
+import {FileLayoutSwitch} from './workspace-buttons';
+import {usePage} from './list-controls';
 import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './drive-api';
@@ -87,14 +90,17 @@ export function RecentDocumentTable({items,preview=false,onSampleOpen,onOpen}:{i
     }
   }
 
+  const listing=usePage(items,ids);
+  const view=useListLayout('cibo.recent.layout');
   if(!items.length)return <p className="empty-state"><LocalizedUiText id="ui.no-recently-opened-documents"/></p>;
   return <div className="workspace recent-document-list" data-team-documents="true">
-    <div className="file-table-scroll"><table className="file-table" aria-label={localizedUi("ui.recent-documents")}>
+    <FileLayoutSwitch {...view}/>
+    <div className="file-table-scroll" data-collection={view.layout}><table className="file-table" aria-label={localizedUi("ui.recent-documents")}>
       <colgroup><col/><col className="recent-date"/><col className="recent-size"/><col className="recent-format"/></colgroup>
       <thead><tr>{[localizedUi("ui.name"),localizedUi("ui.added"),localizedUi("ui.size"),localizedUi("ui.format")].map(title=><th key={title} scope="col">{title}</th>)}</tr></thead>
-      <tbody>{items.map(item=><RecentRow key={item.id} item={item} preview={preview}
+      <tbody>{listing.items.map(item=><RecentRow key={item.id} item={item} preview={preview}
         state={files.find(file=>file.id===item.id)} checked={checked||!uuid.test(item.id)}
         onOpen={open} onSampleOpen={onSampleOpen} opening={opening}/>)}</tbody>
-    </table></div>
+    </table></div>{listing.controls}
   </div>;
 }

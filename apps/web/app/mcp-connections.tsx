@@ -58,7 +58,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
     <section className="admin mcp-connections">
       <h1>{label('ChatGPT와 Claude 연결하기','Connect ChatGPT or Claude')}</h1>
       <p>{spaceId?label('먼저 자료가 있는 곳을 고르세요. 그다음 질문할 앱을 연결하면 돼요.','Choose where your files are, then connect the app you want to use.'):label('팀 공간 없이도 GitLab을 연결해 질문할 수 있어요. 개인 드라이브와 메일은 웹에서 이용하세요.','You can ask about GitLab without a team workspace. Use the web app for personal drives and mail.')}</p>
-      <ConnectionPath/>
+      {spaceId && <ConnectionPath/>}
       <h2>{label('어디에 있는 자료를 찾고 싶나요?','Where are your files?')}</h2>
       <AssistantGuide team={!!spaceId} openPlugins={openPlugins}/>
       <section className="mcp-card connection-instructions" aria-labelledby="chatgpt-first-connection">

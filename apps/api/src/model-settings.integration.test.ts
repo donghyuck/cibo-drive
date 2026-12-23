@@ -192,6 +192,9 @@ test(
     assert.equal(seen.at(-1), 'Bearer inference-key');
     for (const event of response.usage)
       await recordUsage(db, { space: 1, ...event });
+    const report=await (await owner.request.get(origin+'/api/admin/indexing/usage')).json();
+    assert.equal(report.daily.reduce((sum:number,row:{tokens:string})=>sum+Number(row.tokens),0),210);
+    assert.ok(report.daily.every((row:{age:number})=>row.age===0||row.age===1));
     assert.ok(!JSON.stringify(await read()).includes('-key'));
     assert.ok(
       !JSON.stringify(
@@ -289,6 +292,12 @@ test(
       await page.getByLabel('모델 필터').waitFor();
       assert.equal(await page.getByText('문서별 색인 상태').count(), 0);
       await page.getByText('210개', { exact: true }).waitFor();
+      const chart=page.locator('.usage-trend');
+      await chart.getByRole('combobox').selectOption('14');
+      await chart.getByRole('button',{name:'추정 비용',exact:true}).click();
+      await chart.locator('svg[role=img]').waitFor();
+      await chart.getByRole('slider').press('Home');
+      assert.equal(await chart.getByRole('slider').inputValue(),'0');
       await shot('usage');
       await button('AI 모델 설정').click();
       await page.getByRole('switch', { name: '추론 사용' }).waitFor();

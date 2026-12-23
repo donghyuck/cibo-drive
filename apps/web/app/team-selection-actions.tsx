@@ -16,7 +16,7 @@ export function TeamSelectionActions({items,share,writable,reprocess,clear,open,
   items:Item[];writable:boolean;reprocess?: (ids:string[])=>Promise<void>;clear:()=>void;
   open:(item:Item)=>void;folderId:string;rootId:string;refresh:()=>Promise<void>;notify:(message:string)=>void;
 }){
-  const {t:localizedUi}=useUiLocale();
+  const {t:localizedUi,language}=useUiLocale();
 
   const [busy,setBusy]=useState(false);
   const [places,setPlaces]=useState<Destination[]>();
@@ -48,7 +48,7 @@ export function TeamSelectionActions({items,share,writable,reprocess,clear,open,
     finally{await refresh()}
   }
   return <><ButtonGroup className="td-selection" label={localizedUi("ui.selected-item-actions")}>
-    <button disabled={busy} onClick={clear}><X size={15}/>{items.length}<LocalizedUiText id="ui.items-clear-selection" englishLeadingSpace/></button>
+    <button disabled={busy} onClick={clear}><X size={15}/>{items.length}{language==='en'&&items.length===1?' item · Clear selection':<LocalizedUiText id="ui.items-clear-selection" englishLeadingSpace/>}</button>
     {single && <button onClick={()=>open(single)}><Eye size={15}/>{single.folder?localizedUi("ui.open-folder-2"):localizedUi("ui.preview")}</button>}
     <LabelButton items={items}/>
     <SvnFileCommit items={items}/>

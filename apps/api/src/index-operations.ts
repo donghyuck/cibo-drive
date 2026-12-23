@@ -6,7 +6,7 @@ import { HttpError, lockSpace, transaction } from './drive-db.js';
 import { retryIndex } from './embeddings.js';
 import { z } from 'zod';
 
-import { usageSummary } from './embedding-usage.js';
+import { dailyUsage, usageSummary } from './embedding-usage.js';
 import { sessionAccess } from './evidence-search.js';
 import { storageOwnedBy } from './object-storage.js';
 
@@ -39,7 +39,7 @@ export function indexOperations(
     next();
   });
   if(!teamSession)router.get('/usage',async(_req,res)=>{
-    res.set('Cache-Control','private, no-store').json({usage:await usageSummary(db,res.locals.user.space_id)});
+    res.set('Cache-Control','private, no-store').json({usage:await usageSummary(db,res.locals.user.space_id),daily:await dailyUsage(db,res.locals.user.space_id)});
   });
   router.get('/', async (req, res) => {
     const {embeddings}=settings;

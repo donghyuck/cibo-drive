@@ -12,19 +12,6 @@
 }
 .public-site .archive-about .archive-actions .archive-primary {background:var(--button-fill);color:var(--button-ink);border-color:transparent}
 .public-site .archive-about .archive-actions .archive-button:hover {background:var(--accent-hover);color:var(--on-accent)}
-.shell .connection-path {
-  list-style:none;display:flex;align-items:flex-start;justify-content:space-around;
-  padding:0;margin:20px 0 28px;gap:8px;
-}
-.shell .connection-path li {
-  position:relative;display:grid;justify-items:center;gap:8px;flex:1;text-align:center;
-  color:var(--ink);font-size:14px;font-weight:600;line-height:1.4;margin:0;padding:0;word-break:keep-all;
-}
-.connection-path li:not(:last-child)::after {
-  content:'';position:absolute;inset-inline-start:calc(50% + 30px);top:22px;
-  width:calc(100% - 52px);border-top:1px dashed var(--control-line);
-}
-.connection-path svg {width:44px;height:44px;padding:11px;border-radius:50%;background:var(--active);color:var(--link-color)}
 .shell .about-guide h2,.shell .mcp-connections>h2 {font-size:19px;margin:16px 0}
 .shell .assistant-guide {container-type:inline-size;min-width:0;color:var(--ink);margin-block:12px 20px}
 .shell .assistant-guide .guide-sources[role] {
@@ -68,4 +55,19 @@
 @media(max-width:640px){
   .shell .assistant-guide .guide-sources[role] {width:100%}
   .shell .connection-path li {font-size:13px}
+}
+
+.shell .label-story {display:grid;grid-template-columns:1fr;gap:12px;max-width:100%;margin-block:16px 24px}
+.shell .label-story img {width:100%;max-width:660px;justify-self:center;border-radius:var(--radius-card);aspect-ratio:3/1;object-fit:cover}
+.shell .label-story p,.shell .label-story blockquote {font-size:15px;line-height:1.65;word-break:keep-all;overflow-wrap:anywhere;color:var(--ink)}
+.shell .label-story h2 {font-size:19px;margin:4px 0 12px}
+.shell .label-story blockquote {background:var(--hover);border-left:3px solid var(--accent);margin:14px 0 0;padding:12px 16px;border-radius:var(--radius-item)}
+.shell .assistant-guide h3 {font-size:16px;margin:18px 0 8px;line-height:1.45}
+@container(max-width:560px){
+  .shell .assistant-guide .guide-sources[role] {display:flex;max-width:100%;width:100%}
+  .shell .assistant-guide .guide-sources[role]>button {padding:6px;white-space:normal;word-break:keep-all;font-size:13px;line-height:1.35}
+  .shell .assistant-guide .guide-sources[role]>button svg {display:none}
+}
+@container(max-width:350px){
+  .shell .assistant-guide .guide-sources[role]>button {font-size:12px;padding:6px 3px}
 }

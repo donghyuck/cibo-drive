@@ -1,3 +1,4 @@
+import {usePage} from './list-controls';
 import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {formatStorageBytes} from './storage-usage';
@@ -64,6 +65,7 @@ export function BackupSettings() {
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [archives, setArchives] = useState<ArchiveInventory | null>(null);
+  const history=usePage([...(archives?.files??[])].sort((a,b)=>b.at.localeCompare(a.at)),'backup');
   const [selected, setSelected] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [message, setMessage] = useState('');
@@ -237,7 +239,7 @@ export function BackupSettings() {
               )}
               {archives.files.length === 0 && <p><LocalizedUiText id="ui.no-saved-backups"/></p>}
               <ul className="operation-list backup-rows backup-history">
-                {[...archives.files].sort((a, b) => b.at.localeCompare(a.at)).map((file) => (
+                {history.items.map((file) => (
                   <li key={file.name}>
                     <div>
                       <strong>{file.name}</strong>
@@ -278,6 +280,7 @@ export function BackupSettings() {
                   </li>
                 ))}
               </ul>
+              {history.controls}
             </>
           )}
           </section>

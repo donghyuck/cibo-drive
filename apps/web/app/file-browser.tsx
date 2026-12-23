@@ -1,3 +1,4 @@
+import {DetailNavigation, PagedRows} from './list-controls';
 import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import {RepositoryFileImport} from './repository-file-import';
@@ -609,7 +610,8 @@ export function FileBrowser({
   const effectiveFilter = keywordView ? '전체' : filter;
   const showWorkspaceImage = !keywordView && (teamFolder || folderLoading || !searchQuery) && (!personalPreview || !shownFolder.parent_id);
   const selectionKey = JSON.stringify([current.id,mode,recent,recentFormat,filenameQuery,keywordFilter,relatedKey,scopedFolder,searchScope,filter,catalogFilter,currentProject]);
-  useEffect(()=>{setFileInformation(null);setInspectedId(undefined);setDetailsTab('info');},[selectionKey,active,grid,desktopList]);
+  useEffect(()=>{setFileInformation(null);},[selectionKey,active,grid,desktopList]);
+  useEffect(()=>{setInspectedId(undefined);setDetailsTab('info');},[selectionKey,active]);
   useEffect(()=>{
     setSelecting(false);
     setSelected([]);
@@ -631,6 +633,8 @@ export function FileBrowser({
       return (descending ? -1 : 1) * (order || a.name.localeCompare(b.name, 'ko', {numeric:true}));
     };
   const visible = (keywordView && !searchQuery ? [] : results).filter(acceptEntry).sort(compareEntries);
+  const detailRows=visible.filter(item=>!item.svnOnly);
+  const detailIndex=detailRows.findIndex(item=>item.id===inspectedId);
   const chosen=visible.filter(item=>selected.includes(item.id));
   function noteCount(item:Folder['entries'][number]) {
     return item.note_count ?? 0;
@@ -656,7 +660,8 @@ export function FileBrowser({
   function rowBindings(item: Folder['entries'][number]): HTMLAttributes<HTMLElement> {
     if(item.svnOnly)return {'data-svn-only':'true'} as HTMLAttributes<HTMLElement>;
     return {
-      ...{ 'data-selected': context?.item.id === item.id || undefined,
+      ...{ 'data-inspected': details && inspectedId===item.id || undefined,
+        'data-selected': context?.item.id === item.id || undefined,
         'data-catalog-selected': (teamView || selecting) && selected.includes(item.id) || undefined },
       onContextMenu: (event) => {
         event.preventDefault();
@@ -682,7 +687,11 @@ export function FileBrowser({
       disabled={item.folder && busy}
       aria-label={item.folder ? (item.location?.length ? item.name : undefined) : item.name + localizedUi("ui.preview-2")}
       aria-description={item.svn ? label('SVN 연결 폴더','SVN-linked folder') : !teamView && !item.folder && item.keywords?.length ? '핵심 키워드 '+item.keywords.slice(0,3).join(', ') : undefined}
-      onClick={() => item.folder ? navigate(item.id,item) : openPreview(item)}
+      onClick={() => {
+        if(item.folder) navigate(item.id,item);
+        else if(teamView && details) inspect(item);
+        else openPreview(item);
+      }}
     >{body}</button>{!grid&&!item.folder&&!searchQuery&&<SvnFileCommit items={[item]} row/>}</>;
   }
   function selectionControl(item: Folder['entries'][number]) {
@@ -697,7 +706,10 @@ export function FileBrowser({
   }
   function entryActions(item: Folder['entries'][number]) {
     if(item.svnOnly)return item.folder?null:<SvnItemPull item={item}/>;
-    if(teamView)return <span className="item-menu"><button type="button" className="icon" aria-haspopup="dialog" aria-label={item.name+localizedUi("ui.actions-2")} title={localizedUi("ui.item-actions")}
+    if(teamView)return <span className="item-menu">
+      <button type="button" className="quick-info" aria-label={label(item.name+' 정보 보기','Show information for '+item.name)}
+        onClick={()=>inspect(item)}><Info size={16}/></button>
+      <button type="button" className="icon" aria-haspopup="dialog" aria-label={item.name+localizedUi("ui.actions-2")} title={localizedUi("ui.item-actions")}
       onClick={e=>{const r=e.currentTarget.getBoundingClientRect();setContext({item,point:{x:r.left,y:r.bottom}})}}><Ellipsis/></button></span>;
 
     return writable || !item.folder ? (
@@ -996,7 +1008,14 @@ export function FileBrowser({
         {!teamView && firstQuestion}
         {busy && !folderLoading && uploadState!=='pending' && <LoadingStatus>{progress || localizedUi("ui.processing-file")}</LoadingStatus>}
         <div className={teamView?"td-list-split":undefined}><div className={teamView?"td-results":undefined}>
-        <SvnListing rows={visible} include={!recent&&!folderLoading&&!searchQuery&&!catalogFilter&&!currentProject} accept={acceptEntry} compare={compareEntries}>{listed=><>
+        <SvnListing rows={visible} include={!recent&&!folderLoading&&!searchQuery&&!catalogFilter&&!currentProject} accept={acceptEntry} compare={compareEntries}>{listed=><PagedRows inspectedId={details?inspectedId:undefined} rows={listed} scope={JSON.stringify([selectionKey,sortKey,descending])}>{pageRows=>{
+          const ids=pageRows.filter(item=>!item.svnOnly).map(item=>item.id);
+          const picked=ids.filter(id=>selected.includes(id)).length;
+          function checkPage(on:boolean){
+            setInspectedId(undefined);
+            setSelected(previous=>on?[...new Set([...previous,...ids])]:previous.filter(id=>!ids.includes(id)));
+          }
+          return <>
         {active && teamFolder && !recent && writable && current.parent_id && !listed.length && !folderLoading && !searchQuery && !appliedFilterCount &&
           <EmptyTeamFolder key={accountId+':'+current.id} folderId={current.id} linked={!!linked} updated={()=>{void read(current.id).then(next=>setFolder(previous=>previous.current.id===current.id?next:previous)).catch(reason=>setError(reason.message))}} empty={!folder.entries.length} busy={busy} upload={()=>picker.current?.click()}/>}
         {recent&&recentState?.key===recentKey&&recentState.error?<p role="alert">{recentState.error}</p>:folderLoading || (recent&&recentState?.key!==recentKey) || (searchQuery && remote?.query !== searchQuery)
@@ -1005,8 +1024,9 @@ export function FileBrowser({
           : searchQuery && remote?.error ? <p role="alert">{remote.error}</p>
           : keywordView && !searchQuery ? null
            : listed.length > 0 ? !grid && desktopList ? (
-          <FileTable rows={listed} sortKey={sortKey} descending={descending} writable={writable}
-            team={teamView} selectAll={teamView?<input type="checkbox" aria-label={localizedUi("ui.select-all")} checked={!!visible.length && chosen.length===visible.length} ref={node=>{if(node)node.indeterminate=chosen.length>0 && chosen.length<visible.length}} onChange={e=>{setInspectedId(undefined);setSelected(e.target.checked?visible.map(i=>i.id):[])}}/>:undefined} selection={teamView || selecting ? selectionControl : undefined} sort={setSort} rowProps={rowBindings} open={entryButton} noteAction={noteAction} actions={entryActions} />
+          <FileTable rows={pageRows} sortKey={sortKey} descending={descending} writable={writable}
+            team={teamView} selectAll={teamView?<input type="checkbox" aria-label={localizedUi("ui.select-all")} checked={ids.length>0 && picked===ids.length} disabled={!ids.length}
+              ref={node=>{if(node)node.indeterminate=picked>0 && picked<ids.length}} onChange={e=>checkPage(e.target.checked)}/>:undefined} selection={teamView || selecting ? selectionControl : undefined} sort={setSort} rowProps={rowBindings} open={entryButton} noteAction={noteAction} actions={entryActions} />
         ) : (
           <>
             <div className={'list-head' + (grid ? ' hide' : '')}>
@@ -1017,7 +1037,7 @@ export function FileBrowser({
               <span />
             </div>
             <ul className={grid ? 'items grid' : 'items'} data-catalog-selecting={(teamView || selecting) || undefined}>
-              {listed.map((item) => {
+              {pageRows.map((item) => {
                 const type = fileType(item);
                 const inside = (
                   <>
@@ -1133,8 +1153,14 @@ export function FileBrowser({
               writable && <p><LocalizedUiText id="ui.drop-files-here-or-upload-them"/></p>
             )}
           </div>
-        )}</>}</SvnListing></div>
-        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails uploadAllowed={uploadAllowed} updated={()=>{setRevision(n=>n+1);void read(current.id).then(next=>setFolder(old=>old.current.id===current.id?next:old)).catch(reason=>setError(reason.message))}} currentFolder={teamFolder&&!folderLoading?folder.current:undefined} tab={detailsTab} setTab={setDetailsTab} noteCount={noteCount} onNotesChanged={updateNoteCount} accountId={accountId} writable={writable} admin={canClassify} selected={folderLoading?[]:inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={shownTrail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
+        )}</>}}</PagedRows>}</SvnListing></div>
+        {teamView && details && (!keywordView || searchQuery) && <TeamDocumentDetails navigation={detailIndex>=0&&<>
+          <DetailNavigation index={detailIndex} count={detailRows.length} select={index=>inspect(detailRows[index])}/>
+          <button type="button" className="inspector-open" onClick={()=>{
+            const entry=detailRows[detailIndex];
+            if(entry.folder)navigate(entry.id,entry);else openPreview(entry);
+          }}>{detailRows[detailIndex].folder?label('폴더 열기','Open folder'):label('크게 보기','Expand')}</button>
+        </>} uploadAllowed={uploadAllowed} updated={()=>{setRevision(n=>n+1);void read(current.id).then(next=>setFolder(old=>old.current.id===current.id?next:old)).catch(reason=>setError(reason.message))}} currentFolder={teamFolder&&!folderLoading?folder.current:undefined} tab={detailsTab} setTab={setDetailsTab} noteCount={noteCount} onNotesChanged={updateNoteCount} accountId={accountId} writable={writable} admin={canClassify} selected={folderLoading?[]:inspectedId?visible.filter(i=>i.id===inspectedId):chosen} location={shownTrail.map(p=>p.name).join(' / ')} close={()=>setDetails(false)}/>}</div>
       </div>
       </div>
       </SvnScope>

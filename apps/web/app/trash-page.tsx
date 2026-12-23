@@ -1,3 +1,6 @@
+import {useListLayout} from './list-controls';
+import {FileLayoutSwitch} from './workspace-buttons';
+import {usePage} from './list-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { ContentSkeleton } from './content-skeleton';
 import { ArrowLeft, FileText, Folder, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
@@ -20,9 +23,14 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
   const heading = useRef<HTMLHeadingElement>(null);
   const [view, setView] = useState<'team'|'onedrive'>('team');
   const [items,setItems] = useState<DriveItem[]>([]);
+  const listing=usePage(items,view);
+  const display=useListLayout('cibo.trash.layout');
   const [error,setError] = useState('');
   const [loading,setLoading] = useState(true);
   const [target,setTarget] = useState<{id?:string;name:string} | null>(null);
+  useEffect(()=>{
+    if(!canPurge) setTarget(null);
+  },[canPurge]);
   const [purged,setPurged] = useState(0);
   const [reload,setReload] = useState(0);
   useEffect(() => { heading.current?.focus(); }, []);
@@ -51,6 +59,7 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
     </WorkspaceHero>
     <div className="trash-content">
     <div className="trash-toolbar">
+    {view==='team'&&<FileLayoutSwitch {...display}/>}
     <div className="plugin-switch segmented-control" role="group" aria-label={localizedUi("ui.view-trash")}>
       <button type="button" aria-pressed={view === 'team'} onClick={() => setView('team')}><LocalizedUiText id="ui.team-drives"/></button>
       <button type="button" aria-pressed={view === 'onedrive'} onClick={() => {setTarget(null); setView('onedrive');}}><LocalizedUiText id="ui.personal-onedrive"/></button>
@@ -75,8 +84,8 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
       <p role="alert"><UiMessage text={error}/></p><button type="button" onClick={()=>setReload(value=>value+1)}><LocalizedUiText id="ui.reload"/></button>
     </div> : loading ? <ContentSkeleton label={localizedUi("ui.loading-trash")} /> : !items.length ?
       <EmptyTrash /> :
-      <ul className="trash-surface trash-list">
-        {items.map(item=><li key={item.id}>
+      <><ul className="trash-surface trash-list" data-collection={display.layout}>
+        {listing.items.map(item=><li key={item.id}>
           <div className="trash-name">
             {item.folder ? <Folder size={19} aria-hidden /> : <FileText size={19} aria-hidden />}
             <div><strong>{item.name}</strong>{item.svn && <small><LocalizedUiText id="ui.pause-svn-sync"/></small>}
@@ -90,7 +99,7 @@ export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}
             {canPurge && <button type="button" aria-label={item.name+localizedUi("ui.delete-selected-2")} onClick={()=>setTarget({id:item.id,name:item.name})}><LocalizedUiText id="ui.delete-selected"/></button>}
           </div>
         </li>)}
-      </ul>}
+      </ul>{listing.controls}</>}
     </div>
   </section>;
 }

@@ -1,7 +1,7 @@
-import {AssistantGuide} from './assistant-guide';
+import {AssistantGuide, ConnectionPath} from './assistant-guide';
 import {Cloud, Mail, GitBranch, MessagesSquare, ArrowRight} from 'lucide-react';
 import {useDriveLocale} from './drive-language';
-import {Accordion, Link} from './ui-controls';
+import {Accordion} from './ui-controls';
 import type {PluginCategory} from './plugin-directory';
 
 export function HomeServices({team,openAgent,openPlugins,empty}:{
@@ -25,14 +25,14 @@ export function HomeServices({team,openAgent,openPlugins,empty}:{
     <div className="home-assistant">
       <MessagesSquare aria-hidden/>
       <div><strong>{label('ChatGPT나 Claude에서 내 자료를 찾으려면?','How can I find my files with ChatGPT or Claude?')}</strong>
-        <p>{team ? label('읽을 수 있는 팀 문서는 파일 이름을 몰라도 찾을 수 있어요. 개인 저장소는 서비스마다 허용하는 방법이 달라요.','Describe a team document even if you forget its name. Personal storage permissions vary by service.')
+        <p>{team ? label('같은 라벨을 붙인 팀 문서와 개인 자료, 프로젝트 변경 내역을 한 번에 물어보세요.','Ask about team files, personal folders and project changes with one shared label.')
           :label('개인 공간에서는 GitLab 프로젝트를 연결하고 질문할 수 있어요. 아래에서 서비스별 사용 방법을 확인하세요.','In your personal workspace you can ask about connected GitLab projects. See how each service works below.')}</p>
       </div>
       <button type="button" onClick={openAgent}>{label('연결 방법 보기','How to connect')}</button>
     </div>
     <Accordion title={label('내 자료를 어디까지 읽을 수 있나요?','Which files can my assistant read?')}>
+      {team&&<ConnectionPath/>}
       <AssistantGuide team={team} openPlugins={openPlugins}/>
-      <Link href="/about" target="_blank" rel="noopener noreferrer">{label('서비스 소개','About Cibo Drive')}</Link>
     </Accordion>
   </div>;
 }

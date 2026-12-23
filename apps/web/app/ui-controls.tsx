@@ -10,7 +10,7 @@ export function ButtonGroup({label,joined=false,className='',...props}:Component
 }
 
 export function SearchInput(props:Omit<ComponentProps<'input'>,'type'>) {
-  return <input type="search" {...props}/>;
+  return <input type="search" enterKeyHint="search" {...props}/>;
 }
 
 export function IconButton({label,className='',...props}:ComponentProps<'button'> & {label:string}) {

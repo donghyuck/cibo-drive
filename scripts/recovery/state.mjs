@@ -65,6 +65,7 @@ export const tables = {
   doc_artcl_txt: 'artcl_idntfr',
   doc_sctn_idx: 'artcl_idntfr,sctn_sn',
   chg_hstry: 'chg_hstry_sn',
+  embed_daily_usage: 'doc_space_idntfr,usage_day,provider_nm,mdl_nm,dimension_cnt,usage_type_cd',
   embed_use_stats: 'doc_space_idntfr,provider_nm,mdl_nm,dimension_cnt,usage_type_cd',
 };
 // Hash canonical per-row digests in primary-key order. Payloads, including
@@ -74,7 +75,7 @@ export const optionalTables = new Set([
   'svn_commit_review','document_note',
   'ai_folder_policy', 'ai_policy_history', 'ai_job','ai_event','ai_job_file',
   'model_setting', 'embedding_secret', 'catalog_isbn_setting', 'svn_access_policy', 'object_storage', 'doc_cmp_sctn', 'doc_sctn_prefix', 'doc_type_def',
-  'doc_artcl_ver', 'doc_sctn_idx', 'embed_use_stats',
+  'doc_artcl_ver', 'doc_sctn_idx', 'embed_use_stats', 'embed_daily_usage',
 ]);
 
 export async function metadata(db) {
