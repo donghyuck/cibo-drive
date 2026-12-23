@@ -59,15 +59,18 @@ export function useDriveAppearance() {
     setAll(next);
     try { localStorage.setItem('cibo.appearance.colors',JSON.stringify(next)); } catch {}
   }
+  const darkLabel = luminance(colors.accent) > 0.179;
+  const accentMix = darkLabel ? 'white' : 'black';
   const style = {
     ...Object.fromEntries(Object.entries(custom).map(([key,value]) => [tokens[key as Color],value])),
-    ...(custom.accent && {'--on-accent':luminance(colors.accent)>0.179?'#000':'#fff',
-      '--accent-hover': 'color-mix(in srgb,var(--accent),var(--ink) 14%)',
+    ...(custom.accent && {'--on-accent':darkLabel?'#000':'#fff',
+      '--accent-hover': `color-mix(in srgb,var(--accent),${accentMix} 10%)`,
+      '--accent-pressed': `color-mix(in srgb,var(--accent),${accentMix} 18%)`,
       '--active':'color-mix(in srgb,var(--accent) 18%,var(--surface))'}),
     ...(custom.background && {
       '--surface':'color-mix(in srgb,var(--canvas) 94%,var(--ink))',
       '--rail':'color-mix(in srgb,var(--canvas) 96%,var(--ink))',
-      '--toolbar':'var(--surface)','--bar':'var(--rail)','--field':'var(--surface)',
+      '--raised':'var(--surface)','--toolbar':'var(--surface)','--bar':'var(--rail)','--field':'var(--surface)',
       '--line':'color-mix(in srgb,var(--canvas) 78%,var(--ink))',
       '--hover':'color-mix(in srgb,var(--canvas) 89%,var(--ink))',
     }),

@@ -117,3 +117,17 @@ body:has(.document-note-page[data-appearance=night]) {color-scheme:dark;backgrou
 .shell .icon-search-field:has(input[aria-invalid=true]) {
   border-color:var(--danger);box-shadow:0 0 0 1px var(--danger);
 }
+
+/* Field boundaries need more contrast than decorative panel dividers. */
+.shell.design-preview-shell .design-preview-main :is(.icon-search-field,input.plain-search-input),
+.shell.design-preview-shell :is(select:not([multiple]),.choice-trigger,.segmented-control[role]) {
+  border-color:var(--control-line);
+}
+.shell.design-preview-shell :is(select,.choice-trigger,input.plain-search-input):enabled:hover,
+.shell.design-preview-shell .design-preview-main .icon-search-field:hover {
+  border-color:var(--ink);
+}
+.shell.design-preview-shell :is(select,input.plain-search-input):is([aria-invalid=true],:user-invalid),
+.shell.design-preview-shell .design-preview-main .icon-search-field:has(input[aria-invalid=true]) {
+  border-color:var(--danger);
+}
