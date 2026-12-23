@@ -216,6 +216,40 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
     if(previousSearchCache===undefined) delete process.env.CIBO_SEARCH_CACHE;
     else process.env.CIBO_SEARCH_CACHE=previousSearchCache;
   }
+  const labelId=(await db.query("INSERT INTO drive_label(space_id,name,color,aliases) VALUES(1,'교육청','blue',ARRAY['GOE']) RETURNING id")).rows[0].id;
+  const labeled=async(label='GOE')=>{
+    const result=await mcp.callTool({name:'get_label_context',arguments:{label,question:'납품 검수 기한'}});
+    assert.notEqual(result.isError,true,JSON.stringify(result.content).slice(0,250));
+    return result.structuredContent as {teamEvidence?:{results:{fileId:string;text:string;previewUrl:string}[]}};
+  };
+  assert.equal((await labeled('없는 라벨')).teamEvidence,undefined);
+  assert.deepEqual((await labeled()).teamEvidence?.results,[]);
+  await db.query('INSERT INTO team_item_label(space_id,item_id,label_id) VALUES(1,$1,$2)',[rootA,labelId]);
+  const inherited=(await labeled()).teamEvidence!.results;
+  assert.ok(inherited.length && inherited.every(hit=>hit.fileId===fileA.id && hit.previewUrl.includes(fileA.id)));
+  await db.query('UPDATE drive_label SET inherit=false WHERE id=$1',[labelId]);
+  assert.deepEqual((await labeled()).teamEvidence?.results,[]);
+  await db.query('INSERT INTO team_item_label(space_id,item_id,label_id) VALUES(1,$1,$2),(1,$3,$2)',[fileA.id,labelId,fileB.id]);
+  assert.deepEqual(new Set((await labeled('교육청')).teamEvidence!.results.map(x=>x.fileId)),new Set([fileA.id,fileB.id]));
+  const separateTimes:number[]=[],combinedTimes:number[]=[];
+  const separateLabelReads=async()=>{
+    const context=await mcp.callTool({name:'get_label_context',arguments:{label:'GOE'}});
+    const files=context.structuredContent?.team as {id:string;folder:boolean}[];
+    const responses=await Promise.all(files.filter(f=>!f.folder).map(f=>
+      mcp.callTool({name:'search_passages',arguments:{...warmQuestion,fileId:f.id}})));
+    assert.equal(responses.length,2);
+    for(const response of responses) assert.ok((response.structuredContent?.results as unknown[]).length);
+  };
+  for(let trial=0;trial<6;trial++){
+    const separate=async()=>{const start=performance.now();await separateLabelReads();separateTimes.push(performance.now()-start);};
+    const combined=async()=>{const start=performance.now();const result=await labeled();combinedTimes.push(performance.now()-start);
+      assert.deepEqual(new Set(result.teamEvidence!.results.map(x=>x.fileId)),new Set([fileA.id,fileB.id]));};
+    if(trial%2){await combined();await separate();}else{await separate();await combined();}
+  }
+  t.diagnostic(JSON.stringify({labelSearch:true,separateTimes,combinedTimes}));
+  await db.query("INSERT INTO drive_label(space_id,name,color,aliases) VALUES(1,'다른 사업','blue',ARRAY['GOE'])");
+  assert.equal((await labeled()).teamEvidence,undefined);
+  await db.query("DELETE FROM drive_label WHERE space_id=1 AND name='다른 사업'");
   const factArgs={questions:['OCI 납품 검수 기한','NAVER 납품 검수 기한'],hints:[{filenameTerms:['OCI','근거']},{filenameTerms:['NAVER','근거']}],
     fields:[{label:'검수 기한',aliases:['납품 후']}],limit:3};
   const facts=await mcp.callTool({name:'search_comparison_evidence',arguments:factArgs});
@@ -243,6 +277,9 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   // Read-only on OCI must not permit the creation of a share, even when the other root is editable.
   assert.equal(shared.status,403);
   await grant([config(false),{storageId:2,read:true,create:true,update:false,delete:false}]);
+  const afterRevocation=await labeled();
+  assert.ok(!JSON.stringify(afterRevocation).includes(fileA.id));
+  assert.deepEqual(new Set(afterRevocation.teamEvidence!.results.map(x=>x.fileId)),new Set([fileB.id]));
   assert.equal((await fetch(ticket.downloadUrl,{headers:{Authorization:'Bearer '+ticket.downloadToken}})).status,403);
   const after=await (await request('folder',member)).json();
   assert.deepEqual(after.roots.map((r:{storageId:number})=>r.storageId),[2]);
