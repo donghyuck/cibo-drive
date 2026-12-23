@@ -1,5 +1,7 @@
-import { Download, ExternalLink } from 'lucide-react';
+import {Download,ExternalLink} from 'lucide-react';
 import plugin from '../../chatgpt-plugin.json';
+import {AssistantGuide, ConnectionPath} from '../../assistant-guide';
+
 import { UiText } from '../../drive-language';
 
 export const metadata = { title: 'About | Cibo Drive' };
@@ -11,18 +13,24 @@ export default function About() {
         <p><UiText id="public.intro"/></p>
         <div className="archive-actions">
           <a className="archive-button archive-primary" href="/"><UiText id="public.openDrive"/></a>
-          <a className="archive-button" href={`https://chatgpt.com/plugins/plugin_${plugin.appId}`}><UiText id="public.connectChatGPT"/> <ExternalLink /></a>
+          <a className="archive-button" href="#using-files"><UiText id="public.how"/></a>
         </div>
       </div>
     </header>
-    <div className="archive-index">
-      <section><h2><UiText id="public.searchTitle"/></h2><p><UiText id="public.searchDescription"/></p></section>
-      <section><h2><UiText id="public.pluginTitle"/></h2><div><a className="archive-button archive-download" href={`/downloads/cibo-drive-${plugin.packageVersion}.zip`} download><Download /> <UiText id="public.zip"/> · {plugin.packageVersion}</a><p className="archive-note"><UiText id="public.pluginDescription"/></p></div></section>
-      <section><h2><UiText id="public.teamTitle"/></h2><p><UiText id="public.teamDescription"/></p></section>
-      <section><h2><UiText id="public.personalTitle"/></h2><p><UiText id="public.personalDescription"/></p></section>
-      <section><h2><UiText id="public.aiTitle"/></h2><p><UiText id="public.aiDescription"/></p></section>
-      <section><h2><UiText id="public.backupTitle"/></h2><p><UiText id="public.backupDescription"/></p></section>
-      <section><h2><UiText id="public.operationTitle"/></h2><p><UiText id="public.operationDescription"/></p></section>
+    <div className="about-guide" id="using-files">
+      <ConnectionPath/>
+      <h2><UiText id="public.where"/></h2>
+      <AssistantGuide/>
+      <section className="about-next">
+        <h2><UiText id="public.next"/></h2>
+        <p><UiText id="public.connectSteps"/></p>
+        <div className="guide-links">
+          <a href={`/downloads/cibo-drive-${plugin.packageVersion}.zip`} download><Download size={16}/> <UiText id="public.zip"/></a>
+          <a href={`https://chatgpt.com/plugins/plugin_${plugin.appId}`} target="_blank" rel="noopener noreferrer"><UiText id="public.connectChatGPT"/> <ExternalLink size={16}/></a>
+        </div>
+      </section>
+      <details><summary><UiText id="public.backupTitle"/></summary><p><UiText id="public.backupDescription"/></p></details>
+      <details><summary><UiText id="public.operationTitle"/></summary><p><UiText id="public.operationDescription"/></p></details>
     </div>
   </article>;
 }

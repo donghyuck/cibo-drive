@@ -158,7 +158,12 @@ test(
     await languagePage.getByRole('combobox',{name:'표시 언어'}).selectOption('en');
     await languagePage.getByRole('button',{name:'Sign in',exact:true}).waitFor();
     await languagePage.goto(origin+'/about.html');
-    await languagePage.getByRole('heading',{name:'Connect your working knowledge and use it with AI'}).waitFor();
+    await languagePage.getByRole('heading',{name:'Find a file even if you forget its name'}).waitFor();
+    const sources=languagePage.getByRole('group',{name:'Source'});
+    await sources.getByRole('button',{name:'Personal storage'}).click();
+    await languagePage.getByText('Google Drive · OneDrive',{exact:true}).waitFor();
+    await sources.getByRole('button',{name:'GitLab'}).click();
+    await languagePage.getByText('Show me the GitLab projects I connected.',{exact:true}).waitFor();
     await languagePage.goto(origin+'/privacy.html');
     await languagePage.getByRole('heading',{name:'Privacy policy',exact:true}).waitFor();
     await languagePage.goto(origin+'/terms.html');
@@ -617,7 +622,7 @@ test(
       await publicAbout.goto(origin+'/about.html');
       const aboutHero = publicAbout.locator('.archive-hero');
       await publicAbout.locator('.public-site:has(.archive-about)').waitFor();
-      const title = aboutHero.getByRole('heading',{name:/업무 지식을 연결하고/});
+      const title = aboutHero.getByRole('heading',{name:/파일 이름이 생각나지 않아도/});
       assert.ok(await title.isVisible());
       const background=await publicAbout.locator('.public-site').evaluate(el=>({image:getComputedStyle(el).backgroundImage,size:getComputedStyle(el).backgroundSize,height:el.getBoundingClientRect().height}));
       assert.match(background.image,/workspace-net-connect/);assert.ok(background.size.includes('cover')&&background.height>=850);

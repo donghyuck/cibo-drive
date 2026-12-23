@@ -16,6 +16,7 @@ import './choice-menu.css';
 import './home-controls.css';
 import '../public/ui-foundations.css';
 import './ui-system.css';
+import './assistant-guide.css';
 import {DriveTooltips} from './drive-tooltips';
 
 export const metadata: Metadata = {

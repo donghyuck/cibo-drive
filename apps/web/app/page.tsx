@@ -647,7 +647,7 @@ export default function Drive() {
             {settingsPanel === 'theme' && <ThemeSettings />}
             {settingsPanel === 'language' && <LanguageSettings />}
             {settingsPanel === 'mcp' && designPreview && <AgentScopePreview/>}
-            {settingsPanel === 'mcp' && <McpConnections key={user.space_id} canIssue={user.status==='active'} spaceId={user.space_id} />}
+            {settingsPanel === 'mcp' && <McpConnections openPlugins={browseServices} key={user.space_id} canIssue={user.status==='active'} spaceId={user.space_id} />}
             {settingsPanel === 'storage' && (designPreview ? <LocationSettings personal={false} changed={refreshRoots}/> : <StorageSettings onRootsChanged={refreshRoots} />)}
             {settingsPanel === 'team-storage' && (designPreview ? <LocationSettings personal={false} changed={refreshRoots}/> : <StorageSettings team onRootsChanged={refreshRoots} />)}
             {settingsPanel === 'backup' && <BackupSettings />}
