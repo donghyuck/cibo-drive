@@ -80,6 +80,13 @@
   justify-content: space-between;
   gap: 8px;
 }
+.plugin-display-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.plugin-layout-switch { flex: none; }
 .plugin-directory-category {
   position: relative;
   max-width: 100%;

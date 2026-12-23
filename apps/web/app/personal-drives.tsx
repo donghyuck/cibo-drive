@@ -183,7 +183,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   if (mode === 'plugins') {
     const content = <>
     {!settings && <p className="plugin-start-help">{label('연결할 서비스를 선택하세요. Google Drive와 OneDrive는 서비스 계정으로 로그인하고, MYBOX·GitLab 등은 해당 서비스에서 발급한 연결 정보를 입력합니다. 연결 후 사용할 폴더 또는 프로젝트와 AI 에이전트 접근 권한을 설정하세요.','Choose a service. Sign in for Google Drive and OneDrive; enter credentials issued by MYBOX, GitLab or other providers. After connecting, select folders or projects and configure AI access.')}</p>}
-    {!settings && <PluginDirectoryToolbar view={pluginTab} category={pluginCategory} query={pluginQuery}
+    {!settings && <PluginDirectoryToolbar layoutSwitch={<FileLayoutSwitch {...pluginLayout} className="plugin-layout-switch"/>} view={pluginTab} category={pluginCategory} query={pluginQuery}
       onView={viewPlugins} onCategory={(category) => changeFilters({ category })} onQuery={(query) => changeFilters({ query })}/>}
     {(!settings||notice==='renewed'||notice==='failed'||notice==='denied') && notice && <p role={(notice.startsWith('connected')||notice==='renewed') ? 'status' : 'alert'}>
       {initialSettingsId&&(notice==='failed'||notice==='denied')?label('인증 갱신이 완료되지 않았습니다. 기존 설정은 유지됩니다. 같은 서비스 계정으로 다시 인증해 주세요.','Authentication renewal was not completed. Existing settings were kept. Sign in again with the same provider account.'):notice==='renewed'?label('인증을 갱신했습니다. 기존 폴더와 권한 설정을 유지했습니다.','Authentication renewed. Existing folders and permissions were kept.'):notice==='connected-write'?label('Google Drive 쓰기 권한을 연결했습니다. 기존 폴더에서 다시 비교하고 작업을 선택하세요.','Google Drive write access granted. Review and select the changes in your existing folder.'):googleNotice?(notice==='connected'?label('Google Drive가 연결됐습니다. 사용할 폴더를 선택하세요.','Google Drive is connected. Select a folder.'):notice==='denied'?label('Google Drive 연결을 취소했습니다.','Google Drive connection canceled.'):label('Google Drive 인증에 실패했습니다. 다시 연결하세요.','Google Drive authentication failed. Try again.')):notice === 'connected' ? label('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.', 'OneDrive is connected. Select a folder to use.')
@@ -212,7 +212,6 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
           : label('연결', 'Connect')}
       </button>
     </PluginConnectDialog>}
-    {!settings&&<FileLayoutSwitch {...pluginLayout}/>}
     <div className="plugin-directory" data-collection={pluginLayout.layout} data-view={pluginTab} data-settings={settings ? true : undefined}>
     {showStorage && <section className="plugin-directory-group">
     {!settings && <header><h2>{pluginTab === 'browse' ? label('저장소', 'Storage') : label('연결된 저장소','Connected storage')}</h2></header>}

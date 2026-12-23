@@ -26,7 +26,8 @@ export const directoryProviders = [
   { id: 'bizbee', category: 'mail', terms: 'Bizbee 비즈비 메일 이메일' },
 ] as const;
 
-export function PluginDirectoryToolbar({ view, category, query, onView, onCategory, onQuery }: {
+export function PluginDirectoryToolbar({ layoutSwitch, view, category, query, onView, onCategory, onQuery }: {
+  layoutSwitch: ReactNode;
   view: PluginView;
   category: PluginCategory;
   query: string;
@@ -82,31 +83,34 @@ export function PluginDirectoryToolbar({ view, category, query, onView, onCatego
           {label('내 연결', 'My connections')}
         </button>
       </div>
-      <details ref={categoryMenu} className="plugin-directory-category"
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && event.currentTarget.open) {
-            event.preventDefault();
-            closeCategoryMenu();
-          }
-        }}>
-        <summary className="choice-trigger" ref={categoryTrigger}>
-          {label(selectedCategory.ko, selectedCategory.en)}
-          <ChevronDown size={15} aria-hidden />
-        </summary>
-        <div className="plugin-category-options choice-menu choice-options" role="group" aria-label={label('플러그인 카테고리', 'Plugin category')}>
-          {categories.map((entry) => <button key={entry.id} type="button" aria-pressed={entry.id === category}
-            onClick={() => {
-              onCategory(entry.id);
+      <div className="plugin-display-controls">
+        <details ref={categoryMenu} className="plugin-directory-category"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && event.currentTarget.open) {
+              event.preventDefault();
               closeCategoryMenu();
-            }}>
-            {label(entry.ko, entry.en)}
-            {entry.id === category && <Check size={15} aria-hidden />}
-          </button>)}
-        </div>
-      </details>
+            }
+          }}>
+          <summary className="choice-trigger" ref={categoryTrigger}>
+            {label(selectedCategory.ko, selectedCategory.en)}
+            <ChevronDown size={15} aria-hidden />
+          </summary>
+          <div className="plugin-category-options choice-menu choice-options" role="group" aria-label={label('플러그인 카테고리', 'Plugin category')}>
+            {categories.map((entry) => <button key={entry.id} type="button" aria-pressed={entry.id === category}
+              onClick={() => {
+                onCategory(entry.id);
+                closeCategoryMenu();
+              }}>
+              {label(entry.ko, entry.en)}
+              {entry.id === category && <Check size={15} aria-hidden />}
+            </button>)}
+          </div>
+        </details>
+        {layoutSwitch}
+      </div>
     </div>
   </div>;
 }
