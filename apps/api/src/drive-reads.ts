@@ -1,3 +1,4 @@
+import {currentTitles, discoveryKey, titleKeySql} from './title-match.js';
 import type pg from 'pg';
 import { catalogType, currentCatalog, matchesKeyword } from './document-catalog.js';
 import { browseTopicsSql, relationTopicsSql } from './catalog-topics.js';
@@ -214,13 +215,14 @@ export async function searchFiles(
       WHERE lower(topic.label)=$9::text)` : ''}` : matchesKeyword('tree',keywordParam);
   const compact = /[가-힣]/u.test(query) ? query.replace(/\s+/gu, '') : null;
   const ancestry = cards?.includeFolders ? ',ids[1:cardinality(ids)-1] AS ancestor_ids' : '';
+  const keyParam='$'+(7+Number(!!cards)+Number(!!keyword)+Number(!!related));
+  const key=query && !cards?.topicsOnly ? discoveryKey(query) : null;
   const aliasJoin = query ? `LEFT JOIN LATERAL (
-      SELECT alias AS matched_title_alias FROM doc_artcl_txt t,
-        jsonb_array_elements_text(t.catalog_json->'bibliography'->'titleAliases') alias
-      WHERE t.artcl_idntfr=tree.artcl_idntfr AND t.catalog_rev_no=tree.cn_ver_no
-        AND (strpos(lower(normalize(alias,NFC)),lower($2))>0 OR
-          ($6::text IS NOT NULL AND strpos(regexp_replace(lower(normalize(alias,NFC)),'[[:space:]]+','','g'),lower($6))>0))
-      ORDER BY alias LIMIT 1
+      SELECT title AS matched_title_alias FROM (${currentTitles('tree')}) current_titles
+      WHERE strpos(lower(normalize(title,NFC)),lower($2))>0 OR
+          ($6::text IS NOT NULL AND strpos(regexp_replace(lower(normalize(title,NFC)),'[[:space:]]+','','g'),lower($6))>0)
+          ${key ? `OR strpos(${titleKeySql('title')},${keyParam})>0` : ''}
+      ORDER BY lower(title)=lower($2) DESC,title LIMIT 1
     ) aliases ON true` : '';
   const includeNotes = !!query && !cards?.topicsOnly;
   const noteJoin = includeNotes ? `LEFT JOIN LATERAL (
@@ -240,13 +242,16 @@ export async function searchFiles(
     ${noteJoin}
     WHERE ${fileCondition} AND ($5::uuid IS NULL OR ($5=ANY(ids) AND artcl_idntfr<>$5)) AND up_artcl_idntfr IS NOT NULL
       ${keyword? `AND EXISTS (SELECT FROM doc_artcl_txt t WHERE t.artcl_idntfr=tree.artcl_idntfr AND ${keywordFilter})` : ''}
-      AND ($2='' ${query ? 'OR matched_title_alias IS NOT NULL' : ''} OR strpos(n.filename,lower($2))>0 ${includeNotes ? 'OR note_match IS NOT NULL' : ''} OR
+      AND ($2='' ${query ? 'OR matched_title_alias IS NOT NULL' : ''} OR strpos(n.filename,lower($2))>0
+           ${key ? `OR strpos(${titleKeySql('n.filename')},${keyParam})>0` : ''} ${includeNotes ? 'OR note_match IS NOT NULL' : ''} OR
            ($6::text IS NOT NULL AND strpos(regexp_replace(n.filename,'[[:space:]]+','','g'),lower($6))>0))
     ORDER BY CASE WHEN n.filename=lower($2) THEN 0
                   WHEN regexp_replace(n.filename,'[.][^.]+$','')=lower($2) THEN 1
-                  WHEN strpos(n.filename,lower($2))>0 THEN 2 ELSE 3 END,
+                  WHEN strpos(n.filename,lower($2))>0 THEN 2
+                  ${query ? 'WHEN lower(matched_title_alias)=lower($2) THEN 3 WHEN matched_title_alias IS NOT NULL THEN 4' : ''}
+                  ELSE 5 END,
              path, artcl_idntfr LIMIT $3 OFFSET $4`,
-    [space, query, limit, offset, folderId ?? null, compact, ...(cards?[cards.model??null]:[]), ...(keyword?[keyword]:[]), ...(related?[related]:[])],
+    [space, query, limit, offset, folderId ?? null, compact, ...(cards?[cards.model??null]:[]), ...(keyword?[keyword]:[]), ...(related?[related]:[]), ...(key?[key]:[])],
   );
   if (cards?.includeFolders) await addFolderCounts(db,space,rows);
   for (const row of rows) {

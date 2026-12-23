@@ -143,19 +143,24 @@ export async function searchPassages(
   limit: number,
   fileId?: string,
   range?: SourceRange,
-  filters: DocumentFilters & { labelId?: string } = {},
+  filters: DocumentFilters & (
+    { labelId?: string; candidateIds?: never } | { candidateIds?: string[]; labelId?: never }
+  ) = {},
   folderId?: string,
 ) {
   const access = credential.kind === 'mcp' ? tokenAccess('$5') : sessionAccess;
   // Intersect with the authorized tree before ranking, including concept shortcuts.
   // Check live label membership in SQL rather than trusting a cached folder list.
-  const labelScope = (param: string) => filters.labelId ? `AND EXISTS (
+  const diverse = filters.labelId || filters.candidateIds;
+  const documentScope = (param: string) => filters.candidateIds
+    ? `AND f.artcl_idntfr=ANY(${param}::uuid[])`
+    : filters.labelId ? `AND EXISTS (
     SELECT 1 FROM team_item_label tl JOIN drive_label dl
       ON dl.space_id=tl.space_id AND dl.id=tl.label_id
     WHERE tl.space_id=$1 AND tl.label_id=${param}::uuid
       AND (tl.item_id=f.artcl_idntfr OR (dl.inherit AND tl.item_id=ANY(f.ids)))
   )` : '';
-  const labelArgs = filters.labelId ? [filters.labelId] : [];
+  const scopeArgs = filters.candidateIds ? [filters.candidateIds] : filters.labelId ? [filters.labelId] : [];
   const concept = explanationConcept(question);
   if (concept) {
     const {rows} = await timed('concept_lookup', () => db.query((credential.kind==='mcp'?aiTree:tree) + `,
@@ -171,16 +176,16 @@ export async function searchPassages(
       CROSS JOIN LATERAL (SELECT t.src_sctn_list->e.segment AS source) original
       WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
         AND t.catalog_rev_no=f.cn_ver_no AND t.prcs_stts_cd='ready' AND f.s3_objt_key IS NOT NULL
-        ${labelScope('$13')}
+        ${documentScope('$13')}
         AND c->>'label'=$2 AND ($3::uuid IS NULL OR f.artcl_idntfr=$3)
         AND ($6::uuid IS NULL OR $6=ANY(f.ids)) AND ($7::text[] IS NULL OR ${catalogType('f')}=ANY($7))
         AND ($8::text IS NULL OR lower(f.project_nm)=lower($8)) AND ${matchesKeyword('f','$9')}
         AND ($10::text IS NULL OR (source->>'unit'=$10 AND (source->>'start')::int BETWEEN $11 AND $12))
         AND e."offset" >= 0 AND length(e.text)>0 AND substr(source->>'text',e."offset"+1,length(e.text))=e.text
-      ORDER BY ${filters.labelId ? 'row_number() OVER (PARTITION BY f.artcl_idntfr ORDER BY e.segment,e."offset"),' : ''}
+      ORDER BY ${diverse ? 'row_number() OVER (PARTITION BY f.artcl_idntfr ORDER BY e.segment,e."offset"),' : ''}
         f.artcl_idntfr,e.segment LIMIT $4`,
       [space,concept,fileId ?? null,limit,credential.hash,folderId ?? null,typesForFilter(filters.documentType),
-        filters.project ?? null,filters.keyword ?? null,range?.unit ?? null,range?.start ?? null,range?.end ?? null,...labelArgs]));
+        filters.project ?? null,filters.keyword ?? null,range?.unit ?? null,range?.start ?? null,range?.end ?? null,...scopeArgs]));
     if (rows.length) return passageResults(rows,limit,origin);
   }
   const vector = await questionEmbedding(
@@ -283,7 +288,7 @@ export async function searchPassages(
           SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path, t.cmp_sctn_ready,t.srch_sctn_list
           FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr)
           WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
-            ${labelScope(nativeCosine ? '$19' : '$21')}
+            ${documentScope(nativeCosine ? '$19' : '$21')}
             AND t.idx_stts_cd='ready' AND t.prcs_stts_cd='ready' AND t.idx_mdl_nm=$3
             AND f.s3_objt_key IS NOT NULL AND ($6::uuid IS NULL OR f.artcl_idntfr=$6)
             AND (${folderParam}::uuid IS NULL OR ${folderParam}=ANY(f.ids))
@@ -361,7 +366,7 @@ export async function searchPassages(
                 ELSE strpos(p.body,term)>0 END
             )
           ))
-          ORDER BY ${filters.labelId ? `row_number() OVER (PARTITION BY p.artcl_idntfr
+          ORDER BY ${diverse ? `row_number() OVER (PARTITION BY p.artcl_idntfr
             ORDER BY coalesce(0.7*p.score + p.matches,p.score) + p.identifier_boost DESC,p.score DESC,p.sctn_sn),` : ''}
             relevance DESC,p.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
         )
@@ -373,7 +378,7 @@ export async function searchPassages(
           space,
           vector,
           embeddings.model,
-          decision && !filters.labelId ? Math.max(limit, 24) : limit,
+          decision && !diverse ? Math.max(limit, 24) : limit,
           credential.hash,
           fileId ?? null,
           range?.unit ?? null,
@@ -389,7 +394,7 @@ export async function searchPassages(
           supportTerms,
           filters.keyword ?? null,
           folderId ?? null,
-          ...labelArgs,
+          ...scopeArgs,
         ],
       );
     }),
@@ -440,6 +445,10 @@ function passageResults(rows: pg.QueryResultRow[], limit: number, origin: string
   }));
   // Index groups into the original ranked list so MCP clients can cite every
   // passage independently without receiving a second copy of document text.
+  return groupPassages(results);
+}
+
+export function groupPassages<T extends {fileId:string;revision:number;unit:string;start:number;segment:number}>(results:T[]) {
   const groups = new Map<string, number[]>();
   results.forEach((hit, index) => {
     const unit =

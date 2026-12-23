@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {describeComparisonEvidence,filenameRule} from './comparison-support.js';
+import {titleKey,discoveryKey} from './title-match.js';
+import {describeComparisonEvidence,filenameRule,selectComparisonPassages} from './comparison-support.js';
 
 test('filename dates and versions require exact boundaries without ambiguous concatenation',()=>{
   const pattern=(hint:string)=>new RegExp((filenameRule(hint) as {pattern:string}).pattern,'iu');
@@ -36,4 +37,25 @@ test('comparison field evidence preserves exact versions, units, conditions and 
   assert.match(current.fieldCoverage.find(f=>f.fieldIndex===3)!.excerpt,/10\.58GB \/ 15\.50 GB/);
   for(const doc of data.documents) for(const match of doc.fieldCoverage)
     assert.ok(hits[match.resultIndex].text.includes(match.excerpt));
+});
+
+test('title discovery normalizes typography and selected translations, not version numbers',()=>{
+  for(const title of ['AI Engineer’s Handbook',"AI Engineer's Handbook",'AI_엔지니어-핸드북','인공 지능 엔지니어 핸드북'])
+    assert.equal(titleKey(title),titleKey('AI Engineers Handbook'));
+  assert.equal(titleKey('Developers Guide'),titleKey('Developer’s Guide'));
+  assert.notEqual(titleKey('C++ Guide'),titleKey('C# Guide'));
+  for(const q of ['v1','1.2','2023-09-15','...'])assert.equal(discoveryKey(q),null);
+});
+
+test('comparison reranking favors actual field values and keeps distinct sources and exact links',()=>{
+  const base={name:'report',path:['report'],storageId:1,registeredAt:'2026-01-01',start:1,segment:0,offset:0,revision:0};
+  const hits=[
+    {...base,fileId:'a',text:'WAS',rankScore:0.90,previewUrl:'a1'},
+    {...base,fileId:'a',text:'WAS 최소 9 이상',rankScore:0.85,previewUrl:'a2'},
+    {...base,fileId:'b',text:'WAS 10',rankScore:0.80,previewUrl:'b1'},
+    {...base,fileId:'c',text:'WAS 99',rankScore:0.05,previewUrl:'c1'},
+  ];
+  const fields=[{label:'WAS',aliases:[]}];
+  assert.deepEqual(selectComparisonPassages(hits,fields,2).map(x=>x.previewUrl),['a2','b1']);
+  assert.equal(selectComparisonPassages(hits,[],1)[0],hits[0]);
 });
