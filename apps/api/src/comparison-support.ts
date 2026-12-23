@@ -1,3 +1,4 @@
+import {currentTitles, discoveryKey, titleKeySql} from './title-match.js';
 import type pg from 'pg';
 import {z} from 'zod';
 import {aiTree} from './drive-reads.js';
@@ -63,7 +64,12 @@ export function filenameRule(value:string):FilenameRule|undefined {
 export async function resolveComparisonTarget(db:pg.Pool,space:number,hash:string,hint?:Hint){
   if(hint?.fileId) return {status:'specified' as const,fileId:hint.fileId,expectedRevision:hint.expectedRevision};
   if(!hint?.filenameTerms) return {status:'unscoped' as const};
-  const terms=hint.filenameTerms.map(filenameRule);
+  const terms=hint.filenameTerms.map(term=>{
+    const rule=filenameRule(term);
+    if(!rule) return undefined;
+    const key=discoveryKey(term);
+    return key && key.length>=4 ? {...rule,key} : rule;
+  });
   if(terms.some(rule=>!rule)||new Set(terms.map(rule=>JSON.stringify(rule))).size<2)
     return {status:'unscoped' as const};
   // Search only accessible, active files; require every distinct hint and
@@ -73,12 +79,16 @@ export async function resolveComparisonTarget(db:pg.Pool,space:number,hash:strin
     SELECT f.artcl_idntfr AS "fileId",f.artcl_nm AS name,f.path,f.cn_ver_no AS revision,
       f.storage_id AS "storageId",f.reg_dt AS "registeredAt"
     FROM tree f
-    CROSS JOIN LATERAL(SELECT lower(normalize(f.artcl_nm,NFC)) AS raw,regexp_replace(lower(normalize(f.artcl_nm,NFC)),'[[:space:].:()/_-]+','','g') AS filename) n
     WHERE f.s3_objt_key IS NOT NULL
       AND EXISTS(SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
-      AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements($2::jsonb) AS hints(rule)
-        WHERE NOT CASE WHEN hints.rule ? 'pattern' THEN n.raw ~ (hints.rule->>'pattern')
-          ELSE strpos(n.filename,hints.rule->>'literal')>0 END)
+      AND EXISTS (
+        SELECT FROM (SELECT f.artcl_nm AS title UNION ALL ${currentTitles('f')}) names
+        CROSS JOIN LATERAL (SELECT lower(normalize(names.title,NFC)) AS raw) n
+        WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements($2::jsonb) AS hints(rule)
+          WHERE NOT (CASE WHEN hints.rule ? 'pattern' THEN n.raw ~ (hints.rule->>'pattern')
+            ELSE strpos(regexp_replace(n.raw,'[[:space:].:()/_-]+','','g'),hints.rule->>'literal')>0 END
+            OR (hints.rule ? 'key' AND strpos(${titleKeySql('n.raw')},hints.rule->>'key')>0)))
+      )
     ORDER BY f.artcl_idntfr LIMIT 4`,[space,JSON.stringify(terms),hash]));
   if(rows.length===1) return {status:'unique_filename_match' as const,fileId:rows[0].fileId,
     expectedRevision:rows[0].revision,candidates:rows};
@@ -147,4 +157,29 @@ export function describeComparisonEvidence(results:Evidence[],fields:Field[]){
         unmatchedFieldIndexes:fields.flatMap((_field,fieldIndex)=>covered.some(m=>m.fieldIndex===fieldIndex)?[]:[fieldIndex])};
     }),
   };
+}
+
+// Prioritize passages containing the requested facts. Preserve source identity
+// and reserve space for the strongest two documents.
+export function selectComparisonPassages<T extends Evidence & {rankScore:number}>(
+  hits:T[],fields:Field[],limit:number,
+) {
+  const ranked=hits.map(hit=>{
+    const excerpts=fields.map(field=>bestExcerpt(hit.text,field));
+    const coverage=excerpts.reduce((sum,match)=>sum+(match ? 1+match.score/5 : 0),0);
+    // Limit the bonus: a generic field name must not override topical relevance.
+    const score=hit.rankScore + 0.15*coverage/Math.max(1,fields.length);
+    return {hit,score};
+  }).sort((a,b)=>b.score-a.score);
+  const first:T[]=[];
+  const seen=new Set<string>();
+  for(const {hit} of ranked){
+    const key=JSON.stringify([hit.fileId,hit.revision]);
+    if(!seen.has(key)) first.push(hit);
+    seen.add(key);
+  }
+  // Keep the strongest two sources visible without crowding out a second
+  // required fact from the same source with weak hits from unrelated files.
+  const leading=first.slice(0,2);
+  return [...leading,...ranked.map(r=>r.hit).filter(hit=>!leading.includes(hit))].slice(0,limit);
 }

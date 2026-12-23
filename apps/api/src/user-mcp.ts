@@ -1,4 +1,4 @@
-import {comparisonFields,targetHint,resolveComparisonTarget,describeComparisonEvidence} from './comparison-support.js';
+import {selectComparisonPassages,comparisonFields,targetHint,resolveComparisonTarget,describeComparisonEvidence} from './comparison-support.js';
 import { withRootAccess } from './root-access.js';
 import {transfers,uploadTicket,downloadTicket} from './mybox-transfer.js';
 import {mybox,browseBox,readBox,createBox} from './mybox.js';
@@ -28,7 +28,7 @@ import {createMcpFolder,prepareUpload,editEntry,writer} from './mcp-write.js';
 import {MiB,uploadLimit} from './upload-policy.js';
 import { accessDigest, oauthChallenge } from './mcp-oauth.js';
 import { epubSourceLabel } from './passages.js';
-import { searchPassages, tokenAccess, personalTokenAccess, previewLink } from './evidence-search.js';
+import { groupPassages, searchPassages, tokenAccess, personalTokenAccess, previewLink } from './evidence-search.js';
 import express from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { extname } from 'node:path';
@@ -767,7 +767,7 @@ function registerKnowledgeTools(
     {
       description: knowledge
         ? 'Find titles by filename or keyword. Verify any note matches against the source text.'
-        : 'Find filenames, verified title aliases, and matching document notes in the permitted subtree. Distinguish files by ID, location, storageId and revision; registration date and filename version are clues, not publication authority. A note_match refers to supplemental text. Call search_document_notes to read and cite it. Exact and literal substring matches come before Korean spacing variants.',
+        : 'Find filenames, verified title aliases, and matching document notes in the permitted subtree. Distinguish files by ID, location, storageId and revision; registration date and filename version are clues, not publication authority. A note_match refers to supplemental text. Call search_document_notes to read and cite it. Exact names precede normalized punctuation, Korean spacing and bilingual title variants. Similar titles can be different works; verify their passages.',
       inputSchema: {
         query: z.string().trim().max(200).default(''),
         keyword: keywordInput,
@@ -858,7 +858,7 @@ function registerKnowledgeTools(
         }),
     );
   if (embeddings) server.registerTool('search_comparison_evidence', {
-    description: 'Find evidence for two to four distinct comparison targets in one read-only request. Supply focused questions, requested fields with literal aliases, and optional per-target filenameTerms based only on explicit project/date/model/document-type clues or previously verified fileId. Unique authorized filename matches are searched first; ambiguous or absent matches use broad retrieval and must not be treated as confirmed identity. Documents group passages by exact file ID and revision. Field coverage contains literal excerpts and result indexes; unmatched fields are not proof of document-wide absence. Verify every requested field, preserve values, units and conditions, cite its result previewUrl, and retrieve only missing evidence.',
+    description: 'Find evidence for two to four distinct comparison targets in one read-only request. Supply focused questions, requested fields with literal aliases, and optional per-target filenameTerms based only on explicit project/date/model/document-type clues or previously verified fileId. Use original or translated title terms, including known aliases. Up to three ambiguous authorized candidates are compared by body evidence. Missing or broader matches use general retrieval. Never infer confirmed identity from an ambiguous title. Documents group passages by exact file ID and revision. Field coverage contains literal excerpts and result indexes; unmatched fields are not proof of document-wide absence. Verify every requested field, preserve values, units and conditions, cite its result previewUrl, and retrieve only missing evidence.',
     inputSchema: {
       questions: z.array(z.string().trim().min(1).max(2000)).min(2).max(4)
         .refine(questions => new Set(questions).size === questions.length, 'Use distinct focused questions'),
@@ -874,7 +874,20 @@ function registerKnowledgeTools(
     const searches = await Promise.allSettled(questions.map((question,index) => {
       const search = async()=>{
         const identity=await resolveComparisonTarget(db,space,tokenHash,hints?.[index]??undefined);
-        const found=await searchPassages(db,embeddings,origin,space,{kind:'mcp',hash:tokenHash},question,limit,identity.fileId);
+        const candidates=identity.status==='ambiguous_filename_match' && !identity.moreCandidates
+          ? identity.candidates : undefined;
+        // Without a title hint, rerank a bounded pool of authorized body hits.
+        // A verified file ID or revision always remains a single-file search.
+        const rerank=!identity.fileId;
+        const hits=await searchPassages(db,embeddings,origin,space,{kind:'mcp',hash:tokenHash},
+          question,rerank ? 12 : limit,identity.fileId,undefined,
+          {candidateIds:candidates?.map(item=>item.fileId)});
+        if(candidates && hits.results.some(hit=>!candidates.some(item=>
+          item.fileId===hit.fileId && item.revision===hit.revision)))
+          return {index,status:'revision_changed',identity,results:[],...describeComparisonEvidence([],fields)};
+        const found=rerank
+          ? groupPassages(selectComparisonPassages(hits.results,fields,limit))
+          : hits;
         // When identity was resolved from metadata, a concurrent edit must not
         // be silently substituted for the revision selected at discovery time.
         if(identity.expectedRevision!==undefined&&found.results.some(hit=>hit.revision!==identity.expectedRevision))

@@ -276,7 +276,41 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   const shared=await request('files/'+fileA.id+'/shares',member,'POST',{expiresAt:new Date(Date.now()+60000).toISOString(),allowDownload:true});
   // Read-only on OCI must not permit the creation of a share, even when the other root is editable.
   assert.equal(shared.status,403);
+  // Two unrelated filenames with current bilingual catalog titles.
+  const setTitle=async(id:string,title:string,aliases:string[],stale=false)=>{
+    await db.query(`UPDATE doc_artcl_txt t SET catalog_rev_no=a.cn_ver_no+$3::int,
+      catalog_json=$2::jsonb FROM doc_artcl a WHERE t.artcl_idntfr=a.artcl_idntfr AND a.artcl_idntfr=$1`,
+      [id,JSON.stringify({bibliography:{title,titleAliases:aliases}}),stale?1:0]);
+  };
+  const titleIds=async(query:string)=>{
+    const res=await mcp.callTool({name:'search_files',arguments:{query}});
+    assert.notEqual(res.isError,true,JSON.stringify(res.content).slice(0,220));
+    return (res.structuredContent?.entries as {id:string}[]).map(item=>item.id);
+  };
+  await setTitle(fileA.id,'AI Engineering',['실무 인공지능 설계']);
+  await setTitle(fileB.id,'The AI Engineers Handbook',['운영 지침서'],true);
+  assert.deepEqual(await titleIds('운영 지침서'),[]);
+  await setTitle(fileB.id,'The AI Engineers Handbook',['운영 지침서']);
+  for(const query of ['AI Engineer’s Handbook',"AI Engineer's Handbook",'AI_엔지니어-핸드북','운영지침서'])
+    assert.deepEqual(await titleIds(query),[fileB.id]);
+  assert.deepEqual(await titleIds('AI Engineering'),[fileA.id,fileB.id]);
+  assert.deepEqual(new Set(await titleIds('AI 엔지니어링')),new Set([fileA.id,fileB.id]));
+  const compareTitles=async()=>{
+    const res=await mcp.callTool({name:'search_comparison_evidence',arguments:{
+      questions:['AI 엔지니어링의 납품 검수 기한','핸드북의 납품 검수 기한'],
+      hints:[{filenameTerms:['AI','엔지니어링']},{filenameTerms:["Engineer’s",'핸드북']}],
+      fields:[{label:'검수 기한'}],limit:2}});
+    return res.structuredContent?.targets as typeof targets;
+  };
+  const books=await compareTitles();
+  assert.equal(books[0].identity.status,'ambiguous_filename_match');
+  assert.deepEqual(new Set(books[0].documents.map(d=>d.fileId)),new Set([fileA.id,fileB.id]));
+  assert.deepEqual(books[1].documents.map(d=>d.fileId),[fileB.id]);
+  assert.match(books[1].documents[0].fieldCoverage[0].excerpt,/7일/);
   await grant([config(false),{storageId:2,read:true,create:true,update:false,delete:false}]);
+  assert.deepEqual(await titleIds('AI 엔지니어링'),[fileB.id]);
+  assert.ok(!JSON.stringify(await compareTitles()).includes(fileA.id));
+  await db.query('UPDATE doc_artcl_txt SET catalog_rev_no=NULL,catalog_json=NULL WHERE artcl_idntfr=ANY($1::uuid[])',[[fileA.id,fileB.id]]);
   const afterRevocation=await labeled();
   assert.ok(!JSON.stringify(afterRevocation).includes(fileA.id));
   assert.deepEqual(new Set(afterRevocation.teamEvidence!.results.map(x=>x.fileId)),new Set([fileB.id]));
