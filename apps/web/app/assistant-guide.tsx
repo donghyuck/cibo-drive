@@ -84,14 +84,14 @@ export function ConnectionPath(){
   return <div className="label-story">
     <img src="/guide-label.webp" alt={t('공통 라벨로 팀과 개인 자료, 버전 관리, 메일을 연결하는 모습','A label brings together team and personal files, version control and mail')}/>
     <div><h2>{t('같은 라벨을 붙이고 한 번에 물어보세요','One question across your project')}</h2>
-      <p>{t('팀 폴더와 개인 MYBOX 폴더, Google Drive의 SVN 연결 폴더, GitLab 프로젝트에 같은 ‘경기도교육청’ 라벨을 붙이세요. 팀 공간에서 어시스턴트가 읽도록 허용한 자료를 함께 찾을 수 있어요.','Tag a team folder, personal MYBOX folder, Google Drive folder linked to SVN and GitLab project with the same project label. A team connection can find authorized sources together.')}</p>
+      <p>{t('팀 폴더와 개인 MYBOX 폴더, Google Drive의 SVN 연결 폴더, GitLab 프로젝트에 같은 ‘OOO 프로젝트’ 라벨을 붙이세요. 팀 공간에서 어시스턴트가 읽도록 허용한 자료를 함께 찾을 수 있어요.','Tag a team folder, personal MYBOX folder, Google Drive folder linked to SVN and GitLab project with the same project label. A team connection can find authorized sources together.')}</p>
       <p>{t('파일이나 폴더의 ⋯ → 라벨 관리에서 같은 라벨을 고르세요. GitLab은 프로젝트의 라벨 지정에서 선택하세요. 메일은 라벨 이름이나 별칭으로 검색해요.','Use ⋯ → Manage labels on files or folders and Assign labels on the GitLab project. Mail search uses the label name or aliases.')}</p>
       <div className="label-flow">
         <span>{t('팀 · 개인 · 버전 관리 · 메일','Team · Personal · Versions · Mail')}</span>
-        <ArrowRight size={15} aria-hidden/><strong>{t('경기도교육청','Gyeonggi Education')}</strong>
+        <ArrowRight size={15} aria-hidden/><strong>{t('OOO 프로젝트','OOO Project')}</strong>
         <ArrowRight size={15} aria-hidden/><span>{t('어시스턴트 답변','Assistant answer')}</span>
       </div>
-      <blockquote>{t('“경기도교육청 회의록과 개인 폴더의 일정표를 찾아줘. SVN 변경 내역과 GitLab 이슈, 관련 메일까지 보고 아직 안 끝난 일을 정리해 줘.”','“Find the meeting notes and schedule for the “Gyeonggi Education” label. Check SVN changes, GitLab issues and related email, then list unfinished work.”')}</blockquote>
+      <blockquote>{t('“OOO 프로젝트 회의록과 개인 폴더의 일정표를 찾아줘. SVN 변경 내역과 GitLab 이슈, 관련 메일까지 보고 아직 안 끝난 일을 정리해 줘.”','“Find the meeting notes and schedule for the “OOO Project” label. Check SVN changes, GitLab issues and related email, then list unfinished work.”')}</blockquote>
     </div>
   </div>
 }
