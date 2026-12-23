@@ -614,7 +614,7 @@ export function gitlab(settings: Settings) {
   async function context(u: Actor, name: string) {
     const matches = (
       await db.query(
-        'SELECT id,name,aliases,description FROM drive_label WHERE space_id=$1 AND (lower(name)=lower($2) OR EXISTS(SELECT FROM unnest(aliases) a WHERE lower(a)=lower($2)))',
+        'SELECT id,name,aliases,description,inherit FROM drive_label WHERE space_id=$1 AND (lower(name)=lower($2) OR EXISTS(SELECT FROM unnest(aliases) a WHERE lower(a)=lower($2)))',
         [u.space_id, name.normalize('NFC')],
       )
     ).rows;

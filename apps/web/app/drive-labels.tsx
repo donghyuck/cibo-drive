@@ -710,7 +710,7 @@ function LabelBar({
                 required
                 maxLength={48}
                 value={draft.name}
-                placeholder={localizedUi("ui.gyeonggi-provincial-office-of-education")}
+                placeholder={localizedUi("ui.project-label-example")}
                 onChange={(e) => fill({ ...draft, name: e.target.value })}
               />
             </label>
