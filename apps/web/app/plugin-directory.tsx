@@ -1,3 +1,4 @@
+import {SearchInput} from './ui-controls';
 import { UiMessage, useDriveLocale } from './drive-language';
 import { Check, ChevronDown, ChevronRight, CircleMinus, Ellipsis, ExternalLink, LoaderCircle, Plus, Search, Settings, X } from 'lucide-react';
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
@@ -65,7 +66,7 @@ export function PluginDirectoryToolbar({ view, category, query, onView, onCatego
   return <div className="plugin-directory-toolbar">
     <div className="plugin-directory-search icon-search-field">
       <Search size={17} aria-hidden />
-      <input ref={search} type="search" value={query} aria-label={label('플러그인 이름 검색', 'Search plugins')}
+      <SearchInput ref={search} value={query} aria-label={label('플러그인 이름 검색', 'Search plugins')}
         placeholder={label('찾을 플러그인 이름 입력', 'Find a plugin by name')}
         onChange={(event) => onQuery(event.target.value)} />
       {query && <button type="button" aria-label={label('검색 지우기', 'Clear search')} onClick={() => { onQuery(''); search.current?.focus(); }}>
@@ -177,13 +178,13 @@ export function PluginBrowseActions({ name, onManage, onOpen, onConnect, connect
     disclosure.current?.focus();
     action();
   }
-  if (!onManage) return <span className="plugin-tooltip-anchor"><button type="button" className="plugin-icon-control"
+  if (!onManage) return <button type="button" className="plugin-icon-control"
     aria-label={connectLabel} disabled={disabled || !onConnect} onClick={(event) => {
       event.currentTarget.focus();
       onConnect?.();
     }}>
     <Plus size={19} aria-hidden />
-  </button><span className="plugin-tooltip" aria-hidden="true">{connectLabel}</span></span>;
+  </button>;
 
   return <details ref={menu} className="plugin-card-menu"
     onBlur={(event) => {
@@ -196,9 +197,8 @@ export function PluginBrowseActions({ name, onManage, onOpen, onConnect, connect
         disclosure.current?.focus();
       }
     }}>
-    <summary ref={disclosure} className="plugin-icon-control" aria-label={manageLabel}>
+    <summary ref={disclosure} className="plugin-icon-control" data-tooltip={manageLabel} aria-label={manageLabel}>
       <Ellipsis size={20} aria-hidden />
-      <span className="plugin-tooltip" aria-hidden="true">{manageLabel}</span>
     </summary>
     <div className="plugin-card-menu-items" role="group" aria-label={manageLabel}>
       {onOpen && <button type="button" disabled={disabled || removing} onClick={() => choose(onOpen)}>

@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiMessage, useDriveLocale } from './drive-language';
 import { useEffect, useState } from 'react';
 import { api, post } from './drive-api';
@@ -89,7 +90,7 @@ export function AiFolderSettings({ id }: { id: string }) {
             {state.canManage && (
               <label>
                 {label('폴더 정책', 'Folder policy')}
-                <select
+                <Dropdown
                   value={draft.mode}
                   onChange={(e) => {
                     const mode = e.target.value as Policy['mode'];
@@ -123,7 +124,7 @@ export function AiFolderSettings({ id }: { id: string }) {
                   <option value="blocked">
                     {label('AI 접근 차단', 'Block AI access')}
                   </option>
-                </select>
+                </Dropdown>
               </label>
             )}
             <p>
@@ -186,7 +187,7 @@ export function AiFolderSettings({ id }: { id: string }) {
             {state.admin && draft.mode === 'work' && (
               <label>
                 {label('하위 폴더 관리 위임', 'Delegate subfolder management')}
-                <select
+                <Dropdown
                   value={draft.managerId ?? ''}
                   onChange={(e) =>
                     change({ managerId: e.target.value || null })
@@ -198,7 +199,7 @@ export function AiFolderSettings({ id }: { id: string }) {
                       {m.email}
                     </option>
                   ))}
-                </select>
+                </Dropdown>
               </label>
             )}
             {state.canManage && (

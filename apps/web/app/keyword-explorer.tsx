@@ -1,3 +1,4 @@
+import {Dropdown, SearchInput} from './ui-controls';
 import { UiText as LocalizedUiText, useDriveLocale } from './drive-language';
 import { LoadingImage } from './loading-image';
 import keywordWelcome from './keyword-welcome.webp';
@@ -68,7 +69,7 @@ export function KeywordExplorer({teamScope,folderId, folderName, scope, onScopeC
           <label htmlFor="keyword-topic-query">{label('키워드','Keyword')}</label>
           <div className="keyword-input-group">
             <div className="keyword-input icon-search-field"><Search size={17} aria-hidden="true" />
-              <input ref={field} id="keyword-topic-query" type="search" maxLength={48}
+              <SearchInput ref={field} id="keyword-topic-query" maxLength={48}
                 placeholder={label('키워드 입력','Enter a keyword')}
                 value={query} onChange={event=>setQuery(event.currentTarget.value)} />
             </div>
@@ -77,19 +78,19 @@ export function KeywordExplorer({teamScope,folderId, folderName, scope, onScopeC
         </div>
         {teamScope ? <label className="keyword-scope">
           <span><LocalizedUiText id="ui.search-scope-2"/></span>
-          <select className="form-select" value={teamScope.selected} onChange={event=>{teamScope.onChange(event.target.value);setShowAll(false);}}>
+          <Dropdown className="form-select" value={teamScope.selected} onChange={event=>{teamScope.onChange(event.target.value);setShowAll(false);}}>
             <option value=""><LocalizedUiText id="ui.all-drives-in-the-current-team"/></option>
             {teamScope.roots.map(root=><option key={root.id} value={root.id}>{root.name}</option>)}
-          </select>
+          </Dropdown>
         </label> : <label className="keyword-scope">
           <span>{label('검색 범위','Search scope')}</span>
-          <select className="form-select" value={scope} onChange={event=>{
+          <Dropdown className="form-select" value={scope} onChange={event=>{
             onScopeChange(event.currentTarget.value==='space' ? 'space' : 'folder');
             setShowAll(false);
           }}>
             <option value="folder">{label('현재 폴더와 하위 폴더','This folder and subfolders')}</option>
             <option value="space">{label('팀 전체','Entire workspace')}</option>
-          </select>
+          </Dropdown>
           {scope==='folder' && <small title={folderName}>{folderName}</small>}
         </label>}
       </form>

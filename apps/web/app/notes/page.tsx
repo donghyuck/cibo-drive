@@ -1,11 +1,15 @@
 'use client';
-import { UiMessage, UiText as LocalizedUiText } from '../drive-language';
+import {useDriveAppearance} from '../drive-theme';
+import {ContentSkeleton} from '../content-skeleton';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale } from '../drive-language';
 
 import {useEffect,useState} from 'react';
 import {api,filePreviewUrl} from '../drive-api';
 import {NoteContent,type DocumentNote} from '../document-notes';
 
 export default function NotePage() {
+  const theme=useDriveAppearance();
+  const {t}=useDriveLocale();
   const [note,setNote]=useState<DocumentNote>();
   const [error,setError]=useState('');
   useEffect(()=>{
@@ -16,9 +20,9 @@ export default function NotePage() {
       .catch(err=>{if(!controller.signal.aborted)setError(err.message)});
     return ()=>controller.abort();
   },[]);
-  return <main className="document-note-page">
+  return <main className="document-note-page" data-appearance={theme.appearance} style={theme.style}>
     <a href="/">Cibo Drive</a>
-    {error?<p role="alert"><UiMessage text={error}/></p>:!note?<p role="status"><LocalizedUiText id="ui.loading-document-notes"/></p>:
+    {error?<p role="alert"><UiMessage text={error}/></p>:!note?<ContentSkeleton layout="article" label={t("ui.loading-document-notes")}/>:
       <article><p>{note.fileName} <LocalizedUiText id="ui.document-notes-2"/></p><h1>{note.title}</h1>
         <NoteContent note={note}/><p><a href={filePreviewUrl(note.fileId)}><LocalizedUiText id="ui.open-document"/></a></p></article>}
   </main>;

@@ -11,8 +11,8 @@ type Colors = Record<Color, string>;
 type Overrides = Partial<Record<ColorMode, Partial<Colors>>>;
 const tokens = {accent:'--accent',background:'--canvas',text:'--ink'} as const;
 const defaults = {
-  night:{accent:'#79addb',background:'#0c1118',text:'#d0d9e3'},
-  day:{accent:'#245c91',background:'#ffffff',text:'#293748'},
+  night:{accent:'#69d8eb',background:'#101112',text:'#f1f3f4'},
+  day:{accent:'#006c7c',background:'#f5f6f7',text:'#202426'},
 };
 const isHex = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 
@@ -59,15 +59,18 @@ export function useDriveAppearance() {
     setAll(next);
     try { localStorage.setItem('cibo.appearance.colors',JSON.stringify(next)); } catch {}
   }
+  const darkLabel = luminance(colors.accent) > 0.179;
+  const accentMix = darkLabel ? 'white' : 'black';
   const style = {
     ...Object.fromEntries(Object.entries(custom).map(([key,value]) => [tokens[key as Color],value])),
-    ...(custom.accent && {'--on-accent':luminance(colors.accent)>0.179?'#000':'#fff',
-      '--accent-hover': 'color-mix(in srgb,var(--accent),var(--ink) 14%)',
+    ...(custom.accent && {'--on-accent':darkLabel?'#000':'#fff',
+      '--accent-hover': `color-mix(in srgb,var(--accent),${accentMix} 10%)`,
+      '--accent-pressed': `color-mix(in srgb,var(--accent),${accentMix} 18%)`,
       '--active':'color-mix(in srgb,var(--accent) 18%,var(--surface))'}),
     ...(custom.background && {
       '--surface':'color-mix(in srgb,var(--canvas) 94%,var(--ink))',
       '--rail':'color-mix(in srgb,var(--canvas) 96%,var(--ink))',
-      '--toolbar':'var(--surface)','--bar':'var(--rail)','--field':'var(--surface)',
+      '--raised':'var(--surface)','--toolbar':'var(--surface)','--bar':'var(--rail)','--field':'var(--surface)',
       '--line':'color-mix(in srgb,var(--canvas) 78%,var(--ink))',
       '--hover':'color-mix(in srgb,var(--canvas) 89%,var(--ink))',
     }),

@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRightLeft, Pencil, Trash2, X } from 'lucide-react';
@@ -196,7 +197,7 @@ export function EntryTools({
           </label>
         )}
         {action === 'move' && (
-          <label><LocalizedUiText id="ui.destination-folder"/><select
+          <label><LocalizedUiText id="ui.destination-folder"/><Dropdown
               className="form-select"
               required
               value={parent}
@@ -209,7 +210,7 @@ export function EntryTools({
                   <option key={f.id} value={f.id}>
                     {f.path.join(' / ')} <LocalizedUiText id="ui.files-including-descendants"/> {f.file_count}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></option>
                 ))}
-            </select>
+            </Dropdown>
           </label>
         )}
         {restore && item.svn && (

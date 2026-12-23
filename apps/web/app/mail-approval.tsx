@@ -1,3 +1,4 @@
+import {Dropdown, SearchInput} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { useState, useRef, useEffect } from 'react';
 import { DocumentIcon } from './document-art';
@@ -119,8 +120,7 @@ function DrivePicker({
     <details className="mail-drive-picker">
       <summary>
         <Paperclip size={15} /><LocalizedUiText id="ui.attach-from-team-drive"/> {items.length}<LocalizedUiText id="ui.10-items"/></summary>
-      <input
-        type="search"
+      <SearchInput
         aria-label={localizedUi("ui.search-attachments")}
         placeholder={localizedUi("ui.search-current-folder")}
         value={query}
@@ -359,14 +359,14 @@ export function MailDialog({
         <form key={draft?.nonce ?? 'new'} onSubmit={prepare}>
           <fieldset disabled={busy}>
             {!editing && senders && senders.length > 1 ? (
-              <label><LocalizedUiText id="ui.from"/><select name="from" required defaultValue="">
+              <label><LocalizedUiText id="ui.from"/><Dropdown name="from" required defaultValue="">
                   <option value="" disabled><LocalizedUiText id="ui.choose-sending-account"/></option>
                   {senders.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.address}
                     </option>
                   ))}
-                </select>
+                </Dropdown>
               </label>
             ) : (
               <strong><LocalizedUiText id="ui.from-2"/> {mail?.from ?? connection?.address}</strong>

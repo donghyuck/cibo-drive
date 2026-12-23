@@ -1,7 +1,6 @@
 import {HomeServices} from '../app/home-services';
-import {IconButton, Dropdown} from '../app/ui-controls';
+import {IconButton, Dropdown, SearchInput, Progress} from '../app/ui-controls';
 import {FileLayoutSwitch} from '../app/workspace-buttons';
-import {DriveTooltips} from '../app/drive-tooltips';
 import {ContentSkeleton} from '../app/content-skeleton';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../app/drive-language';
 import { SettingSwitch } from '../app/setting-switch';
@@ -154,7 +153,7 @@ export function DriveHome({team,openPlugins,openAgent,roots,onRoot,manageTeam,co
         await waitForPreview(650);
       }
       dialog.current?.close();
-      notify({message: files.length+'개 파일을 업로드했습니다.' + (searchDelayed ? ' 검색 반영이 지연될 수 있습니다.' : '')});
+      notify({tone:searchDelayed?'warning':'success',message: files.length+'개 파일을 업로드했습니다.' + (searchDelayed ? ' 검색 반영이 지연될 수 있습니다.' : '')});
       onRoot(destination);
     } catch(error) {
       setError((error as Error).message);
@@ -165,8 +164,7 @@ export function DriveHome({team,openPlugins,openAgent,roots,onRoot,manageTeam,co
   const services = !designPreview && openPlugins && openAgent &&
     <HomeServices team={!!team} empty={!personalRoots.length} openAgent={openAgent} openPlugins={openPlugins}/>;
   return <WorkspacePage dragHandlers={fileDrop.handlers} title={localizedUi("ui.drive")} scene="driveHome">
-    <DriveTooltips team={false} home/>
-    <div className="ux-findbar workspace-action-bar"><label className="icon-search-field"><Search size={17} aria-hidden/><input type="search" aria-label={localizedUi("ui.search-file-or-folder-name")} placeholder={localizedUi("ui.find-by-filename-or-folder")} value={query} onChange={e=>setQuery(e.target.value)}/></label>{canUpload && <UploadProgressButton state={uploading ? 'pending' : 'idle'} onClick={()=>chooseUpload()}/>}</div>
+    <div className="ux-findbar workspace-action-bar"><label className="icon-search-field"><Search size={17} aria-hidden/><SearchInput aria-label={localizedUi("ui.search-file-or-folder-name")} placeholder={localizedUi("ui.find-by-filename-or-folder")} value={query} onChange={e=>setQuery(e.target.value)}/></label>{canUpload && <UploadProgressButton state={uploading ? 'pending' : 'idle'} onClick={()=>chooseUpload()}/>}</div>
       {fileDrop.active && <FileDropNotice><LocalizedUiText id="ui.drop-files-to-select-an-upload"/></FileDropNotice>}
       {!term && guide}
       {!term && !team && services}
@@ -194,7 +192,7 @@ export function DriveHome({team,openPlugins,openAgent,roots,onRoot,manageTeam,co
             </div>
             <IconButton className="drive-overview-pin" aria-pressed={pins.includes(row.id)} label={row.name+' '+localizedUi("ui.favorite")} onClick={()=>{
               toggle(row.id);
-              notify({message:pins.includes(row.id)?translate('즐겨찾기에서 제거했습니다.','Removed from favorites.'):translate('즐겨찾기에 추가했습니다.','Added to favorites.')});
+              notify({tone:'success',message:pins.includes(row.id)?translate('즐겨찾기에서 제거했습니다.','Removed from favorites.'):translate('즐겨찾기에 추가했습니다.','Added to favorites.')});
             }}><Pin size={16}/></IconButton>
           </li>)}</ul> : <p><LocalizedUiText id="ui.no-connected-storage"/></p>}
         </section>)}</div>
@@ -226,7 +224,7 @@ export function DriveHome({team,openPlugins,openAgent,roots,onRoot,manageTeam,co
       disabled={uploading} checked={slowDemo} onChange={event=>setSlowDemo(event.target.checked)}/></>}
     {designPreview && uploadProgress !== undefined && <div className="preview-upload-meter">
       <p role="status">{uploadProgress === 100 ? localizedUi("ui.upload-complete") : localizedUi("ui.upload-in-progress")} · {uploadProgress}%</p>
-      <progress aria-label={localizedUi("ui.sample-upload-progress")} value={uploadProgress} max={100}/>
+      <Progress label={localizedUi("ui.sample-upload-progress")} value={uploadProgress} max={100}/>
     </div>}
     <input hidden type="file" multiple ref={picker} onChange={event=>{
       const files=Array.from(event.target.files ?? []);

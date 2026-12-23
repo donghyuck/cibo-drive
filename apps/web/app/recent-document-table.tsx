@@ -87,7 +87,7 @@ export function RecentDocumentTable({items,preview=false,onSampleOpen,onOpen}:{i
     }
   }
 
-  if(!items.length)return <p><LocalizedUiText id="ui.no-recently-opened-documents"/></p>;
+  if(!items.length)return <p className="empty-state"><LocalizedUiText id="ui.no-recently-opened-documents"/></p>;
   return <div className="workspace recent-document-list" data-team-documents="true">
     <div className="file-table-scroll"><table className="file-table" aria-label={localizedUi("ui.recent-documents")}>
       <colgroup><col/><col className="recent-date"/><col className="recent-size"/><col className="recent-format"/></colgroup>

@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiMessage, useDriveLocale } from './drive-language';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from './drive-api';
@@ -50,12 +51,12 @@ export function BibliographyBatch({ close, enqueue }: {
     }}>
       <header><h2 id={title}>{label('형식별 서지 재처리','Reprocess bibliography by format')}</h2></header>
       <label>{label('파일 형식','File format')}
-        <select value={format} disabled={busy} onChange={event=>{
+        <Dropdown value={format} disabled={busy} onChange={event=>{
           setCandidates(undefined);
           setSelected([]);
           setError('');
           setFormat(event.currentTarget.value === 'pdf' ? 'pdf' : 'epub');
-        }}><option value="epub">EPUB</option><option value="pdf">PDF</option></select>
+        }}><option value="epub">EPUB</option><option value="pdf">PDF</option></Dropdown>
       </label>
       {!candidates && !error && <LoadingStatus>{label('재처리 후보를 불러오는 중…','Loading candidates…')}</LoadingStatus>}
       {candidates?.length === 0 && <p>{label('재처리할 후보가 없습니다.','No files to reprocess.')}</p>}

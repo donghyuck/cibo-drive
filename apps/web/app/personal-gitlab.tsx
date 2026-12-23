@@ -1,3 +1,4 @@
+import {Dropdown, SearchInput} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { SettingSwitch } from './setting-switch';
 import { useEffect, useState } from 'react';
@@ -515,7 +516,7 @@ export function PersonalGitLab({
               discover();
             }}
           >
-            <select
+            <Dropdown
               aria-label={localizedUi("ui.browse-target")}
               value={groups ? 'groups' : 'projects'}
               onChange={(e) => {
@@ -527,7 +528,7 @@ export function PersonalGitLab({
             >
               <option value="projects"><LocalizedUiText id="ui.my-projects"/></option>
               <option value="groups"><LocalizedUiText id="ui.groups"/></option>
-            </select>
+            </Dropdown>
             {group && (
               <button
                 type="button"
@@ -629,7 +630,7 @@ export function PersonalGitLab({
               {!p.personal && editingLabels===p.bindingId && <div className="gl-label-picker">
                 <small><LocalizedUiText id="ui.links-to-drive-materials-with-the"/></small>
                 {data.labels.length ? <>
-                  <input type="search" placeholder={localizedUi("ui.search-label-names-or-aliases")} aria-label={localizedUi("ui.search-shared-labels")} value={labelQuery} onChange={e=>setLabelQuery(e.target.value)}/>
+                  <SearchInput placeholder={localizedUi("ui.search-label-names-or-aliases")} aria-label={localizedUi("ui.search-shared-labels")} value={labelQuery} onChange={e=>setLabelQuery(e.target.value)}/>
                   <div className="gl-tabs" aria-label={localizedUi("ui.shared-labels")}>
                     {matches.map(l=>{
                       const assigned=p.labels.includes(l.id);

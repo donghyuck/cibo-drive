@@ -1,3 +1,4 @@
+import {Dropdown, SearchInput} from './ui-controls';
 import type { ComponentProps, ReactNode } from 'react';
 import {
   ArrowDownAZ,
@@ -166,9 +167,8 @@ export function DriveSearch({
   const placeholder = label('파일명 검색', 'Search filenames');
   return (
     <>
-      <input
+      <SearchInput
         className="plain-search-input"
-        type="search"
         aria-label={name ?? placeholder}
         placeholder={placeholder}
         maxLength={200}
@@ -248,7 +248,7 @@ export function DriveDisplay({
       </button>
       <div className="drive-sort-fields" id={id}>
         <label className="file-sort-label">
-          <select
+          <Dropdown
             className="form-select"
             aria-label={label('정렬 기준', 'Sort by')}
             value={sortKey}
@@ -268,7 +268,7 @@ export function DriveDisplay({
                 </option>
               </>
             )}
-          </select>
+          </Dropdown>
         </label>
         <button
           type="button"

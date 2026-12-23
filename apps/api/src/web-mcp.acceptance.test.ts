@@ -1600,7 +1600,11 @@ test(
         try {
           for (const theme of ['day','night']) {
             shell.setAttribute('data-appearance',theme);
-            colors.push(getComputedStyle(shell).getPropertyValue('--canvas').trim());
+            const sample = document.createElement('span');
+            sample.style.backgroundColor = 'var(--canvas)';
+            shell.append(sample);
+            colors.push(getComputedStyle(sample).backgroundColor);
+            sample.remove();
             railColors.push(getComputedStyle(shell.querySelector('.desktop-rail')!).backgroundColor);
           }
         } finally {
@@ -1610,8 +1614,7 @@ test(
         return {src:image.currentSrc,mask:getComputedStyle(backdrop).maskImage,colors,railColors};
       });
       assert.equal(result.mask,'none');
-      assert.equal(result.colors[1],'#0e0e0e');
-      assert.notEqual(result.colors[0],result.colors[1]);
+      assert.deepEqual(result.colors,['rgb(245, 246, 247)','rgb(16, 17, 18)']);
       assert.notEqual(result.railColors[0],result.railColors[1]);
       heroImages.add(result.src);
       const header = taxonomySearch.locator('.workspace-hero:visible');

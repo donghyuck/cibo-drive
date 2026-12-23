@@ -1,3 +1,4 @@
+import {Progress} from './ui-controls';
 import { useEffect, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { apiResponse } from './drive-api';
@@ -105,8 +106,8 @@ export function SyncMeter({
             {p.completed} / {p.count} · {confirmed}%
           </span>
         </div>
-        <progress
-          aria-label={label('전체 반영 진행률', 'Overall progress')}
+        <Progress
+          label={label('전체 반영 진행률', 'Overall progress')}
           max={p.count}
           value={p.completed}
         />
@@ -146,8 +147,8 @@ export function SyncMeter({
         </span>
         <span title={path}>{path?.split('/').at(-1)}</span>
       </div>
-      <progress
-        aria-label={label('현재 단계 진행률', 'Stage progress')}
+      <Progress
+        label={label('현재 단계 진행률', 'Stage progress')}
         max={total ?? 1}
         value={index && index > 1 ? index - 1 : undefined}
       />
@@ -166,8 +167,8 @@ export function SyncMeter({
           )}
         </span>
       </div>
-      <progress
-        aria-label={label('전체 반영 진행률', 'Overall progress')}
+      <Progress
+        label={label('전체 반영 진행률', 'Overall progress')}
         value={p.completed}
         max={p.count}
       />

@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {formatStorageBytes} from './storage-usage';
 import { ContentSkeleton } from './content-skeleton';
@@ -141,7 +142,7 @@ export function BackupSettings() {
                 }
             />
             <label><LocalizedUiText id="ui.frequency"/>{' '}
-              <select
+              <Dropdown
                 className="form-select"
                 aria-label={localizedUi("ui.frequency")}
                 value={policy.frequency}
@@ -151,11 +152,11 @@ export function BackupSettings() {
               >
                 <option value="daily"><LocalizedUiText id="ui.daily"/></option>
                 <option value="weekly"><LocalizedUiText id="ui.weekly"/></option>
-              </select>
+              </Dropdown>
             </label>
             {policy.frequency === 'weekly' && (
               <label><LocalizedUiText id="ui.day-of-week"/>{' '}
-                <select
+                <Dropdown
                   className="form-select"
                   aria-label={localizedUi("ui.day-of-week")}
                   value={policy.weekday}
@@ -167,7 +168,7 @@ export function BackupSettings() {
                     <option key={d} value={i}>
                       {d}<LocalizedUiText id="ui.day-of-week"/></option>
                   ))}
-                </select>
+                </Dropdown>
               </label>
             )}
             <label><LocalizedUiText id="ui.run-time-korea-time"/>{' '}

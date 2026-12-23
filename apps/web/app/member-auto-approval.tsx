@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {useEffect,useState} from 'react';
 import {api,post} from './drive-api';
@@ -107,10 +108,10 @@ export function MemberAutoApprovalSettings({accountId,draftRef}:{accountId:strin
           <SettingSwitch label={space.name+localizedUi("ui.workspace-access")} description={localizedUi("ui.grant-automatically-approved-members-membership-in")}
             checked={!!selected} onChange={e=>selectSpace(space,e.target.checked)}/>
           {selected&&<div className="member-policy-details">
-            <label><LocalizedUiText id="ui.workspace-role"/> <select className="form-select" aria-label={space.name+localizedUi("ui.workspace-role-2")}
+            <label><LocalizedUiText id="ui.workspace-role"/> <Dropdown className="form-select" aria-label={space.name+localizedUi("ui.workspace-role-2")}
               value={selected.role} onChange={e=>setRole(space.spaceId,e.target.value as Role)}>
               <option value="viewer"><LocalizedUiText id="ui.viewer"/></option><option value="editor"><LocalizedUiText id="ui.editor"/></option><option value="admin"><LocalizedUiText id="ui.team-administrator"/></option>
-            </select></label>
+            </Dropdown></label>
             <p className="account-role-detail"><LocalizedUiText id="ui.team-administrators-can-manage-their-team"/></p>
             <section className="account-drive-permissions">
               <DrivePermissionTable roots={selected.drives} allowWrites={selected.role!=='viewer'}

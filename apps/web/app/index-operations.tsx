@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import { ContentSkeleton } from './content-skeleton';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -141,13 +142,13 @@ function UsageReport({rows}:{rows:UsageRow[]}) {
         <p><LocalizedUiText id="ui.no-requests-recorded-since-tracking-started"/></p>
       ) : (
         <>
-          <label className="usage-filter"><LocalizedUiText id="ui.filter-by-model"/><select className="form-select" aria-label={localizedUi("ui.filter-by-model")} value={chosen} onChange={event=>setSelection(event.currentTarget.value)}>
+          <label className="usage-filter"><LocalizedUiText id="ui.filter-by-model"/><Dropdown className="form-select" aria-label={localizedUi("ui.filter-by-model")} value={chosen} onChange={event=>setSelection(event.currentTarget.value)}>
               <option value=""><LocalizedUiText id="ui.all-models"/></option>
               {keys.map(key=>{
                 const [provider,model,dimensions]=JSON.parse(key);
                 return <option key={key} value={key}>{model} · {provider} · {dimensions ? dimensions+localizedUi("ui.dimensions") : localizedUi("ui.llm-inference")}</option>;
               })}
-            </select>
+            </Dropdown>
           </label>
           <div className="usage-summary">
             {stats.map(([label,value])=><dl key={label}><dt>{localize(label)}</dt><dd>{value}</dd></dl>)}
@@ -322,7 +323,7 @@ export function IndexOperations({canRetry}: {canRetry:boolean}) {
       </header>
         <label className="usage-filter">
           {label('저장소 루트', 'Storage root')}
-          <select className="form-select" disabled={busy} value={root} onChange={(event) => {
+          <Dropdown className="form-select" disabled={busy} value={root} onChange={(event) => {
             setResult(null);
             setBusy(true);
             setError('');
@@ -330,7 +331,7 @@ export function IndexOperations({canRetry}: {canRetry:boolean}) {
           }}>
             <option value="">{label('모든 팀 저장소', 'All team storage')}</option>
             {roots.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
+          </Dropdown>
         </label>
       {error && <p role="alert"><UiMessage text={error}/></p>}
       {notice && <p role="status"><UiMessage text={notice}/></p>}
@@ -364,10 +365,10 @@ export function IndexOperations({canRetry}: {canRetry:boolean}) {
           <div className="index-page-heading" ref={listStart}>
             <h3><LocalizedUiText id="ui.indexing-status-by-document"/>{group&&<small> · {localize(group.title)}</small>}</h3>
             <span aria-live="polite">{offset+1}–{offset+result.entries.length} <LocalizedUiText id="ui.total-2"/> {count.toLocaleString()}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></span>
-            <select className="form-select" aria-label={localizedUi("ui.items-per-page")} disabled={busy} value={limit}
+            <Dropdown className="form-select" aria-label={localizedUi("ui.items-per-page")} disabled={busy} value={limit}
               onChange={e=>{setBusy(true);setError('');setNotice('');setOffset(0);setResult(null);setLimit(Number(e.target.value))}}>
               {[20,50,100].map(n=><option key={n} value={n}>{n}<LocalizedUiText id="ui.per-page" englishLeadingSpace/></option>)}
-            </select>
+            </Dropdown>
           </div>
           {pages>1&&<nav className="index-pager" aria-label={localizedUi("ui.index-list-top-pagination")}>{pager}</nav>}
           <div className="operation-column-head" aria-hidden="true"><span><LocalizedUiText id="ui.document"/></span><span><LocalizedUiText id="ui.indexing-status"/></span>{canRetry&&<span><LocalizedUiText id="ui.actions"/></span>}</div>

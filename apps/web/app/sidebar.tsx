@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import {MyboxIcon} from './mybox';
 import {GoogleDriveLogo} from './google-drive-logo';
@@ -274,11 +275,11 @@ export function Sidebar({ user, view, canSearch, canUsePersonal, canTrash, roots
       {(teams.length > 1 || (teams.length === 1 && !user.space_id)) && (
         <label className="team-picker">
           {label('팀 선택','Select team')}
-          <select value={user.space_id ?? ''} disabled={switchingTeam}
+          <Dropdown value={user.space_id ?? ''} disabled={switchingTeam}
             onChange={event=>onTeam(Number(event.target.value))}>
             <option value="" disabled>{label('접근할 팀 선택','Choose a team')}</option>
             {teams.map(team=><option key={team.id} value={team.id}>{team.name}</option>)}
-          </select>
+          </Dropdown>
         </label>
       )}
       <div className="drive-nav-parent">

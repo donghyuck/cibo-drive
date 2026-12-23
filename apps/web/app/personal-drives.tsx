@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import {MyboxConnect,MyboxPermissions,MyboxIcon} from './mybox';
 import {PersonalGitLab} from './personal-gitlab';
@@ -686,9 +687,9 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
         <button type="button" disabled={busy} onClick={onBack}>{label('연결 관리로 돌아가기', 'Back to connections')}</button>
         {roots.length > 1 && <label>
           {label('연결된 폴더','Connected folder')}
-          <select value={root.id} disabled={busy} onChange={event => { close(); setRootId(event.target.value); changeFolder(); }}>
+          <Dropdown value={root.id} disabled={busy} onChange={event => { close(); setRootId(event.target.value); changeFolder(); }}>
             {roots.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
+          </Dropdown>
         </label>}
         <button type="button" disabled={busy||roots.length>=8} onClick={() => { close(); changeFolder(); setAdding(true); }}>
           <Plus size={16} aria-hidden />{label('연결할 폴더 추가','Add existing folder connection')}
@@ -770,12 +771,12 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           onChange={v=>{setQuery(v);setChecked(new Set())}} expanded={scopeOpen} toggle={()=>setScopeOpen(v=>!v)} count={Number(rootSearch)+Number(!!formatFilter)}/>}
         </div>
         {!selecting&&scopeOpen&&!selected.length&&<div className="drive-filter-fields">
-          {!google && tab==='files' && <select className="form-select drive-search-scope" aria-label={localizedUi("ui.file-search-scope")} value={rootSearch?'root':'folder'} onChange={event=>{setRootSearch(event.target.value==='root');setFormatFilter('');setChecked(new Set())}}>
-            <option value="folder"><LocalizedUiText id="ui.current-folder"/></option><option value="root"><LocalizedUiText id="ui.all-linked-folders"/></option></select>}
-          <select className="form-select" aria-label={label('파일 형식','File format')} value={formatFilter} onChange={e=>setFormatFilter(e.target.value)}>
+          {!google && tab==='files' && <Dropdown className="form-select drive-search-scope" aria-label={localizedUi("ui.file-search-scope")} value={rootSearch?'root':'folder'} onChange={event=>{setRootSearch(event.target.value==='root');setFormatFilter('');setChecked(new Set())}}>
+            <option value="folder"><LocalizedUiText id="ui.current-folder"/></option><option value="root"><LocalizedUiText id="ui.all-linked-folders"/></option></Dropdown>}
+          <Dropdown className="form-select" aria-label={label('파일 형식','File format')} value={formatFilter} onChange={e=>setFormatFilter(e.target.value)}>
             <option value="">{label('모든 형식','All formats')}</option>
             {[...new Set([...formats,...(formatFilter?[formatFilter]:[])])].map(f=><option key={f}>{f}</option>)}
-          </select>
+          </Dropdown>
         </div>}
         {!selecting && <DriveDisplay disabled={busy||loading} refresh={()=>{setChecked(new Set());setRevision(n=>n+1)}} sortKey={sortKey} sort={sort} descending={descending} reverse={()=>{setSortedRecent(true);setDescending(!descending)}}
           grid={layout==='grid'} layout={next=>{setLayout(next);try { localStorage.setItem('cibo.'+connection.provider+'.layout', next); } catch {}}}

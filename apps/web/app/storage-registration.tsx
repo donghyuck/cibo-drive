@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from './drive-api';
 import { useDriveLocale } from './drive-language';
@@ -190,14 +191,14 @@ export function StorageRegistration({
       </label>
       <label>
         {label('사업자', 'Provider')}
-        <select
+        <Dropdown
           name="provider"
           value={provider}
           onChange={(event) => setProvider(event.target.value)}
         >
           <option value="oci">OCI</option>
           <option value="naver">NAVER Cloud</option>
-        </select>
+        </Dropdown>
       </label>
       {provider === 'oci' ? (
         <>
@@ -213,7 +214,7 @@ export function StorageRegistration({
       ) : (
         <label>
           {label('NAVER 리전', 'NAVER region')}
-          <select name="region">
+          <Dropdown name="region">
             {[
               'kr-standard',
               'us-standard',
@@ -223,7 +224,7 @@ export function StorageRegistration({
             ].map((region) => (
               <option key={region}>{region}</option>
             ))}
-          </select>
+          </Dropdown>
         </label>
       )}
       <CredentialsFields />
@@ -245,7 +246,7 @@ export function StorageRegistration({
         ) : (
           <label>
             {label('버킷 목록', 'Bucket list')}
-            <select
+            <Dropdown
               ref={bucketPicker}
               name="bucket"
               value={selectedBucket}
@@ -259,7 +260,7 @@ export function StorageRegistration({
               {buckets.map((name) => (
                 <option key={name}>{name}</option>
               ))}
-            </select>
+            </Dropdown>
           </label>
         )}
         <div className="storage-bucket-search">

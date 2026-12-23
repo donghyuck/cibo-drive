@@ -1,4 +1,5 @@
 'use client';
+import {Dropdown, Button, ButtonGroup} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, LanguageSelector, LanguageSettings, useDriveLocale } from './drive-language';
 import {ModelSettings} from './model-settings';
 
@@ -147,7 +148,7 @@ function AccountForm({
             {error && <p role="alert"><UiMessage text={error}/></p>}
             <fieldset disabled={busy}>
       <label><LocalizedUiText id="ui.status"/>{' '}
-        <select className="form-select"
+        <Dropdown className="form-select"
           disabled={a.master}
           value={a.status}
           onChange={(e) => set({ ...a, status: e.target.value as Status })}
@@ -155,10 +156,10 @@ function AccountForm({
           <option value="pending"><LocalizedUiText id="ui.awaiting-approval"/></option>
           <option value="active"><LocalizedUiText id="ui.active"/></option>
           <option value="suspended"><LocalizedUiText id="ui.suspended"/></option>
-        </select>
+        </Dropdown>
       </label>
       <label><LocalizedUiText id="ui.default-account-role"/>{' '}
-        <select className="form-select"
+        <Dropdown className="form-select"
           disabled={a.master}
           value={a.role}
           onChange={(e) => set({ ...a, role: e.target.value as Role })}
@@ -166,14 +167,14 @@ function AccountForm({
           <option value="viewer"><LocalizedUiText id="ui.viewer"/></option>
           <option value="editor"><LocalizedUiText id="ui.editor"/></option>
           <option value="admin"><LocalizedUiText id="ui.administrator"/></option>
-        </select>
+        </Dropdown>
         <small className="account-role-detail"><LocalizedUiText id="ui.account-administrators-have-service-operations-permissions"/></small>
       </label>
-      <label><LocalizedUiText id="ui.workspace-role"/><select className="form-select" aria-label={localizedUi("ui.workspace-role")} value={a.teamRole??a.role} disabled={a.master}
+      <label><LocalizedUiText id="ui.workspace-role"/><Dropdown className="form-select" aria-label={localizedUi("ui.workspace-role")} value={a.teamRole??a.role} disabled={a.master}
           onChange={e=>{const teamRole=e.target.value as Role;set(current=>({...current,teamRole,rootAclEnabled:true,
             drivePermissions:teamRole==='viewer'?current.drivePermissions?.map(root=>({...root,create:false,update:false,delete:false})):current.drivePermissions}));}}>
           <option value="viewer"><LocalizedUiText id="ui.viewer"/></option><option value="editor"><LocalizedUiText id="ui.editor"/></option><option value="admin"><LocalizedUiText id="ui.team-administrator"/></option>
-        </select>
+        </Dropdown>
         <small className="account-role-detail"><LocalizedUiText id="ui.viewers-can-browse-search-and-read"/></small>
       </label>
       <SettingSwitch label={localizedUi("ui.team-workspace-access")} description={localizedUi("ui.approve-use-of-the-workspace-select")}
@@ -195,11 +196,11 @@ function AccountForm({
           <SettingSwitch label={space.name+localizedUi("ui.workspace-access")} description={localizedUi("ui.configure-membership-and-access-in-this")}
             checked={space.access} onChange={e=>{const enabled=e.target.checked;updateOtherSpace(space.spaceId,current=>({...current,access:enabled}));}}/>
           {space.access&&<div className="member-policy-details">
-            <label>{space.name} <LocalizedUiText id="ui.role"/> <select className="form-select" aria-label={space.name+localizedUi("ui.role-2")} value={space.role}
+            <label>{space.name} <LocalizedUiText id="ui.role"/> <Dropdown className="form-select" aria-label={space.name+localizedUi("ui.role-2")} value={space.role}
               onChange={e=>{const role=e.target.value as Role;updateOtherSpace(space.spaceId,current=>({...current,role,purge:role==='admin'||(role==='editor'&&current.purge),rootAclEnabled:true,
                 drives:role==='viewer'?current.drives.map(root=>({...root,create:false,update:false,delete:false})):current.drives}));}}>
               <option value="viewer"><LocalizedUiText id="ui.viewer"/></option><option value="editor"><LocalizedUiText id="ui.editor"/></option><option value="admin"><LocalizedUiText id="ui.team-administrator"/></option>
-            </select></label>
+            </Dropdown></label>
             <DrivePermissionTable roots={space.drives} allowWrites={space.role!=='viewer'}
               onChange={(storageId,key,enabled)=>updateOtherSpace(space.spaceId,current=>({...current,rootAclEnabled:true,drives:current.drives.map(root=>root.storageId!==storageId?root:
                 {...root,[key]:enabled,...(key==='read'&&!enabled?{create:false,update:false,delete:false}:{})})}))}/>
@@ -598,9 +599,9 @@ export default function Drive() {
              {wantsTrash && <label><input type="checkbox" checked={approveTrash} onChange={e => setApproveTrash(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-moving-files-and-folders-to"/></label>}
              {wantsEdit && <label><input type="checkbox" checked={approveEdit} onChange={e => setApproveEdit(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-renaming-and-moving-existing-files"/></label>}
              {wantsWrite && <label><input type="checkbox" checked={approveWrite} onChange={e => setApproveWrite(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-this-app-to-create-folders"/></label>}
-            <div className="space-tools">
+            <ButtonGroup className="space-tools" label={localizedUi("ui.access-approval")}>
               {[true, false].map((approve) => (
-                <button
+                <Button
                   key={String(approve)}
                   className={approve ? 'primary' : undefined}
                   disabled={
@@ -623,9 +624,9 @@ export default function Drive() {
                   }
                 >
                   {approve ? (wantsWrite ? localizedUi("ui.approve-read-and-write") : localizedUi("ui.approve-read-access")) : localizedUi("ui.deny")}
-                </button>
+                </Button>
               ))}
-            </div>
+            </ButtonGroup>
           </section>
         ) : user && <>
           {settingsPanel === 'plugins' && <StoragePlugins onOpen={id=>void act(()=>selectRoot(id))} onChange={refreshRoots}/>}

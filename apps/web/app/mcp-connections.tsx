@@ -1,3 +1,4 @@
+import {Accordion, Dropdown} from './ui-controls';
 import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import { useEffect, useState } from 'react';
 import { Copy, Terminal, Plug2, Download, ExternalLink } from 'lucide-react';
@@ -74,21 +75,20 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
         <a className="chatgpt-connect connection-secondary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
           <Plug2 size={16} aria-hidden="true" /> <LocalizedUiText id="ui.connect-in-chatgpt"/></a>
       </section>
-      {spaceId && <details className="mcp-help">
-        <summary><LocalizedUiText id="ui.approve-folder-creation-and-file-uploads"/></summary>
+      {spaceId && <Accordion className="mcp-help" title={<LocalizedUiText id="ui.approve-folder-creation-and-file-uploads"/>}>
         <p><LocalizedUiText id="ui.editors-and-administrators-can-request"/> <code>documents:read documents:write</code><LocalizedUiText id="ui.in-a-separate-oauth-connection-and"/></p>
         <p><LocalizedUiText id="ui.allow-original-downloads-when-approving-the"/></p>
-      </details>}
+      </Accordion>}
       <details className="mcp-card mcp-help connection-instructions">
         <summary><LocalizedUiText id="ui.other-ai-apps-or-direct-mcp"/></summary>
         <p><LocalizedUiText id="ui.use-these-values-for-chatgpt-add"/></p>
-        <label className="connection-client"><LocalizedUiText id="ui.app-to-connect"/><select value={client} onChange={event=>setClient(event.target.value)}>
+        <label className="connection-client"><LocalizedUiText id="ui.app-to-connect"/><Dropdown value={client} onChange={event=>setClient(event.target.value)}>
             <option value="cibo-chatgpt"><LocalizedUiText id="ui.chatgpt-direct-mcp-setup"/></option>
             {spaceId && <option value="cibo-knowledge"><LocalizedUiText id="ui.cibo-knowledge-read-only"/></option>}
             <option value="cibo-claude">Claude</option>
             <option value="cibo-gemini">Gemini CLI</option>
             <option value="cibo-codex">Codex</option>
-          </select>
+          </Dropdown>
         </label>
         <dl className="connection-field-list">
           {[
@@ -128,11 +128,10 @@ export function McpConnections({ canIssue, spaceId }: { canIssue: boolean; space
         ) : (
           <p><LocalizedUiText id="ui.an-active-account-and-document-workspace"/></p>
         )}
-        <details className="mcp-help">
-          <summary><LocalizedUiText id="ui.reconnect-or-troubleshoot"/></summary>
+        <Accordion className="mcp-help" title={<LocalizedUiText id="ui.reconnect-or-troubleshoot"/>}>
           <p><LocalizedUiText id="ui.for-registered-connections-use"/> <code>codex mcp login cibo-drive-oauth</code><LocalizedUiText id="ui.to-sign-in-again-reapproval-is"/></p>
           <p><LocalizedUiText id="ui.if-connection-is-denied-check-the"/></p>
-        </details>
+        </Accordion>
       </details>
       <div role="status" className="mcp-message">
         {message}

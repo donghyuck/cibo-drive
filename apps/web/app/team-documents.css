@@ -8,7 +8,7 @@
 .workspace[data-team-documents] .heading .folder-heading {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
 .workspace[data-team-documents] .heading .actions {display:none}
 .td-head-tools {display:flex;align-items:center;gap:8px}
-.td-head-tools button,.td-head-tools summary,.td-inspector button {display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;padding:5px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:.9rem;cursor:pointer}
+.td-head-tools button,.td-head-tools summary,.td-inspector button {display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:var(--control-size);padding:5px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:.9rem;cursor:pointer}
 .td-create {position:relative}
 .td-head-tools .td-create summary {list-style:none;background:#769cff;color:#102654;border-color:#6086ed;border-radius:18px;font-weight:600}
 .td-head-tools .td-create summary:hover {background:#87a9ff}
@@ -21,7 +21,7 @@
 .workspace[data-team-documents] .drive-controls.workspace-action-bar {position:relative;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between;margin:0;padding:8px 0;background:transparent;border:0}
 .workspace[data-team-documents] .drive-controls .file-search-controls {display:flex;flex:1 1 260px;align-items:center;gap:8px;min-width:0}
 .workspace[data-team-documents] .file-search-controls input[type=search] {width:100%;max-width:350px;min-width:80px}
-.workspace[data-team-documents] .file-search-controls .drive-filter-toggle {display:inline-flex;align-items:center;gap:5px;min-height:34px;border-radius:18px;padding-inline:10px}
+.workspace[data-team-documents] .file-search-controls .drive-filter-toggle {display:inline-flex;align-items:center;gap:5px;min-height:var(--control-size);border-radius:18px;padding-inline:10px}
 .workspace[data-team-documents] .drive-controls .drive-filter-fields {order:3;flex-basis:100%;display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-start;gap:10px}
 .workspace[data-team-documents] .drive-controls[data-filters-open=false] :is(.drive-filter-fields,.drive-search-scope,.drive-sort-fields) {display:none}
 .workspace[data-team-documents] .drive-controls[data-filters-open=true] :is(.drive-search-scope,.drive-sort-fields) {display:inline-flex}
@@ -37,7 +37,7 @@
 @media(max-width:580px){.td-head-tools button,.td-head-tools summary{font-size:.82rem;padding-inline:8px}.workspace[data-team-documents] .drive-controls .file-search-controls{flex-basis:160px}}
 .workspace[data-team-documents] .td-results{flex:1 1 0;min-width:0}
 .workspace[data-team-documents] .td-inspector{width:min(330px,33%);max-height:72vh;overflow:auto;box-sizing:border-box}
-.workspace[data-team-documents] .td-details-toggle{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);white-space:nowrap}
+.workspace[data-team-documents] .td-details-toggle{display:inline-flex;align-items:center;gap:6px;min-height:var(--control-size);padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);white-space:nowrap}
 .workspace[data-team-documents] .td-details-toggle[aria-expanded=true]{background:var(--active)}
 .workspace[data-team-documents] .drive-filter-fields .catalog-filters,.workspace[data-team-documents] .drive-filter-fields .catalog-reprocess{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .workspace[data-team-documents] .drive-filter-fields .catalog-filters input{width:clamp(108px,12vw,180px);min-width:0}
@@ -75,7 +75,7 @@
 .td-selection button:hover:enabled{background:var(--surface)}
 .td-selection form{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 
-.workspace[data-team-documents] .td-action-slot .td-selection button{min-height:34px;white-space:nowrap}
+.workspace[data-team-documents] .td-action-slot .td-selection button{min-height:var(--control-size);white-space:nowrap}
 .td-selection>button:first-child{border-radius:18px;background:var(--active);color:var(--ink);font-weight:600}
 .workspace[data-team-documents] .display .drive-sort-fields{display:inline-flex;align-items:center;gap:2px;margin:0;padding-inline-end:6px;border-inline-end:1px solid var(--line)}
 .workspace[data-team-documents] .display .drive-sort-fields select{min-width:0;width:auto;max-width:9em}
@@ -325,7 +325,7 @@
 .personal-drive-page .td-create>div{color:var(--ink)}
 .personal-drive-page .personal-file-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 0;margin:0 auto 10px}
 .personal-drive-page .personal-file-tools>label{flex:1;min-width:min(180px,100%);margin:0}
-.personal-drive-page .personal-file-tools>button,.personal-drive-page .personal-file-tools>select{min-height:34px}
+.personal-drive-page .personal-file-tools>button,.personal-drive-page .personal-file-tools>select{min-height:var(--control-size)}
 .personal-drive-page .personal-bulk-actions{flex:1;margin:0;flex-wrap:wrap}
 .personal-drive-page .personal-file-list[data-layout=list]{display:block;padding:0;min-width:0;overflow:auto;background:transparent;border:0}
 .pd-row-actions[popover]{position:fixed;inset:auto;margin:0;min-width:142px;padding:5px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink);box-shadow:0 8px 24px #0003}
@@ -595,7 +595,7 @@
 .svn-history p { white-space: pre-wrap; }
 
 .empty-team-folder .empty-folder-actions {display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-block-start:24px}
-.workspace .empty-folder-actions button {display:inline-flex;align-items:center;gap:6px;min-height:36px;margin:0;padding:5px 14px;border-radius:999px}
+.workspace .empty-folder-actions button {display:inline-flex;align-items:center;gap:6px;min-height:36px;margin:0;padding:5px 14px;border-radius:var(--radius-pill)}
 .workspace .empty-folder-actions .primary {background:var(--accent);color:var(--on-accent);border-color:transparent}
 .folder-repository-status {position:fixed;inset:0;box-sizing:border-box;width:min(28rem,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;margin:auto;padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);text-align:start}
 .folder-repository-status::backdrop {background:#0007}
@@ -611,8 +611,8 @@
 [data-appearance=night] .folder-repository-status [data-provider=github] {filter:invert(1)}
 .repository-picker {margin-top:18px}
 .repository-picker nav {display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted)}
-.repository-picker button {display:inline-flex;align-items:center;gap:7px;margin:0;min-height:34px;color:var(--ink)}
-.repository-picker nav button {min-width:0;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--field)}
+.repository-picker button {display:inline-flex;align-items:center;gap:7px;margin:0;min-height:var(--control-size);color:var(--ink)}
+.repository-picker nav button {min-width:0;padding:4px 10px;border:1px solid var(--line);border-radius:var(--radius-pill);background:var(--field)}
 .repository-picker nav button span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .repository-picker svg,.repository-picker img {flex:none}
 .repository-options {margin:5px 0 0;width:fit-content;min-width:min(16rem,100%);max-width:100%;max-height:40dvh;overflow:auto;padding:4px;border-radius:12px;border:1px solid var(--line);background:var(--surface);box-shadow:0 6px 20px #0002}
@@ -765,7 +765,7 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 }
 .workspace :is(.svn-bar,.svn-unified) button {
  display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;font:inherit;font-weight:550;
- color:inherit;background:transparent;border:1px solid var(--line);border-radius:9px;min-height:34px;height:auto;padding:6px 11px;cursor:pointer;
+ color:inherit;background:transparent;border:1px solid var(--line);border-radius:9px;min-height:var(--control-size);height:auto;padding:6px 11px;cursor:pointer;
 }
 .workspace :is(.svn-bar,.svn-unified) button:disabled {opacity:.52;cursor:default}
 .workspace :is(.svn-bar,.svn-unified) button:enabled:hover {background:var(--active)}
@@ -999,7 +999,7 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
  .shared-drive-header~.drive-controls .drive-filter-count {position:absolute;right:-5px;top:-6px}
  .workspace[data-team-documents] .shared-drive-header .pd-tabs button {font-size:12px;padding-inline:7px}
  .workspace[data-team-documents] .drive-controls .file-search-controls .filters button {min-width:0;padding-inline:12px}
- .workspace[data-team-documents] .shared-drive-header .td-head-tools :is(.drive-knowledge,.td-more-trigger,.td-create summary,.drive-connection-trigger) {width:32px;height:34px;min-height:34px}
+ .workspace[data-team-documents] .shared-drive-header .td-head-tools :is(.drive-knowledge,.td-more-trigger,.td-create summary,.drive-connection-trigger) {width:32px;height:34px;min-height:var(--control-size)}
 }
 @container team-documents (max-width:338px) {
  .workspace[data-team-documents] .shared-drive-header .td-head-tools {flex-wrap:wrap}
@@ -1067,7 +1067,7 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 .workspace dialog.google-svn.link .svn-tree-row:hover {background:var(--hover)}
 .workspace dialog.google-svn.link .svn-tree-row[data-selected=true] {background:var(--active);font-weight:650}
 .workspace dialog.google-svn.link .repository-picker .svn-tree-row button {
- background:transparent;border:none;box-shadow:none;color:var(--ink);min-height:34px;height:auto;padding:5px 7px;gap:8px;line-height:1.4;
+ background:transparent;border:none;box-shadow:none;color:var(--ink);min-height:var(--control-size);height:auto;padding:5px 7px;gap:8px;line-height:1.4;
 }
 .workspace dialog.google-svn.link .svn-tree-row button:first-child {width:32px;flex:none}
 .workspace dialog.google-svn.link .svn-tree-row svg {flex:none}
@@ -1192,10 +1192,10 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 .workspace .drive-commit .commit-tools {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .workspace .drive-commit .commit-tools strong {margin-right:auto;max-width:none;text-align:start}
 
-.workspace .personal-file-list button.direct-svn-commit {display:inline-flex;align-items:center;justify-content:center;flex:none;gap:4px;height:30px;padding:0 10px;border-radius:999px;background:color-mix(in srgb,var(--accent) 12%,transparent);border:1px solid var(--line);color:var(--ink);font-size:12px;white-space:nowrap}
+.workspace .personal-file-list button.direct-svn-commit {display:inline-flex;align-items:center;justify-content:center;flex:none;gap:4px;height:30px;padding:0 10px;border-radius:var(--radius-pill);background:color-mix(in srgb,var(--accent) 12%,transparent);border:1px solid var(--line);color:var(--ink);font-size:12px;white-space:nowrap}
 .workspace .personal-file-list button.direct-svn-commit:hover {border-color:var(--accent)}
 
-.workspace .personal-file-list button.svn-mark {min-width:30px;min-height:30px;height:auto;border:1px solid transparent;border-radius:999px;padding:3px 7px;margin:0 2px;cursor:pointer;color:var(--tone)}
+.workspace .personal-file-list button.svn-mark {min-width:30px;min-height:30px;height:auto;border:1px solid transparent;border-radius:var(--radius-pill);padding:3px 7px;margin:0 2px;cursor:pointer;color:var(--tone)}
 .workspace .personal-file-list button.svn-mark:is(:hover,:focus-visible) {border-color:var(--tone)}
 .workspace dialog.svn-change-notice[open] {width:min(480px,calc(100vw - 24px));height:fit-content;min-height:0;max-height:85dvh;overflow:auto}
 .svn-change-notice h2 {display:flex;align-items:center;gap:8px}
@@ -1292,7 +1292,7 @@ dialog.folder-repository-status {height:min(30rem,calc(100dvh - 32px));max-heigh
 .gl-settings :is(form,.gl-line,.gl-tabs) {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .gl-settings .gl-line>:last-child {margin-inline-start:auto}
 .gl-settings :is(p,small) {color:var(--muted);font-size:13px}
-.gl-settings button {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:6px 12px;white-space:normal;text-align:left}
+.gl-settings button {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--control-size);padding:6px 12px;white-space:normal;text-align:left}
 .gl-settings input:not([role=switch]),.gl-settings select,.gl-plugin select {border:1px solid var(--control-line);border-radius:18px;height:36px;min-width:0;background:var(--field);color:var(--ink);padding-inline:12px}
 .gl-settings form input {flex:1 1 145px}
 .gl-settings .gl-tabs button {border-radius:20px}

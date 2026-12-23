@@ -174,13 +174,13 @@
 .plugin-directory .plugin-card .plugin-icon-control {
   display: inline-grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: var(--control-size);
+  height: var(--control-size);
+  min-width: var(--control-size);
+  min-height: var(--control-size);
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-circle);
   background: transparent;
   color: var(--ink);
   cursor: pointer;
@@ -264,36 +264,6 @@
   line-height: 1.45;
 }
 
-.plugin-tooltip-anchor,
-.plugin-card-menu > .plugin-icon-control {
-  position: relative;
-}
-.plugin-tooltip {
-  position: absolute;
-  z-index: 4;
-  inset-inline-end: 0;
-  inset-block-end: calc(100% + 6px);
-  width: max-content;
-  max-width: 15rem;
-  padding: 5px 8px;
-  border: 1px solid var(--control-line);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: .75rem;
-  pointer-events: none;
-  visibility: hidden;
-}
-.plugin-tooltip-anchor:has(:focus-visible) > .plugin-tooltip,
-.plugin-card-menu:not([open]) > summary:focus-visible > .plugin-tooltip {
-  visibility: visible;
-}
-@media (hover: hover) {
-  .plugin-tooltip-anchor:hover > .plugin-tooltip,
-  .plugin-card-menu:not([open]):hover > summary > .plugin-tooltip {
-    visibility: visible;
-  }
-}
 .plugin-card-menu-items { max-width: min(22rem, 75vw); }
 
 .plugin-connect-dialog {
@@ -479,8 +449,8 @@
 .plugin-catalog-heading.workspace-hero p { color: #e0e9ea; }
 
 .plugin-catalog-page {
-  --plugin-button-height: 34px;
-  --plugin-button-radius: 999px;
+  --plugin-button-height: var(--control-size);
+  --plugin-button-radius: var(--radius-pill);
   --preview-control-radius: var(--plugin-button-radius);
   --plugin-remove: #a82435;
   --plugin-remove-hover: #8c182a;
@@ -490,7 +460,7 @@
   padding: 5px 12px;
   border-radius: var(--plugin-button-radius);
 }
-.plugin-catalog-page :is(.plugin-card, .plugin-connect-dialog) .plugin-icon-control { border-radius: var(--plugin-button-radius); }
+.plugin-catalog-page :is(.plugin-card, .plugin-connect-dialog) .plugin-icon-control { border-radius: var(--radius-circle); }
 .plugin-catalog-page .plugin-settings-card .plugin-actions button:not([data-remove]) + button[data-remove] {
   position: relative;
   margin-inline-start: 9px;

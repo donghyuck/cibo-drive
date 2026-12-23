@@ -1,3 +1,4 @@
+import {Dropdown, SearchInput} from './ui-controls';
 import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, FolderOpen, ArrowLeft, FolderInput } from 'lucide-react';
@@ -209,7 +210,7 @@ export function RepositoryFileImport({
               </button>
             ))}
           </div>
-          <select
+          <Dropdown
             className="form-select"
             aria-label={localizedUi("ui.repository")}
             value={id}
@@ -221,7 +222,7 @@ export function RepositoryFileImport({
                 {repo.label}
               </option>
             ))}
-          </select>
+          </Dropdown>
         </div>
       ) : (
         <strong>{repos.find((r) => r.id === id)?.label}</strong>
@@ -242,7 +243,7 @@ export function RepositoryFileImport({
             </button>
           ))}
         </nav>
-        <input type="search" aria-label={localizedUi("ui.search-filename")} placeholder={provider==='gitlab'?localizedUi("ui.search-filenames-on-this-page"):localizedUi("ui.search-filenames-in-current-folder")} value={query} onChange={e=>search(e.target.value)}/>
+        <SearchInput aria-label={localizedUi("ui.search-filename")} placeholder={provider==='gitlab'?localizedUi("ui.search-filenames-on-this-page"):localizedUi("ui.search-filenames-in-current-folder")} value={query} onChange={e=>search(e.target.value)}/>
         </div>
       )}
       {error && (

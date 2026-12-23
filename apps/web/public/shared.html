@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="shared-document">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,17 +7,19 @@
     <meta name="robots" content="noindex,nofollow,noarchive" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'"
     />
     <title>Shared document · Cibo Drive</title>
+    <link rel="stylesheet" href="/ui-foundations.css" />
     <style>
       :root {
         color-scheme: light dark;
+        &[data-appearance=night]{color-scheme:dark}
+        &[data-appearance=day]{color-scheme:light}
         font:
-          16px/1.65 system-ui,
-          sans-serif;
-        background: light-dark(#f4f6f9, #121316);
-        color: light-dark(#192236, #eceef4);
+          var(--text-body)/1.65 var(--font-ui);
+        background: var(--canvas);
+        color: var(--ink);
       }
       body {
         max-width: 850px;
@@ -33,38 +35,41 @@
         flex-wrap: wrap;
       }
       h1 {
-        font-size: clamp(20px, 3vw, 30px);
+        font:700 var(--text-title)/32px var(--font-heading);
         overflow-wrap: anywhere;
-        line-height: 1.35;
+
         margin: 24px 0 6px;
       }
       p {
         font-size: 0.91rem;
-        color: light-dark(#525e71, #b6bfce);
+        color: var(--muted);
       }
       article {
         white-space: pre-wrap;
         overflow-wrap: anywhere;
         padding: clamp(18px, 5vw, 50px);
-        background: light-dark(white, #202226);
-        border-radius: 14px;
+        background: var(--surface);
+        border-radius: var(--radius-card); box-shadow:var(--shadow-card);
         line-height: 1.85;
         margin: 24px 0;
       }
       button {
         border: 0;
-        border-radius: 9px;
-        background: #87aaff;
-        color: #102452;
+        border-radius: var(--radius-pill); min-height:var(--control-size);
+        background: var(--accent);
+        color: var(--on-accent);
         font: inherit;
         font-weight: 600;
         padding: 8px 16px;
         cursor: pointer;
       }
+      button:enabled:hover {background:var(--accent-hover)}
+      button:enabled:active {background:var(--accent-pressed)}
+      :focus-visible {outline:var(--focus-width) solid var(--focus-ring);outline-offset:2px}
       button:disabled {
-        opacity: 0.45;
+        opacity: var(--disabled-opacity);
       }
-      select {font: inherit;color:inherit;background:light-dark(white,#202226);border:1px solid light-dark(#9ba7b5,#515865);border-radius:8px;padding:6px 10px;}
+      select {font: inherit;color:inherit;background:var(--surface);border:1px solid var(--control-line);border-radius:var(--radius-pill);min-height:var(--control-size);padding:6px 10px;}
       [hidden] {
         display: none;
       }

@@ -1,9 +1,10 @@
 import { UiMessage, useDriveLocale as useUiLocale } from './drive-language';
 import { createContext, useEffect, useRef, useState } from 'react';
 import {IconButton} from './ui-controls';
-import { X } from 'lucide-react';
+import { X, CircleCheck, CircleAlert, TriangleAlert, Info } from 'lucide-react';
 
-export type OperationNotice = { message: string };
+const noticeIcons = {success:CircleCheck,info:Info,warning:TriangleAlert,error:CircleAlert};
+export type OperationNotice = { message: string; tone?:keyof typeof noticeIcons };
 export const OperationNoticeContext = createContext<(notice: OperationNotice) => void>(()=>{});
 
 export function OperationToast({ notice,onDismiss }: {
@@ -12,14 +13,16 @@ export function OperationToast({ notice,onDismiss }: {
 }) {
   const {t:localizedUi}=useUiLocale();
 
+  const tone=notice?.tone ?? 'info';
+  const StatusIcon=noticeIcons[tone];
   const [hovered,setHovered] = useState(false);
   const [focused,setFocused] = useState(false);
   const previousFocus = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (!notice || hovered || focused) return;
+    if (!notice || tone==='error' || hovered || focused) return;
     const timer = setTimeout(onDismiss,Math.max(6000,notice.message.length*65));
     return () => clearTimeout(timer);
-  },[notice,hovered,focused,onDismiss]);
+  },[notice,tone,hovered,focused,onDismiss]);
   function dismiss() {
     setHovered(false);
     setFocused(false);
@@ -28,7 +31,7 @@ export function OperationToast({ notice,onDismiss }: {
     previousFocus.current = null;
   }
   return (
-    <div className="operation-toast" data-visible={notice ? 'true' : undefined}
+    <div className="operation-toast" data-tone={tone} data-visible={notice ? 'true' : undefined}
       onPointerEnter={event=>{if (event.pointerType==='mouse') setHovered(true);}}
       onPointerLeave={()=>setHovered(false)}
       onFocus={event=>{
@@ -38,6 +41,7 @@ export function OperationToast({ notice,onDismiss }: {
         setFocused(true);
       }}
       onBlur={()=>setFocused(false)}>
+      {notice && <StatusIcon size={18} aria-hidden/>}
       <div role="status" aria-atomic="true"><UiMessage text={notice?.message}/></div>
       {notice && <IconButton label={localizedUi("ui.close-notification")} onClick={dismiss}>
         <X size={18} aria-hidden="true" />

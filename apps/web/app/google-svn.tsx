@@ -1,3 +1,4 @@
+import {Dropdown, SearchInput} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import { CommitPanel, useGoogleCommit } from './google-commit';
 import {
@@ -882,7 +883,7 @@ export function GoogleSvnBar({
           </header>
           {mode === 'link' ? (
             <>
-              <label><LocalizedUiText id="ui.repository"/><select
+              <label><LocalizedUiText id="ui.repository"/><Dropdown
                   aria-label={localizedUi("ui.svn-repository")}
                   disabled={busy || !repos?.length}
                   value={repo?.id ?? ''}
@@ -900,7 +901,7 @@ export function GoogleSvnBar({
                       {r.address} · {r.username || localizedUi("ui.anonymous")}
                     </option>
                   ))}
-                </select>
+                </Dropdown>
               </label>
               <div className="repository-picker">
                 <strong><LocalizedUiText id="ui.svn-folder"/></strong>
@@ -1121,8 +1122,7 @@ export function GoogleSvnBar({
                 })}
               </div>
               <div className="svn-options">
-                <input
-                  type="search"
+                <SearchInput
                   className="plain-search-input"
                   aria-label={localizedUi("ui.search-comparison-paths")}
                   placeholder={localizedUi("ui.search-filename-or-path")}
@@ -1331,7 +1331,7 @@ export function GoogleSvnBar({
                                         : localizedUi("ui.select-import")}
                                   </button>
                                 ) : row.actions?.length ? (
-                                  <select
+                                  <Dropdown
                                     aria-label={row.path + localizedUi("ui.action-2")}
                                     value={selected}
                                     onChange={(e) =>
@@ -1356,7 +1356,7 @@ export function GoogleSvnBar({
                                           : ''}
                                       </option>
                                     ))}
-                                  </select>
+                                  </Dropdown>
                                 ) : (
                                   <span><LocalizedUiText id="ui.deferred-2"/></span>
                                 )}

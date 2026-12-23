@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiMessage, useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from './drive-language';
 import { LoadingStatus } from './loading-status';
 import { createContext, useContext, useEffect, useState } from 'react';
@@ -263,10 +264,10 @@ export function DocumentCatalog({
               }}
             >
               <label><LocalizedUiText id="ui.assign-document-type"/>{' '}
-                <select className="form-select" value={type} onChange={(e) => setType(e.target.value)}>
+                <Dropdown className="form-select" value={type} onChange={(e) => setType(e.target.value)}>
                   <option value=""><LocalizedUiText id="ui.use-automatic-classification"/></option>
                   <CatalogOptions assigning current={type} />
-                </select>
+                </Dropdown>
               </label>
               <label><LocalizedUiText id="ui.project"/>{' '}
                 <input

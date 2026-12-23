@@ -1,4 +1,5 @@
 'use client';
+import {Dropdown} from './ui-controls';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import ko from './locales/ko.json';
 import en from './locales/en.json';
@@ -47,14 +48,14 @@ export const useDriveLocale=()=>useContext(DriveLocale);
 export function LanguageProvider({children}:{children:ReactNode}) {const locale=useDriveLanguage();return <DriveLocale.Provider value={locale}>{children}</DriveLocale.Provider>;}
 export function LanguageSelector({compact=false}:{compact?:boolean}) {
   const {preference,t,changeLanguage}=useDriveLocale();
-  return <select className={'language-selector'+(compact?' compact-language':'')} value={preference} aria-label={t('language.select')} title={t('language.select')} onChange={event=>changeLanguage(event.currentTarget.value as LanguagePreference)}>
+  return <Dropdown className={'language-selector'+(compact?' compact-language':'')} value={preference} aria-label={t('language.select')} title={t('language.select')} onChange={event=>changeLanguage(event.currentTarget.value as LanguagePreference)}>
     <option value="auto">{t('language.autoShort')}</option><option value="en" lang="en">{compact?'EN':'English'}</option><option value="ko" lang="ko">{compact?'KO':'한국어'}</option>
-  </select>;
+  </Dropdown>;
 }
 export function LanguageSettings() {
   const {preference,t,changeLanguage}=useDriveLocale();
   return <section className="admin language-settings"><h2>{t('language.settings')}</h2>
-    <label className="language-setting-row"><span><strong>{t('language.app')}</strong><small>{t('language.help')}</small></span><select className="form-select" aria-label={t('language.select')} value={preference} onChange={event=>changeLanguage(event.currentTarget.value as LanguagePreference)}><option value="auto">{t('language.auto')}</option><option value="en" lang="en">English</option><option value="ko" lang="ko">한국어</option></select></label>
+    <label className="language-setting-row"><span><strong>{t('language.app')}</strong><small>{t('language.help')}</small></span><Dropdown className="form-select" aria-label={t('language.select')} value={preference} onChange={event=>changeLanguage(event.currentTarget.value as LanguagePreference)}><option value="auto">{t('language.auto')}</option><option value="en" lang="en">English</option><option value="ko" lang="ko">한국어</option></Dropdown></label>
 
   </section>;
 }
