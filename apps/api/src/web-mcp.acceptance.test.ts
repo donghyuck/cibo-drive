@@ -1614,7 +1614,7 @@ test(
         return {src:image.currentSrc,mask:getComputedStyle(backdrop).maskImage,colors,railColors};
       });
       assert.equal(result.mask,'none');
-      assert.deepEqual(result.colors,['rgb(245, 246, 247)','rgb(16, 17, 18)']);
+      assert.deepEqual(result.colors,['rgb(245, 245, 247)','rgb(0, 0, 0)']);
       assert.notEqual(result.railColors[0],result.railColors[1]);
       heroImages.add(result.src);
       const header = taxonomySearch.locator('.workspace-hero:visible');

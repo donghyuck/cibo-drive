@@ -11,8 +11,8 @@ type Colors = Record<Color, string>;
 type Overrides = Partial<Record<ColorMode, Partial<Colors>>>;
 const tokens = {accent:'--accent',background:'--canvas',text:'--ink'} as const;
 const defaults = {
-  night:{accent:'#69d8eb',background:'#101112',text:'#f1f3f4'},
-  day:{accent:'#006c7c',background:'#f5f6f7',text:'#202426'},
+  night:{accent:'#2997ff',background:'#000000',text:'#f5f5f7'},
+  day:{accent:'#0071e3',background:'#f5f5f7',text:'#1d1d1f'},
 };
 const isHex = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 
@@ -63,7 +63,11 @@ export function useDriveAppearance() {
   const accentMix = darkLabel ? 'white' : 'black';
   const style = {
     ...Object.fromEntries(Object.entries(custom).map(([key,value]) => [tokens[key as Color],value])),
-    ...(custom.accent && {'--on-accent':darkLabel?'#000':'#fff',
+    ...(custom.accent && {
+      '--button-fill':'var(--accent)',
+      '--button-ink':'var(--on-accent)',
+      '--link-color':'var(--accent)',
+      '--on-accent':darkLabel?'#000':'#fff',
       '--accent-hover': `color-mix(in srgb,var(--accent),${accentMix} 10%)`,
       '--accent-pressed': `color-mix(in srgb,var(--accent),${accentMix} 18%)`,
       '--active':'color-mix(in srgb,var(--accent) 18%,var(--surface))'}),

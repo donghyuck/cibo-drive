@@ -5,8 +5,8 @@
     "dev": "next dev --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "build": "next build",
-    "predev": "python3 ../../scripts/package-chatgpt-plugin.py --website && node scripts/pdf-assets.mjs && node scripts/docx-assets.mjs && node scripts/pptx-assets.mjs",
-    "prebuild": "python3 ../../scripts/package-chatgpt-plugin.py --website && node scripts/pdf-assets.mjs && node scripts/docx-assets.mjs && node scripts/pptx-assets.mjs"
+    "predev": "python3 ../../scripts/package-chatgpt-plugin.py --website && node scripts/font-assets.mjs && node scripts/pdf-assets.mjs && node scripts/docx-assets.mjs && node scripts/pptx-assets.mjs",
+    "prebuild": "python3 ../../scripts/package-chatgpt-plugin.py --website && node scripts/font-assets.mjs && node scripts/pdf-assets.mjs && node scripts/docx-assets.mjs && node scripts/pptx-assets.mjs"
   },
   "dependencies": {
     "@aiden0z/pptx-renderer": "1.4.0",
@@ -15,6 +15,7 @@
     "lucide-react": "^1.82.0",
     "next": "16.4.6",
     "pdfjs-dist": "6.5.438",
+    "pretendard": "1.3.9",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",
