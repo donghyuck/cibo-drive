@@ -302,7 +302,13 @@ export default function Drive() {
   const [workspace, setWorkspace] = useState<WorkspaceView>('files');
   const [googleNotice,setGoogleNotice]=useState(false);
   const [connectionNotice, setConnectionNotice] = useState<'connected' | 'connected-write' | 'renewed' | 'denied' | 'failed' | null>(null);
-  const [personalSettings,setPersonalSettings]=useState<{id:string;request:number}>();
+  const [personalSettings,setPersonalSettings]=useState<{id?:string;category?:import('./plugin-directory').PluginCategory;request:number}>();
+  function browseServices(category:import('./plugin-directory').PluginCategory) {
+    setPersonalSettings({category,request:Date.now()});
+    setOpenPersonalRoot(undefined);
+    setWorkspace('plugins');
+    setSettings(null);
+  }
   useEffect(() => {
     const url = new URL(location.href);
     // Existing search screens remain directly addressable; the sidebar is focused on storage and keywords.
@@ -682,7 +688,7 @@ export default function Drive() {
             <ContentSkeleton layout={pendingStorage?.layout} label={label('저장소를 여는 중…','Opening storage…')}/>
           </section>}
           <div className="drive-view" hidden={!!settingsPanel || rootLoading}>
-            {showDriveHome && <DriveHome key={user.id+':'+user.space_id} writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else setWorkspace('plugins');}} roots={roots} personalRoots={personalHomeRoots} guide={!designPreview && <GettingStarted key={user.id} accountId={user.id} eligible={user.onboarding_pending===true} hasTeam={canSearch} openTeam={canSearch&&roots.length?()=>openHomeLocation(roots[0].id):undefined} openAgent={()=>setSettings('mcp')} openPlugins={()=>{setOpenPersonalRoot(undefined);setWorkspace('plugins');setSettings(null);}}/>} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}
+            {showDriveHome && <DriveHome team={canSearch} openAgent={()=>setSettings('mcp')} openPlugins={browseServices} key={user.id+':'+user.space_id} writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else setWorkspace('plugins');}} roots={roots} personalRoots={personalHomeRoots} guide={!designPreview && <GettingStarted key={user.id} accountId={user.id} eligible={user.onboarding_pending===true} hasTeam={canSearch} openTeam={canSearch&&roots.length?()=>openHomeLocation(roots[0].id):undefined} openAgent={()=>setSettings('mcp')} openPlugins={()=>{setOpenPersonalRoot(undefined);setWorkspace('plugins');setSettings(null);}}/>} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}
               onOpenRecent={(file,trigger)=>{
                 recordRecentDocument(user.id+':'+user.space_id,{id:file.id,name:file.name,path:file.location,
                   size:file.size,registered_at:file.registered_at,hasThumbnail:file.hasThumbnail});
@@ -690,7 +696,7 @@ export default function Drive() {
                 setRecentPreview(file);
               }}/>}
             {!designPreview && user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
-              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')+':'+(personalSettings?.request??'')} mode={workspace} active={!settingsPanel} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} googleNotice={googleNotice} onConnections={updatePersonalRoots} initialSettingsId={personalSettings?.id} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
+              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')+':'+(personalSettings?.request??'')} mode={workspace} active={!settingsPanel} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} googleNotice={googleNotice} onConnections={updatePersonalRoots} initialCategory={personalSettings?.category} initialSettingsId={personalSettings?.id} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
               : !designPreview && workspace === 'trash' && !canTrash && user.status === 'active' ?
                 <PersonalTrashPage onBack={() => {setDriveHome(true);setWorkspace('files');}} />
               : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout

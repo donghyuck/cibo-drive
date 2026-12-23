@@ -1,3 +1,4 @@
+import {Progress} from './ui-controls';
 import type { UploadIssue, UploadStep } from "./upload-batch";
 import { useDriveLocale } from "./drive-language";
 
@@ -32,9 +33,8 @@ export function UploadFeedback({
               : label("업로드 진행 중", "Uploading") +
                 (progress === undefined ? "…" : " · " + progress + "%")}
           </span>
-          <progress
-            aria-label={label("업로드 진행률", "Upload progress")}
-            max={100}
+          <Progress
+            label={label("업로드 진행률", "Upload progress")}
             value={progress === 100 ? undefined : progress}
           />
         </div>

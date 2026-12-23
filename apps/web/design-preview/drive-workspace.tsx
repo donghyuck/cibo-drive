@@ -1,3 +1,8 @@
+import {HomeServices} from '../app/home-services';
+import {IconButton, Dropdown} from '../app/ui-controls';
+import {FileLayoutSwitch} from '../app/workspace-buttons';
+import {DriveTooltips} from '../app/drive-tooltips';
+import {ContentSkeleton} from '../app/content-skeleton';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../app/drive-language';
 import { SettingSwitch } from '../app/setting-switch';
 import {OperationNoticeContext} from '../app/operation-toast';
@@ -23,7 +28,8 @@ import {designPreview,locations,makeLocation,markRecent,originFor,pathFor,recent
 export type PersonalHomeRoot = {provider?:'google'|'onedrive'|'mybox';id:string; connectionId:string; folderId:string; name:string};
 type HomeHit = FolderPath & {id:string; name:string; folder?:boolean; href?:string};
 
-export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,personalRoots=[],recentScope,onOpenRecent,guide}:{
+export function DriveHome({team,openPlugins,openAgent,roots,onRoot,manageTeam,connectPersonal,writable,personalRoots=[],recentScope,onOpenRecent,guide}:{
+  team?:boolean;openPlugins?:React.ComponentProps<typeof HomeServices>['openPlugins'];openAgent?:()=>void;
   writable:boolean;manageTeam?:()=>void;connectPersonal:()=>void;roots:StorageRoot[];
   onRoot:(id:string, path?:FolderPath)=>void;personalRoots?:PersonalHomeRoot[];recentScope?:string;
   guide?:React.ReactNode;
@@ -43,6 +49,8 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
   const uploadLock=useRef(false);
   const picker=useRef<HTMLInputElement>(null);
   const [error,setError]=useState('');
+  const [layout,setLayout]=useState<'list'|'grid'>('list');
+  const [sort,setSort]=useState('favorite');
   const [pins,setPins]=useState(()=>saved<string[]>('pins',['preview-root','personal-ms']));
   const [query,setQuery]=useState('');
   const [recent,setRecent]=useState(recentIds);
@@ -154,30 +162,44 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
       uploadLock.current=false;setUploading(false);setUploadProgress(undefined);
     }
   }
+  const services = !designPreview && openPlugins && openAgent &&
+    <HomeServices team={!!team} empty={!personalRoots.length} openAgent={openAgent} openPlugins={openPlugins}/>;
   return <WorkspacePage dragHandlers={fileDrop.handlers} title={localizedUi("ui.drive")} scene="driveHome">
+    <DriveTooltips team={false} home/>
     <div className="ux-findbar workspace-action-bar"><label className="icon-search-field"><Search size={17} aria-hidden/><input type="search" aria-label={localizedUi("ui.search-file-or-folder-name")} placeholder={localizedUi("ui.find-by-filename-or-folder")} value={query} onChange={e=>setQuery(e.target.value)}/></label>{canUpload && <UploadProgressButton state={uploading ? 'pending' : 'idle'} onClick={()=>chooseUpload()}/>}</div>
       {fileDrop.active && <FileDropNotice><LocalizedUiText id="ui.drop-files-to-select-an-upload"/></FileDropNotice>}
       {!term && guide}
+      {!term && !team && services}
       {!term && <section className="drive-overview" data-personal-only={!showTeamDrives||undefined} aria-labelledby="drive-overview-title">
-        <header><h2 id="drive-overview-title"><LocalizedUiText id="ui.storage-overview"/></h2><small><LocalizedUiText id="ui.connected-storage"/> {connected.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></small></header>
-        <dl className="drive-overview-summary">
+        <header><h2 id="drive-overview-title"><LocalizedUiText id="ui.storage-overview"/></h2>{connected.length>0 && <div className="home-tools">
+          <Dropdown label={translate('저장소 정렬','Sort drives')} value={sort} onChange={e=>setSort(e.target.value)}>
+            <option value="favorite">{translate('즐겨찾기 우선','Favorites first')}</option>
+            <option value="name">{translate('이름순','Name')}</option>
+          </Dropdown>
+          <FileLayoutSwitch className="home-layout" layout={layout} onChange={setLayout}/>
+        </div>}</header>
+        {designPreview && <dl className="drive-overview-summary">
           {showTeamDrives&&<div><dt><Database size={16}/><LocalizedUiText id="ui.team-drives"/></dt><dd>{connected.filter(row=>!row.personal).length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></dd></div>}
           <div><dt><Cloud size={16}/><LocalizedUiText id="ui.personal-drives" englishLeadingSpace/></dt><dd>{connected.filter(row=>row.personal).length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></dd></div>
           {designPreview && <div><dt><Search size={16}/><LocalizedUiText id="ui.agent-read-access"/></dt><dd>{connected.filter(row=>row.agent).length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></dd></div>}
-        </dl>
-        <div className="drive-overview-groups">{groups.map(group=><section key={group.title} aria-label={localize(group.title)}>
+        </dl>}
+        <div className={layout==='grid'?'drive-overview-groups home-grid':'drive-overview-groups'}>{groups.map(group=><section key={group.title} aria-label={localize(group.title)}>
           <header><h3>{localize(group.title)}</h3>{group.action && <button type="button" onClick={group.action}>{localize(group.actionLabel)}</button>}</header>
-          {group.rows.length ? <ul className="drive-overview-list">{[...group.rows].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))).map(row=><li key={row.id}>
+          {group.rows.length ? <ul className="drive-overview-list">{[...group.rows].sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):Number(pins.includes(b.id))-Number(pins.includes(a.id))).map(row=><li key={row.id}>
             <StorageProviderIcon provider={row.provider}/>
             <div className="drive-overview-identity">
               <button type="button" className="drive-overview-open" onClick={()=>onRoot(row.id)}>{row.name}<ChevronRight size={16}/></button>
               <small>{group.personal ? row.provider==='MYBOX'?'NAVER MYBOX':row.provider==='Google Drive'?'Google Drive':'Microsoft OneDrive' : storageProvider(row.provider).name}</small>
               {designPreview && <StorageUsage capacity={sampleStorageCapacity[row.id]} scope={group.personal ? 'Microsoft 계정 용량 · 샘플' : 'Cibo 관리 파일 · 샘플'}/>}
             </div>
-            <button type="button" className="drive-overview-pin" aria-pressed={pins.includes(row.id)} aria-label={row.name+localizedUi("ui.favorite")} onClick={()=>toggle(row.id)}><Pin size={16}/></button>
+            <IconButton className="drive-overview-pin" aria-pressed={pins.includes(row.id)} label={row.name+' '+localizedUi("ui.favorite")} onClick={()=>{
+              toggle(row.id);
+              notify({message:pins.includes(row.id)?translate('즐겨찾기에서 제거했습니다.','Removed from favorites.'):translate('즐겨찾기에 추가했습니다.','Added to favorites.')});
+            }}><Pin size={16}/></IconButton>
           </li>)}</ul> : <p><LocalizedUiText id="ui.no-connected-storage"/></p>}
         </section>)}</div>
       </section>}
+      {!term && team && services}
       <header><h2>{term?localizedUi("ui.search-results"):localizedUi("ui.recent-documents")}</h2>{term && designPreview && <small role="status">{visible.length+uploads.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></small>}</header>
       {!term ? <RecentDocumentTable
         key={recentScope}
@@ -188,7 +210,7 @@ export function DriveHome({roots,onRoot,manageTeam,connectPersonal,writable,pers
       {term && !visible.length && !uploads.length && <p role="status"><LocalizedUiText id="ui.no-matching-documents-try-a-different"/></p>}
       </> : <>
         {searchError && term && <p role="alert">{searchError}</p>}
-        {searching && term && <p role="status"><LocalizedUiText id="ui.searching-storage"/></p>}
+        {searching && term && <ContentSkeleton layout="list" count={3} label={localizedUi("ui.searching-storage")}/>}
         <div className="ux-recents">{liveHits.map(hit=>hit.folder
           ? <button type="button" key={hit.id} onClick={()=>onRoot(hit.id,hit)}><Database size={19}/><strong>{hit.name}</strong><small>{hit.location?.join(' / ')}</small></button>
           : <a key={hit.id} href={hit.href ?? filePreviewUrl(hit.id)} target="_blank" rel="noopener"><FileText size={19}/><strong>{hit.name}</strong><small>{hit.location?.join(' / ')}</small></a>)}</div>

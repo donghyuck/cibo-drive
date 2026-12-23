@@ -1,5 +1,6 @@
 import { UiMessage, useDriveLocale as useUiLocale } from './drive-language';
 import { createContext, useEffect, useRef, useState } from 'react';
+import {IconButton} from './ui-controls';
 import { X } from 'lucide-react';
 
 export type OperationNotice = { message: string };
@@ -38,9 +39,9 @@ export function OperationToast({ notice,onDismiss }: {
       }}
       onBlur={()=>setFocused(false)}>
       <div role="status" aria-atomic="true"><UiMessage text={notice?.message}/></div>
-      {notice && <button type="button" className="icon" aria-label={localizedUi("ui.close-notification")} title={localizedUi("ui.close-notification")} onClick={dismiss}>
+      {notice && <IconButton label={localizedUi("ui.close-notification")} onClick={dismiss}>
         <X size={18} aria-hidden="true" />
-      </button>}
+      </IconButton>}
     </div>
   );
 }
