@@ -1,4 +1,4 @@
-import {currentTitles, discoveryKey, titleKeySql} from './title-match.js';
+import {currentTitles, discoveryKey, titleKey, titleKeySql} from './title-match.js';
 import type pg from 'pg';
 import {z} from 'zod';
 import {aiTree} from './drive-reads.js';
@@ -68,9 +68,12 @@ export async function resolveComparisonTarget(db:pg.Pool,space:number,hash:strin
     const rule=filenameRule(term);
     if(!rule) return undefined;
     const key=discoveryKey(term);
-    return key && key.length>=4 ? {...rule,key} : rule;
+    if(!key) return rule;
+    const words=term.trim().split(/[\s.:()/_–—-]+/u).map(titleKey).filter(Boolean);
+    const wordPattern='(^|[^a-z0-9])'+words.map(escapeRegex).join(' ?')+'([^a-z0-9]|$)';
+    return {...rule,key,wordPattern};
   });
-  if(terms.some(rule=>!rule)||new Set(terms.map(rule=>JSON.stringify(rule))).size<2)
+  if(terms.some(rule=>!rule)||new Set(terms.map(rule=>rule && 'key' in rule ? rule.key : JSON.stringify(rule))).size<2)
     return {status:'unscoped' as const};
   // Search only accessible, active files; require every distinct hint and
   // select a file only when the authorized filename match is unique.
@@ -87,7 +90,7 @@ export async function resolveComparisonTarget(db:pg.Pool,space:number,hash:strin
         WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements($2::jsonb) AS hints(rule)
           WHERE NOT (CASE WHEN hints.rule ? 'pattern' THEN n.raw ~ (hints.rule->>'pattern')
             ELSE strpos(regexp_replace(n.raw,'[[:space:].:()/_-]+','','g'),hints.rule->>'literal')>0 END
-            OR (hints.rule ? 'key' AND strpos(${titleKeySql('n.raw')},hints.rule->>'key')>0)))
+            OR (hints.rule ? 'wordPattern' AND ${titleKeySql('n.raw',true)} ~ (hints.rule->>'wordPattern'))))
       )
     ORDER BY f.artcl_idntfr LIMIT 4`,[space,JSON.stringify(terms),hash]));
   if(rows.length===1) return {status:'unique_filename_match' as const,fileId:rows[0].fileId,

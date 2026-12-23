@@ -287,7 +287,7 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
     assert.notEqual(res.isError,true,JSON.stringify(res.content).slice(0,220));
     return (res.structuredContent?.entries as {id:string}[]).map(item=>item.id);
   };
-  await setTitle(fileA.id,'AI Engineering',['실무 인공지능 설계']);
+  await setTitle(fileA.id,'AI Engineering',['실무 인공지능 설계','JavaScript Manual']);
   await setTitle(fileB.id,'The AI Engineers Handbook',['운영 지침서'],true);
   assert.deepEqual(await titleIds('운영 지침서'),[]);
   await setTitle(fileB.id,'The AI Engineers Handbook',['운영 지침서']);
@@ -302,6 +302,12 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
       fields:[{label:'검수 기한'}],limit:2}});
     return res.structuredContent?.targets as typeof targets;
   };
+  const boundaries=await mcp.callTool({name:'search_comparison_evidence',arguments:{
+    questions:['Java Manual','Engineering aliases'],
+    hints:[{filenameTerms:['Java','Manual']},{filenameTerms:['Engineering','엔지니어링']}],
+  }});
+  assert.deepEqual((boundaries.structuredContent?.targets as typeof targets).map(t=>t.identity.status),
+    ['no_filename_match','unscoped']);
   const books=await compareTitles();
   assert.equal(books[0].identity.status,'ambiguous_filename_match');
   assert.deepEqual(new Set(books[0].documents.map(d=>d.fileId)),new Set([fileA.id,fileB.id]));

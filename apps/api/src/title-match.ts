@@ -14,8 +14,11 @@ export function titleKey(text:string) {
 
 // Only trusted SQL identifiers and constant translations are interpolated.
 // The caller passes user text separately as a bound parameter.
-export function titleKeySql(column:string) {
-  let key=`regexp_replace(lower(normalize(${column},NFC)), '[[:space:]''’‘ʼ＇.:()/_–—-]+','','g')`;
+export function titleKeySql(column:string, keepWords=false) {
+  // Broad discovery can ignore spaces. Identity checks need word boundaries.
+  let key=keepWords
+    ? `regexp_replace(translate(lower(normalize(${column},NFC)),'''’‘ʼ＇',''),'[[:space:].:()/_–—-]+',' ','g')`
+    : `regexp_replace(lower(normalize(${column},NFC)), '[[:space:]''’‘ʼ＇.:()/_–—-]+','','g')`;
   for(const [ko,en] of terms) key=`replace(${key},'${ko}','${en}')`;
   return `regexp_replace(${key},'engineer(ing|s)','engineer','g')`;
 }
