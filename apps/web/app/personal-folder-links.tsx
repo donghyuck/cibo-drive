@@ -1,3 +1,4 @@
+import {SearchInput} from './ui-controls';
 import { UiMessage, useDriveLocale } from './drive-language';
 import { useEffect, useState } from 'react';
 import { ChevronRight, Plus, ArrowLeft, Check } from 'lucide-react';
@@ -310,8 +311,7 @@ export function FolderLinkDialog({
               ].join(' / ')}
             </span>
           </nav>
-          <input
-            type="search"
+          <SearchInput
             className="plain-search-input"
             placeholder={label('폴더명 검색', 'Search folders')}
             aria-label={label('폴더명 검색', 'Search folders')}

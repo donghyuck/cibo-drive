@@ -1,3 +1,4 @@
+import {SearchInput} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import { LoadingStatus } from './loading-status';
 import {ScrollEdges} from './content-edges';
@@ -182,8 +183,7 @@ export function MarkdownReader({
             next?.scrollIntoView({ block: 'center' });
           }}
         >
-          <input className="plain-search-input"
-            type="search"
+          <SearchInput className="plain-search-input"
             aria-label={localizedUi("ui.search-markdown-document")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}

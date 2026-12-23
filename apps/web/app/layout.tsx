@@ -13,6 +13,9 @@ import './content-preview.css';
 import './segmented-control.css';
 import './choice-menu.css';
 import './home-controls.css';
+import '../public/ui-foundations.css';
+import './ui-system.css';
+import {DriveTooltips} from './drive-tooltips';
 
 export const metadata: Metadata = {
   title: 'Cibo Drive',
@@ -20,5 +23,5 @@ export const metadata: Metadata = {
 };
 
 export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="en"><body><LanguageProvider>{children}</LanguageProvider></body></html>;
+  return <html lang="en"><body><LanguageProvider><DriveTooltips/>{children}</LanguageProvider></body></html>;
 }

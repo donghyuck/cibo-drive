@@ -1851,7 +1851,7 @@ img[data-image-state="loading"] {
   min-height: var(--preview-control-height, 36px);
   padding: 4px 13px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius-pill);
   background-color: var(--field);
   color: var(--ink);
 }
@@ -1862,7 +1862,7 @@ img[data-image-state="loading"] {
 .design-preview-shell .design-preview-main .icon-search-field {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--control-gap);
 }
 .design-preview-shell .design-preview-main .icon-search-field > svg { flex: none; }
 .design-preview-shell .design-preview-main .icon-search-field > input {

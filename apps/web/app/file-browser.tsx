@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import {RepositoryFileImport} from './repository-file-import';
 import {DriveLabelScope,LabelButton,LabelMarks,CurrentLabels} from './drive-labels';
@@ -8,7 +9,6 @@ import {TeamDrivePicker} from './team-drive-picker';
 import {PathPicker} from './path-picker';
 import {useAnchoredPopover} from './anchored-popover';
 import {TeamSelectionActions} from './team-selection-actions';
-import {DriveTooltips} from './drive-tooltips';
 import { DocumentArt } from './document-art';
 import {CloseButton} from './workspace-buttons';
 import {UploadProgressButton,type UploadState} from './upload-progress-button';
@@ -462,7 +462,7 @@ export function FileBrowser({
         setFolder(updated);
         setRequested([]);
         setRevision(n=>n+1);
-        notify({message:`자료 재처리 완료 ${status.completed}개 · 실패 ${status.failed}개 · 자료 없음 ${status.unavailable}개`});
+        notify({tone:status.failed?'warning':'success',message:`자료 재처리 완료 ${status.completed}개 · 실패 ${status.failed}개 · 자료 없음 ${status.unavailable}개`});
       } catch (error) {
         if (controller.signal.aborted) return;
         setRequested([]);
@@ -763,7 +763,6 @@ export function FileBrowser({
       }}
     >
       <DriveLabelScope enabled={active&&teamFolder&&!folderLoading&&!recent&&!designPreview&&!searchQuery} current={current} revision={revision} items={folder.entries}>
-      {active && <DriveTooltips team={mode==='files' || keywordView}/>}
       <div className="workspace-flow" inert={!!preview && active}>
       <div hidden={mode !== 'evidence'}>
         <EvidenceSearch key={previewScope} previewScope={previewScope} roots={roots} active={active && mode === 'evidence'} initialDocumentType={catalogFilter}
@@ -776,10 +775,10 @@ export function FileBrowser({
         path={<>
         {!teamFolder && !designPreview && mode === 'files' && roots.length > 1 && <label className="drive-root-picker">
           <span>{label('저장소','Storage')}</span>
-          <select className="form-select" value={trail[0].id} disabled={busy}
+          <Dropdown className="form-select" value={trail[0].id} disabled={busy}
             onChange={event => onSelectRoot(event.target.value)}>
             {roots.map(root => <option key={root.id} value={root.id}>{root.name}</option>)}
-          </select>
+          </Dropdown>
         </label>}
         <nav className="crumbs" aria-label={label('폴더 경로','Folder path')}>
           <button
@@ -932,22 +931,22 @@ export function FileBrowser({
           </div>}
           {!keywordView && <div className="drive-filter-fields" id={filterPanelId}>
             {!recent&&(
-            <select className="form-select drive-search-scope" id={filterPanelId+'-scope'} aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
+            <Dropdown className="form-select drive-search-scope" id={filterPanelId+'-scope'} aria-label={label('파일 검색 범위','File search scope')} value={searchScope} onChange={event=>setSearchScope(event.currentTarget.value === 'space'?'space':'folder')}>
               <option value="folder">{label('현재 폴더와 하위 폴더','This folder and subfolders')}</option><option value="space">{label('팀 전체','Entire workspace')}</option>
-            </select>
+            </Dropdown>
             )}
             {!teamView && itemTypeControls}
-            {recent?<select className="form-select" aria-label={label('파일 형식','File format')} value={recentFormat} onChange={e=>setRecentFormat(e.target.value)}>
+            {recent?<Dropdown className="form-select" aria-label={label('파일 형식','File format')} value={recentFormat} onChange={e=>setRecentFormat(e.target.value)}>
               <option value="">{label('모든 형식','All formats')}</option>
               {[...new Set(recentFiles.map(fileType))].sort().map(f=><option key={f}>{f}</option>)}
-            </select>:<div className="catalog-filters">
+            </Dropdown>:<div className="catalog-filters">
               <input className="plain-search-input" aria-label={label('핵심 키워드','Keywords')} placeholder={label('핵심 키워드','Keywords')} value={keyword} maxLength={48} onChange={event=>setKeyword(event.target.value)}/>
-              <select className="form-select" aria-label={label('자료 유형','Document type')} value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
+              <Dropdown className="form-select" aria-label={label('자료 유형','Document type')} value={catalogFilter} onChange={e=>setCatalogFilter(e.target.value)}>
                 <option value="">{label('모든 자료 유형','All document types')}</option><CatalogOptions activeOnly/>
-              </select>
-              {(projects.length>0 || currentProject) && <select className="form-select" aria-label={label('프로젝트 필터','Project filter')} value={currentProject} onChange={e=>setProjectFilter(e.target.value)}>
+              </Dropdown>
+              {(projects.length>0 || currentProject) && <Dropdown className="form-select" aria-label={label('프로젝트 필터','Project filter')} value={currentProject} onChange={e=>setProjectFilter(e.target.value)}>
                 <option value="">{label('모든 프로젝트','All projects')}</option>{[...new Set(currentProject ? [currentProject,...projects] : projects)].map(project=><option key={project}>{project}</option>)}
-              </select>}
+              </Dropdown>}
             </div>}
             {canClassify && !teamView && <div className="catalog-reprocess">
               <button type="button" aria-pressed={selecting} disabled={requesting || requested.length>0} onClick={()=>{
@@ -1158,7 +1157,7 @@ export function FileBrowser({
             void perform(async () => {
               setFolder(await read(current.id));
               setRevision(n=>n+1);
-              notify({message:move.item.name + ' 항목을 이동했습니다.'});
+              notify({tone:'success',message:move.item.name + ' 항목을 이동했습니다.'});
             });
           }}
         />

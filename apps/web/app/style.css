@@ -33,7 +33,7 @@ button {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font-weight: 590;
+  font-weight: 500;
 }
 button:hover,
 a:hover {
@@ -48,7 +48,7 @@ button svg,
 .search svg {
   width: 18px;
   height: 18px;
-  stroke-width: 1.8;
+  stroke-width: var(--icon-stroke);
   flex: none;
 }
 .shell {

@@ -1,0 +1,119 @@
+/* Descendant controls inherit the active palette, including user overrides. */
+.shell.design-preview-shell[data-appearance] {
+  --preview-control-height:var(--control-size);
+  --preview-control-radius:var(--radius-pill);
+  --preview-control-padding:var(--space-md);
+  --preview-menu-radius:var(--radius-panel);
+  --choice-panel-radius:var(--radius-panel);
+  --choice-panel-shadow:var(--shadow-menu);
+  --placeholder:var(--muted);
+}
+body,button,input,select,textarea {font-family:var(--font-ui)}
+:where(.shell,.document-note-page) :is(h1,h2,h3) {font-family:var(--font-heading);font-weight:600}
+:where(.shell,.document-note-page) :is(code,pre,kbd) {font-family:var(--font-code)}
+.shell :is(.workspace-page-title,.settings-frame-header,.welcome) h1,
+.document-note-page h1 {font-size:var(--text-title);line-height:32px;font-weight:700}
+.shell :is(.workspace-page-body,.settings-content,.plugin-connect-dialog,.admin) h2 {
+  font-size:var(--text-section);line-height:1.45;
+}
+.shell :is(.settings-content,.plugin-directory-group,.first-use-steps,.approval-details,.notification-center,.operation-toast,.workspace-page-body) {
+  font-size:var(--text-body);line-height:1.5;
+}
+.shell :is(.setting-switch-copy,.plugin-card,.home-services,.drive-overview,.admin) small {
+  font-size:var(--text-caption);line-height:1.4;
+}
+.shell :is(button,summary) > svg.lucide {stroke-width:var(--icon-stroke)}
+.shell :is(.ui-round,button.icon,.preview-close-button,.workspace-close,.workspace-edit,.drive-overview-pin) {
+  border-radius:var(--radius-circle);
+}
+.shell :is(.ui-round,.preview-close-button,.workspace-close,.workspace-edit,button.icon) > svg {
+  width:var(--icon-size);height:var(--icon-size);
+}
+.shell .ux-body .ui-round,.shell .ui-round {
+  width:var(--control-size);height:var(--control-size);min-width:var(--control-size);
+}
+.shell :is(.primary,.ui-button,.chatgpt-connect,.plugin-connect-primary,.theme-switch,.approval-masthead-actions button,.connection-actions a,.space-tools>button,dialog footer>button) {
+  min-height:var(--control-size);border-radius:var(--radius-pill);
+  font-size:var(--text-body);gap:var(--control-gap);padding-inline:var(--space-lg);
+}
+.shell :is(.ui-button,.primary,.chatgpt-connect) {font-weight:600}
+.shell .ui-button.danger {color:var(--danger)}
+.shell :is(input[type=search],.icon-search-field,.search:has(input[type=search]),.plugin-search) {
+  border-radius:var(--radius-pill);
+}
+.shell input[type=search]:not(:where(.icon-search-field,.search,.plugin-search) input) {
+  min-height:var(--control-size);padding-inline:var(--space-md);
+}
+.shell .ui-actions {display:inline-flex;align-items:stretch;flex-wrap:wrap;gap:var(--control-gap)}
+.shell .ui-actions[data-joined] {gap:0;overflow:hidden;border-radius:var(--radius-pill);border:1px solid var(--line);flex-wrap:nowrap}
+.shell .ui-actions[data-joined]>button {border:0;border-radius:0;min-height:calc(var(--control-size) - 2px)}
+.shell .ui-actions[data-joined]>button+button {border-inline-start:1px solid var(--line)}
+.shell .ui-actions[data-joined]>button:focus-visible {outline-offset:-3px}
+.shell details>summary {cursor:pointer}
+.shell :is(.mcp-help,.ui-disclosure)>summary {padding:var(--space-md) var(--space-sm);border-radius:var(--radius-item)}
+.shell :is(.mcp-help,.ui-disclosure)>summary:hover {background:var(--hover)}
+.shell :is(.connection-howto,.mcp-help,.settings-content,.plugin-connect-dialog,.public-document) p a,
+.document-note-page a,.shell .ui-link {color:var(--accent);text-underline-offset:.22em}
+.shell :is(.public-document,.plugin-connect-dialog,.settings-content) a:hover,.document-note-page a:hover {text-decoration:underline}
+progress {accent-color:var(--accent);border-radius:var(--radius-pill);overflow:hidden}
+progress[value]::-webkit-progress-bar {background:var(--hover)}
+progress[value]::-webkit-progress-value {background:var(--accent);border-radius:inherit}
+.content-skeleton .skeleton-item {border-radius:var(--radius-item)}
+.shell :is(.plugin-card,.getting-started,.mcp-card,.drive-overview-list,.home-assistant,.plugin-connection-row) {
+  border-radius:var(--radius-card);box-shadow:var(--shadow-card);
+}
+.shell :is(.account-popover,.ux-float,.choice-menu,.notification-popover,.plugin-card-menu-items,.drive-connection-panel) {
+  background:var(--raised);color:var(--ink);border-radius:var(--radius-panel);box-shadow:var(--shadow-menu);
+}
+.shell :is(dialog:not(.preview),.operation-toast[data-visible]) {
+  color:var(--ink);background:var(--raised);border:1px solid var(--line);border-radius:var(--radius-card);box-shadow:var(--shadow-float);
+}
+.shell dialog:not(.preview)::backdrop {background:#0008}
+.drive-action-tip {background:var(--raised);color:var(--ink);border:1px solid var(--control-line);box-shadow:var(--shadow-menu);border-radius:var(--radius-item);font:500 var(--text-caption)/1.4 var(--font-ui);padding:6px var(--space-sm)}
+.shell :is(.admin,.settings-content,.workspace-page-body,dialog,.approval-details) p[role=alert],
+.document-note-page p[role=alert] {
+  background:var(--surface-tint-error);color:var(--danger);
+  padding:var(--space-md);border-inline-start:3px solid currentColor;border-radius:var(--radius-item);overflow-wrap:anywhere;
+}
+.shell .setting-switch-track {border-radius:var(--radius-pill)}
+.shell .setting-switch > input:checked + .setting-switch-track {background:var(--accent);border-color:var(--accent)}
+.shell :is(.plugin-directory-empty,.empty-state,.empty-folder) {padding:var(--space-panel);color:var(--muted);text-align:center}
+.document-note-page {background:var(--canvas);color:var(--ink);min-height:100dvh}
+body:has(.document-note-page[data-appearance=night]) {color-scheme:dark;background:var(--canvas)}
+@media(prefers-reduced-motion:reduce){
+  .shell :is(.content-skeleton *,.operation-toast,.setting-switch-track) {transition:none;animation:none}
+}
+
+.shell .ui-button:disabled,.shell button:disabled {cursor:default}
+.shell :is(.approval-masthead-actions,.public-header-actions) .theme-switch:has(span) {gap:var(--space-sm)}
+@media(max-width:550px) {
+  .shell :is(.approval-masthead-actions,.public-header-actions) .theme-switch {
+    height:var(--control-size);width:var(--control-size);padding:0;border-radius:var(--radius-circle);
+  }
+  .shell .approval-masthead-actions button:not(.theme-switch) {padding-inline:var(--space-sm)}
+  .shell .approval-masthead-actions {gap:var(--space-xs)}
+  .approval-shell .drive-masthead {height:auto;min-height:52px;flex-wrap:wrap;row-gap:var(--space-xs)}
+}
+
+.shell .operation-toast[data-tone=success] {--tone:var(--success);--surface-tint:var(--surface-tint-success)}
+.shell .operation-toast[data-tone=info] {--tone:var(--info);--surface-tint:var(--surface-tint-info)}
+.shell .operation-toast[data-tone=warning],.shell .member-count-badge {--tone:var(--warning);--surface-tint:var(--surface-tint-warning)}
+.shell .operation-toast[data-tone=error] {--tone:var(--danger);--surface-tint:var(--surface-tint-error)}
+.shell .operation-toast[data-visible][data-tone],.shell .member-count-badge {
+  background:var(--surface-tint);color:var(--tone);
+  border-color:color-mix(in srgb,var(--tone) 35%,var(--surface-tint));
+}
+.operation-toast>svg {flex:none}
+.shell .operation-toast[data-tone] [role=status] {color:var(--ink)}
+.shell :is(button,select,input,summary,textarea):focus-visible {
+  outline:var(--focus-width) solid var(--focus-ring);
+}
+.shell :is(button,input,select,textarea):disabled {opacity:var(--disabled-opacity);cursor:default}
+.shell :is(.ui-button,.ui-round,select,input[type=search],.icon-search-field):hover:not(:disabled) {border-color:var(--control-line)}
+.shell :is(.ui-button,.ui-round,select,.segmented-control button):enabled:active {background:var(--active);color:var(--ink)}
+.shell :is(button.primary,button.plugin-connect-primary):enabled:hover {background:var(--accent-hover);color:var(--on-accent)}
+.shell :is(button.primary,button.plugin-connect-primary):enabled:active {background:var(--accent-pressed);color:var(--on-accent)}
+.shell :is(input,select,textarea,button,[role=group]):is([aria-invalid=true],:user-invalid),
+.shell .icon-search-field:has(input[aria-invalid=true]) {
+  border-color:var(--danger);box-shadow:0 0 0 1px var(--danger);
+}

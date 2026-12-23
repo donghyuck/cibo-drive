@@ -4,17 +4,16 @@
 .shell .ui-round:hover:enabled {background:var(--hover)}
 .ui-progress {width:100%;accent-color:var(--accent)}
 .home-services {margin:20px 0;--highlight:var(--accent)}
-.shell[data-appearance=night] .home-services {--highlight:#94dfcb}
 .home-providers {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:16px 0}
 .shell .home-providers button,.home-assistant {
-  padding:20px;display:flex;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:16px;color:var(--ink);
+  padding:var(--space-panel);display:flex;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card);color:var(--ink);
 }
 .shell .home-providers button {align-items:flex-start;flex-direction:column;text-align:start;white-space:normal;font-size:16px}
 .shell .home-providers button:hover {background:var(--hover);border-color:var(--highlight)}
 .home-providers span,.shell .ui-link,.ui-disclosure summary {display:flex;align-items:center;gap:8px}
 .home-providers span,.home-providers button>svg,.home-assistant>svg {color:var(--highlight);flex:none}
-.home-providers span {margin-top:auto;padding-top:8px;font-size:14px}
-.home-services small,.home-services p {font-size:14px;color:var(--muted);line-height:1.6;margin:0}
+.home-providers span {margin-top:auto;padding-top:8px;font-size:var(--text-body)}
+.home-services small,.home-services p {font-size:var(--text-body);color:var(--muted);line-height:1.6;margin:0}
 .home-assistant {align-items:center;gap:16px;background:color-mix(in srgb,var(--highlight) 7%,var(--surface))}
 .home-assistant button {margin-inline-start:auto;white-space:nowrap}
 .ui-disclosure summary {cursor:pointer;justify-content:space-between;padding:14px 4px;list-style:none}
@@ -25,7 +24,7 @@
 .home-tools {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .drive-overview-groups.home-grid {grid-template-columns:1fr}
 .home-grid .drive-overview-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px;background:none;border:0}
-.home-grid .drive-overview-list li {border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.home-grid .drive-overview-list li {border:1px solid var(--line);border-radius:var(--radius-panel);background:var(--surface)}
 @media(max-width:760px){
   .home-providers {grid-template-columns:1fr;gap:10px}
   .shell .home-providers button {display:grid;grid-template-columns:auto 1fr;gap:4px 14px;padding:14px}
@@ -36,26 +35,19 @@
   .shell .ux-body .ui-round {width:40px;height:40px}
 }
 .shell .ux-home .ux-findbar .icon-search-field,
-.shell .home-services button,.shell .drive-overview header button {border-radius:999px}
-.shell .home-services .home-providers button {border-radius:16px}
+.shell .home-services button,.shell .drive-overview header button {border-radius:var(--radius-pill)}
+.shell .home-services .home-providers button {border-radius:var(--radius-card)}
 .shell .home-services .home-assistant button {background:var(--highlight);color:var(--on-accent);padding:8px 16px}
-.shell[data-appearance=night] .home-services .home-assistant button {color:#102822}
 .shell .home-services .home-assistant button:hover {filter:brightness(.92)}
 .shell .home-services strong,.shell .ui-disclosure summary {color:var(--ink)}
-.shell .home-tools .home-layout {border-radius:999px;overflow:hidden}
+.shell .home-tools .home-layout {border-radius:var(--radius-pill);overflow:hidden}
 .shell .home-tools .home-layout button {border-radius:0}
 .shell .home-tools .home-layout button[aria-pressed=true] {color:var(--ink);background:var(--active)}
 .shell .home-tools .home-layout button:focus-visible {outline-offset:-3px}
 .shell .ui-round:focus-visible,.shell .home-services :focus-visible {outline:2px solid var(--focus-ring);outline-offset:2px}
 .shell .ux-home .ux-body .drive-overview-groups header>button,
-.shell .ux-home .ux-body .ux-findbar>button {border-radius:999px}
-.shell .ux-body .home-services .home-assistant button {border-radius:999px}
+.shell .ux-home .ux-body .ux-findbar>button {border-radius:var(--radius-pill)}
+.shell .ux-body .home-services .home-assistant button {border-radius:var(--radius-pill)}
 .shell .home-services .home-providers button:focus-visible {outline-color:var(--highlight)}
-.ux-home:has(.drive-overview) {
-  --home-text:Inter,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
-  --home-heading:"Inter Tight",var(--home-text);
-}
-.ux-home:has(.drive-overview) :is(h1,h2,h3) {font-family:var(--home-heading);font-weight:600}
-.ux-home:has(.drive-overview) :is(button,select,p,summary,small,.ui-link) {font-family:var(--home-text)}
 .home-services :is(p,small) {font-weight:400}
 .home-services strong {font-weight:600}

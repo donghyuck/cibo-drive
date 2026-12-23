@@ -11,7 +11,7 @@
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--field);
 
   > button {
@@ -24,7 +24,7 @@
     min-inline-size: var(--segment-min-width);
     inline-size: auto;
     height: auto;
-    min-block-size: 34px;
+    min-block-size: calc(var(--control-size) - 2px);
     margin: 0;
     padding: 3px var(--segment-padding);
     border: 0;
@@ -62,12 +62,12 @@
     outline-offset: -3px;
   }
   &.segmented-control-icons {
-    --segment-min-width: 34px;
+    --segment-min-width: calc(var(--control-size) - 2px);
     --segment-padding: 0;
   }
   &.segmented-control-icons svg {
-    inline-size: 16px;
-    block-size: 16px;
+    inline-size: var(--icon-size);
+    block-size: var(--icon-size);
   }
   &[role=tablist] > button::after { content: none; }
 }

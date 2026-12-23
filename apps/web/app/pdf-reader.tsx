@@ -1,3 +1,4 @@
+import {SearchInput} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {createPortal} from 'react-dom';
 import {ReaderSearchMenu} from './reader-search-menu';
@@ -334,8 +335,7 @@ export function PdfReader({
             void search();
           }}
         >
-          <input className="plain-search-input"
-            type="search"
+          <SearchInput className="plain-search-input"
             aria-label={localizedUi("ui.search-pdf-document")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}

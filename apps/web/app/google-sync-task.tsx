@@ -1,3 +1,4 @@
+import {Progress} from './ui-controls';
 import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, CheckCircle2, AlertTriangle, X } from 'lucide-react';
@@ -200,7 +201,7 @@ export function GoogleProgress({
           {completed} / {total} · {Math.floor((100 * completed) / total)}%
         </span>
       </div>
-      <progress aria-label={localizedUi("ui.sync-progress")} value={completed} max={total} />
+      <Progress label={localizedUi("ui.sync-progress")} value={completed} max={total} />
       <div className="svn-mini-step">
         <span>{failed ? localizedUi("ui.review-needed-2") + failed + localizedUi("ui.items-2") : localizedUi("ui.syncing")}</span>
         <span title={current?.path}>

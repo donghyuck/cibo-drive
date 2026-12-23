@@ -1,0 +1,82 @@
+/* Shared by the application and standalone document viewer. */
+:root {
+  --font-ui: Inter, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --font-heading: "Inter Tight", var(--font-ui);
+  --font-code: "JetBrains Mono", ui-monospace, monospace;
+  --text-title: 24px;
+  --text-section: 18px;
+  --text-body: 14px;
+  --text-caption: 13px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-panel: 20px;
+  --radius-item: 6px;
+  --radius-panel: 12px;
+  --radius-card: 16px;
+  --radius-pill: 999px;
+  --radius-circle: 50%;
+  --control-size: 36px;
+  --control-gap: var(--space-sm);
+  --icon-size: 18px;
+  --icon-stroke: 1.7;
+}
+:root, .shell.design-preview-shell[data-appearance], .document-note-page, .shared-document {
+  --bg-canvas: light-dark(#f5f6f7,#101112);
+  --bg-surface: light-dark(#ffffff,#191b1d);
+  --bg-elevated: light-dark(#ffffff,#232629);
+  --bg-input: light-dark(#f4f6f7,#111315);
+  --text-primary: light-dark(#202426,#f1f3f4);
+  --text-secondary: light-dark(#58646c,#abb4ba);
+  --border-default: light-dark(#d8dfe2,#343a3f);
+  --border-control: light-dark(#79878f,#76838b);
+  --bg-hover: light-dark(#e6ecee,#30383c);
+  --bg-selected: light-dark(#d7eff3,#183b43);
+  --accent-primary: light-dark(#006c7c,#69d8eb);
+  --text-on-accent: light-dark(#ffffff,#101112);
+  --accent-hovered: light-dark(#005864,#94e7f3);
+  --status-success: light-dark(#227337,#78db86);
+  --status-info: light-dark(#225f9d,#9fcaff);
+  --status-warning: light-dark(#885600,#f4c273);
+  --status-error: light-dark(#af3038,#ff9999);
+  --canvas: var(--bg-canvas);
+  --surface: var(--bg-surface);
+  --raised: var(--bg-elevated);
+  --field: var(--bg-input);
+  --ink: var(--text-primary);
+  --muted: var(--text-secondary);
+  --line: var(--border-default);
+  --control-line: var(--border-control);
+  --hover: var(--bg-hover);
+  --active: var(--bg-selected);
+  --accent: var(--accent-primary);
+  --on-accent: var(--text-on-accent);
+  --accent-hover: var(--accent-hovered);
+  --success: var(--status-success);
+  --info: var(--status-info);
+  --warning: var(--status-warning);
+  --danger: var(--status-error);
+  --accent-pressed: light-dark(#004855,#4dc2d7);
+  --surface-tint-success: light-dark(#eaf6ef,color-mix(in srgb,var(--success) 14%,var(--surface)));
+  --surface-tint-info: light-dark(#eaf2ff,color-mix(in srgb,var(--info) 14%,var(--surface)));
+  --surface-tint-warning: light-dark(#fff4d9,color-mix(in srgb,var(--warning) 14%,var(--surface)));
+  --surface-tint-error: light-dark(#ffedef,color-mix(in srgb,var(--danger) 14%,var(--surface)));
+  --disabled-opacity: .55;
+  --focus-width: 2px;
+  --focus-ring: var(--accent);
+  --shadow-card: 0 2px 6px light-dark(#14222b08,#0002);
+  --shadow-menu: 0 5px 18px light-dark(#14222b1c,#0005);
+  --shadow-float: 0 10px 30px light-dark(#14222b26,#0006);
+}
+[data-appearance=night] {color-scheme:dark}
+[data-appearance=day] {color-scheme:light}
+@media(max-width:720px), (pointer:coarse) {
+  :root {
+    --control-size:44px;
+    --control-gap:10px;
+    --icon-size:20px;
+    --space-panel:16px;
+    --text-title:24px;
+  }
+}

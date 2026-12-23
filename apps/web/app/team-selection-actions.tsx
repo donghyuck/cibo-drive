@@ -1,3 +1,4 @@
+import {ButtonGroup, Dropdown} from './ui-controls';
 import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
 import {MailDialog} from './mail-approval';
 import {SvnFileCommit} from './svn-commit';
@@ -46,7 +47,7 @@ export function TeamSelectionActions({items,share,writable,reprocess,clear,open,
     }catch(error){throw Error(completed+'개 이동 완료 · '+(error as Error).message)}
     finally{await refresh()}
   }
-  return <><div className="td-selection" role="group" aria-label={localizedUi("ui.selected-item-actions")}>
+  return <><ButtonGroup className="td-selection" label={localizedUi("ui.selected-item-actions")}>
     <button disabled={busy} onClick={clear}><X size={15}/>{items.length}<LocalizedUiText id="ui.items-clear-selection" englishLeadingSpace/></button>
     {single && <button onClick={()=>open(single)}><Eye size={15}/>{single.folder?localizedUi("ui.open-folder-2"):localizedUi("ui.preview")}</button>}
     <LabelButton items={items}/>
@@ -64,9 +65,9 @@ export function TeamSelectionActions({items,share,writable,reprocess,clear,open,
     {files && writable && sameRoot && <button disabled={busy} aria-expanded={!!places} onClick={()=>void run(destinations)}><FolderInput size={15}/><LocalizedUiText id="ui.move"/></button>}
     {files && reprocess && <button disabled={busy || items.length>30} onClick={()=>void run(()=>reprocess(items.map(i=>i.id)))}><RefreshCw size={15}/><LocalizedUiText id="ui.re-extract-document-information-and-keywords"/></button>}
     {places && <form onSubmit={e=>{e.preventDefault();void run(move)}}>
-      <select aria-label={localizedUi("ui.destination-folder")} value={target} onChange={e=>setTarget(e.target.value)}><option value=""><LocalizedUiText id="ui.select-destination-folder"/></option>{places.map(p=><option key={p.id} value={p.id}>{p.path.join(' / ')}</option>)}</select>
+      <Dropdown aria-label={localizedUi("ui.destination-folder")} value={target} onChange={e=>setTarget(e.target.value)}><option value=""><LocalizedUiText id="ui.select-destination-folder"/></option>{places.map(p=><option key={p.id} value={p.id}>{p.path.join(' / ')}</option>)}</Dropdown>
       <button disabled={!target || busy}><LocalizedUiText id="ui.move-here"/></button>
     </form>}
-  </div>
+  </ButtonGroup>
   {senders.length>0&&<MailDialog connection={senders[0]} senders={senders} initialFiles={items.map(({id,name,size})=>({id,name,size:size??null,folder:false}))} close={()=>setSenders([])}/>}</>;
 }

@@ -1,7 +1,8 @@
+'use client';
 import {useEffect,useId} from 'react';
 
 // Attach to the active surface, including its native dialogs and top-layer menus.
-export function DriveTooltips({team,home=false}:{team:boolean;home?:boolean}){
+export function DriveTooltips(){
   const id=useId();
   useEffect(()=>{
     let active:HTMLElement|null=null,tip:HTMLElement|null=null,timer:number|undefined;
@@ -16,8 +17,9 @@ export function DriveTooltips({team,home=false}:{team:boolean;home?:boolean}){
     function target(node:EventTarget|null){
       if(!(node instanceof Element) || node.closest('.keyword-explorer'))return null;
       const el=node.closest<HTMLElement>('button,summary,a[download],a[target="_blank"],[role="option"]');
-      if(home) return el?.matches('[data-tooltip]') ? el : null;
-      return el && (el.closest('.workspace-reader,.td-quick-preview') || team && el.closest('.workspace,.td-connection-popup'))?el:null;
+      if (!el || el.closest('details[open] > summary')) return null;
+      if (el.dataset.tooltip || el.closest('.workspace-reader,.td-quick-preview,.workspace,.td-connection-popup')) return el;
+      return el.matches('button[aria-label]') && !el.innerText.trim() ? el : null;
     }
     function show(el:HTMLElement|null){
       if(el===active)return;
@@ -28,12 +30,13 @@ export function DriveTooltips({team,home=false}:{team:boolean;home?:boolean}){
       timer=window.setTimeout(()=>{
         if(!el.isConnected || !el.getClientRects().length){hide();return}
         tip=document.createElement('div');tip.id=id;tip.className='drive-action-tip';tip.role='tooltip';tip.textContent=text;
+        tip.dataset.appearance=el.closest<HTMLElement>('[data-appearance]')?.dataset.appearance ?? 'day';
         (el.closest(':popover-open,dialog[open]')||document.body).appendChild(tip);
         const r=el.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight;
         tip.style.left=Math.max(6,Math.min(innerWidth-w-6,r.left+(r.width-w)/2))+'px';
         tip.style.top=(r.bottom+h+10<innerHeight?r.bottom+6:Math.max(4,r.top-h-6))+'px';
         el.setAttribute('aria-describedby',[el.getAttribute('aria-describedby'),id].filter(Boolean).join(' '));
-      },350);
+      },400);
     }
     const enter=(e:Event)=>{if(e.type==='pointerover' && !target(e.target) && active===document.activeElement)return;show(target(e.target))};
     const leave=(e:MouseEvent|FocusEvent)=>{if(target(e.target)===active && target(e.relatedTarget)!==active && !(e.type==='pointerout' && active===document.activeElement))hide()};
@@ -46,6 +49,6 @@ export function DriveTooltips({team,home=false}:{team:boolean;home?:boolean}){
       document.removeEventListener('focusin',enter);document.removeEventListener('focusout',leave);
       document.removeEventListener('pointerdown',hide,true);document.removeEventListener('keydown',escape,true);
       window.removeEventListener('resize',hide);};
-  },[id,team,home]);
+  },[id]);
   return null;
 }

@@ -1,3 +1,7 @@
+try {
+  const theme = localStorage.getItem('cibo.appearance');
+  if (theme === 'night' || theme === 'day') document.documentElement.dataset.appearance = theme;
+} catch {}
 const main = document.querySelector('main');
 const form = document.querySelector('form');
 const statusLine = document.querySelector('#status');

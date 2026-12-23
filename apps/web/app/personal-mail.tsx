@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {MailDialog} from './mail-approval';
 import { OperationNoticeContext } from './operation-toast';
@@ -281,7 +282,7 @@ export function PersonalMail({
                   });
                 }}/>
               <div className="plugin-agent">
-                <label><LocalizedUiText id="ui.send-directly-after-chat-approval"/><select value={connection.chatSendTokenId??''}
+                <label><LocalizedUiText id="ui.send-directly-after-chat-approval"/><Dropdown value={connection.chatSendTokenId??''}
                     disabled={busy||!connection.sendEnabled||!connection.mcpEnabled||!sending[connection.provider]}
                     onChange={e=>{
                       const tokenId=e.target.value||null;
@@ -294,7 +295,7 @@ export function PersonalMail({
                     <option value=""><LocalizedUiText id="ui.approve-on-the-web"/></option>
                     {chatConnections.map(c=><option key={c.id} value={c.id}>{c.name} · {new Date(c.issued_at).toLocaleString(language)}</option>)}
                     {connection.chatSendTokenId&&!chatConnections.some(c=>c.id===connection.chatSendTokenId)&&<option value={connection.chatSendTokenId}><LocalizedUiText id="ui.previous-connection"/></option>}
-                  </select>
+                  </Dropdown>
                 </label>
                 <p><LocalizedUiText id="ui.delegate-actual-sending-to-the-selected"/></p>
               </div>

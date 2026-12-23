@@ -1,3 +1,4 @@
+import {Progress} from './ui-controls';
 import { useDriveLocale, useDriveLocale as useUiLocale } from './drive-language';
 export type StorageCapacity = { usedBytes: number; totalBytes?: number };
 
@@ -24,7 +25,7 @@ export function StorageUsage({ capacity, scope, english = false }: {
         <strong>{english ? 'Used' : localizedUi("ui.used-3")} {formatStorageBytes(capacity.usedBytes)}</strong>
         <span>{english ? 'Total' : localizedUi("ui.total")} {total === undefined ? (english ? 'Unavailable' : localizedUi("ui.unavailable")) : formatStorageBytes(total)}</span>
       </div>
-      {total !== undefined && total > 0 && <progress className="storage-usage-meter" aria-label={english ? 'Storage used' : localizedUi("ui.storage-used")} max={total} value={Math.min(capacity.usedBytes, total)} />}
+      {total !== undefined && total > 0 && <Progress className="storage-usage-meter" label={english ? 'Storage used' : localizedUi("ui.storage-used")} max={total} value={Math.min(capacity.usedBytes, total)} />}
     </> : <small>{english ? 'Capacity information unavailable' : localizedUi("ui.capacity-information-unavailable")}</small>}
   </div>;
 }

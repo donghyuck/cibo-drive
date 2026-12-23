@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import { LoadingImage } from './loading-image';
 import knowledgeWelcome from './search-cibo.webp';
@@ -247,15 +248,15 @@ export function EvidenceSearch({
           <div className="composer-controls">
             <div className="evidence-filter-triggers">
                {designPreview && <details className="ux-scope"><summary><LocalizedUiText id="ui.search-scope"/> {scopeLabel} <ChevronDown size={13}/></summary><div>{scopeFolder && <label><input type="checkbox" checked={scopeIds.includes(scopeFolder.id)} onChange={e=>setScopeIds(e.target.checked?[...scopeIds,scopeFolder.id]:scopeIds.filter(id=>id!==scopeFolder.id))}/>{scopeFolder.name} <LocalizedUiText id="ui.folder"/></label>}{[false,true].map(personal=><section key={String(personal)}><strong>{personal?localizedUi("ui.personal-storage"):localizedUi("ui.team-storage")}</strong>{locations().filter(r=>r.personal===personal).map(r=><label key={r.id}><input type="checkbox" checked={scopeIds.includes(r.id)} onChange={e=>setScopeIds(e.target.checked?[...scopeIds,r.id]:scopeIds.filter(id=>id!==r.id))}/>{r.name}</label>)}</section>)}<button type="button" onClick={e=>e.currentTarget.closest('details')?.removeAttribute('open')}><LocalizedUiText id="ui.done"/></button></div></details>}
-              {!designPreview && roots.length > 1 && <select aria-label={label('검색 저장소','Search storage')} value={rootId}
+              {!designPreview && roots.length > 1 && <Dropdown aria-label={label('검색 저장소','Search storage')} value={rootId}
                 onChange={e => setRootId(e.target.value)}>
                 <option value="">{label('모든 저장소','All storage roots')}</option>
                 {roots.map(root => <option key={root.id} value={root.id}>{root.name}</option>)}
-              </select>}
+              </Dropdown>}
               {designPreview && <button type="button" className="evidence-filter-toggle" aria-expanded={advanced} onClick={()=>{setAdvanced(!advanced);setKeywordsOpen(false);}}><LocalizedUiText id="ui.search-options"/></button>}
-              {designPreview && advanced && selectedLocations.some(location=>location.personal) && <label className="evidence-demo-mode"><LocalizedUiText id="ui.onedrive-response-demo"/><select value={demo} onChange={event=>setDemo(event.target.value as typeof demo)}>
+              {designPreview && advanced && selectedLocations.some(location=>location.personal) && <label className="evidence-demo-mode"><LocalizedUiText id="ui.onedrive-response-demo"/><Dropdown value={demo} onChange={event=>setDemo(event.target.value as typeof demo)}>
                   <option value="normal"><LocalizedUiText id="ui.normal"/></option><option value="slow"><LocalizedUiText id="ui.delayed"/></option><option value="fail"><LocalizedUiText id="ui.failed"/></option>
-                </select>
+                </Dropdown>
               </label>}
               {(!designPreview || advanced) && <>              <button type="button" className="evidence-filter-toggle" aria-pressed={compare}
                 onClick={() => setCompare(value => !value)}>{label('문서 비교','Compare documents')}</button>

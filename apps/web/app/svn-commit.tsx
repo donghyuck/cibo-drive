@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import { useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from './drive-language';
 import { SyncMeter } from './svn-progress';
 import { useSyncTask } from './svn-sync-task';
@@ -883,7 +884,7 @@ function ReviewDialog({ m }: { m: Model }) {
               <strong>{label('드라이브 → SVN', 'Drive → SVN')}</strong>
               <label>
                 {label('내 계정', 'Account')}
-                <select
+                <Dropdown
                   value={m.account}
                   disabled={busy || !!review || m.loading}
                   onChange={(e) => m.chooseAccount(e.target.value)}
@@ -893,7 +894,7 @@ function ReviewDialog({ m }: { m: Model }) {
                       {a.username}
                     </option>
                   ))}
-                </select>
+                </Dropdown>
               </label>
               <input
                 type="text"
