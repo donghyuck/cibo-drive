@@ -304,6 +304,8 @@ export default function Drive() {
   const [connectionNotice, setConnectionNotice] = useState<'connected' | 'connected-write' | 'renewed' | 'denied' | 'failed' | null>(null);
   const [personalSettings,setPersonalSettings]=useState<{id?:string;category?:import('./plugin-directory').PluginCategory;request:number}>();
   function browseServices(category:import('./plugin-directory').PluginCategory) {
+    setConnectionNotice(null);
+    setGoogleNotice(false);
     setPersonalSettings({category,request:Date.now()});
     setOpenPersonalRoot(undefined);
     setWorkspace('plugins');
@@ -688,7 +690,7 @@ export default function Drive() {
             <ContentSkeleton layout={pendingStorage?.layout} label={label('저장소를 여는 중…','Opening storage…')}/>
           </section>}
           <div className="drive-view" hidden={!!settingsPanel || rootLoading}>
-            {showDriveHome && <DriveHome team={canSearch} openAgent={()=>setSettings('mcp')} openPlugins={browseServices} key={user.id+':'+user.space_id} writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else setWorkspace('plugins');}} roots={roots} personalRoots={personalHomeRoots} guide={!designPreview && <GettingStarted key={user.id} accountId={user.id} eligible={user.onboarding_pending===true} hasTeam={canSearch} openTeam={canSearch&&roots.length?()=>openHomeLocation(roots[0].id):undefined} openAgent={()=>setSettings('mcp')} openPlugins={()=>{setOpenPersonalRoot(undefined);setWorkspace('plugins');setSettings(null);}}/>} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}
+            {showDriveHome && <DriveHome team={canSearch} openAgent={()=>setSettings('mcp')} openPlugins={browseServices} key={user.id+':'+user.space_id} writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else browseServices('storage');}} roots={roots} personalRoots={personalHomeRoots} guide={!designPreview && <GettingStarted key={user.id} accountId={user.id} eligible={user.onboarding_pending===true} hasTeam={canSearch} openTeam={canSearch&&roots.length?()=>openHomeLocation(roots[0].id):undefined} openAgent={()=>setSettings('mcp')} openPlugins={()=>browseServices('all')}/>} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}
               onOpenRecent={(file,trigger)=>{
                 recordRecentDocument(user.id+':'+user.space_id,{id:file.id,name:file.name,path:file.location,
                   size:file.size,registered_at:file.registered_at,hasThumbnail:file.hasThumbnail});
