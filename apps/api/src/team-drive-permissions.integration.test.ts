@@ -308,6 +308,28 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   }});
   assert.deepEqual((boundaries.structuredContent?.targets as typeof targets).map(t=>t.identity.status),
     ['no_filename_match','unscoped']);
+  const namedComparison=async(requiredTitle:string)=>{
+    const response=await mcp.callTool({name:'search_comparison_evidence',arguments:{
+      questions:['OCI 납품 기한','도서 검수 기한'],
+      hints:[{fileId:fileA.id},{requiredTitle}],fields:[{label:'검수 기한'}],
+    }});
+    assert.notEqual(response.isError,true);
+    return response.structuredContent as {missingEvidence:number[];targets:Array<{
+      status:string;results:Array<{fileId:string;text:string;previewUrl:string}>}>};
+  };
+  const named=await namedComparison('The AI Engineer’s Handbook');
+  assert.deepEqual(named.missingEvidence,[]);
+  assert.deepEqual(named.targets.map(target=>target.results[0].fileId),[fileA.id,fileB.id]);
+  assert.match(named.targets[1].results[0].text,/7일/);
+  assert.ok(named.targets[1].results[0].previewUrl.includes(fileB.id));
+  const absent=await namedComparison('The AI Engineer’s Handbook v10');
+  assert.equal(absent.targets[1].status,'title_not_found');
+  assert.deepEqual(absent.missingEvidence,[1]);
+  await setTitle(fileA.id,'AI Engineering',["The AI Engineer's Handbook: Second edition"]);
+  const ambiguous=await namedComparison('AI Engineers Handbook');
+  assert.equal(ambiguous.targets[1].status,'title_ambiguous');
+  assert.deepEqual(ambiguous.targets[1].results,[]);
+  await setTitle(fileA.id,'AI Engineering',['실무 인공지능 설계']);
   const books=await compareTitles();
   assert.equal(books[0].identity.status,'ambiguous_filename_match');
   assert.deepEqual(new Set(books[0].documents.map(d=>d.fileId)),new Set([fileA.id,fileB.id]));

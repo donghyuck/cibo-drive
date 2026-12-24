@@ -230,7 +230,7 @@ export async function searchPassages(
   // The extension is optional. Retain the existing float arrays and both
   // candidate stages, replacing only the cosine calculation when enabled.
   const nativeCosine = process.env.CIBO_PGVECTOR === 'true';
-  const spaceSearch = Boolean(nativeCosine && coarseVector && !fileId && !range);
+  const spaceSearch = Boolean(nativeCosine && coarseVector && !fileId && !range && !filters.candidateIds);
   // Only unscoped discovery with the calibrated model uses the evidence gate.
   const supportTerms =
     !fileId && !range && embeddings.model === 'text-embedding-3-small@1536'
@@ -248,6 +248,13 @@ export async function searchPassages(
     ? `SELECT nullif(1 - (${storedPrefix}::public.vector OPERATOR(public.<=>) ($14::real[])::public.vector), 'NaN'::float8) AS sim`
     : `SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$17::float8,0) AS sim
        FROM unnest(${storedPrefix},$14::real[]) AS v(x,y)`;
+  const coarseRank = `CASE WHEN $14::real[] IS NOT NULL AND p.total>$15 THEN
+            coalesce((
+              SELECT coalesce(0.7*sim + p.matches,sim) FROM (
+                ${prefixScore}
+              ) prefix
+            ), coalesce(p.matches,0)) + p.identifier_boost
+            END`;
   const fullScore = nativeCosine
     ? `SELECT nullif(1 - (i.emb_vctr::public.vector OPERATOR(public.<=>) ($2::real[])::public.vector), 'NaN'::float8) AS score`
     : `SELECT sum(x::float8*y)/nullif(sqrt(sum(x::float8*x))*$16::float8,0) AS score
@@ -325,13 +332,9 @@ export async function searchPassages(
           SELECT p.artcl_idntfr,p.cn_ver_no,p.artcl_nm,p.path,p.sctn_sn,p.passage,${supportTerms ? 'p.body' : 'NULL::text AS body'},p.matches,p.identifier_boost
           FROM lexical p JOIN ${coarseVector ? 'doc_sctn_prefix' : 'doc_sctn_idx'} i USING(artcl_idntfr,sctn_sn)
           WHERE ${coarseVector ? 'i.dims' : 'cardinality(i.emb_vctr)'}=cardinality($2::real[])
-          ORDER BY CASE WHEN $14::real[] IS NOT NULL AND p.total>$15 THEN
-            coalesce((
-              SELECT coalesce(0.7*sim + p.matches,sim) FROM (
-                ${prefixScore}
-              ) prefix
-            ), coalesce(p.matches,0)) + p.identifier_boost
-            END DESC NULLS LAST, p.artcl_idntfr, p.sctn_sn
+          ORDER BY ${filters.candidateIds && coarseVector
+            ? `row_number() OVER (PARTITION BY p.artcl_idntfr ORDER BY ${coarseRank} DESC NULLS LAST,p.sctn_sn)`
+            : `${coarseRank} DESC NULLS LAST`}, p.artcl_idntfr, p.sctn_sn
           LIMIT $15
         ), scored AS ${supportMaterialization} (
           SELECT p.*,sim.score
