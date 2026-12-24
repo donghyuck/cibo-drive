@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {titleKey,discoveryKey} from './title-match.js';
-import {describeComparisonEvidence,filenameRule,selectComparisonPassages} from './comparison-support.js';
+import {comparisonSources,describeComparisonEvidence,filenameRule,selectComparisonPassages} from './comparison-support.js';
 
 test('filename dates and versions require exact boundaries without ambiguous concatenation',()=>{
   const pattern=(hint:string)=>new RegExp((filenameRule(hint) as {pattern:string}).pattern,'iu');
@@ -58,4 +58,14 @@ test('comparison reranking favors actual field values and keeps distinct sources
   const fields=[{label:'WAS',aliases:[]}];
   assert.deepEqual(selectComparisonPassages(hits,fields,2).map(x=>x.previewUrl),['a2','b1']);
   assert.equal(selectComparisonPassages(hits,[],1)[0],hits[0]);
+});
+
+test('pairing reserves a shared top hit for the target with no alternative',()=>{
+  const hit=(fileId:string,rankScore:number)=>({fileId,rankScore,text:'source',previewUrl:'https://example.org/'+fileId});
+  const only={results:[hit('A',0.9)]};
+  assert.deepEqual(comparisonSources([{results:[hit('A',0.92),hit('B',0.88)]},only]),
+    {primaryResultIndexes:[1,0],missingEvidence:[]});
+  for(const fallback of [hit('C',0.1),{...hit('C',0.9),text:' '},{...hit('C',0.9),previewUrl:''}]){
+    assert.deepEqual(comparisonSources([only,{results:[hit('A',0.92),fallback]}]).missingEvidence,[1]);
+  }
 });
