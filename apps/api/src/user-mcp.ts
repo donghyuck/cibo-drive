@@ -1,4 +1,5 @@
-import {comparisonSources,selectComparisonPassages,comparisonFields,targetHint,resolveComparisonTarget,describeComparisonEvidence} from './comparison-support.js';
+import {asksQuantity,comparisonConcepts,evaluateBody,expansionTerms} from './comparison-concepts.js';
+import {comparisonSources,selectComparisonPassages,comparisonFields,targetHint,resolveComparisonTargets,describeComparisonEvidence} from './comparison-support.js';
 import { withRootAccess } from './root-access.js';
 import {transfers,uploadTicket,downloadTicket} from './mybox-transfer.js';
 import {mybox,browseBox,readBox,createBox} from './mybox.js';
@@ -28,7 +29,7 @@ import {createMcpFolder,prepareUpload,editEntry,writer} from './mcp-write.js';
 import {MiB,uploadLimit} from './upload-policy.js';
 import { accessDigest, oauthChallenge } from './mcp-oauth.js';
 import { epubSourceLabel } from './passages.js';
-import { groupPassages, searchPassages, tokenAccess, personalTokenAccess, previewLink } from './evidence-search.js';
+import { recallFilePassages, groupPassages, searchPassages, tokenAccess, personalTokenAccess, previewLink } from './evidence-search.js';
 import express from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { extname } from 'node:path';
@@ -858,11 +859,11 @@ function registerKnowledgeTools(
         }),
     );
   if (embeddings) server.registerTool('search_comparison_evidence', {
-    description: 'Use FIRST for comparisons, even for named books. Send two to four focused questions together. Put an explicitly requested title in hints[i].requiredTitle. Use filenameTerms for topic or date clues only. Supply focused questions, requested fields with literal aliases, and optional per-target filenameTerms based only on explicit project/date/model/document-type clues or previously verified fileId. Use original or translated title terms, including known aliases. Up to six ambiguous authorized candidates are compared by body evidence. Missing or broader matches use general retrieval. Never infer confirmed identity from an ambiguous title. primaryResultIndexes points into each target’s results. Null means no distinct supporting passage. Check missingEvidence before answering. Documents group passages by exact file ID and revision. Field coverage contains literal excerpts and result indexes; unmatched fields are not proof of document-wide absence. Verify every requested field, preserve values, units and conditions, cite its result previewUrl, and retrieve only missing evidence.',
+    description: 'Use FIRST for comparisons, even for named books. Send two to four focused questions together. Put an explicitly requested title in hints[i].requiredTitle. Use filenameTerms for topic or date clues only. Supply focused questions, requested fields with literal aliases, and optional per-target filenameTerms based only on explicit project/date/model/document-type clues or previously verified fileId. Use original or translated title terms, including known aliases. Up to six ambiguous authorized candidates are compared by body evidence. Missing or broader matches use general retrieval. Never infer confirmed identity from an ambiguous title. primaryResultIndexes points into each target’s results. Null means no distinct supporting passage. Weak targets are automatically searched once more inside this call. Check missingEvidence and weakEvidence before answering. Do not treat partial evidence as proof. Documents group passages by exact file ID and revision. Field coverage contains literal excerpts and result indexes; unmatched fields are not proof of document-wide absence. Verify every requested field, preserve values, units and conditions, cite its result previewUrl, and retrieve only missing evidence.',
     inputSchema: {
       questions: z.array(z.string().trim().min(1).max(2000)).min(2).max(4)
         .refine(questions => new Set(questions).size === questions.length, 'Use distinct focused questions'),
-      hints:z.array(targetHint.nullable()).min(2).max(4).optional().describe('One entry per question, null if filename identity is unknown'),
+      hints:z.array(targetHint.nullable()).min(2).max(4).optional().describe('One entry per question. Include target-specific concepts even if no filename is known. Use null for automatic concept extraction.'),
       fields:comparisonFields,
       limit: z.number().int().min(1).max(5).default(5),
     },
@@ -871,9 +872,12 @@ function registerKnowledgeTools(
     if(hints&&hints.length!==questions.length)throw new HttpError(400,'질문 수와 문서 식별 단서 수가 일치해야 합니다.');
     const trace = mcpTrace.getStore();
     if (trace) trace.tool = knowledge ? 'knowledge.search_comparison_evidence' : 'search_comparison_evidence';
-    const searches = await Promise.allSettled(questions.map((question,index) => {
+    const identities=await resolveComparisonTargets(db,space,tokenHash,hints??questions.map(()=>null));
+    const concepts=questions.map((question,index)=>comparisonConcepts(
+      question,fields,hints?.[index]?.filenameTerms ?? [],hints?.[index]?.concepts));
+    const lookup = (question:string,index:number,recallTerms?:string[]) => {
       const search = async()=>{
-        const identity=await resolveComparisonTarget(db,space,tokenHash,hints?.[index]??undefined);
+        const identity=identities[index];
         if(identity.status==='title_ambiguous'||identity.status==='title_not_found')
           return {index,status:identity.status,identity,results:[],...describeComparisonEvidence([],fields)};
         const candidates=identity.status==='ambiguous_filename_match' && !identity.moreCandidates
@@ -881,15 +885,18 @@ function registerKnowledgeTools(
         // Without a title hint, rerank a bounded pool of authorized body hits.
         // A verified file ID or revision always remains a single-file search.
         const rerank=!!candidates || !identity.fileId || fields.length>0;
-        const hits=await searchPassages(db,embeddings,origin,space,{kind:'mcp',hash:tokenHash},
-          question,rerank ? 12 : limit,identity.fileId,undefined,
-          {candidateIds:candidates?.map(item=>item.fileId)});
+        const hits=recallTerms && identity.fileId
+          ? await recallFilePassages(db,origin,space,tokenHash,identity.fileId,embeddings.model,recallTerms,asksQuantity(question))
+          : await searchPassages(db,embeddings,origin,space,{kind:'mcp',hash:tokenHash},
+          question,recallTerms ? 32 : rerank ? 12 : limit,identity.fileId,undefined,
+          {candidateIds:candidates?.map(item=>item.fileId)},undefined,{recallTerms});
         if(candidates && hits.results.some(hit=>!candidates.some(item=>
           item.fileId===hit.fileId && item.revision===hit.revision)))
           return {index,status:'revision_changed',identity,results:[],...describeComparisonEvidence([],fields)};
-        const found=rerank
-          ? groupPassages(selectComparisonPassages(hits.results,fields,limit,question))
-          : hits;
+        const {bonuses}=evaluateBody(hits.results,concepts[index],question);
+        const ordered=selectComparisonPassages(hits.results,fields,limit,question,bonuses);
+        // Keep the original citation, vector score and passage metadata intact.
+        const found=groupPassages(ordered);
         // When identity was resolved from metadata, a concurrent edit must not
         // be silently substituted for the revision selected at discovery time.
         if(identity.expectedRevision!==undefined&&found.results.some(hit=>hit.revision!==identity.expectedRevision))
@@ -899,11 +906,32 @@ function registerKnowledgeTools(
       if (!trace) return search();
       const branch:NonNullable<ReturnType<typeof mcpTrace.getStore>> = {start:performance.now(),stages:{}};
       return mcpTrace.run(branch, search).finally(() => {
-        (trace.parallel ??= []).push({index,ms:performance.now()-branch.start,stages:branch.stages,vectorCache:branch.vectorCache});
+        (trace.parallel ??= []).push({index,expanded:!!recallTerms,ms:performance.now()-branch.start,stages:branch.stages,vectorCache:branch.vectorCache});
       });
-    }));
-    const targets = searches.map((search,index) => search.status === 'fulfilled'
+    };
+    const searches=await Promise.allSettled(questions.map((q,i)=>lookup(q,i)));
+    const targets=searches.map((search,index)=>search.status==='fulfilled'
       ? search.value : {index,status:'failed',results:[]});
+    const first=comparisonSources(targets);
+    const expanded:number[]=[];
+    const weakEvidence:number[]=[];
+    await Promise.all(targets.map(async (target,index)=>{
+      if(target.status!=='ok')return;
+      const check=evaluateBody(target.results,concepts[index],questions[index]);
+      // A pinned document cannot be replaced to resolve a duplicate pair.
+      if(check.sufficient && (identities[index].fileId || !first.missingEvidence.includes(index)))return;
+      const terms=expansionTerms(concepts[index],check.missing);
+      if(!terms.length){if(!check.sufficient) weakEvidence.push(index);return;}
+      expanded.push(index);
+      try {
+        const extra=await lookup(questions[index],index,terms);
+        targets[index]=extra;
+        if(extra.status==='ok' && !evaluateBody(extra.results,concepts[index],questions[index]).sufficient)
+          weakEvidence.push(index);
+      } catch {
+        targets[index]={index,status:'failed',results:[]};
+      }
+    }));
     const results = targets.flatMap(target => target.results);
     if (results.length) await recordChatRead();
     if (trace) {
@@ -911,7 +939,9 @@ function registerKnowledgeTools(
       recordMcpDiscovery(targets.map(target=>({index:target.index,status:target.status,
         fileIds:[...target.results.map(hit=>hit.fileId),...('identity' in target?(target.identity.candidates??[]).map(candidate=>candidate.fileId):[])]})));
     }
-    return {targets,...comparisonSources(targets),distinctDocumentCount:new Set(results.map(result => result.fileId)).size};
+    const sources=expanded.length ? comparisonSources(targets) : first;
+    return {targets,expanded,weakEvidence:weakEvidence.sort(),...sources,
+      distinctDocumentCount:new Set(results.map(result => result.fileId)).size};
   }));
   server.registerTool(
     'read_file_text',

@@ -11,6 +11,7 @@ export const comparisonFields = z.array(z.object({
 }).strict()).max(8).default([]);
 
 export const targetHint = z.object({
+  concepts:comparisonFields.optional().describe('Core body concepts for this target only, including synonyms in source languages. Omit names used solely to identify the document.'),
   fileId:z.uuid().optional(),
   expectedRevision:z.number().int().min(0).optional(),
   requiredTitle:z.string().trim().min(3).max(180).regex(/[a-zA-Z가-힣]/).optional()
@@ -64,29 +65,17 @@ export function filenameRule(value:string):FilenameRule|undefined {
   return literal?{literal}:undefined;
 }
 
-export async function resolveComparisonTarget(db:pg.Pool,space:number,hash:string,hint?:Hint){
-  if(hint?.fileId) return {status:'specified' as const,fileId:hint.fileId,expectedRevision:hint.expectedRevision};
+function selector(hint:Hint|null|undefined,index:number) {
+  if(hint?.fileId) return undefined;
   if(hint?.requiredTitle){
     // A named work is a constraint, not a fuzzy topic. Permit a subtitle and
     // author suffix but not a different version or a longer word.
     const words=hint.requiredTitle.normalize('NFC').toLowerCase().replace(/['’‘ʼ＇]/gu,'')
       .replace(/^the\s+/,'').trim().split(/[\s_]+/u).map(escapeRegex);
     const pattern='^(the )?'+words.join(' ')+'($| *:| +[–—-] | by |[.](pdf|epub|docx?|hwp[x]?|txt|pptx?|xlsx?|md)$)';
-    const {rows}=await timed('identity_lookup',()=>db.query<Identity>(aiTree+`,
-      permitted AS (${tokenAccess('$3')})
-      SELECT f.artcl_idntfr AS "fileId",f.artcl_nm AS name,f.path,f.cn_ver_no AS revision,
-        f.storage_id AS "storageId",f.reg_dt AS "registeredAt"
-      FROM tree f WHERE f.s3_objt_key IS NOT NULL
-        AND EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
-        AND EXISTS (SELECT FROM (SELECT f.artcl_nm AS title UNION ALL ${currentTitles('f')}) names
-          WHERE regexp_replace(translate(lower(normalize(names.title,NFC)),'''’‘ʼ＇',''),'[[:space:]_]+',' ','g') ~ $2)
-      ORDER BY f.artcl_idntfr LIMIT 4`,[space,pattern,hash]));
-    if(rows.length===1) return {status:'specified_title' as const,fileId:rows[0].fileId,
-      expectedRevision:rows[0].revision,candidates:rows};
-    return {status:rows.length?'title_ambiguous' as const:'title_not_found' as const,
-      candidates:rows.slice(0,3),moreCandidates:rows.length>3};
+    return {index,pattern};
   }
-  if(!hint?.filenameTerms) return {status:'unscoped' as const};
+  if(!hint?.filenameTerms)return undefined;
   const phrase=hint.filenameTerms.map(titleKey).join('');
   const terms=hint.filenameTerms.map(term=>{
     const rule=filenameRule(term);
@@ -98,31 +87,55 @@ export async function resolveComparisonTarget(db:pg.Pool,space:number,hash:strin
     return {...rule,key,wordPattern};
   });
   if(terms.some(rule=>!rule)||new Set(terms.map(rule=>rule && 'key' in rule ? rule.key : JSON.stringify(rule))).size<2)
-    return {status:'unscoped' as const};
-  // Search only accessible, active files; require every distinct hint and
-  // select a file only when the authorized filename match is unique.
-  const {rows}=await timed('identity_lookup',()=>db.query<Identity>(aiTree+`,
-    permitted AS (${tokenAccess('$3')})
-    SELECT f.artcl_idntfr AS "fileId",f.artcl_nm AS name,f.path,f.cn_ver_no AS revision,
-      f.storage_id AS "storageId",f.reg_dt AS "registeredAt"
-    FROM tree f
-    WHERE f.s3_objt_key IS NOT NULL
-      AND EXISTS(SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
-      AND EXISTS (
-        SELECT FROM (SELECT f.artcl_nm AS title UNION ALL ${currentTitles('f')}) names
-        CROSS JOIN LATERAL (SELECT lower(normalize(names.title,NFC)) AS raw,
-          lower(regexp_replace(normalize(names.title,NFC),'([a-z])([A-Z]{2,})','\\1 \\2','g')) AS separated) n
-        WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements($2::jsonb) AS hints(rule)
+    return undefined;
+  return {index,terms,phrase};
+}
+
+// Resolve all title clues in a single authorized snapshot. Compute expensive
+// title normalization once per file, not once per term per comparison target.
+export async function resolveComparisonTargets(db:pg.Pool,space:number,hash:string,hints:(Hint|null|undefined)[]){
+  const selectors=hints.map(selector);
+  const active=selectors.filter(Boolean);
+  const rows=active.length ? (await timed('identity_lookup',()=>db.query<Identity & {idx:number}>({name:'comparison-titles-v1',text:aiTree+`,
+    permitted AS (${tokenAccess('$3')}),
+    names AS MATERIALIZED (
+      SELECT f.artcl_idntfr AS id,n.raw,n.separated,
+        ${titleKeySql('n.raw',true)} AS word_key,
+        regexp_replace(n.raw,'[[:space:].:()/_-]+','','g') AS compact
+      FROM tree f CROSS JOIN LATERAL (SELECT f.artcl_nm AS title UNION ALL ${currentTitles('f')}) titles
+      CROSS JOIN LATERAL (SELECT lower(normalize(titles.title,NFC)) AS raw,
+        lower(regexp_replace(normalize(titles.title,NFC),'([a-z])([A-Z]{2,})','\\1 \\2','g')) AS separated) n
+      WHERE f.s3_objt_key IS NOT NULL
+        AND EXISTS(SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
+    )
+    SELECT q.index AS idx,matched.*
+    FROM jsonb_to_recordset($2::jsonb) q(index int,pattern text,terms jsonb,phrase text)
+    CROSS JOIN LATERAL (
+      SELECT f.artcl_idntfr AS "fileId",f.artcl_nm AS name,f.path,f.cn_ver_no AS revision,
+        f.storage_id AS "storageId",f.reg_dt AS "registeredAt"
+      FROM tree f JOIN (
+        SELECT DISTINCT n.id FROM names n
+        WHERE CASE WHEN q.pattern IS NOT NULL THEN
+          regexp_replace(translate(n.raw,'''’‘ʼ＇',''),'[[:space:]_]+',' ','g') ~ q.pattern
+        ELSE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(q.terms) AS hints(rule)
           WHERE NOT (CASE WHEN hints.rule ? 'pattern' THEN n.raw ~ (hints.rule->>'pattern') OR n.separated ~ (hints.rule->>'pattern')
-            ELSE strpos(regexp_replace(n.raw,'[[:space:].:()/_-]+','','g'),hints.rule->>'literal')>0 END
-            OR (hints.rule ? 'wordPattern' AND ${titleKeySql('n.raw',true)} ~ (hints.rule->>'wordPattern'))))
-      )
-    ORDER BY strpos(${titleKeySql('f.artcl_nm')},$4)>0 DESC,f.artcl_idntfr LIMIT 7`,
-    [space,JSON.stringify(terms),hash,phrase]));
-  if(rows.length===1) return {status:'unique_filename_match' as const,fileId:rows[0].fileId,
-    expectedRevision:rows[0].revision,candidates:rows};
-  return {status:rows.length?'ambiguous_filename_match' as const:'no_filename_match' as const,
-    candidates:rows.slice(0,6),moreCandidates:rows.length>6};
+            ELSE strpos(n.compact,hints.rule->>'literal')>0 END
+            OR (hints.rule ? 'wordPattern' AND n.word_key ~ (hints.rule->>'wordPattern'))))
+        END
+      ) matches ON matches.id=f.artcl_idntfr
+      ORDER BY strpos(${titleKeySql('f.artcl_nm')},q.phrase)>0 DESC,f.artcl_idntfr LIMIT 7
+    ) matched`,values:[space,JSON.stringify(active),hash]}))).rows : [];
+  return hints.map((hint,index)=>{
+    if(hint?.fileId)return {status:'specified' as const,fileId:hint.fileId,expectedRevision:hint.expectedRevision};
+    if(!selectors[index])return {status:'unscoped' as const};
+    const found=rows.filter(r=>r.idx===index).map(({idx,...r})=>r);
+    if(found.length===1)return {status:hint?.requiredTitle?'specified_title' as const:'unique_filename_match' as const,
+      fileId:found[0].fileId,expectedRevision:found[0].revision,candidates:found};
+    if(hint?.requiredTitle)return {status:found.length?'title_ambiguous' as const:'title_not_found' as const,
+      candidates:found.slice(0,3),moreCandidates:found.length>3};
+    return {status:found.length?'ambiguous_filename_match' as const:'no_filename_match' as const,
+      candidates:found.slice(0,6),moreCandidates:found.length>6};
+  });
 }
 
 const normalizedText=(value:string)=>value.normalize('NFC').toLowerCase();
@@ -191,13 +204,20 @@ export function describeComparisonEvidence(results:Evidence[],fields:Field[]){
 // Keep results and literal citations together. A document can cover a field
 // across several passages, but one repeated field must not monopolize the budget.
 export function selectComparisonPassages<T extends Evidence & {rankScore:number}>(
-  hits:T[],fields:Field[],limit:number,question='',
+  hits:T[],fields:Field[],limit:number,question='',bonuses?:ReadonlyMap<T,number>,
 ) {
   const terms=questionTerms(question);
-  const candidates=hits.filter(hit=>hit.text.trim() && hit.previewUrl).map(hit=>{
+  const seen=new Set<string>();
+  const candidates=hits.filter(hit=>{
+    if(!hit.text.trim() || !hit.previewUrl)return false;
+    const key=JSON.stringify([hit.fileId,hit.revision,hit.text.trim()]);
+    if(seen.has(key))return false;
+    seen.add(key);
+    return true;
+  }).map(hit=>{
     const matches=fields.map(field=>bestExcerpt(hit.text,field));
     const termsFound=terms.filter(term=>containsAlias(hit.text,term)).length;
-    const score=hit.rankScore + 0.1*termsFound/Math.max(1,terms.length);
+    const score=hit.rankScore + (bonuses?.get(hit)??0) + 0.1*termsFound/Math.max(1,terms.length);
     return {hit,matches,score};
   });
   const selected:T[]=[];

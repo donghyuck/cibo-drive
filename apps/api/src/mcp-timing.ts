@@ -20,7 +20,7 @@ type Trace = {
   tool?: string;
   benchmarkRequestId?: string;
   vectorCache?: 'hit' | 'miss';
-  parallel?: Array<{index:number; ms:number; stages:Trace['stages']; vectorCache?:Trace['vectorCache']}>;
+  parallel?: Array<{index:number; expanded?:boolean; ms:number; stages:Trace['stages']; vectorCache?:Trace['vectorCache']}>;
   resultReady?: number;
   evidence?: Array<{fileHash: string; citationHash: string; textHash: string}>;
   discovery?: Array<{index?:number;status?:string;fileHashes:string[]}>;

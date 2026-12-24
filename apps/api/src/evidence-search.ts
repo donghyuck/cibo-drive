@@ -133,6 +133,46 @@ export const scopedLexicalPredicate = `(
   ) THEN false ELSE to_tsvector('simple',s.search_body) @@ q.identifiers_query END
 )`;
 
+// Once a file has been resolved, use a bounded literal search for missing
+// concepts instead of repeating the full vector scan. Recheck both the token
+// and the visible tree in the same statement that reads the current revision.
+export async function recallFilePassages(
+  db:pg.Pool, origin:string, space:number, hash:string, fileId:string,
+  model:string, terms:string[], numeric:boolean,
+){
+  const {rows}=await timed('database_search',()=>transaction(db,async client=>{
+    await client.query("SET LOCAL statement_timeout = '2s'");
+    return client.query({
+      name:'comparison-file-recall-v1',
+      text:aiTree+`, permitted AS (${tokenAccess('$2')})
+        SELECT f.artcl_idntfr AS "fileId",f.artcl_nm AS name,f.path,f.cn_ver_no AS revision,
+          f.storage_id AS "storageId",f.reg_dt AS "registeredAt",os.display_name AS root,
+          p.passage,m.relevance AS score,m.relevance AS "rankScore"
+        FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr) JOIN object_storage os USING(storage_id)
+        CROSS JOIN LATERAL (
+          SELECT s.passage,s.sctn_sn,coalesce(s.search_body,lower(normalize(s.passage->>'text',NFC))) AS body
+          FROM doc_cmp_sctn s WHERE t.cmp_sctn_ready AND s.artcl_idntfr=f.artcl_idntfr
+          UNION ALL
+          SELECT j.value,(j.ordinality-1)::int,lower(normalize(j.value->>'text',NFC))
+          FROM jsonb_array_elements(CASE WHEN NOT t.cmp_sctn_ready THEN t.srch_sctn_list END)
+            WITH ORDINALITY j
+        ) p
+        CROSS JOIN LATERAL (
+          SELECT count(*)::float8/cardinality($5::text[]) AS relevance
+          FROM unnest($5::text[]) AS tokens(term)
+          WHERE strpos(p.body,term)>0
+        ) m
+        WHERE f.artcl_idntfr=$3 AND f.s3_objt_key IS NOT NULL
+          AND t.idx_stts_cd='ready' AND t.prcs_stts_cd='ready' AND t.idx_mdl_nm=$4
+          AND EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
+          AND m.relevance>0
+        ORDER BY ($6::boolean AND p.body ~ '[0-9]') DESC,m.relevance DESC,p.sctn_sn LIMIT 32`,
+      values:[space,hash,fileId,model,terms,numeric],
+    });
+  }));
+  return passageResults(rows,32,origin);
+}
+
 export async function searchPassages(
   db: pg.Pool,
   embeddings: EmbeddingProvider,
@@ -147,7 +187,9 @@ export async function searchPassages(
     { labelId?: string; candidateIds?: never } | { candidateIds?: string[]; labelId?: never }
   ) = {},
   folderId?: string,
+  comparison?: {recallTerms?:string[]},
 ) {
+  const recallTerms=comparison?.recallTerms;
   const access = credential.kind === 'mcp' ? tokenAccess('$5') : sessionAccess;
   // Intersect with the authorized tree before ranking, including concept shortcuts.
   // Check live label membership in SQL rather than trusting a cached folder list.
@@ -161,7 +203,7 @@ export async function searchPassages(
       AND (tl.item_id=f.artcl_idntfr OR (dl.inherit AND tl.item_id=ANY(f.ids)))
   )` : '';
   const scopeArgs = filters.candidateIds ? [filters.candidateIds] : filters.labelId ? [filters.labelId] : [];
-  const concept = explanationConcept(question);
+  const concept = recallTerms ? undefined : explanationConcept(question);
   if (concept) {
     const {rows} = await timed('concept_lookup', () => db.query((credential.kind==='mcp'?aiTree:tree) + `,
       permitted AS (${access})
@@ -212,7 +254,10 @@ export async function searchPassages(
       coarseVector.reduce((sum, value) => sum + Math.fround(value) ** 2, 0),
     );
   // Recheck the token after remote inference, in the same snapshot as the passages.
-  const terms = questionTerms(question);
+  const originalTerms = questionTerms(question);
+  const terms = recallTerms?.length
+    ? [...new Set([...recallTerms,...originalTerms])].slice(0,32)
+    : originalTerms;
   const normalizedQuestion = question.normalize('NFC').toLowerCase();
   const decision =
     asksForDecision.test(normalizedQuestion) &&
@@ -234,7 +279,7 @@ export async function searchPassages(
   // Only unscoped discovery with the calibrated model uses the evidence gate.
   const supportTerms =
     !fileId && !range && embeddings.model === 'text-embedding-3-small@1536'
-      ? terms.filter((term) => !discoveryStopWords.has(term))
+      ? originalTerms.filter((term) => !discoveryStopWords.has(term))
       : null;
   const supportParam = nativeCosine ? '$16' : '$18';
   const keywordParam = nativeCosine ? '$17' : '$19';
@@ -287,9 +332,14 @@ export async function searchPassages(
   // repeatedly decompress a large document and dominate search time.
   const { rows } = await timed('database_search', () =>
     transaction(db, async (client) => {
-      await client.query("SET LOCAL statement_timeout = '8s'");
-      return client.query(
-        (credential.kind==='mcp'?aiTree:tree) +
+      await client.query(recallTerms ? "SET LOCAL statement_timeout = '2s'" : "SET LOCAL statement_timeout = '8s'");
+      // Only SQL plans are reused. Values, token authorization and the root
+      // policy are evaluated on every call, including expanded lookups.
+      const variant=[nativeCosine,spaceSearch,scopedLexical,!!coarseVector,!!supportTerms,
+        !!filters.candidateIds,!!recallTerms,isRootScopedRequest()].map(Number).join('');
+      return client.query({
+        name:comparison && credential.kind==='mcp' && !filters.labelId ? 'comparison-v1-'+variant : undefined,
+        text:(credential.kind==='mcp'?aiTree:tree) +
           `,
         permitted AS (${access}), eligible AS MATERIALIZED (
           SELECT f.artcl_idntfr, f.cn_ver_no, f.artcl_nm, f.path, t.cmp_sctn_ready,t.srch_sctn_list
@@ -318,7 +368,7 @@ export async function searchPassages(
           ) p
         ), lexical AS MATERIALIZED (
           SELECT p.*,
-            0.3*terms.matches/nullif(cardinality($10::text[]),0) AS matches,
+            ${recallTerms ? '0.6' : '0.3'}*terms.matches/nullif(cardinality($10::text[]),0) AS matches,
             CASE WHEN cardinality($11::text[])>0 AND
               p.body ~ ('(^|[^a-z0-9])(' || array_to_string($11::text[],'|') || ')([^a-z0-9]|$)')
               THEN 0.25 ELSE 0 END AS identifier_boost,
@@ -377,7 +427,7 @@ export async function searchPassages(
           r.cn_ver_no AS revision,a.storage_id AS "storageId",a.reg_dt AS "registeredAt",r.passage,os.display_name AS root
         FROM ranked r JOIN doc_artcl a USING(artcl_idntfr) JOIN object_storage os USING(storage_id)
         ORDER BY r.relevance DESC,r.score DESC,r.artcl_idntfr,r.sctn_sn`,
-        [
+        values:[
           space,
           vector,
           embeddings.model,
@@ -399,7 +449,7 @@ export async function searchPassages(
           folderId ?? null,
           ...scopeArgs,
         ],
-      );
+      });
     }),
   ).catch((error: unknown) => {
     if (
