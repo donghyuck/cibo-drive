@@ -625,7 +625,7 @@ test(
       const aboutHero = publicAbout.locator('.archive-hero');
       await publicAbout.locator('.public-site:has(.archive-about)').waitFor();
       const title = aboutHero.getByRole('heading',{name:/파일 이름이 생각나지 않아도/});
-      assert.ok(await title.isVisible());
+      await title.waitFor({state: "visible"});
       const background=await publicAbout.locator('.public-site').evaluate(el=>({image:getComputedStyle(el).backgroundImage,size:getComputedStyle(el).backgroundSize,height:el.getBoundingClientRect().height}));
       assert.match(background.image,/workspace-net-connect/);assert.ok(background.size.includes('cover')&&background.height>=850);
       assert.ok(await publicAbout.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
