@@ -324,6 +324,7 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.ok(named.targets[1].results[0].previewUrl.includes(fileB.id));
   const absent=await namedComparison('The AI Engineer’s Handbook v10');
   assert.equal(absent.targets[1].status,'title_not_found');
+  assert.deepEqual((absent as {expanded?:number[]}).expanded,[]);
   assert.deepEqual(absent.missingEvidence,[1]);
   await setTitle(fileA.id,'AI Engineering',["The AI Engineer's Handbook: Second edition"]);
   const ambiguous=await namedComparison('AI Engineers Handbook');
@@ -498,4 +499,30 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   const resolved=identityResult.structuredContent?.targets as Array<{identity:{status:string;fileId:string}}>;
   assert.deepEqual(resolved.map(target=>target.identity.status),['unique_filename_match','unique_filename_match']);
   assert.deepEqual(resolved.map(target=>target.identity.fileId),[precise.id,precise.id]);
+
+  // The correct passage is below the initial shortlist. Only this side should
+  // be expanded; the other document, even when named, is never searched twice.
+  const addPolicy=async(name:string,text:string)=>
+    createEntry({...storage,db},{id:legacy,space_id:1},rootA,name,Buffer.from(text));
+  const overview=('로그 보존 기간에 관한 담당자 교육 안내. '.repeat(30)+'\n\n').repeat(18);
+  const policy=await addPolicy('로그 정책.txt',overview+'Audit log retention period is 90 days.');
+  const recovery=await addPolicy('복구 정책.txt','복구 기한은 30분 이내입니다.');
+  while(await extractNext(db,async(key,id,tx)=>{
+    const {s3,bucket}=await storage.resolveStorage(id,tx);
+    return (await s3.send(new GetObjectCommand({Bucket:bucket,Key:key}))).Body as Readable;
+  })) {}
+  while(await indexNext(db,embeddings)) {}
+  const initial=await identityMcp.callTool({name:'search_passages',arguments:{
+    fileId:policy.id,question:'로그 보존 기간',limit:10}});
+  assert.notEqual(initial.isError,true);
+  assert.doesNotMatch(JSON.stringify(initial.structuredContent),/90 days/);
+  const compared=await identityMcp.callTool({name:'search_comparison_evidence',arguments:{
+    questions:['복구 기한','로그 보존 기간'],hints:[{fileId:recovery.id},{requiredTitle:'로그 정책'}],
+    fields:[{label:'복구'},{label:'보존',aliases:['retention']},{label:'기간',aliases:['period']}],limit:2}});
+  assert.notEqual(compared.isError,true);
+  assert.deepEqual(compared.structuredContent?.expanded,[1]);
+  assert.deepEqual(compared.structuredContent?.weakEvidence,[]);
+  assert.deepEqual(compared.structuredContent?.missingEvidence,[]);
+  assert.match(JSON.stringify(compared.structuredContent),/90 days/);
+  assert.match(JSON.stringify(compared.structuredContent),/30분/);
 });
