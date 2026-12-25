@@ -133,21 +133,30 @@ export const scopedLexicalPredicate = `(
   ) THEN false ELSE to_tsvector('simple',s.search_body) @@ q.identifiers_query END
 )`;
 
+// Only a matching suffix of the final extracted segment can prove an end
+// request. Search rank, segment position alone and nextOffset cannot prove it.
+function endColumn(alias:'p'|'r'){
+  const hit=alias+'.passage';
+  return `, CASE WHEN (${hit}->>'segment')::int = (t.cmp_src_meta->>'segments')::int-1
+    THEN substring((t.src_sctn_list->-1)->>'text' FROM (${hit}->>'offset')::int+1)
+      = (${hit}->>'text') ELSE false END AS "verifiedEnd"`;
+}
+
 // Once a file has been resolved, use a bounded literal search for missing
 // concepts instead of repeating the full vector scan. Recheck both the token
 // and the visible tree in the same statement that reads the current revision.
 export async function recallFilePassages(
   db:pg.Pool, origin:string, space:number, hash:string, fileId:string,
-  model:string, terms:string[], numeric:boolean,
+  model:string, terms:string[], numeric:boolean, verifyEnd=false,
 ){
   const {rows}=await timed('database_search',()=>transaction(db,async client=>{
     await client.query("SET LOCAL statement_timeout = '2s'");
     return client.query({
-      name:'comparison-file-recall-v1',
+      name:verifyEnd?'comparison-file-end-v1':'comparison-file-recall-v1',
       text:aiTree+`, permitted AS (${tokenAccess('$2')})
         SELECT f.artcl_idntfr AS "fileId",f.artcl_nm AS name,f.path,f.cn_ver_no AS revision,
           f.storage_id AS "storageId",f.reg_dt AS "registeredAt",os.display_name AS root,
-          p.passage,m.relevance AS score,m.relevance AS "rankScore"
+          p.passage,m.relevance AS score,m.relevance AS "rankScore"${verifyEnd?endColumn('p'):''}
         FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr) JOIN object_storage os USING(storage_id)
         CROSS JOIN LATERAL (
           SELECT s.passage,s.sctn_sn,coalesce(s.search_body,lower(normalize(s.passage->>'text',NFC))) AS body
@@ -187,9 +196,10 @@ export async function searchPassages(
     { labelId?: string; candidateIds?: never } | { candidateIds?: string[]; labelId?: never }
   ) = {},
   folderId?: string,
-  comparison?: {recallTerms?:string[]},
+  comparison?: {recallTerms?:string[];verifyEnd?:boolean},
 ) {
   const recallTerms=comparison?.recallTerms;
+  const verifyEnd=!!comparison?.verifyEnd;
   const access = credential.kind === 'mcp' ? tokenAccess('$5') : sessionAccess;
   // Intersect with the authorized tree before ranking, including concept shortcuts.
   // Check live label membership in SQL rather than trusting a cached folder list.
@@ -336,7 +346,7 @@ export async function searchPassages(
       // Only SQL plans are reused. Values, token authorization and the root
       // policy are evaluated on every call, including expanded lookups.
       const variant=[nativeCosine,spaceSearch,scopedLexical,!!coarseVector,!!supportTerms,
-        !!filters.candidateIds,!!recallTerms,isRootScopedRequest()].map(Number).join('');
+        !!filters.candidateIds,!!recallTerms,isRootScopedRequest(),verifyEnd].map(Number).join('');
       return client.query({
         name:comparison && credential.kind==='mcp' && !filters.labelId ? 'comparison-v1-'+variant : undefined,
         text:(credential.kind==='mcp'?aiTree:tree) +
@@ -424,8 +434,9 @@ export async function searchPassages(
             relevance DESC,p.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
         )
         SELECT r.artcl_idntfr AS "fileId",r.artcl_nm AS name,r.path,r.score,r.relevance AS "rankScore",
-          r.cn_ver_no AS revision,a.storage_id AS "storageId",a.reg_dt AS "registeredAt",r.passage,os.display_name AS root
+          r.cn_ver_no AS revision,a.storage_id AS "storageId",a.reg_dt AS "registeredAt",r.passage,os.display_name AS root${verifyEnd?endColumn('r'):''}
         FROM ranked r JOIN doc_artcl a USING(artcl_idntfr) JOIN object_storage os USING(storage_id)
+        ${verifyEnd?'JOIN doc_artcl_txt t USING(artcl_idntfr)':''}
         ORDER BY r.relevance DESC,r.score DESC,r.artcl_idntfr,r.sctn_sn`,
         values:[
           space,

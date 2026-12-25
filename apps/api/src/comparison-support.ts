@@ -11,6 +11,8 @@ export const comparisonFields = z.array(z.object({
 }).strict()).max(8).default([]);
 
 export const targetHint = z.object({
+  verification:z.enum(['facts','end','full']).optional()
+    .describe('Use end to confirm a rule at the end of the source, full for an explicitly requested complete reading.'),
   concepts:comparisonFields.optional().describe('Core body concepts for this target only, including synonyms in source languages. Omit names used solely to identify the document.'),
   fileId:z.uuid().optional(),
   expectedRevision:z.number().int().min(0).optional(),
