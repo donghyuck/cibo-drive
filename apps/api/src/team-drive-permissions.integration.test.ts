@@ -517,7 +517,7 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.notEqual(initial.isError,true);
   assert.doesNotMatch(JSON.stringify(initial.structuredContent),/90 days/);
   const compared=await identityMcp.callTool({name:'search_comparison_evidence',arguments:{
-    questions:['복구 기한','로그 보존 기간'],hints:[{fileId:recovery.id},{requiredTitle:'로그 정책'}],
+    questions:['복구 기한','로그 보존 기간'],hints:[{fileId:recovery.id},{requiredTitle:'로그 정책',verification:'end'}],
     fields:[{label:'복구'},{label:'보존',aliases:['retention']},{label:'기간',aliases:['period']}],limit:2}});
   assert.notEqual(compared.isError,true);
   assert.deepEqual(compared.structuredContent?.expanded,[1]);
@@ -525,4 +525,15 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.deepEqual(compared.structuredContent?.missingEvidence,[]);
   assert.match(JSON.stringify(compared.structuredContent),/90 days/);
   assert.match(JSON.stringify(compared.structuredContent),/30분/);
+  const plan=compared.structuredContent?.answerPlan as {verifiedEnds:{index:number;resultIndex:number}[]};
+  assert.deepEqual(plan.verifiedEnds.map(item=>item.index),[1]);
+  const tailResults=(compared.structuredContent?.targets as {results:{text:string;verifiedEnd?:boolean}[]}[])[1].results;
+  assert.match(tailResults[plan.verifiedEnds[0].resultIndex].text,/90 days/);
+  assert.equal(tailResults.filter(hit=>hit.verifiedEnd).length,1);
+  // Also verify the vector path (no automatic expansion) and short source.
+  const direct=await identityMcp.callTool({name:'search_comparison_evidence',arguments:{
+    questions:['복구 기한','검수 기한'],hints:[{fileId:recovery.id,verification:'end'},{fileId:fileA.id}],
+    fields:[{label:'기한'}]}});
+  assert.deepEqual(direct.structuredContent?.answerPlan,{
+    action:'answer_now',gaps:[],verifiedEnds:[{index:0,resultIndex:0}]});
 });

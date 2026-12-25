@@ -9,6 +9,10 @@ description: Cibo Drive, 시보드라이브, 회사 드라이브 또는 도서�
 
 팀 자료 비교는 첫 호출에서 `search_comparison_evidence`에 대상별 questions와 hints를 한 번에 보낸다. 비교 전에 파일 목록만 따로 찾지 않는다. 이미 확인한 파일은 fileId와 expectedRevision으로 고정한다. 사용자가 책이나 문서를 지명하면 해당 대상에만 requiredTitle로 제목을 그대로 전달한다. 단순 주제를 책 제목으로 추정하지 않는다. 날짜별 보고서는 각 질문에 해당 날짜 하나와 자료 종류를 넣고 두 단서를 filenameTerms에도 넣는다. 주제별 비교는 원문에 나온 기관·자료 유형·제품·기술 용어 등 식별 단서가 두 개 이상이면 대상별 filenameTerms에 넣는다. 본문에 쓰일 한영 동의어는 fields의 aliases에 넣는다.
 
+요청이 마지막 구간 확인이면 해당 대상의 hints[i].verification을 end, 전문·전수 확인이면 full로 지정한다. 첫 응답의 answerPlan.action이 answer_now이고 실제 results가 질문의 수치·단위·조건·버전을 뒷받침하면 그 자리에서 previewUrl을 인용해 답한다. 링크를 다시 얻거나, 표를 정리하거나, 이미 받은 문장을 재확인하려고 같은 검색을 반복하지 않는다. verifiedEnds의 resultIndex가 가리키는 원문에 요청한 규정이 있으면 추출 본문 끝 확인이 끝난 것이다. 전문을 읽었다는 의미는 아니다.
+
+verify_gaps이면 gaps의 해당 대상만 살핀다. 먼저 지금 받은 results 본문에서 해결되는지 확인한다. 여전히 값이 빠지거나 충돌하는 경우, 인용이 잘린 경우, 문서 전체에 없다는 판단이나 전수 검토가 필요한 경우에는 필요한 원문을 확인한다. 같은 요청을 그대로 반복하지 말고 파일 ID·revision과 확인할 위치를 좁힌다. 원문으로 확인하지 못한 내용은 단정하지 않는다.
+
 대상별 results의 원문과 previewUrl을 확인한다. 파일명 후보만으로 근거가 확보됐다고 판단하지 않는다. 질문별 핵심 개념을 questions에 분명히 쓰고 각 대상의 본문에 필요한 핵심 개념과 한영 동의어는 hints[i].concepts의 label과 aliases에 넣는다. 문서 식별 단서와 본문 개념을 구분한다. 공통 확인 항목은 fields에 넣는다. expanded는 첫 호출 안에서 추가 탐색한 대상의 0부터 시작하는 번호다. missingEvidence는 구별되는 출처가 없는 대상이고 weakEvidence는 개념 또는 수치가 불충분한 대상이다. 둘 중 하나라도 해당하면 그 대상의 원문과 빠진 항목을 확인한다. 충분한 대상은 다시 검색하지 않는다. 제목이 유사하다는 이유만으로 원문 근거를 대체하지 않는다. title_not_found나 title_ambiguous이면 다른 책으로 대체하지 않고 정확한 제목·저자·판본을 확인한다. 비교가 아닌 단일 서적의 제목 확인에는 search_files를 사용한다.
 
 원문 링크나 예시 한 건만 요청하면 search_passages에 limit=1을 준다. 이미 확인한 fileId, folderId, range는 그대로 사용한다. 반환 문단이 충분하면 추가 조회 없이 바로 인용한다. 결과 수를 지정했다면 요청한 수를 우선하고, 비교·예외 확인이나 종합 설명에는 필요한 만큼 근거를 확보한다.
