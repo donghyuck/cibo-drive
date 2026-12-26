@@ -8,7 +8,7 @@ type Target={
   identity?:{status:string};
   documents?:Array<{
     fileId:string;revision:number;
-    fieldCoverage:Array<{fieldIndex:number;resultIndex:number;excerpt:string;clipped:boolean}>;
+    fieldCoverage:Array<{fieldIndex:number;resultIndex:number;excerpt:string;clipped:boolean;fieldLine?:string}>;
     unmatchedFieldIndexes:number[];
   }>;
 };
@@ -22,8 +22,15 @@ export function verificationScope(question:string,scope?:Scope):Scope {
 // Advisory only. Never suppress a requested source read or hide partial evidence.
 export function comparisonAnswerPlan(
   targets:Target[],questions:string[],concepts:string[][][],scopes:Scope[],
-  primary:(number|null)[],weak:number[],
+  primary:(number|null)[],weak:number[],fieldsByName:{label:string;aliases:string[]}[]=[],
+  requiredConcepts:string[][]=[],
 ){
+  // A heterogeneous comparison can ask for facts on only one side.
+  // Keep global fields mandatory unless another target explicitly owns them.
+  const required=fieldsByName.map(field=>{
+    const terms=[field.label,...field.aliases].map(t=>t.normalize('NFC').toLowerCase().trim());
+    return concepts.map(groups=>groups.some(group=>group.some(term=>terms.includes(term))));
+  });
   const checks=targets.map((target,index)=>{
     const resultIndex=primary[index];
     const hit=resultIndex==null?undefined:target.results[resultIndex];
@@ -34,9 +41,11 @@ export function comparisonAnswerPlan(
     const document=target.documents?.find(d=>d.fileId===hit.fileId && d.revision===hit.revision);
     const parts=target.results.filter(same);
     const assessment=evaluateBody(parts,concepts[index],questions[index]);
-    if(weak.includes(index)||!assessment.sufficient||!concepts[index].length||assessment.missing.length)
+    const applies=(id:number)=>!required[id]?.some(Boolean)||required[id][index];
+    const missingRequired=assessment.missing.some(group=>group.some(term=>requiredConcepts[index]?.includes(term)));
+    if(weak.includes(index)||!assessment.sufficient||!concepts[index].length||missingRequired)
       reasons.push('partial_concepts');
-    if(!document || document.unmatchedFieldIndexes.length) reasons.push('missing_fields');
+    if(!document || document.unmatchedFieldIndexes.some(applies)) reasons.push('missing_fields');
     if(scopes[index]==='full')reasons.push('full_read_requested');
     const endIndex=target.results.findIndex(r=>same(r)&&r.verifiedEnd);
     if(scopes[index]==='end'){
@@ -46,16 +55,40 @@ export function comparisonAnswerPlan(
     }
     if(/미기재|기재되지|존재하지|빠진 항목|누락 여부|\b(absent|omitted|not mentioned)\b/iu.test(questions[index]))
       reasons.push('verify_absence');
-    const fields=document?.fieldCoverage??[];
+    const fields=(document?.fieldCoverage??[]).filter(f=>applies(f.fieldIndex));
     for(const id of new Set(fields.map(f=>f.fieldIndex))){
       const excerpts=fields.filter(f=>f.fieldIndex===id);
-      if(excerpts.every(f=>f.clipped)) reasons.push('check_clipped_context');
-      if(asksQuantity(questions[index]) && !excerpts.some(f=>/\d/u.test(f.excerpt)))reasons.push('check_value');
-      const values=new Set(excerpts.flatMap(f=>f.excerpt.match(/\d+(?:[.,]\d+)*\s*(?:일|분|년|개|시간|원|GB|%|days?)/giu)??[]));
-      if(values.size>1)reasons.push('check_conflict');
+      const lines=excerpts.flatMap(f=>{
+        if(f.fieldLine && f.excerpt.includes(f.fieldLine) && target.results[f.resultIndex]?.text.includes(f.fieldLine))return [f.fieldLine];
+        return f.clipped?[]:[f.excerpt];
+      });
+      if(!lines.length)reasons.push('check_clipped_context');
+      const label=fieldsByName[id]?.label;
+      // Qualifiers such as tax inclusion can be true without another number.
+      // A separate quantity or version field still needs its own evidence.
+      const qualifier=label && /포함\s*여부|제외\s*여부|\bincluded\b/iu.test(label);
+      if(!qualifier && asksQuantity(questions[index]) && !lines.some(line=>/\d/u.test(line)))
+        reasons.push('check_value');
+      // Compare like units from the matching line. A used/total pair or a
+      // date range represents one observation; neighboring fields do not.
+      const byUnit=new Map<string,Set<string>>();
+      const versions=new Set<string>();
+      for(const line of lines){
+        for(const match of line.matchAll(/(?:\bv(?:ersion)?|버전)\s*(\d+(?:\.\d+)+)/giu))versions.add(match[1]);
+        const values=[...line.matchAll(/(\d+(?:[.,]\d+)*)\s*(영업일|일|분|년|개|시간|원|[kmgt]b\b|%|days?\b)/giu)];
+        const pair=values.length===2 && /^\s*(?:\/|~|–|→)\s*$/.test(
+          line.slice(values[0].index!+values[0][0].length,values[1].index));
+        for(const m of values){
+          const unit=m[2].toLowerCase();
+          const set=byUnit.get(unit)??new Set<string>();
+          set.add(pair?values.map(v=>v[1]).join('/'):m[1]);
+          byUnit.set(unit,set);
+        }
+      }
+      if(versions.size>1||[...byUnit.values()].some(values=>values.size>1))reasons.push('check_conflict');
     }
     if(target.identity?.status==='ambiguous_filename_match' && target.documents?.some(d=>
-      d.fileId!==hit.fileId && !d.unmatchedFieldIndexes.length &&
+      d.fileId!==hit.fileId && !d.unmatchedFieldIndexes.some(applies) &&
       evaluateBody(target.results.filter(r=>r.fileId===d.fileId&&r.revision===d.revision),concepts[index],questions[index]).sufficient))
       reasons.push('verify_identity');
     return {index,reasons:[...new Set(reasons)],...(endIndex>=0?{endResultIndex:endIndex}:{})};

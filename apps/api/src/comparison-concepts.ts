@@ -94,3 +94,14 @@ export function expansionTerms(concepts:string[][],missing:string[][]){
   const groups=[...missing,...concepts.filter(c=>!missing.includes(c))];
   return [...new Set(groups.flatMap(g=>g.flatMap(questionTerms)))].slice(0,24);
 }
+
+// Use the same equivalences for the literal evidence check as for retrieval.
+// Preserve field order so coverage indices always refer to the caller's schema.
+export function evidenceFields(fields:Field[],groups:string[][]):Field[]{
+  return fields.map(field=>{
+    const words=[field.label,...field.aliases].map(normalize);
+    const aliases=groups.filter(g=>g.some(term=>words.includes(term))).flat();
+    return {label:field.label,aliases:[...new Set([...field.aliases,...aliases])]
+      .filter(term=>normalize(term)!==words[0])};
+  });
+}
