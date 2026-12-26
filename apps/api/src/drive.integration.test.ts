@@ -439,6 +439,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
     'search_comparison_evidence',
     'search_document_notes',
     'search_files',
+    'search_label_evidence',
     'search_mail',
     'search_passages',
     'send_approved_mail',

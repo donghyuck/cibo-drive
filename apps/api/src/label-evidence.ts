@@ -1,0 +1,507 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import type { Settings } from './drive.js';
+import type { Review } from './google-svn-review.js';
+import type { gitlab } from './gitlab.js';
+import type { personalMail } from './personal-mail.js';
+import type { mybox } from './mybox.js';
+import { aiTree } from './drive-reads.js';
+import { searchPassages } from './evidence-search.js';
+import { mcpTrace, recordMcpEvidence } from './mcp-timing.js';
+
+const term = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[^\x00-\x1f\x7f]+$/);
+const focus = z.array(term).min(1).max(6);
+export const labelInput = {
+  label: term,
+  teamQuestion: z.string().trim().min(1).max(1000).optional(),
+  includeOutsideTeam: z.boolean().default(false),
+  googleSvnFocus: focus.optional(),
+  myboxFilename: term.optional(),
+  gitlab: z
+    .object({
+      terms: focus,
+      project: term.optional(),
+      kind: z.enum(['commits', 'issues', 'merge_requests']).default('commits'),
+      date: z.iso.date().optional(),
+    })
+    .optional(),
+  mail: z
+    .object({
+      provider: z.enum(['bizbee', 'naver']),
+      connectionId: z.uuid().optional(),
+      terms: focus,
+      since: z.iso.date().optional(),
+    })
+    .optional(),
+};
+const schema = z.object(labelInput);
+type Query = z.infer<typeof schema>;
+type Context = {
+  settings: Settings;
+  tokenHash: string;
+  actor: { id: string; space_id: number };
+  review: Review;
+  git: ReturnType<typeof gitlab>;
+  box: ReturnType<typeof mybox>;
+  mail: ReturnType<typeof personalMail>;
+};
+type Scope = 'label' | 'outside_label' | 'keyword_only';
+type Evidence = {
+  id: string;
+  citation: string;
+  text: string;
+  metadataOnly?: boolean;
+};
+type Batch = {
+  items: Evidence[];
+  unlinked?: boolean;
+  limited?: boolean;
+  needsSelection?: boolean;
+  unavailable?: boolean;
+};
+type Task = { source: string; scope: Scope; run: () => Promise<Batch> };
+const digest = (s: string) => createHash('sha256').update(s).digest('hex');
+const norm = (s: string) => s.normalize('NFC').toLowerCase();
+function rank<T>(items: T[], words: string[], read: (item: T) => string) {
+  return items
+    .map((item) => ({
+      item,
+      hits: words.filter((w) => norm(read(item)).includes(norm(w))).length,
+    }))
+    .filter((x) => x.hits)
+    .sort((a, b) => b.hits - a.hits)
+    .map((x) => x.item);
+}
+export async function parallelEvidence(tasks: Task[]) {
+  return Promise.all(
+    tasks.map(async ({ source, scope, run }) => {
+      const start = performance.now();
+      try {
+        const {
+          items,
+          limited = false,
+          needsSelection,
+          unavailable,
+          unlinked,
+        } = await run();
+        const status = unlinked
+          ? 'not_linked'
+          : needsSelection
+            ? 'select_account'
+            : unavailable
+              ? 'unavailable'
+              : items.length
+                ? 'ok'
+                : 'no_match';
+        return {
+          source,
+          scope,
+          status,
+          limited,
+          items,
+          ms: Math.round(performance.now() - start),
+        };
+      } catch {
+        return {
+          source,
+          scope,
+          status: 'unavailable',
+          limited: true,
+          items: [] as Evidence[],
+          ms: Math.round(performance.now() - start),
+        };
+      }
+    }),
+  );
+}
+
+export async function labelEvidence(
+  q: Query,
+  { settings, tokenHash, actor, git, box, review, mail }: Context,
+) {
+  const started = performance.now();
+  const { db, origin, embeddings } = settings;
+  const space = actor.space_id;
+  const ctx = await git.context(actor, q.label);
+  if (!ctx.label)
+    return { status: 'label_unresolved', matches: ctx.matches, sources: [] };
+  const { label } = ctx;
+  const names: string[] = [
+    ...new Set<string>([label.name, ...label.aliases]),
+  ].filter((s) => s.trim());
+  const tasks: Task[] = [];
+  const teamHits: Array<{
+    fileId: string;
+    previewUrl: string;
+    text: string;
+    revision: number;
+    outside: boolean;
+  }> = [];
+  const checks: Array<() => Promise<boolean>> = [];
+  // Use the same authorized tree for candidate generation and the final scope check.
+  async function teamRows(ids: string[] | null) {
+    return (
+      await db.query<{ id: string; revision: number; linked: boolean }>(
+        aiTree +
+          `
+    SELECT f.artcl_idntfr id,f.cn_ver_no revision, EXISTS(
+      SELECT 1 FROM team_item_label t JOIN drive_label l ON l.id=t.label_id AND l.space_id=t.space_id
+      WHERE t.space_id=$1 AND l.id=$2 AND (t.item_id=f.artcl_idntfr OR (l.inherit AND t.item_id=ANY(f.ids)))
+    ) linked FROM tree f WHERE f.s3_objt_key IS NOT NULL AND
+    (CASE WHEN $3::uuid[] IS NOT NULL THEN f.artcl_idntfr=ANY($3)
+     ELSE EXISTS(SELECT FROM unnest($4::text[]) n WHERE strpos(lower(normalize(array_to_string(f.path,'/'))),lower(normalize(n)))>0) END)
+    ORDER BY f.artcl_idntfr LIMIT 51`,
+        [space, label.id, ids, names],
+      )
+    ).rows;
+  }
+  if (q.teamQuestion) {
+    const question = q.teamQuestion;
+    for (const outside of q.includeOutsideTeam ? [false, true] : [false]) {
+      tasks.push({
+        source: 'team',
+        scope: outside ? 'outside_label' : 'label',
+        run: async () => {
+          if (!outside && !ctx.team?.length)
+            return { items: [], unlinked: true };
+          if (!embeddings) return { items: [], unavailable: true };
+          const rows = outside ? await teamRows(null) : [];
+          const candidateIds = rows
+            .filter((r) => !r.linked)
+            .slice(0, 50)
+            .map((r) => r.id);
+          if (outside && !candidateIds.length)
+            return { items: [], limited: rows.length > 50 };
+          const hits = await searchPassages(
+            db,
+            embeddings,
+            origin,
+            space,
+            { kind: 'mcp', hash: tokenHash },
+            question,
+            4,
+            undefined,
+            undefined,
+            outside ? { candidateIds } : { labelId: label.id },
+          );
+          const items = hits.results.map((h) => ({
+            id: h.fileId,
+            citation: h.previewUrl,
+            text: h.text,
+          }));
+          teamHits.push(...hits.results.map((h) => ({ ...h, outside })));
+          return { items, limited: rows.length > 50 || items.length === 4 };
+        },
+      });
+    }
+  }
+  const unlinked = async () => ({ items: [], unlinked: true });
+  if (q.googleSvnFocus) {
+    if (!ctx.googleSvn?.length)
+      tasks.push({ source: 'google_svn', scope: 'label', run: unlinked });
+    const terms = q.googleSvnFocus;
+    for (const g of ctx.googleSvn!.slice(0, 3)) {
+      tasks.push({
+        source: 'google_svn',
+        scope: 'label',
+        run: async () => {
+          const data = await review.inspect(tokenHash, actor.id, {
+            bindingId: g.bindingId,
+            focus: terms,
+          });
+          checks.push(
+            async () => !!(await review.grant(tokenHash, g.bindingId)),
+          );
+          const hits = rank(
+            data.items.filter((x) => x.relevant && !x.folder),
+            terms,
+            (x) => [x.path, x.pairedPath].join(' '),
+          );
+          return {
+            limited:
+              data.nextOffset !== null || hits.length > 5 || data.hasExclusions,
+            items: hits.slice(0, 5).map((x) => ({
+              id: g.bindingId,
+              citation: g.folder + '/' + x.path,
+              metadataOnly: true,
+              text: JSON.stringify({
+                path: x.path,
+                status: x.status,
+                reason: x.reason,
+                pairedPath: x.pairedPath,
+                side: x.side,
+                svn: g.directory,
+                checkedAt: data.checkedAt,
+              }),
+            })),
+          };
+        },
+      });
+    }
+  }
+  if (q.myboxFilename) {
+    const query = q.myboxFilename;
+    tasks.push({
+      source: 'mybox',
+      scope: 'label',
+      run: async () => {
+        const roots = async () =>
+          (await box.list(actor)).filter((r) =>
+            r.labels.some((l) => l.name === label.name),
+          );
+        const folders = await roots();
+        if (!folders.length) return unlinked();
+        const pages = await Promise.all(
+          folders.slice(0, 3).map(async (f) => {
+            const page = await box.browse(actor, {
+              drive: f.drive,
+              root: f.root,
+              query,
+            });
+            const files = page.entries.filter((e) => !e.folder);
+            const items = await Promise.all(
+              files.slice(0, 2).map(async (e) => {
+                const id = [f.drive, f.root, e.id].join('/');
+                const citation = f.name + '/' + e.name;
+                if (
+                  !f.readOriginal ||
+                  !e.name.match(/\.(txt|md|csv)$/i) ||
+                  Number(e.size) > 64000
+                )
+                  return { id, citation, text: e.name, metadataOnly: true };
+                const { content } = await box.read(actor, {
+                  drive: f.drive,
+                  root: f.root,
+                  item: e.id,
+                  encoding: 'text',
+                });
+                return {
+                  id,
+                  citation,
+                  text: content.slice(0, 1200),
+                  metadataOnly: false,
+                };
+              }),
+            );
+            return { items, more: !!page.cursor || files.length > 2 };
+          }),
+        );
+        checks.push(
+          async () => JSON.stringify(await roots()) === JSON.stringify(folders),
+        );
+        return {
+          items: pages.flatMap((p) => p.items),
+          limited: folders.length > 3 || pages.some((p) => p.more),
+        };
+      },
+    });
+  }
+  const gl = q.gitlab;
+  const projects = gl
+    ? ctx.gitlab!.filter(
+        (p) => !gl.project || norm(p.path).includes(norm(gl.project)),
+      )
+    : [];
+  if (gl) {
+    if (!projects.length)
+      tasks.push({ source: 'gitlab', scope: 'label', run: unlinked });
+    for (const p of projects.slice(0, 3)) {
+      tasks.push({
+        source: 'gitlab',
+        scope: 'label',
+        run: async () => {
+          const res = await git.read(
+            actor,
+            { bindingId: p.bindingId, kind: gl.kind },
+            true,
+          );
+          const rows = res.items as Record<string, unknown>[];
+          const hits = rank(
+            rows.filter(
+              (r) =>
+                !gl.date ||
+                String(r.committed_date ?? r.created_at).startsWith(gl.date),
+            ),
+            gl.terms,
+            (r) => [r.title, r.text].join(' '),
+          );
+          return {
+            limited:
+              !!res.nextPage ||
+              hits.length > 3 ||
+              hits.some(
+                (x) => x.truncated || String(x.text ?? '').length > 1400,
+              ),
+            items: hits.slice(0, 3).map((r) => {
+              const id = String(gl.kind === 'commits' ? r.id : r.iid);
+              const kind = gl.kind === 'commits' ? 'commit' : gl.kind;
+              return {
+                id: p.bindingId + '/' + id,
+                citation: p.origin + '/' + p.path + '/-/' + kind + '/' + id,
+                text: [
+                  r.committed_date ?? r.created_at,
+                  r.title,
+                  r.state,
+                  r.text,
+                ]
+                  .filter(Boolean)
+                  .join('\n')
+                  .slice(0, 1600),
+              };
+            }),
+          };
+        },
+      });
+    }
+  }
+  const m = q.mail;
+  if (m)
+    tasks.push({
+      source: 'mail',
+      scope: 'keyword_only',
+      run: async () => {
+        const accounts = async () =>
+          (await mail.list(actor.id, true, tokenHash)).filter(
+            (a) =>
+              a.provider === m.provider &&
+              (!m.connectionId || a.id === m.connectionId),
+          );
+        const options = await accounts();
+        if (options.length !== 1)
+          return {
+            items: [],
+            needsSelection: options.length > 1,
+            unavailable: !options.length,
+          };
+        const connectionId = options[0].id;
+        const folder = 'INBOX';
+        const search = async (query: string) =>
+          mail.search(
+            actor.id,
+            { connectionId, folder, query, since: m.since, limit: 30 },
+            true,
+          );
+        let found = await search(label.name);
+        let hits = rank(found.messages, m.terms, (x) => x.subject);
+        let limited = found.totalMatches > 30;
+        for (const alias of names.slice(1, 3)) {
+          if (hits.length) break;
+          found = await search(alias);
+          limited ||= found.totalMatches > 30;
+          hits = rank(found.messages, m.terms, (x) => x.subject);
+        }
+        limited ||= !hits.length && names.length > 3;
+        const items = await Promise.all(
+          hits.slice(0, 2).map(async (msg) => {
+            const { uid, messageRef } = msg;
+            const { uidValidity } = found;
+            const r = await mail.read(
+              actor.id,
+              { connectionId, folder, uid, uidValidity, messageRef },
+              true,
+            );
+            if (r.subject !== msg.subject) throw new Error('changed');
+            return {
+              id: [
+                connectionId,
+                folder,
+                uidValidity,
+                uid,
+                messageRef ?? '',
+              ].join('/'),
+              citation: [
+                m.provider,
+                folder,
+                r.date,
+                r.subject,
+                'UID ' + uid,
+                'UIDVALIDITY ' + uidValidity,
+              ].join(' · '),
+              text: r.text.slice(0, 1800),
+              truncated: r.truncated || r.text.length > 1800,
+            };
+          }),
+        );
+        checks.push(async () => {
+          const now = await accounts();
+          return now.length === 1 && now[0].id === connectionId;
+        });
+        return {
+          items,
+          limited: limited || hits.length > 2 || items.some((x) => x.truncated),
+        };
+      },
+    });
+  const sources = await parallelEvidence(tasks);
+  // No partial results after a binding, team membership, root or label changes.
+  const current = await git.context(actor, q.label);
+  const grants = (c: typeof ctx) =>
+    JSON.stringify([
+      c.label,
+      c.googleSvn?.map((x) => [x.bindingId, x.folder, x.directory]).sort(),
+      c.gitlab
+        ?.map((x) => [
+          x.bindingId,
+          x.connectionId,
+          x.projectId,
+          x.path,
+          x.origin,
+        ])
+        .sort(),
+    ]);
+  if (
+    !current.label ||
+    grants(ctx) !== grants(current) ||
+    !(await Promise.all(checks.map((check) => check()))).every(Boolean)
+  )
+    throw new Error('scope changed');
+  if (teamHits.length) {
+    const valid = await teamRows(teamHits.map((h) => h.fileId));
+    if (
+      teamHits.some(
+        (h) =>
+          !valid.some(
+            (r) =>
+              r.id === h.fileId &&
+              r.revision === h.revision &&
+              r.linked !== h.outside,
+          ),
+      )
+    )
+      throw new Error('team changed');
+  }
+  const trace = mcpTrace.getStore();
+  if (trace) {
+    recordMcpEvidence(teamHits);
+    trace.labelSources = sources.map(
+      ({ source, scope, status, ms, limited, items }) => ({
+        source,
+        scope,
+        status,
+        ms,
+        limited,
+        evidence: items.map((e) => ({
+          idHash: digest(e.id),
+          citationHash: digest(e.citation),
+          textHash: digest(e.text),
+          metadataOnly: !!e.metadataOnly,
+        })),
+      }),
+    );
+  }
+  return {
+    label: label.name,
+    sources,
+    elapsedMs: Math.round(performance.now() - started),
+    googleSvnBindings: q.googleSvnFocus ? ctx.googleSvn!.length : undefined,
+    gitlabBindings: gl ? projects.length : undefined,
+    bindingLimit: 3,
+    scopeNote:
+      'Mail is an INBOX keyword match only. Google/SVN shows changed paths only. GitLab checks the latest page. No match is not proof of absence.',
+  };
+}

@@ -222,10 +222,23 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
     assert.notEqual(result.isError,true,JSON.stringify(result.content).slice(0,250));
     return result.structuredContent as {teamEvidence?:{results:{fileId:string;text:string;previewUrl:string}[]}};
   };
+  const integrated=async(label='GOE',includeOutsideTeam=false)=>{
+    const r=await mcp.callTool({name:'search_label_evidence',arguments:{label,teamQuestion:'납품 검수 기한',includeOutsideTeam}});
+    assert.notEqual(r.isError,true,JSON.stringify(r.content).slice(0,250));
+    return r.structuredContent!.sources as {scope:string;items:{id:string;citation:string;text:string}[]}[];
+  };
+  assert.deepEqual(await integrated('없는 라벨',true),[]);
+  await db.query("INSERT INTO drive_label(space_id,name,color) VALUES(1,'OCI','blue')");
+  assert.deepEqual((await integrated('OCI'))[0].items,[]);
+  const extra=await integrated('OCI',true);
+  assert.equal(extra[1].scope,'outside_label');
+  assert.ok(extra[1].items.some(x=>x.id===fileA.id&&x.text.includes('10일')&&x.citation.includes(fileA.id)));
+  assert.ok(!JSON.stringify(extra).includes(fileB.id));
   assert.equal((await labeled('없는 라벨')).teamEvidence,undefined);
   assert.deepEqual((await labeled()).teamEvidence?.results,[]);
   await db.query('INSERT INTO team_item_label(space_id,item_id,label_id) VALUES(1,$1,$2)',[rootA,labelId]);
   const inherited=(await labeled()).teamEvidence!.results;
+  assert.equal((await integrated())[0].items[0].id,fileA.id);
   assert.ok(inherited.length && inherited.every(hit=>hit.fileId===fileA.id && hit.previewUrl.includes(fileA.id)));
   await db.query('UPDATE drive_label SET inherit=false WHERE id=$1',[labelId]);
   assert.deepEqual((await labeled()).teamEvidence?.results,[]);
@@ -248,6 +261,7 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   }
   t.diagnostic(JSON.stringify({labelSearch:true,separateTimes,combinedTimes}));
   await db.query("INSERT INTO drive_label(space_id,name,color,aliases) VALUES(1,'다른 사업','blue',ARRAY['GOE'])");
+  assert.deepEqual(await integrated('GOE',true),[]);
   assert.equal((await labeled()).teamEvidence,undefined);
   await db.query("DELETE FROM drive_label WHERE space_id=1 AND name='다른 사업'");
   const factArgs={questions:['OCI 납품 검수 기한','NAVER 납품 검수 기한'],hints:[{filenameTerms:['OCI','근거']},{filenameTerms:['NAVER','근거']}],
@@ -340,6 +354,8 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.deepEqual(await titleIds('AI 엔지니어링'),[fileB.id]);
   assert.ok(!JSON.stringify(await compareTitles()).includes(fileA.id));
   await db.query('UPDATE doc_artcl_txt SET catalog_rev_no=NULL,catalog_json=NULL WHERE artcl_idntfr=ANY($1::uuid[])',[[fileA.id,fileB.id]]);
+  assert.deepEqual((await integrated('OCI',true))[1].items,[]);
+  assert.deepEqual((await integrated())[0].items.map(i=>i.id),[fileB.id]);
   const afterRevocation=await labeled();
   assert.ok(!JSON.stringify(afterRevocation).includes(fileA.id));
   assert.deepEqual(new Set(afterRevocation.teamEvidence!.results.map(x=>x.fileId)),new Set([fileB.id]));

@@ -69,6 +69,7 @@ app.use('/api',driveRouter({...storage,db,origin,serverEnv:env,clientId:'test',m
     if(endpoint==='groups')return {body:[{id:7,full_path:'team'}]};
     if(endpoint==='projects'||endpoint==='groups/7/projects')return {body:[project]};
     if(endpoint==='projects/32')return {body:project};
+    if(endpoint==='projects/32/repository/commits')return {body:[{id:'abc12345',title:'Dashboard',message:'Dashboard order',private_field:secret}]};
     if(endpoint==='projects/32/repository/tree')return {body:[{id:'abc',type:'blob',name:'README.md',path:'README.md'}]};
     if(endpoint==='projects/32/repository/files/README.md'){
       if(pause){started.resolve();await gate.promise}
@@ -156,6 +157,10 @@ await page.getByRole('dialog').getByRole('button',{name:/README.md/}).click();
 await page.getByText('hello',{exact:true}).waitFor();await shot('linked');await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
 assert.equal((await call('list_gitlab_projects')).structuredContent.projects.length,1);
 assert.equal((await call('get_label_context',{label:'GOE'})).structuredContent.gitlab[0].bindingId,bindingId);
+const labelArgs={label:'GOE',gitlab:{terms:['dashboard']}};
+const integrated=await call('search_label_evidence',labelArgs);
+assert.match(JSON.stringify(integrated.structuredContent),/team\/goe\/-\/commit\/abc12345/);
+assert.ok(!JSON.stringify(integrated).includes(token));
 const found=await call('read_gitlab_project',file);
 assert.equal(found.structuredContent.items[0].text,'hello');
 assert.ok(!JSON.stringify(found).includes(token));
@@ -168,6 +173,7 @@ pause=true;const pending=call('read_gitlab_project',file);await started.promise;
 await owner.request.put(url+'/projects/'+bindingId,{headers,data:{labels:[label.id],reviewEnabled:false}});
 gate.resolve();assert.ok((await pending).isError);
 assert.deepEqual((await call('list_gitlab_projects')).structuredContent.projects,[]);
+assert.ok(!JSON.stringify(await call('search_label_evidence',labelArgs)).includes('abc12345'));
 assert.equal((await owner.request.delete(url+'/connections/'+catalog.accounts[0].id,{headers})).status(),204);
 assert.equal((await db.query('select count(*)::int n from gitlab_project_label')).rows[0].n,0);
 // New independent account, no team membership, direct server address, web and MCP.
