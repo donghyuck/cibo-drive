@@ -47,3 +47,11 @@ test('target-specific terms can find a source-language equivalent without global
   assert.equal(evaluateBody([passage('x','Remote work handbook')],concepts,question).sufficient,false);
   assert.ok(evaluateBody([passage('y','The approver is the line manager.')],concepts,question).sufficient);
 });
+
+test('separate backup frequency is supported by an explicit alternate location and cadence',()=>{
+  const q='별도 백업 주기';
+  const concepts=comparisonConcepts(q,[]);
+  assert.ok(evaluateBody([passage('x','다른 장소에 매주 백업한다.')],concepts,q).sufficient);
+  assert.ok(!evaluateBody([passage('x','매주 백업한다.')],concepts,q).sufficient);
+  assert.ok(!evaluateBody([passage('x','다른 장소에 백업한다.')],concepts,q).sufficient);
+});

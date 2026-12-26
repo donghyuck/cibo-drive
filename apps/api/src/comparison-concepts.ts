@@ -44,6 +44,10 @@ export function comparisonConcepts(question:string,fields:Field[],clues:string[]
     if(terms.some(t=>matches(q,t)))add(terms);
   }
   for(const group of vocabulary)if(group.some(t=>matches(q,t)))add(group);
+  // Physical separation is evidence for a separate backup, but never for
+  // unrelated uses of 'separate' (e.g. separate retrieval evaluation).
+  if(/백업|backup/i.test(q)&&/분리|별도|separate/i.test(q))
+    add(['별도','다른 장치','다른 장소','별도 매체','offsite','off-site','separate device']);
   // Duration qualifiers often appear on the next line of an extracted table.
   if(/보[존관]\s*기간|retention period/i.test(q))add(['보관 기간','보존 기간','보관','보존','기간','retention period']);
   if(/백업\s*주기|backup frequency/i.test(q))add(['백업 주기','주기','매일','매주','매월','backup frequency']);
