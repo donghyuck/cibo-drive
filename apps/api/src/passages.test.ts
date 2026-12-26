@@ -382,3 +382,16 @@ test('ISBN extraction distinguishes digital, print, original and cited identifie
   assert.equal(editionIsbn([],'epub',['ISBN 979-11-94156-12-3(05190)']).isbn,'9791194156123');
   assert.equal(editionIsbn([],'epub',[],['9781098175511']).isbn,null);
 });
+
+test('cell offsets survive multiline values and astral characters across search passages',async()=>{
+  const {officeDetails}=await import('./office-evidence.js');
+  const text='[비용] A3=😀\n'+'단'.repeat(812)+' | B3=25';
+  const offset=Array.from(text).length-5;
+  const hits=splitPassages([{unit:'line',sheet:'비용',start:3,end:3,text,
+    cells:[{address:'A3',offset:5,length:offset-8},{address:'B3',offset,length:5}]}]);
+  assert.equal(hits.length,2);
+  assert.ok(hits.every(h=>h.start===3&&h.end===3));
+  const last=hits.at(-1)!;
+  const detail=officeDetails(last,last.offset,(at,n)=>Array.from(text).slice(at,at+n).join(''));
+  assert.equal(detail.cellCitations?.at(-1)?.previewUrl,'B3=25');
+});

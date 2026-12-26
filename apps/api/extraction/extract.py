@@ -157,12 +157,25 @@ def pptx_slides(data):
             slide = xml(targets[rid])
             if slide.get("show", "1").lower() in ("0", "false", "off"):
                 continue
-            lines = []
+            # Keep the original paragraph order and text. Attach the table
+            # coordinates separately so older segment links remain valid.
+            positions = {}
+            for table, tbl in enumerate(slide.findall("./{*}cSld/{*}spTree//{*}tbl"), 1):
+                for row, tr in enumerate(tbl.findall("{*}tr"), 1):
+                    for col, tc in enumerate(tr.findall("{*}tc"), 1):
+                        for para in tc.findall(".//{*}p"):
+                            positions[para] = (table, row, col)
+            lines, spans, pos = [], [], 0
             for para in slide.findall("./{*}cSld/{*}spTree//{*}p"):
                 line = "".join(node.text or "" for node in para.findall(".//{*}t"))
                 if line.strip():
+                    if para in positions:
+                        table, row, col = positions[para]
+                        spans.append(dict(table=table, row=row, col=col, offset=pos, length=len(line)))
                     lines.append(line)
-            yield "page", number, "\n".join(lines)
+                    pos += len(line) + 1
+            yield "page", number, "\n".join(lines), {"tableCells": spans} if spans else {}
+
 
 
 def office_attachment(data, extension, wbs=False):
@@ -244,7 +257,15 @@ def office_attachment(data, extension, wbs=False):
                 if wbs and cells:
                     yield dict(sheet=sheet.get("name"), row=int(row.get("r")), cells=cells, epoch=epoch)
                 if fields:
-                    yield "line", int(row.get("r", "1")), "[" + sheet.get("name", "") + "] " + " | ".join(fields)
+                    name = sheet.get("name", "")
+                    prefix = "[" + name + "] "
+                    pos, spans = len(prefix), []
+                    for field in fields:
+                        ref = field.partition("=")[0]
+                        if re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]{0,6}", ref):
+                            spans.append(dict(address=ref, offset=pos, length=len(field)))
+                        pos += len(field) + 3
+                    yield "line", int(row.get("r", "1")), prefix + " | ".join(fields), dict(sheet=name, cells=spans)
 
 
 def locations(data, extension, use_pypdf=False):
@@ -315,15 +336,29 @@ def extract(data, extension, use_pypdf=False):
             raise DocumentError("추출 가능한 본문 분량을 초과했습니다.")
         for offset in range(0, len(value), 3200):
             piece = value[offset:offset + 3200]
+            details = dict(source[0]) if source else {}
+            for key in ("cells", "tableCells"):
+                if key not in details:
+                    continue
+                clipped = []
+                for span in details[key]:
+                    lo = max(offset, span["offset"])
+                    hi = min(offset + len(piece), span["offset"] + span["length"])
+                    if hi > lo:
+                        clipped.append(dict(span, offset=lo-offset, length=hi-lo))
+                details[key] = clipped
             prev = segments[-1] if segments else None
             if (unit == "line" and prev and number == prev["end"] + 1
+                    and prev.get("sheet") == details.get("sheet")
                     and len(prev["text"]) + 1 + len(piece) <= 3200):
+                if "cells" in details:
+                    shift = len(prev["text"]) + 1
+                    prev["cells"].extend(dict(c, offset=c["offset"] + shift) for c in details["cells"])
                 prev["text"] += "\n" + piece
                 prev["end"] = number
             else:
                 if len(segments) >= 8192:
                     raise DocumentError("추출 가능한 출처 구간 수를 초과했습니다.")
-                details = dict(source[0]) if source else {}
                 if offset > 0:
                     details.pop("epubMetadata", None)
                 segments.append(dict(unit=unit, start=number, end=number, text=piece, **details))

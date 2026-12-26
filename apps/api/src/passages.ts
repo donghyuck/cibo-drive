@@ -1,9 +1,13 @@
+import {spansIn,type CellSpan,type TableSpan} from './office-evidence.js';
 import type pg from 'pg';
 import { transaction } from './drive-db.js';
 
 export type EmbeddedBibliography = {publisher?: string; isbns?: string[]; isbnCandidates?: string[]};
 
 export type Segment = {
+  sheet?:string;
+  cells?:CellSpan[];
+  tableCells?:TableSpan[];
   unit: 'page' | 'paragraph' | 'line' | 'chapter';
   start: number;
   end: number;
@@ -61,14 +65,19 @@ export function splitPassages(segments: Segment[]) {
       const part = chars.slice(offset, stop).join('');
       const breaks = part.match(/\n/g)?.length ?? 0;
       if (part.trim()) {
+        const cells=spansIn(source.cells,offset,stop);
+        const tableCells=spansIn(source.tableCells,offset,stop);
+        const row=(address:string)=>Number(address.replace(/^[A-Z]+/,''));
         const isLine = source.unit === 'line';
         passages.push({
           ...passageSource,
+          ...(cells && {cells}),
+          ...(tableCells && {tableCells}),
           segment,
           offset,
           text: part,
-          start: isLine ? line : source.start,
-          end: isLine
+          start: cells?.length ? row(cells[0].address) : isLine ? line : source.start,
+          end: cells?.length ? row(cells.at(-1)!.address) : isLine
             ? line + breaks - Number(part.endsWith('\n'))
             : source.end,
         });

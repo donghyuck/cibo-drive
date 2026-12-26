@@ -9,12 +9,14 @@ export type Section = {
   start: number;
   end: number;
   text: string;
+  sheet?:string;
+  cells?:Array<{address:string;offset:number;length:number}>;
   chapterTitle?: string;
   titleSource?: string;
   tocPath?: string[];
 };
 type TextPage = {
-  status: 'processing' | 'failed' | 'empty' | 'ready';
+  status: 'processing' | 'failed' | 'empty' | 'ready' | 'unindexed';
   reason: string | null;
   segments: Section[];
   total: number;
@@ -23,6 +25,7 @@ type TextPage = {
 };
 export function sourceLocation(s: Section, language: DriveLanguage = 'ko') {
   const n = s.start === s.end ? String(s.start) : s.start + '–' + s.end;
+  if(s.sheet&&s.cells?.length)return s.sheet+'!'+s.cells[0].address+(s.cells.length>1?':'+s.cells.at(-1)!.address:'');
   if (s.unit === 'chapter') {
     const title = s.tocPath?.join(' › ') || (s.titleSource === 'heading' ? s.chapterTitle : '');
     const section = (language === 'ko' ? '구간 ' : 'Section ') + n;
@@ -44,7 +47,7 @@ export function DocumentSources({
   slides?: boolean;
   openPage: (n: number) => void;
 }) {
-  const {t:localizedUi}=useUiLocale();
+  const {t:localizedUi,label}=useUiLocale();
 
   const [offset, setOffset] = useState(source?.segment ?? 0),
     [result, setResult] = useState<TextPage | null>(null),
@@ -89,6 +92,8 @@ export function DocumentSources({
         {result ? localizedUi("ui.extracting-text") : localizedUi("ui.loading-extraction-results")}
       </p>
     );
+  if (result.status === 'unindexed')
+    return <p role="status">{label('엑셀 본문 색인이 없습니다. 관리자에게 이 파일의 재처리를 요청하세요.', 'This workbook is not indexed. Ask an administrator to reprocess this file.')}</p>;
   if (result.status === 'empty')
     return (
       <p><LocalizedUiText id="ui.no-extractable-text-check-the-original"/></p>
@@ -114,7 +119,8 @@ export function DocumentSources({
               {sourceLocation(s)} ↗
             </button>
           ) : (
-            <strong>{sourceLocation(s)}</strong>
+            <strong>{s.sheet&&source?.segment===offset+i&&s.cells?.find(c=>c.offset===source.offset&&c.length===Array.from(source.text).length)
+              ? s.sheet+'!'+s.cells.find(c=>c.offset===source.offset)!.address : sourceLocation(s)}</strong>
           )}
           <pre>
             <CitedText text={s.text} segment={offset + i} source={source} />

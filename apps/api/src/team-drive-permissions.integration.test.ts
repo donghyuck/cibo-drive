@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -556,6 +557,44 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
     fields:[{label:'기한'}]}});
   assert.deepEqual(direct.structuredContent?.answerPlan,{
     action:'answer_now',gaps:[],verifiedEnds:[{index:0,resultIndex:0}]});
+  const fixtureBytes=(ext:string)=>execFileSync('python3',['-c',`import io,sys,zipfile
+b=io.BytesIO()
+with zipfile.ZipFile(b,'w') as z:
+ if sys.argv[1]=='xlsx':
+  z.writestr('xl/workbook.xml','<workbook xmlns:r="rel"><sheets><sheet name="기능😀" r:id="s"/></sheets></workbook>')
+  z.writestr('xl/_rels/workbook.xml.rels','<Relationships><Relationship Id="s" Target="worksheets/sheet1.xml"/></Relationships>')
+  z.writestr('xl/worksheets/sheet1.xml','<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>목록</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>메뉴</t></is></c><c r="B2" t="inlineStr"><is><t>사용자😀화면</t></is></c></row></sheetData></worksheet>')
+ else:
+  z.writestr('ppt/presentation.xml','<p xmlns:r="rel"><sldIdLst><sldId r:id="s1"/><sldId r:id="s2"/></sldIdLst></p>')
+  z.writestr('ppt/_rels/presentation.xml.rels','<Relationships><Relationship Id="s1" Type="rel/slide" Target="slides/slide1.xml"/><Relationship Id="s2" Type="rel/slide" Target="slides/slide2.xml"/></Relationships>')
+  z.writestr('ppt/slides/slide1.xml','<sld><cSld><spTree><p><t>납품 검수 일정</t></p></spTree></cSld></sld>')
+  z.writestr('ppt/slides/slide2.xml','<sld><cSld><spTree><tbl><tr><tc><p><t>납품 검수 일정</t></p></tc><tc><p><t>D+20일</t></p></tc></tr></tbl></spTree></cSld></sld>')
+sys.stdout.buffer.write(b.getvalue())`,ext]);
+  const book=await createEntry({...storage,db},{id:legacy,space_id:1},rootA,'시범사업 기능 목록.xlsx',fixtureBytes('xlsx'));
+  const slides=await createEntry({...storage,db},{id:legacy,space_id:1},rootA,'시범사업 일정.pptx',fixtureBytes('pptx'));
+  while(await extractNext(db,async(key,id,tx)=>{
+    const {s3,bucket}=await storage.resolveStorage(id,tx);
+    return (await s3.send(new GetObjectCommand({Bucket:bucket,Key:key}))).Body as Readable;
+  })) {}
+  while(await indexNext(db,embeddings)) {}
+  const grid={name:'search_passages',arguments:{question:'시범사업 엑셀 첫 번째 기능',officeFormat:'xlsx'}};
+  const cells=await identityMcp.callTool(grid);
+  assert.notEqual(cells.isError,true);
+  const first=(cells.structuredContent!.results as any[])[0];
+  assert.equal(first.fileId,book.id);
+  const cell=first.cellCitations.find((x:any)=>x.address==='B2');
+  const u=new URL(cell.previewUrl);
+  assert.equal(u.searchParams.get('file'),book.id);
+  const pos=Number(u.searchParams.get('offset'));
+  assert.equal(Array.from(first.text).slice(pos,pos+Number(u.searchParams.get('length'))).join(''),'B2=사용자😀화면');
+  const readBook=await identityMcp.callTool({name:'read_file_text',arguments:{fileId:book.id}});
+  assert.ok(JSON.stringify(readBook.structuredContent).includes(cell.previewUrl));
+  const slide=await identityMcp.callTool({name:'search_passages',arguments:{question:'납품 검수 일정',officeFormat:'pptx'}});
+  const top=(slide.structuredContent!.results as any[])[0];
+  assert.equal(top.fileId,slides.id);
+  assert.equal(top.start,2);
+  assert.deepEqual(top.tableRows[0].columns,['납품 검수 일정','D+20일']);
+  assert.ok(!JSON.stringify(await mcp.callTool(grid)).includes(book.id));
   // Under the same low cosine score, English concept coverage must rescue
   // a relevant book but not a passage repeating a single synonym.
   const guide=await addPolicy('검색 실무 원서.txt','Evaluate retrieval and generation separately, with independent metrics.');

@@ -3,6 +3,10 @@ name: cibo-file-work
 description: ChatGPT 및 Dot에서 시보드라이브 원본 읽기, 개선본·새 버전 저장, Google Drive와 SVN의 변경 검토, 동기화 방향 추천, 회의록에 따른 WBS 수정, 파일 생성·교체, 작업별 이력 검토, 충돌 해결과 Google Drive 작업 파일의 SVN 커밋 검토·승인 요청·결과 확인을 요청할 때 사용한다. ChatGPT 및 Codex에 연결한 Cibo Drive 도구를 이용한다.
 ---
 
+팀 드라이브 엑셀이나 발표 자료의 내용 질문은 먼저 `search_passages` 한 번에 프로젝트명과 찾는 필드·조건을 함께 넣는다. 문서 형식이 명확할 때만 officeFormat을 xlsx 또는 pptx로 지정한다. 엑셀 첫 항목은 질문에 ‘첫 번째’를 유지하고 제목·헤더·첫 데이터 행을 구분한다. 시트명과 셀 주소를 표시하고 해당 값의 cellCitations[].previewUrl을 그대로 사용한다. 첫 번째 기능은 상위 메뉴와 실제 하위 기능을 구분한다. 원본 다운로드나 파일 목록 조회로 시작하지 않는다.
+발표 자료의 표·일정·수치 질문은 관련된 용어를 한 질문에 담고, 표 행(tableRows), 날짜와 단위가 포함된 슬라이드 본문을 확인한다. 요구된 값이 모두 확인되면 슬라이드 번호와 previewUrl을 붙여 바로 답한다. 영문 도서는 질문의 핵심 개념을 원문 언어로도 함께 넣는다. 조건이나 필수 근거가 실제로 부족할 때만 추가 조회한다.
+
+
 # Dot과 ChatGPT에서 팀 문서 원본으로 작업
 
 - 회사 드라이브, 도서관, Object Storage의 Cibo 팀 문서에는 Cibo 도구를 사용한다. 개인 Google Drive 파일에는 Google Drive 도구를 사용한다. Cibo에서 찾을 때는 compare-evidence 스킬에 따라 저장소 루트, 상위 폴더와 파일 ID를 먼저 확인한다.
