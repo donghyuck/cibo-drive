@@ -27,6 +27,7 @@ test('Office and CSV originals enter extraction and produce vectors except encry
  });
  await migrate(db);
  const {rows:[user]}=await db.query("INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd) VALUES('https://accounts.google.com','office','office@example.test','active','admin') RETURNING acnt_idntfr AS id,1 AS space_id");
+ await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) VALUES($1,1,'editor')",[user.id]);
  const root=(await db.query('SELECT artcl_idntfr FROM doc_artcl WHERE up_artcl_idntfr IS NULL LIMIT 1')).rows[0].artcl_idntfr;
  const python=env.CIBO_EXTRACT_PYTHON||fileURLToPath(new URL('../extraction/.venv/bin/python',import.meta.url));
  for(const format of ['xlsx','xlsm','hwpx','csv','encrypted']){

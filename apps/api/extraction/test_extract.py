@@ -32,6 +32,19 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(extract(data.getvalue(), ".hwpx")["segments"][0]["text"], "제안 일정")
         self.assertEqual(extract(data.getvalue(), ".xlsx")["segments"][0]["text"], "[비용] A3=단가 | B3=2")
 
+    def test_office_cell_coordinates_and_sheet_boundaries(self):
+        book = io.BytesIO()
+        with zipfile.ZipFile(book, "w") as z:
+            z.writestr("xl/workbook.xml", '<workbook xmlns:r="rel"><sheets><sheet name="😀" r:id="one"/><sheet name="목록" r:id="two"/></sheets></workbook>')
+            z.writestr("xl/_rels/workbook.xml.rels", '<Relationships><Relationship Id="one" Target="worksheets/a.xml"/><Relationship Id="two" Target="worksheets/b.xml"/></Relationships>')
+            z.writestr("xl/worksheets/a.xml", '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>😀제목</t></is></c></row></sheetData></worksheet>')
+            z.writestr("xl/worksheets/b.xml", '<worksheet><sheetData><row r="2"><c r="A2"><v>3</v></c></row><row r="3"><c r="B3"><f>1+1</f><v>2</v></c></row></sheetData></worksheet>')
+        a, b = extract(book.getvalue(), ".xlsx")["segments"]
+        self.assertEqual(a["sheet"], "😀")
+        self.assertEqual(b["sheet"], "목록")
+        cell = b["cells"][1]
+        self.assertEqual(b["text"][cell["offset"]:cell["offset"]+cell["length"]], "B3=2")
+
     def test_spreadsheet_indexing(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:

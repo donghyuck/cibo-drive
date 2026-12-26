@@ -77,7 +77,7 @@ export function FilePreview({
   const [fontSize,setFontSize]=useState(18);
   const [expanded, setExpanded] = useState(false);
   const [sources, setSources] = useState(
-    source?.unit === 'paragraph' || (source?.unit === 'line' && !file.name.toLowerCase().endsWith('.md')),
+    file.name.toLowerCase().endsWith('.xlsx') || source?.unit === 'paragraph' || (source?.unit === 'line' && !file.name.toLowerCase().endsWith('.md')),
   );
   const [pdfPage, setPdfPage] = useState<number | null>(
     source?.unit === 'page' ? source.start : null,

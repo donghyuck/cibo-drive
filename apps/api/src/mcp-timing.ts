@@ -56,11 +56,18 @@ export async function timed<T>(phase: Phase, fn: () => Promise<T>): Promise<T> {
 }
 
 // Trace the evidence sent in the MCP result without logging titles, text, URLs, or tokens.
-export function recordMcpEvidence(items: {fileId: string; previewUrl: string; text: string}[]) {
+export function recordMcpEvidence(items: {fileId: string; previewUrl: string; text: string; offset?:number;cellCitations?:{offset:number;length:number;previewUrl:string}[]}[]) {
   const trace = mcpTrace.getStore();
   if (!trace) return;
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-  trace.evidence = items.filter(item => item.text.length > 0).map(item => ({
+  trace.evidence = items.flatMap(item=>{
+    if(!item.cellCitations?.length)return [item];
+    const chars=Array.from(item.text);
+    return [item,...item.cellCitations.map(c=>{
+      const at=c.offset-(item.offset??0);
+      return {fileId:item.fileId,previewUrl:c.previewUrl,text:chars.slice(at,at+c.length).join('')};
+    })];
+  }).filter(item => item.text.length > 0).map(item => ({
     fileHash: digest(item.fileId),
     citationHash: digest(item.previewUrl),
     textHash: digest(item.text),

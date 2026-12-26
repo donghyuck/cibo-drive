@@ -1,3 +1,4 @@
+import {officeDetails,officeIntent} from './office-evidence.js';
 import {
   catalogType,
   typesForFilter,
@@ -192,7 +193,7 @@ export async function searchPassages(
   limit: number,
   fileId?: string,
   range?: SourceRange,
-  filters: DocumentFilters & (
+  filters: DocumentFilters & {officeFormat?:'xlsx'|'pptx'} & (
     { labelId?: string; candidateIds?: never } | { candidateIds?: string[]; labelId?: never }
   ) = {},
   folderId?: string,
@@ -213,7 +214,38 @@ export async function searchPassages(
       AND (tl.item_id=f.artcl_idntfr OR (dl.inherit AND tl.item_id=ANY(f.ids)))
   )` : '';
   const scopeArgs = filters.candidateIds ? [filters.candidateIds] : filters.labelId ? [filters.labelId] : [];
-  const concept = recallTerms ? undefined : explanationConcept(question);
+  const office=officeIntent(question,filters.officeFormat);
+  const formatClause=office.format==='xlsx'?"AND lower(f.artcl_nm) LIKE '%.xlsx'":office.format==='pptx'?"AND lower(f.artcl_nm) LIKE '%.pptx'":'';
+  // Explicit first-row questions need headers and the first data row together.
+  // Read only the beginning of authorized matching files, before semantic
+  // ranking can prefer a later row. Do not relax label or comparison scopes.
+  if(office.first&&!range&&!filters.labelId&&!filters.candidateIds){
+    const terms=questionTerms(question).filter(t=>!['엑셀','파일','xlsx','시트','첫번째','번째','첫째','첫행','확인','셀','위치','목록','이름','항목','자료','문서','first','row','excel'].includes(t));
+    const {rows}=await db.query((credential.kind==='mcp'?aiTree:tree)+`,
+      permitted AS (${access}), books AS (
+       SELECT f.artcl_idntfr AS "fileId",f.artcl_nm AS name,f.path,f.cn_ver_no AS revision,
+        f.storage_id AS "storageId",t.srch_sctn_list,
+        (SELECT count(*)::int FROM unnest($2::text[]) w WHERE
+           strpos(lower(normalize(array_to_string(f.path,'/'))),w)>0) AS matches
+       FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr)
+       WHERE EXISTS(SELECT FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
+        AND f.s3_objt_key IS NOT NULL AND lower(f.artcl_nm) LIKE '%.xlsx'
+        AND t.prcs_stts_cd='ready' AND t.srch_sctn_list->0 ? 'cells'
+        AND ($3::uuid IS NULL OR f.artcl_idntfr=$3)
+        AND ($6::uuid IS NULL OR $6=ANY(f.ids))
+        AND ($7::text[] IS NULL OR ${catalogType('f')}=ANY($7))
+        AND ($8::text IS NULL OR lower(f.project_nm)=lower($8))
+        AND ${matchesKeyword('f','$9')}
+      )
+      SELECT "fileId",name,path,revision,"storageId",1::float8 AS score,matches::float8 AS "rankScore",
+        srch_sctn_list->n AS passage FROM books
+      CROSS JOIN LATERAL generate_series(0,least(2,jsonb_array_length(srch_sctn_list)-1)) n
+      WHERE matches>0 OR $3 IS NOT NULL
+      ORDER BY matches DESC,n,"fileId" LIMIT $4`,
+      [space,terms,fileId??null,limit,credential.hash,folderId??null,typesForFilter(filters.documentType),filters.project??null,filters.keyword??null]);
+    if(rows.length)return passageResults(rows,limit,origin);
+  }
+  const concept = recallTerms || office.format ? undefined : explanationConcept(question);
   if (concept) {
     const {rows} = await timed('concept_lookup', () => db.query((credential.kind==='mcp'?aiTree:tree) + `,
       permitted AS (${access})
@@ -290,7 +322,7 @@ export async function searchPassages(
   // The extension is optional. Retain the existing float arrays and both
   // candidate stages, replacing only the cosine calculation when enabled.
   const nativeCosine = process.env.CIBO_PGVECTOR === 'true';
-  const spaceSearch = Boolean(nativeCosine && coarseVector && !fileId && !range && !filters.candidateIds);
+  const spaceSearch = Boolean(!office.format && nativeCosine && coarseVector && !fileId && !range && !filters.candidateIds);
   // Only unscoped discovery with the calibrated model uses the evidence gate.
   const supportTerms =
     !fileId && !range && embeddings.model === 'text-embedding-3-small@1536'
@@ -304,6 +336,20 @@ export async function searchPassages(
       WHERE length(term)>=2 AND CASE WHEN term ~ '^[a-z0-9]+$' THEN term=ANY(p.words)
         ELSE strpos(p.body,term)>0 END)
   ) >= greatest(2,ceil(jsonb_array_length(${groupParam}::jsonb)*0.6)))` : '';
+  // Only boost structural signals inside an already authorized search.
+  const officeBoost = office.first ? ` + CASE WHEN p.sctn_sn=0 THEN 0.65 ELSE 0 END`
+    : office.slides ? ` + CASE WHEN lower(p.artcl_nm) LIKE '%.pptx' AND terms.matches>=2 THEN
+        (CASE WHEN p.passage ? 'tableCells' THEN 0.08 ELSE 0 END) +
+        least(0.24,0.06*regexp_count(p.body,'(d[ ]*[+][ ]*[0-9]+|[0-9]+[ ]*(%|일|분|시간|주|개월|명))'))
+        ELSE 0 END` : '';
+  // A quantitative slide may be lexically precise even when most tokens
+  // are dates. Require a title clue and two literal body terms in that case.
+  const slideSupport = office.slides ? `OR (p.score>=0.30 AND lower(p.artcl_nm) LIKE '%.pptx'
+    AND (p.passage ? 'tableCells' OR p.body ~ '(d[ ]*[+][ ]*[0-9]+|[0-9]+[ ]*(%|일|분|시간|주|개월))')
+    AND (SELECT count(*) FROM unnest($10::text[]) w WHERE strpos(p.body,w)>0)>=2
+    AND EXISTS(SELECT FROM unnest($10::text[]) w WHERE length(w)>=3
+      AND w NOT IN ('pptx','슬라이드','제안서','발표자료','presentation','slides')
+      AND strpos(lower(normalize(p.artcl_nm,NFC)),w)>0))` : '';
   const supportParam = nativeCosine ? '$16' : '$18';
   const keywordParam = nativeCosine ? '$17' : '$19';
   const folderParam = nativeCosine ? '$18' : '$20';
@@ -361,7 +407,7 @@ export async function searchPassages(
       const variant=[nativeCosine,spaceSearch,scopedLexical,!!coarseVector,!!supportTerms,
         !!filters.candidateIds,!!recallTerms,isRootScopedRequest(),verifyEnd,bilingual].map(Number).join('');
       return client.query({
-        name:comparison && credential.kind==='mcp' && !filters.labelId ? 'comparison-v1-'+variant : undefined,
+        name:comparison && credential.kind==='mcp' && !filters.labelId && !office.format && !office.slides ? 'comparison-v1-'+variant : undefined,
         text:(credential.kind==='mcp'?aiTree:tree) +
           `,
         permitted AS (${access}), eligible AS MATERIALIZED (
@@ -369,6 +415,7 @@ export async function searchPassages(
           FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr)
           WHERE EXISTS (SELECT 1 FROM permitted WHERE status='active' AND member IS NOT NULL AND space=$1)
             ${documentScope(nativeCosine ? '$19' : '$21')}
+            ${formatClause}
             AND t.idx_stts_cd='ready' AND t.prcs_stts_cd='ready' AND t.idx_mdl_nm=$3
             AND f.s3_objt_key IS NOT NULL AND ($6::uuid IS NULL OR f.artcl_idntfr=$6)
             AND (${folderParam}::uuid IS NULL OR ${folderParam}=ANY(f.ids))
@@ -394,7 +441,7 @@ export async function searchPassages(
             ${recallTerms ? '0.6' : '0.3'}*terms.matches/nullif(cardinality($10::text[]),0) AS matches,
             CASE WHEN cardinality($11::text[])>0 AND
               p.body ~ ('(^|[^a-z0-9])(' || array_to_string($11::text[],'|') || ')([^a-z0-9]|$)')
-              THEN 0.25 ELSE 0 END AS identifier_boost,
+              THEN 0.25 ELSE 0 END ${officeBoost} AS identifier_boost,
             count(*) OVER () AS total
           FROM passages p
           CROSS JOIN LATERAL (
@@ -441,7 +488,7 @@ export async function searchPassages(
               WHERE CASE WHEN term ~ '^[a-z0-9]+$' THEN term=ANY(p.words)
                 ELSE strpos(p.body,term)>0 END
             )
-          ) ${conceptGate})
+          ) ${conceptGate} ${slideSupport})
           ORDER BY ${diverse ? `row_number() OVER (PARTITION BY p.artcl_idntfr
             ORDER BY coalesce(0.7*p.score + p.matches,p.score) + p.identifier_boost DESC,p.score DESC,p.sctn_sn),` : ''}
             relevance DESC,p.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
@@ -507,6 +554,7 @@ function passageResults(rows: pg.QueryResultRow[], limit: number, origin: string
   const results = rows.slice(0, limit).map(({ passage, ...file }) => ({
     ...file,
     ...passage,
+    ...officeDetails(passage,passage.offset,(offset,length)=>previewLink(origin,file.fileId,passage.segment,offset,length,file.revision)),
     ...(passage.unit === 'chapter' && {
       sourceLabel: epubSourceLabel(passage),
     }),

@@ -300,7 +300,7 @@ export async function readText(
   const {
     rows: [row],
   } = await db.query(
-    `SELECT a.artcl_nm AS name,a.cn_ver_no AS revision,coalesce(t.prcs_stts_cd,'unsupported') AS status,t.fail_rsn AS reason,
+    `SELECT a.artcl_nm AS name,a.cn_ver_no AS revision,coalesce(t.prcs_stts_cd,CASE WHEN lower(a.artcl_nm) LIKE '%.xlsx' THEN 'unindexed' ELSE 'unsupported' END) AS status,t.fail_rsn AS reason,
       ${total} AS total, ${first} AS "firstSegment",
       ARRAY(SELECT t.src_sctn_list->(${first}+i) FROM generate_series($3::int,least($3::int+$4::int-1,${total}-1)) i ORDER BY i) AS segments
       FROM doc_artcl a LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) ${bounds} WHERE a.artcl_idntfr=$1

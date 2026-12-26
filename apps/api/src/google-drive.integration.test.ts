@@ -1125,13 +1125,19 @@ sys.stdout.buffer.write(b.getvalue())
       );
       await btn('제외 목록 2').click();
       await page.locator('#sync-exclusions').fill('');
+      // The previous view can still be idle while the saved folder is reloading.
+      // Do not race the MCP read against the browser updating the SVN baseline.
+      const refreshedComparison = page.waitForResponse(r =>
+        r.url() === compareUrl && r.request().method() === 'POST');
       await btn('저장 후 다시 비교').click();
+      const refreshedResponse = await refreshedComparison;
+      assert.equal(refreshedResponse.status(), 200);
+      await refreshedResponse.finished();
       await btn('동기화').waitFor();
       await page.waitForFunction(() => !document.querySelector('.svn-loading'));
-      assert.equal(
-        (await call(review, args)).structuredContent.totalChanges,
-        3,
-      );
+      const afterReset = await call(review, args);
+      assert.notEqual(afterReset.isError, true, JSON.stringify(afterReset.content));
+      assert.equal(afterReset.structuredContent.totalChanges, 3);
       await btn('연결 정보').click();
       await page
         .getByRole('complementary', { name: '연결 정보' })
