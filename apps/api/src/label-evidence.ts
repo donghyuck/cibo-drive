@@ -380,6 +380,19 @@ export async function labelEvidence(
         scope: 'label',
         run: ctx.gitlab?.length ? async () => ({ items: [] }) : unlinked,
       });
+    // GitLab permits two active reads. Share both slots across all linked
+    // projects and search terms, without blocking the Drive or mail tasks.
+    const slots = [Promise.resolve(), Promise.resolve()];
+    function issueRead(read: () => ReturnType<typeof git.read>) {
+      const next = slots.shift()!.then(read);
+      slots.push(
+        next.then(
+          () => {},
+          () => {},
+        ),
+      );
+      return next;
+    }
     for (const p of projects.slice(0, 3)) {
       tasks.push({
         source: 'gitlab',
@@ -391,15 +404,22 @@ export async function labelEvidence(
           const queries = focused
             ? [...new Set(gl.terms)].slice(0, 2)
             : [undefined];
-          const pages = await Promise.all(
+          const attempts = await Promise.allSettled(
             queries.map((query) =>
-              git.read(
-                actor,
-                { bindingId: p.bindingId, kind: gl.kind, query },
-                true,
+              issueRead(() =>
+                git.read(
+                  actor,
+                  { bindingId: p.bindingId, kind: gl.kind, query },
+                  true,
+                ),
               ),
             ),
           );
+          const pages = attempts.flatMap((a) =>
+            a.status === 'fulfilled' ? [a.value] : [],
+          );
+          if (!pages.length)
+            return { items: [], unavailable: true, limited: true };
           const all = pages.flatMap((page) => page.items) as Record<
             string,
             unknown
@@ -426,6 +446,7 @@ export async function labelEvidence(
           );
           return {
             limited:
+              pages.length !== queries.length ||
               pages.some((page) => !!page.nextPage) ||
               (focused && gl.terms.length > queries.length) ||
               hits.length > 3 ||

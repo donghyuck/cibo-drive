@@ -284,3 +284,35 @@ test('WBS, issues and mail share one request; a changed file invalidates the rep
   valid = false;
   await assert.rejects(run(q), /scope changed/);
 });
+
+test('three linked projects share the two GitLab request slots and preserve partial hits', async () => {
+  const { run, adapters } = fixture();
+  adapters.git.context = async () => ({
+    ...ctx,
+    gitlab: ['a', 'b', 'c'].map((bindingId) => ({ ...binding, bindingId })),
+  });
+  let peak = 0,
+    active = 0,
+    calls = 0;
+  Object.assign(adapters.git, {
+    read: async (_: unknown, args: { query: string }) => {
+      calls++;
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setImmediate(resolve));
+      active--;
+      if (args.query === 'SSO') throw new Error('unavailable');
+      return { items: [{ iid: 1, title: '로그인' }] };
+    },
+  });
+  const result = await run(
+    schema.parse({
+      label: 'GOE',
+      wbs: { terms: ['SSO', '로그인'], asOf: '2026-12-26' },
+    }),
+  );
+  assert.equal(calls, 6);
+  assert.equal(peak, 2);
+  const projects = result.sources.filter((x) => x.source === 'gitlab');
+  assert.equal(projects.length, 3);
+  assert.ok(projects.every((p) => p.limited && p.items.length === 1));
+});
