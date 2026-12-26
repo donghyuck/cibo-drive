@@ -1,3 +1,4 @@
+import { scanInventory } from './inventory-queue.js';
 import { createHash } from 'node:crypto';
 import {
   maxFileBytes,
@@ -236,18 +237,13 @@ export async function compareGoogleSvn(
       }
     }
   }
-  for (let i = 0; i < pending.length; i += 3) {
-    await Promise.all(
-      pending.slice(i, i + 3).map(async (item) => {
-        try {
-          moveHashes.set(item, await digest(item));
-        } catch (error) {
-          if (!(error instanceof HttpError && error.status === 422))
-            throw error;
-        }
-      }),
-    );
-  }
+  await scanInventory(pending, 3, async (item) => {
+    try {
+      moveHashes.set(item, await digest(item));
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status === 422)) throw error;
+    }
+  });
   for (const [size, group] of candidates) {
     if (!group.length) continue;
     const matches = new Map<string, Row[]>();

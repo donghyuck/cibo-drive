@@ -1,3 +1,4 @@
+import { scanInventory } from './inventory-queue.js';
 import {SaxesParser} from 'saxes';
 import {directoryUrl} from './svn-directories.js';
 import {requestSvnHistory} from './svn-transport.js';
@@ -137,11 +138,7 @@ export function svnPullSource(address:string,root:string,username:string,passwor
           if(child.folder&&!state?.shallow)queue.push(child.path);
         }
       }
-      for(let index=0;index<queue.length;){
-        const batch=queue.slice(index,index+(state?.concurrency??(parallel?4:1)));
-        index+=batch.length;
-        await Promise.all(batch.map(scan));
-      }
+      await scanInventory(queue, state?.concurrency ?? (parallel ? 4 : 1), scan);
       if(state)state.next=next;
       return result.sort((a,b)=>a.path.localeCompare(b.path)|| (a.path<b.path?-1:a.path>b.path?1:0));
     },

@@ -177,3 +177,14 @@ test('count individual MCP follow-ups without logging client input', () => {
     assert.equal(trace.tool, 'other_tool');
   });
 });
+
+test('missing links give scoped guidance without widening the team search', async () => {
+  const { run, starts } = fixture();
+  const result = await run(schema.parse({label:'GOE', teamQuestion:'SSO',gitlab:{terms:['home'],project:'unknown'}}));
+  assert.deepEqual(result.notices, [{
+    source:'team',reason:'no_accessible_label_link',
+    nextAction:'suggest_label_management_or_request_outside_search',
+  }]);
+  assert.deepEqual(result.sources.map(s=>s.status),['not_linked','no_match']);
+  assert.equal(starts.size,0);
+});
