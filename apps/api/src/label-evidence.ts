@@ -232,21 +232,19 @@ export async function labelEvidence(
           if (!file) return unlinked();
           checks.push(file.valid);
           const matches = wbsTasks(file.rows, wbs.terms, wbs.asOf, wbs.sheet);
-          const rows = matches
-            .slice(0, 12)
-            .map((task) => ({
-              task,
-              citation:
-                file.path +
-                ' · v' +
-                file.version +
-                ' · ' +
-                task.sheet +
-                '!' +
-                task.row +
-                ' · https://drive.google.com/open?id=' +
-                file.id,
-            }));
+          const rows = matches.slice(0, 12).map((task) => ({
+            task,
+            citation:
+              file.path +
+              ' · v' +
+              file.version +
+              ' · ' +
+              task.sheet +
+              '!' +
+              task.row +
+              ' · https://drive.google.com/open?id=' +
+              file.id,
+          }));
           schedule.push(...rows);
           return {
             items: rows.map(({ task, citation }) => ({
@@ -387,12 +385,36 @@ export async function labelEvidence(
         source: 'gitlab',
         scope: 'label',
         run: async () => {
-          const res = await git.read(
-            actor,
-            { bindingId: p.bindingId, kind: gl.kind },
-            true,
+          // Search linked projects by the caller's terms. Never forward
+          // private workbook values or email text to the GitLab server.
+          const focused = wbs && gl.kind === 'issues';
+          const queries = focused
+            ? [...new Set(gl.terms)].slice(0, 2)
+            : [undefined];
+          const pages = await Promise.all(
+            queries.map((query) =>
+              git.read(
+                actor,
+                { bindingId: p.bindingId, kind: gl.kind, query },
+                true,
+              ),
+            ),
           );
-          const rows = res.items as Record<string, unknown>[];
+          const all = pages.flatMap((page) => page.items) as Record<
+            string,
+            unknown
+          >[];
+          const rows = focused
+            ? [...new Map(all.map((r) => [r.iid, r])).values()]
+            : all;
+          if (focused)
+            rows.sort((a, b) => {
+              const score = (r: Record<string, unknown>) =>
+                gl.terms.filter((term) =>
+                  norm(String(r.title)).includes(norm(term)),
+                ).length;
+              return score(b) - score(a);
+            });
           const hits = rank(
             rows.filter(
               (r) =>
@@ -404,7 +426,8 @@ export async function labelEvidence(
           );
           return {
             limited:
-              !!res.nextPage ||
+              pages.some((page) => !!page.nextPage) ||
+              (focused && gl.terms.length > queries.length) ||
               hits.length > 3 ||
               hits.some(
                 (x) => x.truncated || String(x.text ?? '').length > 1400,

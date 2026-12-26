@@ -211,6 +211,7 @@ test('missing links give scoped guidance without widening the team search', asyn
 
 test('WBS, issues and mail share one request; a changed file invalidates the reply', async () => {
   const { adapters, run } = fixture();
+  const issueQueries: string[] = [];
   let valid = true;
   Object.assign(adapters.review, {
     workbook: async () => ({
@@ -245,8 +246,9 @@ test('WBS, issues and mail share one request; a changed file invalidates the rep
     }),
   });
   Object.assign(adapters.git, {
-    read: async (_: unknown, args: { kind: string }) => {
+    read: async (_: unknown, args: { kind: string; query: string }) => {
       assert.equal(args.kind, 'issues');
+      issueQueries.push(args.query);
       return {
         items: [
           {
@@ -261,7 +263,7 @@ test('WBS, issues and mail share one request; a changed file invalidates the rep
   });
   const q = schema.parse({
     label: 'GOE',
-    wbs: { terms: ['SSO'], asOf: '2026-12-26' },
+    wbs: { terms: ['SSO', '로그인'], asOf: '2026-12-26' },
     mail: request.mail,
   });
   const result = await run(q);
@@ -269,6 +271,8 @@ test('WBS, issues and mail share one request; a changed file invalidates the rep
     result.sources.map((s) => s.source),
     ['wbs', 'gitlab', 'mail'],
   );
+  assert.deepEqual(issueQueries, ['SSO', '로그인']);
+  assert.equal(result.sources[1].items.length, 1);
   assert.ok(result.comparison);
   assert.equal(result.comparison.rows[0].status, 'past_due_incomplete');
   assert.deepEqual(
