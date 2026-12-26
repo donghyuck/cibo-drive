@@ -19,7 +19,7 @@ import { storageRoots } from './storage-admin.js';
 import { storageFor } from './object-storage.js';
 import { catalogType, currentCatalog } from './document-catalog.js';
 import { documentTypeCode, listCatalogTypes, normalizeKeyword } from './catalog-types.js';
-import { mcpTrace, recordMcpEvidence, recordMcpDiscovery, timed, timedSync, traceEnabled } from './mcp-timing.js';
+import { mcpTrace, traceToolCall, recordMcpEvidence, recordMcpDiscovery, timed, timedSync, traceEnabled } from './mcp-timing.js';
 import { compareDocuments, comparisonTable, comparisonCovers, compactComparison } from './compare-documents.js';
 import { bookCardsHtml, bookCardsMime, bookCardsUri } from './book-cards.js';
 import {listFileVersions} from './file-versions.js';
@@ -1091,6 +1091,7 @@ export function mcpEndpoint(settings: Settings, review: Review, knowledge = fals
   });
   r.post('/', express.json({ limit: '32kb' }), async (req, res, next) => {
     const trace = mcpTrace.getStore();
+    traceToolCall(req.body);
     const requestId = req.body?.id;
     if (trace && typeof requestId === 'string' &&
         /^bench-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,3}$/.test(requestId)) {

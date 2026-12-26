@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { z } from 'zod';
 import { labelInput, labelEvidence } from './label-evidence.js';
-import { mcpTrace } from './mcp-timing.js';
+import { mcpTrace, traceToolCall } from './mcp-timing.js';
 
 const schema = z.object(labelInput);
 const request = schema.parse({
@@ -162,4 +162,18 @@ test('revoking bindings during the request prevents release', async () => {
     if (provider === 'svn') adapters.review.grant = async () => false;
     await assert.rejects(result, /scope changed/);
   }
+});
+
+test('count individual MCP follow-ups without logging client input', () => {
+  const trace: {start:number; stages:{}; tool?:string} = {start:0, stages:{}};
+  mcpTrace.run(trace, () => {
+    traceToolCall({method:'tools/list'});
+    assert.equal(trace.tool, undefined);
+    for (const name of ['read_mail','read_gitlab_project','review_google_svn_changes','read_mybox_file']) {
+      traceToolCall({method:'tools/call',params:{name}});
+      assert.equal(trace.tool, name);
+    }
+    traceToolCall({method:'tools/call',params:{name:'secret example'}});
+    assert.equal(trace.tool, 'other_tool');
+  });
 });
