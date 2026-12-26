@@ -358,16 +358,8 @@ export async function labelEvidence(
       },
     });
   }
-  const gl =
-    q.gitlab ??
-    (wbs
-      ? {
-          terms: wbs.terms,
-          kind: 'issues' as const,
-          project: undefined,
-          date: undefined,
-        }
-      : undefined);
+  // Workbook permission never implies permission to query another service.
+  const gl = q.gitlab;
   const projects = gl
     ? ctx.gitlab!.filter(
         (p) => !gl.project || norm(p.path).includes(norm(gl.project)),
@@ -444,6 +436,18 @@ export async function labelEvidence(
             gl.terms,
             (r) => [r.title, r.text].join(' '),
           );
+          // Preserve evidence from each requested issue topic. Ranking by
+          // recency alone can omit a second topic from the three-item budget.
+          if (focused) {
+            const preferred = queries.flatMap((term) => {
+              if (!term) return [];
+              const row =
+                hits.find((x) => norm(String(x.title)).includes(norm(term))) ??
+                hits.find((x) => norm(String(x.text)).includes(norm(term)));
+              return row ? [row] : [];
+            });
+            hits.splice(0, hits.length, ...new Set([...preferred, ...hits]));
+          }
           return {
             limited:
               pages.length !== queries.length ||
@@ -631,7 +635,7 @@ export async function labelEvidence(
               : 'check_plugin_grant_and_label',
       })),
     answerFormat: wbs
-      ? 'One line per task: owner or role, dates, actual vs planned rates, risk, exact sheet/cells and issue/mail references. Separate possible omissions.'
+      ? 'Answer now when requested sources have evidence. Use one short row per task (sheet/row, dates, role, planned vs reported rate, risk), then one line for issue numbers and one for dated mail. Cite shared column letters once. No duplicate references. A possible omission is not a reason to repeat searches.'
       : 'Use one short line per requested source with fact, exact reference and pending check. No preamble, duplicate summary or separate reference list. State missing links once. Do not broaden scope.',
     sources,
     elapsedMs: Math.round(performance.now() - started),
