@@ -43,3 +43,29 @@ test('only the insufficient target is sent for review',()=>{
     [[['기간']],[['계약']]],['facts','facts'],[0,null],[]);
   assert.deepEqual(plan.gaps.map(x=>x.index),[1]);
 });
+
+test('intact field line is not clipped when only the surrounding paragraph was shortened',()=>{
+  const coverage={...field,fieldLine:hit.text,clipped:true,excerpt:hit.text+'\n기타 비용 500원'};
+  const result={...target,documents:[{...doc,fieldCoverage:[coverage]}]};
+  assert.equal(check(result).action,'answer_now');
+  assert.equal(check({...result,results:[{...hit,text:'기간 60일 보존'}]}).action,'verify_gaps');
+});
+
+test('do not infer conflicts from a ratio, but keep competing values and missing units visible',()=>{
+  const make=(text:string)=>comparisonAnswerPlan([{...target,results:[{...hit,text}],
+    documents:[{...doc,fieldCoverage:[{...field,excerpt:text,fieldLine:text}]}]}],
+    ['메모리 사용량'],[[['메모리']]],['facts'],[0],[]);
+  assert.equal(make('메모리 10.58GB / 15.50GB').action,'answer_now');
+  assert.equal(make('메모리 10.58GB 또는 11.30GB').action,'verify_gaps');
+  assert.equal(make('메모리 v1.2 또는 v2.0').action,'verify_gaps');
+  assert.equal(make('메모리 정보 없음').action,'verify_gaps');
+});
+
+test('a field belonging to only the other target is not required here; common fields are',()=>{
+  const docs=[{...doc,unmatchedFieldIndexes:[1]}];
+  const make=(label:string)=>comparisonAnswerPlan([{...target,documents:docs},{...target,status:'failed',results:[]}],
+    ['보존 기간','복구 기한'],[[['기간']],[['복구']]],['facts','facts'],[0,null],[],
+    [{label:'기간',aliases:[]},{label,aliases:[]}]);
+  assert.deepEqual(make('복구').gaps.map(g=>g.index),[1]);
+  assert.deepEqual(make('승인').gaps.map(g=>g.index),[0,1]);
+});

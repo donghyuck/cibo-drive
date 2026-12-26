@@ -148,13 +148,14 @@ function containsAlias(line:string,alias:string){
     const words:string[]=text.match(/[a-z0-9]+/g)??[];
     return words.includes(term);
   }
+  if(/^[가-힣]+$/.test(term))return text.replace(/(?<=[가-힣])\s+(?=[가-힣])/gu,'').includes(term);
   return text.includes(term);
 }
 
 function bestExcerpt(text:string,field:Field) {
   const aliases=[field.label,...field.aliases];
   const lines=text.split('\n');
-  let best:{score:number;excerpt:string;clipped:boolean}|undefined;
+  let best:{score:number;excerpt:string;clipped:boolean;fieldLine?:string}|undefined;
   for(const [index,line] of lines.entries()){
     const alias=aliases.find(term=>containsAlias(line,term));
     if(!alias) continue;
@@ -164,14 +165,24 @@ function bestExcerpt(text:string,field:Field) {
       (/(?:이상|이하|미만|초과|제외|필수|선택|최소|최대|조건|\bmust\b|\bunless\b|\bonly\b)/iu.test(context)?1:0);
     if(best&&best.score>=score) continue;
     const previous=index>0?lines[index-1]+'\n':'';
-    const rawIndex=previous.length+Math.max(0,line.toLowerCase().indexOf(alias.toLowerCase()));
+    const spaced=/^[가-힣]+$/.test(alias) ? new RegExp([...alias].join('\\s*'),'u') : undefined;
+    const at=spaced ? line.search(spaced) : line.toLowerCase().indexOf(alias.toLowerCase());
+    const rawIndex=Array.from(previous+line.slice(0,Math.max(0,at))).length;
     // The full result stays available for citation. Use a bounded literal excerpt,
     // indicate clipping, and anchor on the matched line rather than an earlier hit.
     const start=Math.max(0,Array.from(context.slice(0,rawIndex)).length-55);
     const chars=Array.from(context);
-    const excerpt=chars.slice(start,start+260).join('').trim();
+    let excerpt=chars.slice(start,start+260).join('').trim();
     if(!containsAlias(excerpt,alias))continue;
-    best={score,excerpt,clipped:start>0||start+260<chars.length};
+    // A shortened context window need not mean the field line itself was cut.
+    // For prose only accept a complete literal sentence inside the excerpt.
+    // A bare fragment ending at a chunk boundary still needs verification.
+    const fieldLine=excerpt.includes(line.trim()) ? line.trim()
+      : line.split(/(?<=[.!?。])\s+/u).find(sentence=>
+          /[.!?。]$/u.test(sentence) && containsAlias(sentence,alias) && Array.from(sentence).length<=260);
+    if(fieldLine && !excerpt.includes(fieldLine))excerpt=fieldLine;
+    best={score,excerpt,clipped:start>0||start+260<chars.length,
+      ...(fieldLine && excerpt.includes(fieldLine)?{fieldLine}:{})};
   }
   return best;
 }
@@ -192,7 +203,7 @@ export function describeComparisonEvidence(results:Evidence[],fields:Field[]){
       const covered=fields.flatMap((field,fieldIndex)=>{
         const candidates=hits.flatMap(({index,hit})=>{
           const match=bestExcerpt(hit.text,field);
-          return match?[{fieldIndex,resultIndex:index,excerpt:match.excerpt,clipped:match.clipped,score:match.score}]:[];
+          return match?[{fieldIndex,resultIndex:index,...match}]:[];
         }).sort((a,b)=>b.score-a.score||a.resultIndex-b.resultIndex);
         const chosen=candidates.filter((candidate,index)=>candidates.findIndex(other=>other.excerpt===candidate.excerpt)===index).slice(0,2);
         return chosen.map(({score:_score,...match})=>match);

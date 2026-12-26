@@ -359,6 +359,10 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.equal(read.isError,true);
   const allowedRead=await mcp.callTool({name:'read_file_text',arguments:{fileId:fileB.id}});
   assert.notEqual(allowedRead.isError,true);
+  const urls=allowedRead.structuredContent?.citations as string[];
+  assert.ok(urls.length>0);
+  assert.deepEqual(allowedRead.structuredContent?.citationMarkdown,
+    urls.map((url,i)=>`[원문 ${i+1}](${url})`));
   const remainingFacts=await mcp.callTool({name:'search_comparison_evidence',arguments:factArgs});
   assert.ok(!JSON.stringify(remainingFacts).includes(fileA.id));
   assert.match(JSON.stringify(remainingFacts),new RegExp(fileB.id));
@@ -536,4 +540,32 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
     fields:[{label:'기한'}]}});
   assert.deepEqual(direct.structuredContent?.answerPlan,{
     action:'answer_now',gaps:[],verifiedEnds:[{index:0,resultIndex:0}]});
+  // Under the same low cosine score, English concept coverage must rescue
+  // a relevant book but not a passage repeating a single synonym.
+  const guide=await addPolicy('검색 실무 원서.txt','Evaluate retrieval and generation separately, with independent metrics.');
+  const decoy=await addPolicy('검색 실무 목차.txt','Retrieval retriever retrieval.');
+  while(await extractNext(db,async(key,id,tx)=>{
+    const {s3,bucket}=await storage.resolveStorage(id,tx);
+    return (await s3.send(new GetObjectCommand({Bucket:bucket,Key:key}))).Body as Readable;
+  })) {}
+  const fixed:EmbeddingProvider={model:'text-embedding-3-small@1536',async embed(texts){
+    return texts.map(text=>text==='검색 생성 분리 평가'?[1,0,...Array(1534).fill(0)]:[0.38,Math.sqrt(1-0.38**2),...Array(1534).fill(0)]);
+  }};
+  while(await indexNext(db,fixed)) {}
+  const q='검색 생성 분리 평가';
+  const {searchPassages}=await import('./evidence-search.js');
+  const {comparisonConcepts}=await import('./comparison-concepts.js');
+  const fetchCandidates=(concepts?:string[][])=>searchPassages(db,fixed,origin,1,
+    {kind:'mcp',hash:createHash('sha256').update(legacyToken).digest('hex')},q,5,undefined,undefined,
+    {candidateIds:[guide.id,decoy.id]},undefined,{concepts});
+  assert.deepEqual((await fetchCandidates()).results,[]);
+  const bilingual=await fetchCandidates(comparisonConcepts(q,[]));
+  assert.deepEqual(bilingual.results.map(x=>x.fileId),[guide.id]);
+  const blocks=compared.structuredContent?.citations as {targetIndex:number;resultIndex:number;markdown:string}[];
+  const evidence=compared.structuredContent?.targets as {results:{previewUrl:string}[]}[];
+  assert.equal(blocks.length,evidence.reduce((n,target)=>n+target.results.length,0));
+  for(const block of blocks){
+    const link=evidence[block.targetIndex].results[block.resultIndex].previewUrl;
+    assert.ok(block.markdown.endsWith(']('+link+')'));
+  }
 });

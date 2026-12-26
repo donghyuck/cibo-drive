@@ -196,7 +196,7 @@ export async function searchPassages(
     { labelId?: string; candidateIds?: never } | { candidateIds?: string[]; labelId?: never }
   ) = {},
   folderId?: string,
-  comparison?: {recallTerms?:string[];verifyEnd?:boolean},
+  comparison?: {recallTerms?:string[];verifyEnd?:boolean;concepts?:string[][]},
 ) {
   const recallTerms=comparison?.recallTerms;
   const verifyEnd=!!comparison?.verifyEnd;
@@ -265,8 +265,13 @@ export async function searchPassages(
     );
   // Recheck the token after remote inference, in the same snapshot as the passages.
   const originalTerms = questionTerms(question);
-  const terms = recallTerms?.length
-    ? [...new Set([...recallTerms,...originalTerms])].slice(0,32)
+  // For an authorized shortlist, use source-language aliases during both
+  // candidate generation and final support checking. Count concepts, not synonyms.
+  const groups=filters.candidateIds && comparison?.concepts?.length
+    ? comparison.concepts.filter(group=>group.some(t=>t.length>=2)) : [];
+  const aliases=groups.flatMap(group=>group.flatMap(questionTerms));
+  const terms = aliases.length || recallTerms?.length
+    ? [...new Set([...(recallTerms??[]),...originalTerms,...aliases])].slice(0,32)
     : originalTerms;
   const normalizedQuestion = question.normalize('NFC').toLowerCase();
   const decision =
@@ -291,6 +296,14 @@ export async function searchPassages(
     !fileId && !range && embeddings.model === 'text-embedding-3-small@1536'
       ? originalTerms.filter((term) => !discoveryStopWords.has(term))
       : null;
+  const groupParam=nativeCosine?'$20':'$22';
+  const bilingual=!!supportTerms && groups.length>=2 && groups.some(group=>group.length>1);
+  const conceptGate=bilingual ? `OR (p.score>=0.30 AND (
+    SELECT count(*) FROM jsonb_array_elements(${groupParam}::jsonb) g(terms)
+    WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(g.terms) a(term)
+      WHERE length(term)>=2 AND CASE WHEN term ~ '^[a-z0-9]+$' THEN term=ANY(p.words)
+        ELSE strpos(p.body,term)>0 END)
+  ) >= greatest(2,ceil(jsonb_array_length(${groupParam}::jsonb)*0.6)))` : '';
   const supportParam = nativeCosine ? '$16' : '$18';
   const keywordParam = nativeCosine ? '$17' : '$19';
   const folderParam = nativeCosine ? '$18' : '$20';
@@ -346,7 +359,7 @@ export async function searchPassages(
       // Only SQL plans are reused. Values, token authorization and the root
       // policy are evaluated on every call, including expanded lookups.
       const variant=[nativeCosine,spaceSearch,scopedLexical,!!coarseVector,!!supportTerms,
-        !!filters.candidateIds,!!recallTerms,isRootScopedRequest(),verifyEnd].map(Number).join('');
+        !!filters.candidateIds,!!recallTerms,isRootScopedRequest(),verifyEnd,bilingual].map(Number).join('');
       return client.query({
         name:comparison && credential.kind==='mcp' && !filters.labelId ? 'comparison-v1-'+variant : undefined,
         text:(credential.kind==='mcp'?aiTree:tree) +
@@ -428,7 +441,7 @@ export async function searchPassages(
               WHERE CASE WHEN term ~ '^[a-z0-9]+$' THEN term=ANY(p.words)
                 ELSE strpos(p.body,term)>0 END
             )
-          ))
+          ) ${conceptGate})
           ORDER BY ${diverse ? `row_number() OVER (PARTITION BY p.artcl_idntfr
             ORDER BY coalesce(0.7*p.score + p.matches,p.score) + p.identifier_boost DESC,p.score DESC,p.sctn_sn),` : ''}
             relevance DESC,p.score DESC,p.artcl_idntfr,p.sctn_sn LIMIT $4
@@ -459,6 +472,7 @@ export async function searchPassages(
           filters.keyword ?? null,
           folderId ?? null,
           ...scopeArgs,
+          ...(bilingual?[JSON.stringify(groups)]:[]),
         ],
       });
     }),
