@@ -1,3 +1,4 @@
+import {ignoreMatcher} from './google-ignore.js';
 import { scanInventory } from './inventory-queue.js';
 import type { DriveItem } from './google-svn-compare.js';
 import { z } from 'zod';
@@ -362,6 +363,21 @@ export function googleDrive(
         if (f.mimeType !== folder || !f.capabilities?.canListChildren)
           throw denied();
         return chain.map((item) => item.id);
+      },
+      async workbook(root:string,folderId:string,fileId:string,ignore:string[]){
+        const chain=await within(root,fileId);
+        const at=chain.findIndex(v=>v.id===folderId);
+        const file=chain.at(-1)!;
+        if(at<0||at===chain.length-1||!file.version||!file.capabilities?.canDownload||
+            !/\.xlsx$/i.test(file.name)||file.mimeType!=='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'||
+            !file.size||Number(file.size)>16*1024*1024)throw denied();
+        const excluded=ignoreMatcher(ignore);
+        let path='';
+        for(const part of chain.slice(at+1)){
+          path+=(path?'/':'')+part.name;
+          if(excluded(path,part.mimeType===folder)||part.name.includes('/'))throw denied();
+        }
+        return {id:file.id,path,version:file.version,size:Number(file.size),checksum:file.sha256Checksum};
       },
       async inventory(root: string, fileId: string, scanState?: DriveScan) {
         const [chain, delta] = await Promise.all([

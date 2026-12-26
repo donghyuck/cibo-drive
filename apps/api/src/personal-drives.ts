@@ -1,3 +1,4 @@
+import {readWbsRows} from './document-text.js';
 import {mybox} from './mybox.js';
 import {authError,authStatus,credentialIdentity,type PersonalAuth} from './personal-auth.js';
 import {attachLabelIds} from './drive-labels.js';
@@ -569,9 +570,9 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const entry=await connection(actor(res),findId(req),undefined,'google');
     const roots=new Map(selectedFolders(entry).map(r=>[r.id,r.name]));
     const {rows}=await db.query<{
-      id:string;root:string;folderId:string;directory:string;address:string;grantLabel:string|null;
+      id:string;root:string;folderId:string;directory:string;address:string;grantLabel:string|null;wbsFile:string|null;
     }>(`SELECT b.id,b.root_id AS root,b.folder_id AS "folderId",b.directory,s.address,
-               b.mcp_review_label AS "grantLabel"
+               b.mcp_review_label AS "grantLabel",b.mcp_wbs_file AS "wbsFile"
         FROM google_svn_binding b JOIN personal_svn_connection s ON s.id=b.svn_id
         WHERE b.drive_id=$1 AND s.account_id=$2 AND b.root_id=ANY($3::text[])
         ORDER BY b.root_id,b.directory,b.id`,[entry.id,entry.account_id,[...roots.keys()]]);
@@ -594,7 +595,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     res.set('Cache-Control','private, no-store').json({bindings:rows.map(r=>({
       id:r.id,root:r.root,rootName:roots.get(r.root),directory:r.directory,address:r.address,
       folderName:r.folderId===r.root?roots.get(r.root):names.get(r.id)??r.grantLabel,
-      reviewEnabled:r.grantLabel!==null,
+      reviewEnabled:r.grantLabel!==null,wbsFile:r.wbsFile,
     }))});
   });
   // Only the signed-in owner can grant access. Revocation works even when
@@ -613,7 +614,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       const browser=google.browser((await validDriveToken(entry)).access,AbortSignal.timeout(20000));
       label=await browser.folderLabel(root,link.folder_id);
     }
-    const result=await db.query('UPDATE google_svn_binding SET mcp_review_label=$4 WHERE '+where,[...args,label]);
+    const result=await db.query('UPDATE google_svn_binding SET mcp_review_label=$4,mcp_wbs_file=CASE WHEN $4::text IS NULL THEN NULL ELSE mcp_wbs_file END WHERE '+where,[...args,label]);
     if(!result.rowCount)throw new HttpError(404,'연결을 확인하세요.');
     res.json({enabled});
   });
@@ -623,6 +624,57 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const browser=google.browser((await validDriveToken(entry)).access,AbortSignal.timeout(90000));
     return svn.compare({drive,account,root},browser,id,true);
   });
+  // A review grant covers metadata only. Workbook access is per file and
+  // can be revoked without a live Google session.
+  async function workbookLink(drive:string,root:string,id:string){
+    const {rows:[link]}=await db.query(
+      'SELECT folder_id,mcp_wbs_file,sync_state FROM google_svn_binding WHERE drive_id=$1 AND root_id=$2 AND id=$3 AND mcp_review_label IS NOT NULL',
+      [drive,root,id]);
+    if(!link)throw new HttpError(404,'먼저 에이전트 검토를 허용하세요.');
+    return link;
+  }
+  router.post('/google/:id/svn/:binding/wbs-access',async(req,res)=>{
+    const entry=await connection(actor(res),findId(req),undefined,'google');
+    const root=selectedRoot(entry,req.query.root).id;
+    const id=parse(z.uuid(),req.params.binding,'연결을 확인하세요.');
+    const file=req.body?.fileId===null?null:googleId(req.body?.fileId);
+    const link=await workbookLink(entry.id,root,id);
+    if(file){
+      const browser=google.browser((await validDriveToken(entry)).access,AbortSignal.timeout(20000));
+      await browser.workbook(root,link.folder_id,file,link.sync_state.ignore??[]);
+    }
+    const ok=await db.query('UPDATE google_svn_binding SET mcp_wbs_file=$4 WHERE drive_id=$1 AND root_id=$2 AND id=$3 AND folder_id=$5 AND mcp_review_label IS NOT NULL',
+      [entry.id,root,id,file,link.folder_id]);
+    if(!ok.rowCount)throw new HttpError(409,'연결을 다시 확인하세요.');
+    res.json({fileId:file});
+  });
+  async function workbook(tokenHash:string,account:string,id:string){
+    const grant=await review.grant(tokenHash,id);
+    if(!grant||grant.account!==account)return null;
+    const {drive,root}=grant;
+    const entry=await connection({id:account},drive,undefined,'google');
+    selectedRoot(entry,root);
+    const link=await workbookLink(drive,root,id);
+    const file=link.mcp_wbs_file;
+    if(!file)return null;
+    const signal=AbortSignal.timeout(30000);
+    const token=await validDriveToken(entry);
+    const browser=google.browser(token.access,signal);
+    const inspect=()=>browser.workbook(root,link.folder_id,file,link.sync_state.ignore??[]);
+    const before=await inspect();
+    const data=await googleSyncStore(token.access,signal,settings.personalDriveFetch).readForCommit(file);
+    if(before.size!==data.length||before.checksum&&before.checksum!==createHash('sha256').update(data).digest('hex'))
+      throw new HttpError(409,'WBS 변경 감지');
+    const rows=await readWbsRows(data);
+    const valid=async()=>{
+      const latest=await inspect();
+      const current=await workbookLink(drive,root,id);
+      return JSON.stringify(before)===JSON.stringify(latest)&&current.mcp_wbs_file===file&&current.folder_id===link.folder_id&&
+        JSON.stringify(current.sync_state)===JSON.stringify(link.sync_state)&&
+        (await review.grant(tokenHash,id))?.account===account;
+    };
+    return {...before,rows,valid};
+  }
   router.post('/google/:id/svn/:binding/compare',async(req,res)=>{
     const {entry,browser,recheck,token}=await googleSession(req,res,90000);
     const root=selectedRoot(entry,req.query.root).id;
@@ -1259,5 +1311,5 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     selectedRoot(await connection({id:account},drive,undefined,provider),root);
     return ids;
   }
-  return { callback, router, labelTrail, review:{...review,commits:proposals} };
+  return { callback, router, labelTrail, review:{...review,workbook,commits:proposals} };
 }

@@ -36,9 +36,10 @@ export async function migrate(db: pg.Pool) {
     const needsPersonalSvn = !(await client.query("SELECT to_regclass(current_schema() || '.personal_svn_connection') AS tab")).rows[0].tab;
     const needsSvnPolicy = !(await client.query("SELECT to_regclass(current_schema() || '.svn_access_policy') AS tab")).rows[0].tab;
     const needsPersonalGitlab = !(await client.query("SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass(current_schema() || '.mcp_acs_tkn') AND conname='personal_mcp_read_only'")).rowCount;
+    const needsWbs = !(await client.query("SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.google_svn_binding') AND attname='mcp_wbs_file' AND NOT attisdropped")).rowCount;
     const needsDailyUsage = !(await client.query("SELECT to_regclass(current_schema() || '.embed_daily_usage') AS id")).rows[0].id;
     // Acquire before DDL: an older backup may still be copying its snapshot.
-    if (needsDailyUsage || needsStorageId || needsTeamMembership || needsWebTeamScope || needsTeamStorageManagement ||
+    if (needsWbs || needsDailyUsage || needsStorageId || needsTeamMembership || needsWebTeamScope || needsTeamStorageManagement ||
         needsPersonalDrives || needsPersonalDriveFolders || needsPersonalUploadSearch || needsPersonalDriveTrash || needsAccountAvatar || needsPersonalSvn || needsSvnPolicy || needsPersonalGitlab)
       await client.query('SELECT pg_advisory_xact_lock(73041, 16)');
     const catalog = await client.query(`
@@ -322,6 +323,8 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/075-personal-gitlab.sql',import.meta.url),'utf8'));
     if (needsDailyUsage)
       await client.query(await readFile(new URL('../migrations/076-daily-usage.sql',import.meta.url),'utf8'));
+    if (needsWbs)
+      await client.query(await readFile(new URL('../migrations/077-google-wbs.sql',import.meta.url),'utf8'));
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);
     await client.query('COMMIT');

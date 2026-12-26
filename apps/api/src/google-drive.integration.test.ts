@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 import {checkUploadBatch} from './upload-batch.fixture.test.js';
 import { sealSecret } from '../../../scripts/recovery/storage.mjs';
 import { test } from 'node:test';
@@ -93,6 +94,15 @@ test(
         'application/vnd.google-apps.shortcut',
       ),
     ];
+    const workbookBytes=execFileSync('python3',['-c',`
+import zipfile,io,sys
+b=io.BytesIO()
+with zipfile.ZipFile(b,'w') as z:
+ z.writestr('xl/workbook.xml','<workbook xmlns:r="urn:rel"><sheets><sheet name="일정" r:id="s"/></sheets></workbook>')
+ z.writestr('xl/_rels/workbook.xml.rels','<Relationships><Relationship Id="s" Target="worksheets/sheet1.xml"/></Relationships>')
+ z.writestr('xl/worksheets/sheet1.xml','<worksheet><sheetData><row r="1"><c r="A1"><v>작업명</v></c><c r="B1"><v>계획 완료</v></c><c r="C1"><v>담당자</v></c><c r="D1"><v>진척률</v></c></row><row r="2"><c r="A2"><v>SSO 시험</v></c><c r="B2"><v>2026-12-12</v></c><c r="C2"><v>담당A</v></c><c r="D2"><v>0.45</v></c></row><row r="3" hidden="1"><c r="A3"><v>SSO hidden-secret</v></c></row></sheetData></worksheet>')
+sys.stdout.buffer.write(b.getvalue())
+`]);
     let upgradedAccount = 'different';
     let delayList = false;
     let challenge = '',
@@ -200,6 +210,7 @@ test(
       assert.equal(init?.method ?? 'GET', 'GET');
       if (revoked) return Response.json({}, { status: 401 });
       const path = u.pathname.slice('/drive/v3/files'.length);
+      if(path==='/workbook'&&u.searchParams.get('alt')==='media')return new Response(new Uint8Array(workbookBytes));
       if (path) {
         const item = items.find(
           (x) => x.id === (path === '/root' ? 'my' : path.slice(1)),
@@ -782,6 +793,30 @@ test(
       });
       assert.equal((await other.request.get(labelUrl+'child')).status(),404);
       const otherToken = await issueToken(other);
+      const workbook=make('workbook','WBS.xlsx','project','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      workbook.size=String(workbookBytes.length);
+      workbook.sha256Checksum=createHash('sha256').update(workbookBytes).digest('hex');
+      items.push(workbook);
+      const wbsUrl=accessUrl.replace('/review-access','/wbs-access');
+      const permissionWbs=(fileId:string|null)=>owner.request.post(wbsUrl,{headers,data:{fileId}});
+      const taskArgs={label:'GOE',wbs:{asOf:'2026-12-26',terms:['SSO']}};
+      const inspectWbs=async()=>JSON.stringify(await call('search_label_evidence',taskArgs));
+      assert.doesNotMatch(await inspectWbs(),/담당A/);
+      assert.equal((await other.request.post(wbsUrl,{headers,data:{fileId:'workbook'}})).status(),404);
+      assert.ok((await permissionWbs('secret')).status()>=400);
+      assert.equal((await permissionWbs('workbook')).status(),200);
+      const wbsReport=await inspectWbs();
+      assert.match(wbsReport,/담당A/);
+      assert.match(wbsReport,/past_due_incomplete/);
+      assert.match(wbsReport,/일정!D2/);
+      assert.doesNotMatch(wbsReport,/hidden-secret/);
+      assert.doesNotMatch(JSON.stringify(await call('search_label_evidence',taskArgs,otherToken)),/담당A/);
+      workbook.parents=['other'];
+      assert.doesNotMatch(await inspectWbs(),/담당A/);
+      workbook.parents=['project'];
+      assert.equal((await permissionWbs(null)).status(),200);
+      assert.doesNotMatch(await inspectWbs(),/담당A/);
+      items.pop();
       const proposalArgs = {
         bindingId: binding.id,
         fileIds: ['child'],

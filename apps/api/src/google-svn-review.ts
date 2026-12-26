@@ -21,6 +21,9 @@ type Link = {
   root: string;
 };
 export type Review = ReturnType<typeof googleSvnReview> & {
+  workbook:(token:string,account:string,id:string)=>Promise<{
+    id:string;path:string;version:string;rows:import('./wbs.js').SheetRow[];valid:()=>Promise<boolean>
+  }|null>;
   commits: ReturnType<
     typeof import('./google-commit-request.js').commitRequests
   >;
