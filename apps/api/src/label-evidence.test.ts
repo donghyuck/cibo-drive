@@ -165,26 +165,154 @@ test('revoking bindings during the request prevents release', async () => {
 });
 
 test('count individual MCP follow-ups without logging client input', () => {
-  const trace: {start:number; stages:{}; tool?:string} = {start:0, stages:{}};
+  const trace: { start: number; stages: {}; tool?: string } = {
+    start: 0,
+    stages: {},
+  };
   mcpTrace.run(trace, () => {
-    traceToolCall({method:'tools/list'});
+    traceToolCall({ method: 'tools/list' });
     assert.equal(trace.tool, undefined);
-    for (const name of ['read_mail','read_gitlab_project','review_google_svn_changes','read_mybox_file']) {
-      traceToolCall({method:'tools/call',params:{name}});
+    for (const name of [
+      'read_mail',
+      'read_gitlab_project',
+      'review_google_svn_changes',
+      'read_mybox_file',
+    ]) {
+      traceToolCall({ method: 'tools/call', params: { name } });
       assert.equal(trace.tool, name);
     }
-    traceToolCall({method:'tools/call',params:{name:'secret example'}});
+    traceToolCall({ method: 'tools/call', params: { name: 'secret example' } });
     assert.equal(trace.tool, 'other_tool');
   });
 });
 
 test('missing links give scoped guidance without widening the team search', async () => {
   const { run, starts } = fixture();
-  const result = await run(schema.parse({label:'GOE', teamQuestion:'SSO',gitlab:{terms:['home'],project:'unknown'}}));
-  assert.deepEqual(result.notices, [{
-    source:'team',reason:'no_accessible_label_link',
-    nextAction:'suggest_label_management_or_request_outside_search',
-  }]);
-  assert.deepEqual(result.sources.map(s=>s.status),['not_linked','no_match']);
-  assert.equal(starts.size,0);
+  const result = await run(
+    schema.parse({
+      label: 'GOE',
+      teamQuestion: 'SSO',
+      gitlab: { terms: ['home'], project: 'unknown' },
+    }),
+  );
+  assert.deepEqual(result.notices, [
+    {
+      source: 'team',
+      reason: 'no_accessible_label_link',
+      nextAction: 'suggest_label_management_or_request_outside_search',
+    },
+  ]);
+  assert.deepEqual(
+    result.sources.map((s) => s.status),
+    ['not_linked', 'no_match'],
+  );
+  assert.equal(starts.size, 0);
+});
+
+test('WBS, issues and mail share one request; a changed file invalidates the reply', async () => {
+  const { adapters, run } = fixture();
+  const issueQueries: string[] = [];
+  let valid = true;
+  Object.assign(adapters.review, {
+    workbook: async () => ({
+      id: 'workbook',
+      path: 'plan.xlsx',
+      version: '7',
+      valid: async () => valid,
+      rows: [
+        {
+          row: 1,
+          sheet: 'Tasks',
+          cells: {
+            A: 'WBS',
+            B: '작업명',
+            C: '계획 완료',
+            D: '담당자',
+            E: '진척률',
+          },
+        },
+        {
+          row: 2,
+          sheet: 'Tasks',
+          cells: {
+            A: '2.3',
+            B: 'SSO 연동 시험',
+            C: '2026-12-12',
+            D: '개발',
+            E: '70%',
+          },
+        },
+      ],
+    }),
+  });
+  Object.assign(adapters.git, {
+    read: async (_: unknown, args: { kind: string; query: string }) => {
+      assert.equal(args.kind, 'issues');
+      issueQueries.push(args.query);
+      return {
+        items: [
+          {
+            iid: 3,
+            title: 'SSO 연동 시험',
+            text: 'WBS 2.3 테스트',
+            state: 'opened',
+          },
+        ],
+      };
+    },
+  });
+  const q = schema.parse({
+    label: 'GOE',
+    wbs: { terms: ['SSO', '로그인'], asOf: '2026-12-26' },
+    mail: request.mail,
+  });
+  const result = await run(q);
+  assert.deepEqual(
+    result.sources.map((s) => s.source),
+    ['wbs', 'gitlab', 'mail'],
+  );
+  assert.deepEqual(issueQueries, ['SSO', '로그인']);
+  assert.equal(result.sources[1].items.length, 1);
+  assert.ok(result.comparison);
+  assert.equal(result.comparison.rows[0].status, 'past_due_incomplete');
+  assert.deepEqual(
+    result.comparison.rows[0].links.map((l) => l.match),
+    ['wbs_id', 'topic_only'],
+  );
+  assert.equal(result.comparison.unconfirmed.length, 1);
+  assert.match(result.sources[0].items[0].text, /Tasks!E2/);
+  valid = false;
+  await assert.rejects(run(q), /scope changed/);
+});
+
+test('three linked projects share the two GitLab request slots and preserve partial hits', async () => {
+  const { run, adapters } = fixture();
+  adapters.git.context = async () => ({
+    ...ctx,
+    gitlab: ['a', 'b', 'c'].map((bindingId) => ({ ...binding, bindingId })),
+  });
+  let peak = 0,
+    active = 0,
+    calls = 0;
+  Object.assign(adapters.git, {
+    read: async (_: unknown, args: { query: string }) => {
+      calls++;
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setImmediate(resolve));
+      active--;
+      if (args.query === 'SSO') throw new Error('unavailable');
+      return { items: [{ iid: 1, title: '로그인' }] };
+    },
+  });
+  const result = await run(
+    schema.parse({
+      label: 'GOE',
+      wbs: { terms: ['SSO', '로그인'], asOf: '2026-12-26' },
+    }),
+  );
+  assert.equal(calls, 6);
+  assert.equal(peak, 2);
+  const projects = result.sources.filter((x) => x.source === 'gitlab');
+  assert.equal(projects.length, 3);
+  assert.ok(projects.every((p) => p.limited && p.items.length === 1));
 });

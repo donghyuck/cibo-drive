@@ -14,6 +14,7 @@ type Binding = {
   directory: string;
   address: string;
   reviewEnabled: boolean;
+  wbsFile: string|null;
 };
 
 export function GoogleReviewSwitch({
@@ -107,8 +108,8 @@ export function GoogleReviewSwitch({
             {detail && <small>{detail}</small>}
             <p>
               {label(
-                '내 계정의 모든 Cibo Drive MCP 연결에서 이 폴더와 하위 항목의 경로, 변경 상태와 사유를 조회할 수 있습니다. 파일 본문은 전달하지 않습니다. 커밋이 허용된 연결에서는 에이전트가 승인 링크를 만들 수 있으며, 본인이 웹에서 승인해야 SVN으로 전송됩니다.',
-                'All Cibo Drive MCP connections on your account can review paths, changes and reasons in this folder and its subfolders. No file contents are shared. For enabled repositories, an agent can request a commit. Only your approval on this site starts submission.',
+                '내 계정의 모든 Cibo Drive MCP 연결에서 이 폴더와 하위 항목의 경로, 변경 상태와 사유를 조회할 수 있습니다. 파일 본문을 읽으려면 별도로 WBS 엑셀을 지정해야 합니다. 커밋이 허용된 연결에서는 에이전트가 승인 링크를 만들 수 있으며, 본인이 웹에서 승인해야 SVN으로 전송됩니다.',
+                'All Cibo Drive MCP connections on your account can review paths, changes and reasons in this folder and its subfolders. Reading WBS data requires separate workbook access. For enabled repositories, an agent can request a commit. Only your approval on this site starts submission.',
               )}
             </p>
           </div>
@@ -134,6 +135,7 @@ export function GoogleReviewSwitch({
 
 export function GoogleReviewSettings({ path }: { path: string }) {
   const { label } = useDriveLocale();
+  const [workbook,setWorkbook]=useState<Binding>();
   const [access,setAccess]=useState<Binding>();
   const [bindings, setBindings] = useState<Binding[]>();
   const [retry, setRetry] = useState(0);
@@ -153,6 +155,7 @@ export function GoogleReviewSettings({ path }: { path: string }) {
   if (bindings?.length === 0) return null;
   return (
     <section className="plugin-settings-section svn-review-settings">
+      {workbook&&<WorkbookAccess path={path} binding={workbook} close={()=>setWorkbook(undefined)} changed={()=>setRetry(n=>n+1)}/>}
       {access&&<GoogleCommitAccess path={path} root={access.root} id={access.id}
         name={access.folderName??access.rootName} close={()=>setAccess(undefined)} changed={()=>setRetry(n=>n+1)}/>}
       <header>
@@ -191,12 +194,15 @@ export function GoogleReviewSettings({ path }: { path: string }) {
                   setBindings((old) =>
                     old?.map((item) =>
                       item.id === b.id
-                        ? { ...item, reviewEnabled: value }
+                        ? { ...item, reviewEnabled: value, wbsFile:value?item.wbsFile:null }
                         : item,
                     ),
                   )
                 }
               />
+              {b.reviewEnabled&&<button className="commit-access-link" type="button" onClick={()=>setWorkbook(b)}>
+                {b.wbsFile?label('WBS 읽기 관리','Manage WBS access'):label('WBS 엑셀 연결','Link a WBS workbook')}
+              </button>}
               <button className="commit-access-link" type="button" onClick={()=>setAccess(b)}><LocalizedUiText id="ui.svn-commit-permission"/></button>
             </li>
           ))}
@@ -267,6 +273,42 @@ export function GoogleCommitAccess({path,root,id,name,close,changed}:{
         {error?<button type="button" onClick={()=>retry(n=>n+1)}><LocalizedUiText id="ui.check-again"/></button>:
         <button type="button" className="primary" disabled={!data||enabled===data.enabled||saving}
           onClick={()=>void save()}>{saving?localizedUi("ui.saving"):localizedUi("ui.save-permissions")}</button>}
+      </footer>
+    </div>
+  </PluginConnectDialog>
+}
+
+function WorkbookAccess({path,binding,close,changed}:{path:string;binding:Binding;close:()=>void;changed:()=>void}){
+  const {label}=useDriveLocale();
+  const [url,setUrl]=useState('');
+  const [error,setError]=useState('');
+  const [saving,setSaving]=useState(false);
+  async function save(remove:boolean){
+    setError('');
+    setSaving(true);
+    try {
+      let fileId:string|null=null;
+      if(!remove){
+        const link=new URL(url.trim());
+        if(link.protocol==='https:'&&['docs.google.com','drive.google.com'].includes(link.hostname))
+          fileId=link.pathname.match(/^\/(?:spreadsheets|file)\/d\/([\w-]+)(?:\/|$)/)?.[1]??link.searchParams.get('id');
+        if(!fileId)throw Error(label('Google Drive의 엑셀 링크를 확인하세요.','Check the Google Drive workbook link.'));
+      }
+      await post(path+'/svn/'+binding.id+'/wbs-access?'+new URLSearchParams({root:binding.root}),{fileId});
+      close();changed();
+    }catch(e){setError(e instanceof TypeError?label('올바른 링크를 붙여 넣으세요.','Paste a valid link.'):(e as Error).message);setSaving(false)}
+  }
+  return <PluginConnectDialog title={label('WBS 엑셀 읽기','Read a WBS workbook')} icon={<DriveFolderIcon size={24}/>} busy={saving} onClose={close}>
+    <div className="google-commit-access">
+      <strong>{binding.folderName??binding.rootName}</strong>
+      {binding.wbsFile&&<a target="_blank" rel="noreferrer" href={'https://drive.google.com/open?id='+binding.wbsFile}>{label('현재 연결된 엑셀 열기','Open linked workbook')}</a>}
+      <p>{label('이 폴더에 있는 .xlsx 파일을 Google Drive에서 선택하고 링크 복사를 누르세요. 내 계정의 모든 Cibo Drive 에이전트 연결에서 이 파일의 작업명, 일정, 진척률, 담당자를 읽을 수 있습니다. 파일은 수정하지 않습니다.','In Google Drive, copy the link to an .xlsx file in this folder. All Cibo Drive agent connections on your account can read its tasks, dates, progress and owners. The workbook stays read-only.')}</p>
+      <label>{label('엑셀 파일 링크','Workbook link')}<input type="url" value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://docs.google.com/…"/></label>
+      {error&&<p role="alert"><UiMessage text={error}/></p>}
+      <footer className="folder-link-buttons">
+        {binding.wbsFile&&<button type="button" disabled={saving} onClick={()=>void save(true)}>{label('읽기 해제','Revoke access')}</button>}
+        <button type="button" disabled={saving} onClick={close}>{label('취소','Cancel')}</button>
+        <button type="button" className="primary" disabled={saving||!url.trim()} onClick={()=>void save(false)}>{label('읽기 허용','Allow reading')}</button>
       </footer>
     </div>
   </PluginConnectDialog>

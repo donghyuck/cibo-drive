@@ -165,7 +165,7 @@ def pptx_slides(data):
             yield "page", number, "\n".join(lines)
 
 
-def office_attachment(data, extension):
+def office_attachment(data, extension, wbs=False):
     # Never load external relationships, execute formulas, or expand archives on disk.
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         remaining = MAX_INPUT
@@ -201,7 +201,10 @@ def office_attachment(data, extension):
             target = rel.get("Target", "").removeprefix("/xl/")
             if rel.get("TargetMode", "Internal") == "Internal" and re.fullmatch(r"worksheets/[^/\\]+\.xml", target):
                 targets[rel.get("Id")] = "xl/" + target
-        for sheet in xml("xl/workbook.xml").findall("./{*}sheets/{*}sheet"):
+        workbook = xml("xl/workbook.xml")
+        props = workbook.find("{*}workbookPr")
+        epoch = props is not None and props.get("date1904") in ("1", "true")
+        for sheet in workbook.findall("./{*}sheets/{*}sheet"):
             rid = next((v for k, v in sheet.attrib.items() if k.endswith("}id")), None)
             if sheet.get("state", "visible") != "visible" or rid not in targets:
                 continue
@@ -213,6 +216,7 @@ def office_attachment(data, extension):
                 if row.get("hidden") in ("1", "true"):
                     continue
                 fields = []
+                cells = {}
                 for cell in row.findall("{*}c"):
                     if hidden:
                         column = 0
@@ -227,8 +231,18 @@ def office_attachment(data, extension):
                         value = strings[int(value)]
                     elif cell.get("t") == "inlineStr":
                         value = string(cell)
+                    if wbs:
+                        ref = cell.get("r", "")
+                        match = re.fullmatch(r"([A-Z]{1,3})([1-9][0-9]*)", ref)
+                        if not match or match[2] != row.get("r"):
+                            raise DocumentError("Invalid cell address")
+                        if value and cell.get("t") != "e":
+                            cells[match[1]] = value[:500]
+                        continue
                     if value:
                         fields.append(cell.get("r", "") + "=" + value)
+                if wbs and cells:
+                    yield dict(sheet=sheet.get("name"), row=int(row.get("r")), cells=cells, epoch=epoch)
                 if fields:
                     yield "line", int(row.get("r", "1")), "[" + sheet.get("name", "") + "] " + " | ".join(fields)
 
@@ -356,7 +370,12 @@ if __name__ == "__main__":
         data = sys.stdin.buffer.read(MAX_INPUT + 1)
         if len(data) > MAX_INPUT:
             raise DocumentError("원본 크기 제한을 초과했습니다.")
-        if "--thumbnail" in sys.argv:
+        if "--wbs" in sys.argv:
+            rows = list(itertools.islice(office_attachment(data, ".xlsx", True), 5001))
+            if len(rows) > 5000:
+                raise DocumentError("WBS row limit")
+            result = {"rows": rows}
+        elif "--thumbnail" in sys.argv:
             from thumbnail import thumbnail
             result = {"image": thumbnail(data, sys.argv[1])}
         elif "--bibliography" in sys.argv:

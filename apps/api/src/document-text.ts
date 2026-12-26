@@ -10,7 +10,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
 } from '@aws-sdk/client-s3';
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import type pg from 'pg';
 import {configuredInference} from './model-settings.js';
 import { type CatalogTopicModel } from './catalog-topic-model.js';
@@ -244,4 +244,10 @@ export async function runExtraction(
       if (!signal?.aborted) throw error;
     }
   }
+}
+
+export async function readWbsRows(bytes:Buffer) {
+  const result=await parse<{rows?:import('./wbs.js').SheetRow[]}>(Readable.from([bytes]),'.xlsx','--wbs');
+  if(!result.rows) throw new Error('Workbook cannot be read');
+  return result.rows;
 }

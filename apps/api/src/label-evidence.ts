@@ -1,3 +1,4 @@
+import { reconcileWbs, wbsTasks } from './wbs.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Settings } from './drive.js';
@@ -20,6 +21,9 @@ export const labelInput = {
   label: term,
   teamQuestion: z.string().trim().min(1).max(1000).optional(),
   includeOutsideTeam: z.boolean().default(false),
+  wbs: z
+    .object({ terms: focus, asOf: z.iso.date(), sheet: term.optional() })
+    .optional(),
   googleSvnFocus: focus.optional(),
   myboxFilename: term.optional(),
   gitlab: z
@@ -206,6 +210,54 @@ export async function labelEvidence(
     }
   }
   const unlinked = async () => ({ items: [], unlinked: true });
+  const schedule: Array<{
+    task: ReturnType<typeof wbsTasks>[number];
+    citation: string;
+  }> = [];
+  const wbs = q.wbs;
+  if (wbs) {
+    const links = ctx.googleSvn!.slice(0, 3);
+    if (!links.length)
+      tasks.push({ source: 'wbs', scope: 'label', run: unlinked });
+    for (const link of links)
+      tasks.push({
+        source: 'wbs',
+        scope: 'label',
+        run: async () => {
+          const file = await review.workbook(
+            tokenHash,
+            actor.id,
+            link.bindingId,
+          );
+          if (!file) return unlinked();
+          checks.push(file.valid);
+          const matches = wbsTasks(file.rows, wbs.terms, wbs.asOf, wbs.sheet);
+          const rows = matches.slice(0, 12).map((task) => ({
+            task,
+            citation:
+              file.path +
+              ' · v' +
+              file.version +
+              ' · ' +
+              task.sheet +
+              '!' +
+              task.row +
+              ' · https://drive.google.com/open?id=' +
+              file.id,
+          }));
+          schedule.push(...rows);
+          return {
+            items: rows.map(({ task, citation }) => ({
+              id: file.id,
+              citation,
+              text: JSON.stringify(task),
+            })),
+            limited:
+              links.length < ctx.googleSvn!.length || matches.length > 12,
+          };
+        },
+      });
+  }
   if (q.googleSvnFocus) {
     if (!ctx.googleSvn?.length)
       tasks.push({ source: 'google_svn', scope: 'label', run: unlinked });
@@ -306,7 +358,16 @@ export async function labelEvidence(
       },
     });
   }
-  const gl = q.gitlab;
+  const gl =
+    q.gitlab ??
+    (wbs
+      ? {
+          terms: wbs.terms,
+          kind: 'issues' as const,
+          project: undefined,
+          date: undefined,
+        }
+      : undefined);
   const projects = gl
     ? ctx.gitlab!.filter(
         (p) => !gl.project || norm(p.path).includes(norm(gl.project)),
@@ -319,17 +380,61 @@ export async function labelEvidence(
         scope: 'label',
         run: ctx.gitlab?.length ? async () => ({ items: [] }) : unlinked,
       });
+    // GitLab permits two active reads. Share both slots across all linked
+    // projects and search terms, without blocking the Drive or mail tasks.
+    const slots = [Promise.resolve(), Promise.resolve()];
+    function issueRead(read: () => ReturnType<typeof git.read>) {
+      const next = slots.shift()!.then(read);
+      slots.push(
+        next.then(
+          () => {},
+          () => {},
+        ),
+      );
+      return next;
+    }
     for (const p of projects.slice(0, 3)) {
       tasks.push({
         source: 'gitlab',
         scope: 'label',
         run: async () => {
-          const res = await git.read(
-            actor,
-            { bindingId: p.bindingId, kind: gl.kind },
-            true,
+          // Search linked projects by the caller's terms. Never forward
+          // private workbook values or email text to the GitLab server.
+          const focused = wbs && gl.kind === 'issues';
+          const queries = focused
+            ? [...new Set(gl.terms)].slice(0, 2)
+            : [undefined];
+          const attempts = await Promise.allSettled(
+            queries.map((query) =>
+              issueRead(() =>
+                git.read(
+                  actor,
+                  { bindingId: p.bindingId, kind: gl.kind, query },
+                  true,
+                ),
+              ),
+            ),
           );
-          const rows = res.items as Record<string, unknown>[];
+          const pages = attempts.flatMap((a) =>
+            a.status === 'fulfilled' ? [a.value] : [],
+          );
+          if (!pages.length)
+            return { items: [], unavailable: true, limited: true };
+          const all = pages.flatMap((page) => page.items) as Record<
+            string,
+            unknown
+          >[];
+          const rows = focused
+            ? [...new Map(all.map((r) => [r.iid, r])).values()]
+            : all;
+          if (focused)
+            rows.sort((a, b) => {
+              const score = (r: Record<string, unknown>) =>
+                gl.terms.filter((term) =>
+                  norm(String(r.title)).includes(norm(term)),
+                ).length;
+              return score(b) - score(a);
+            });
           const hits = rank(
             rows.filter(
               (r) =>
@@ -341,7 +446,9 @@ export async function labelEvidence(
           );
           return {
             limited:
-              !!res.nextPage ||
+              pages.length !== queries.length ||
+              pages.some((page) => !!page.nextPage) ||
+              (focused && gl.terms.length > queries.length) ||
               hits.length > 3 ||
               hits.some(
                 (x) => x.truncated || String(x.text ?? '').length > 1400,
@@ -505,19 +612,31 @@ export async function labelEvidence(
   }
   return {
     label: label.name,
-    notices: sources.filter(s => s.status === 'not_linked').map(({ source }) => ({
-      source,
-      reason: 'no_accessible_label_link',
-      nextAction: source === 'team'
-        ? q.includeOutsideTeam
-          ? 'report_outside_team_separately'
-          : 'suggest_label_management_or_request_outside_search'
-        : 'check_plugin_grant_and_label',
-    })),
-    answerFormat: 'Use one short line per requested source with fact, exact reference and pending check. No preamble, duplicate summary or separate reference list. State missing links once. Do not broaden scope.',
+    ...(wbs && {
+      asOf: wbs.asOf,
+      comparison: reconcileWbs(schedule, sources, wbs.terms),
+    }),
+    notices: sources
+      .filter((s) => s.status === 'not_linked')
+      .map(({ source }) => ({
+        source,
+        reason: 'no_accessible_label_link',
+        nextAction:
+          source === 'wbs'
+            ? 'select_workbook_in_google_plugin'
+            : source === 'team'
+              ? q.includeOutsideTeam
+                ? 'report_outside_team_separately'
+                : 'suggest_label_management_or_request_outside_search'
+              : 'check_plugin_grant_and_label',
+      })),
+    answerFormat: wbs
+      ? 'One line per task: owner or role, dates, actual vs planned rates, risk, exact sheet/cells and issue/mail references. Separate possible omissions.'
+      : 'Use one short line per requested source with fact, exact reference and pending check. No preamble, duplicate summary or separate reference list. State missing links once. Do not broaden scope.',
     sources,
     elapsedMs: Math.round(performance.now() - started),
-    googleSvnBindings: q.googleSvnFocus ? ctx.googleSvn!.length : undefined,
+    googleSvnBindings:
+      q.googleSvnFocus || wbs ? ctx.googleSvn!.length : undefined,
     gitlabBindings: gl ? projects.length : undefined,
     bindingLimit: 3,
     scopeNote:
