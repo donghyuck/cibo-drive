@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { z } from 'zod';
+import { labelInput, labelEvidence } from './label-evidence.js';
+import { mcpTrace, traceToolCall } from './mcp-timing.js';
+
+const schema = z.object(labelInput);
+const request = schema.parse({
+  label: 'GOE',
+  googleSvnFocus: ['WBS'],
+  gitlab: { terms: ['대시보드'] },
+  myboxFilename: '일정',
+  mail: { provider: 'bizbee', terms: ['SSO'] },
+});
+const binding = {
+  bindingId: 'binding',
+  folder: '착수계',
+  directory: 'project',
+  path: 'team/project',
+  origin: 'https://git.example',
+};
+const ctx = {
+  label: { id: 'one', name: '교육청', aliases: ['GOE'] },
+  team: [],
+  googleSvn: [binding],
+  gitlab: [binding],
+};
+const account = { id: 'mailbox', provider: 'bizbee' };
+function fixture() {
+  const starts = new Set<string>();
+  const start = async (name: string) => {
+    starts.add(name);
+    await new Promise((r) => setImmediate(r));
+  };
+  const adapters = {
+    settings: {},
+    actor: { space_id: 1, id: 'user' },
+    tokenHash: 'token',
+    review: {
+      grant: async () => true,
+      inspect: async () => {
+        await start('svn');
+        return {
+          nextOffset: null,
+          items: [{ path: 'WBS_v0.7.xlsx', status: 'send', relevant: true }],
+        };
+      },
+    },
+    git: {
+      context: async () => ctx,
+      read: async () => {
+        await start('git');
+        return {
+          items: [
+            {
+              id: 'abc12345',
+              title: '대시보드',
+              text: '계획 제출 후 추천 교육',
+            },
+            { id: 'other', title: 'n/a' },
+          ],
+        };
+      },
+    },
+    box: {
+      list: async () => [
+        {
+          drive: 'd',
+          root: 'r',
+          name: 'project',
+          readOriginal: true,
+          labels: [{ name: '교육청' }],
+        },
+      ],
+      browse: async () => {
+        await start('box');
+        return { entries: [{ id: '1', name: '일정.txt', size: 10 }] };
+      },
+      read: async () => ({ content: '시험 일정' }),
+    },
+    mail: {
+      list: async () => [account],
+      search: async () => {
+        await start('mail');
+        return {
+          uidValidity: '0',
+          messages: [{ uid: 11, subject: 'SSO', messageRef: 'ref' }],
+        };
+      },
+      read: async (_owner: string, params: Record<string, unknown>) => {
+        assert.equal(params.messageRef, 'ref');
+        return { subject: 'SSO', text: '대표자명 수정' };
+      },
+    },
+  };
+  const run = (q = request) =>
+    labelEvidence(
+      q,
+      adapters as unknown as Parameters<typeof labelEvidence>[1],
+    );
+  return { adapters, run, starts };
+}
+
+test('one read fans out; trace has only source metadata and hashes', async () => {
+  const { run, starts } = fixture();
+  const trace = { start: 0, stages: {} };
+  const pending = mcpTrace.run(trace, () => run());
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(starts, new Set(['git', 'box', 'svn', 'mail']));
+  const result = await pending;
+  assert.deepEqual(
+    result.sources.map((s) => s.status),
+    Array(4).fill('ok'),
+  );
+  const [svn, box, git, mail] = result.sources;
+  assert.equal(svn.items[0].metadataOnly, true);
+  assert.equal(box.items[0].text, '시험 일정');
+  assert.equal(git.items.length, 1);
+  assert.match(git.items[0].citation, /commit\/abc12345$/);
+  assert.equal(mail.scope, 'keyword_only');
+  assert.equal(mail.items[0].text, '대표자명 수정');
+  assert.match(JSON.stringify(trace), /textHash/);
+  assert.doesNotMatch(
+    JSON.stringify(trace),
+    /SSO|수정|일정|mailbox|abc12345|WBS|token/,
+  );
+});
+test('no provider is queried for an unresolved label or unrequested source', async () => {
+  const { adapters, starts, run } = fixture();
+  assert.deepEqual((await run(schema.parse({ label: 'GOE' }))).sources, []);
+  adapters.git.context = async () =>
+    ({ matches: ['A', 'B'] }) as unknown as typeof ctx;
+  assert.equal((await run()).status, 'label_unresolved');
+  assert.equal(starts.size, 0);
+});
+test('ambiguous account, failure and metadata only access stay separate', async () => {
+  const { adapters, run, starts } = fixture();
+  adapters.mail.list = async () => [account, account];
+  adapters.git.read = async () => {
+    throw Error('secret');
+  };
+  const list = adapters.box.list;
+  adapters.box.list = async () =>
+    (await list()).map((x) => ({ ...x, readOriginal: false }));
+  const result = await run();
+  assert.equal(starts.has('mail'), false);
+  assert.equal(result.sources[1].items[0].metadataOnly, true);
+  assert.equal(result.sources[2].status, 'unavailable');
+  assert.equal(result.sources[3].status, 'select_account');
+  assert.doesNotMatch(JSON.stringify(result), /secret|시험 일정/);
+});
+test('revoking bindings during the request prevents release', async () => {
+  for (const provider of ['git', 'mail', 'box', 'svn']) {
+    const { adapters, run } = fixture();
+    const result = run();
+    await Promise.resolve();
+    await Promise.resolve();
+    if (provider === 'git')
+      adapters.git.context = async () => ({ ...ctx, gitlab: [] });
+    if (provider === 'mail') adapters.mail.list = async () => [];
+    if (provider === 'box') adapters.box.list = async () => [];
+    if (provider === 'svn') adapters.review.grant = async () => false;
+    await assert.rejects(result, /scope changed/);
+  }
+});
+
+test('count individual MCP follow-ups without logging client input', () => {
+  const trace: {start:number; stages:{}; tool?:string} = {start:0, stages:{}};
+  mcpTrace.run(trace, () => {
+    traceToolCall({method:'tools/list'});
+    assert.equal(trace.tool, undefined);
+    for (const name of ['read_mail','read_gitlab_project','review_google_svn_changes','read_mybox_file']) {
+      traceToolCall({method:'tools/call',params:{name}});
+      assert.equal(trace.tool, name);
+    }
+    traceToolCall({method:'tools/call',params:{name:'secret example'}});
+    assert.equal(trace.tool, 'other_tool');
+  });
+});

@@ -17,3 +17,26 @@
 마이그레이션 060을 지원하는 백업 이미지와 API, 웹을 함께 준비한다. 백업 서비스의 테이블 검사에 새 테이블이 등록되어 있어야 한다. 팀 백업은 공통 정의와 팀 항목 지정을 포함한다. 개인 연결과 개인 항목 지정은 제외한다. 기존 팀 백업에는 라벨이 없으므로 복원 후 마이그레이션에서 빈 테이블을 만든다.
 
 검증은 격리된 DB와 스토리지에서 Google Drive, OneDrive, 팀 SVN 통합 테스트와 scripts/recovery/two-team-restore.integration.mjs로 진행한다.
+
+## 여러 출처를 한 번에 확인하기
+
+Cibo Drive의 읽기 전용 MCP 도구 `search_label_evidence`에 라벨 이름 또는 별칭과 필요한 출처만 전달한다. 팀 공간에 참여한 사용자가 이용할 수 있다. 예를 들어 “OOO 프로젝트의 로그인 계획, 착수 일정표 동기화 상태, 대시보드 변경, 회사 메일의 협약 회신을 함께 확인해 줘”라는 요청은 다음과 같이 처리한다.
+
+```json
+{
+  "label": "OOO 프로젝트",
+  "teamQuestion": "로그인 통합인증 연계 방식",
+  "googleSvnFocus": ["WBS", "착수계"],
+  "gitlab": {"terms": ["대시보드", "추천 교육"], "kind": "commits"},
+  "mail": {"provider": "bizbee", "terms": ["협약", "SSO"]}
+}
+```
+
+- 라벨이 없거나 여러 개로 해석되면 `label_unresolved`를 반환한다. 라벨을 확정한 뒤 각 출처를 병렬로 조회한다. 응답 직전 권한이나 연결 범위가 바뀌면 다시 조회해야 한다.
+- 팀 자료는 직접 라벨과 상속을 허용한 폴더에 속한 문서를 검색한다. 사용자가 라벨 밖 검색을 허용하면 `includeOutsideTeam: true`를 전달한다. 권한 내 경로에서 라벨 이름이나 별칭이 일치하는 후보를 최대 50개까지 검토하며, 직접 연결된 자료와 구분해 `outside_label`로 표시한다.
+- Google Drive와 SVN은 검토를 허용한 연결의 변경 경로와 상태만 제공한다. `send`는 전송 후보이고 `receive`는 수신 후보다. 일정표의 파일명만으로 실제 진척률을 추정하지 않는다. MYBOX는 `myboxFilename`으로 허용 루트에서 파일명을 찾는다. 원문 읽기가 허용된 64,000바이트 이하 txt·md·csv 파일은 앞부분을 제공한다.
+- GitLab은 허용한 프로젝트의 첫 페이지에서 검색한다. `kind`는 commits, issues, merge_requests 중 하나다. 프로젝트 경로 단서와 날짜를 추가할 수 있다. 연결별 조회 상한은 Google Drive–SVN, MYBOX, GitLab 각각 3개다.
+- 메일을 요청한 경우에만 `mail`을 지정한다. 검색을 허용한 회사 메일(bizbee) 또는 네이버 메일(naver)의 INBOX에서 라벨 이름과 제목 단서로 검색하며, 일치 항목이 없으면 별칭을 최대 2개까지 시도한다. 같은 사업자의 계정이 여러 개면 `connectionId`로 선택한다. 메일은 `keyword_only`로 표시한다. 첨부파일은 자동으로 열지 않는다.
+- `limited`와 `unavailable`을 확인한다. 일부만 읽었거나 연결에 실패했을 때 자료가 없다고 결론 내리지 않는다. `metadataOnly`인 항목은 본문 근거로 쓰지 않는다.
+
+각 출처의 `items`에는 근거와 인용 위치가 있고 `ms`는 그 출처의 조회 시간이다. `CIBO_MCP_TIMING=true`일 때 `mcp_timing.labelSources`에 상태, 범위, 소요 시간, 식별자·인용·근거 해시를 기록한다. 병렬로 조회하므로 출처별 시간을 더해 답변 완료 시간으로 사용하지 않는다. 실제 ChatGPT 시간은 질문 전송부터 최종 답변 완료까지 별도로 측정한다.

@@ -22,6 +22,7 @@ type Trace = {
   vectorCache?: 'hit' | 'miss';
   parallel?: Array<{index:number; expanded?:boolean; ms:number; stages:Trace['stages']; vectorCache?:Trace['vectorCache']}>;
   answerPlan?: {action:string; gaps:{index:number;reasons:string[]}[]; verifiedEnds:{index:number;resultIndex:number}[]};
+  labelSources?:Array<{source:string;scope:string;status:string;ms:number;limited:boolean;evidence:Array<{idHash:string;citationHash:string;textHash:string;metadataOnly:boolean}>}>;
   resultReady?: number;
   evidence?: Array<{fileHash: string; citationHash: string; textHash: string}>;
   discovery?: Array<{index?:number;status?:string;fileHashes:string[]}>;
@@ -71,4 +72,21 @@ export function recordMcpDiscovery(targets:{index?:number;status?:string;fileIds
   const trace=mcpTrace.getStore();
   if(!trace)return;
   trace.discovery=targets.map(({fileIds,...target})=>({...target,fileHashes:[...new Set(fileIds)].map(id=>createHash('sha256').update(id).digest('hex'))}));
+}
+
+// Count follow-ups even when a provider has no passage trace. A client-supplied
+// tool name may contain sensitive text, so only emit known constant names.
+const sourceTools = new Set([
+  'get_label_context', 'search_label_evidence', 'search_files', 'search_passages',
+  'read_file_text', 'list_folder', 'get_file_metadata', 'list_gitlab_projects',
+  'read_gitlab_project', 'list_google_svn_bindings', 'review_google_svn_changes',
+  'list_mail_accounts', 'list_mail_folders', 'search_mail', 'read_mail',
+  'read_mail_attachment', 'list_mybox_folders', 'browse_mybox', 'read_mybox_file',
+]);
+
+export function traceToolCall(request: {method?: unknown; params?: {name?: unknown}} | null) {
+  const trace = mcpTrace.getStore();
+  if (!trace || request?.method !== 'tools/call') return;
+  const name = request.params?.name;
+  trace.tool = typeof name === 'string' && sourceTools.has(name) ? name : 'other_tool';
 }
