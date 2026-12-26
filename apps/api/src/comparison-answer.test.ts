@@ -69,3 +69,10 @@ test('a field belonging to only the other target is not required here; common fi
   assert.deepEqual(make('복구').gaps.map(g=>g.index),[1]);
   assert.deepEqual(make('승인').gaps.map(g=>g.index),[0,1]);
 });
+
+test('a different report date is not sufficient even if all field values match',()=>{
+ const question='2025년 12월 19일 보존 기간';
+ const report=(name:string)=>check({...target,results:[{...hit,name}]},question);
+ assert.ok(report('보고서_251118.pdf').gaps[0].reasons.includes('verify_date'));
+ assert.equal(report('보고서_251219.pdf').action,'answer_now');
+});

@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createHash } from 'node:crypto';
+import { createHash,createHmac,randomBytes,randomUUID } from 'node:crypto';
 
 type Phase =
   | 'authentication'
@@ -18,6 +18,7 @@ type Trace = {
   start: number;
   stages: Partial<Record<Phase, number>>;
   tool?: string;
+  correlation?:ReturnType<typeof correlation>;
   benchmarkRequestId?: string;
   vectorCache?: 'hit' | 'miss';
   parallel?: Array<{index:number; expanded?:boolean; ms:number; stages:Trace['stages']; vectorCache?:Trace['vectorCache']}>;
@@ -96,4 +97,22 @@ export function traceToolCall(request: {method?: unknown; params?: {name?: unkno
   if (!trace || request?.method !== 'tools/call') return;
   const name = request.params?.name;
   trace.tool = typeof name === 'string' && sourceTools.has(name) ? name : 'other_tool';
+}
+
+// Optional client identifiers are attribution hints only, never authorization.
+// Use an ephemeral per-process key so no raw tokens, client IDs or prompts
+// are logged. Missing turn IDs must not be deduced from time alone.
+const traceKey = randomBytes(32);
+export function correlation(tool:string,tokenHash:string,headers:Record<string,unknown>,meta?:Record<string,unknown>) {
+  const tag=(kind:string,...values:unknown[])=>{
+    const v=values.find(x=>typeof x==='string'&&x.length>0&&x.length<=256);
+    return typeof v==='string' ? createHmac('sha256',traceKey).update(JSON.stringify([kind,tokenHash,v])).digest('hex').slice(0,32) : undefined;
+  };
+  const category=tool==='search_label_evidence'?'multi_source':
+    tool.includes('mail')?'mail':tool.includes('gitlab')||tool.includes('svn')||tool.includes('mybox')?'external':
+    tool==='other_tool'?'other':'document';
+  return {callId:randomUUID(),category,connection:tag('connection','mcp'),
+    conversation:tag('conversation',headers['openai-conversation-id'],meta?.['openai/conversationId'],meta?.['openai/conversation_id']),
+    turn:tag('turn',headers['openai-turn-id'],meta?.['openai/turnId'],meta?.['openai/turn_id']),
+    session:tag('session',headers['mcp-session-id'],meta?.['openai/session'],meta?.['openai/sessionId'])};
 }

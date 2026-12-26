@@ -1,7 +1,8 @@
+import {datedClues} from './comparison-date.js';
 import {asksQuantity,evaluateBody} from './comparison-concepts.js';
 
 type Scope='facts'|'end'|'full';
-type Hit={fileId:string; revision:number; text:string; previewUrl:string; rankScore:number; verifiedEnd?:boolean};
+type Hit={fileId:string; name?:string; revision:number; text:string; previewUrl:string; rankScore:number; verifiedEnd?:boolean};
 type Target={
   status:string;
   results:Hit[];
@@ -40,6 +41,8 @@ export function comparisonAnswerPlan(
     const same=(r:Hit)=>r.fileId===hit.fileId && r.revision===hit.revision;
     const document=target.documents?.find(d=>d.fileId===hit.fileId && d.revision===hit.revision);
     const parts=target.results.filter(same);
+    const date=datedClues(questions[index]);
+    if(date&&!parts.some(p=>new RegExp(date.pattern,'u').test((p.name??'')+' '+p.text)))reasons.push('verify_date');
     const assessment=evaluateBody(parts,concepts[index],questions[index]);
     const applies=(id:number)=>!required[id]?.some(Boolean)||required[id][index];
     const missingRequired=assessment.missing.some(group=>group.some(term=>requiredConcepts[index]?.includes(term)));
