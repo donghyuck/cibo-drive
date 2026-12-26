@@ -129,7 +129,12 @@ export async function labelEvidence(
   const space = actor.space_id;
   const ctx = await git.context(actor, q.label);
   if (!ctx.label)
-    return { status: 'label_unresolved', matches: ctx.matches, sources: [] };
+    return {
+      status: 'label_unresolved',
+      nextAction: ctx.matches?.length ? 'confirm_label' : 'check_label_name',
+      matches: ctx.matches,
+      sources: [],
+    };
   const { label } = ctx;
   const names: string[] = [
     ...new Set<string>([label.name, ...label.aliases]),
@@ -309,7 +314,11 @@ export async function labelEvidence(
     : [];
   if (gl) {
     if (!projects.length)
-      tasks.push({ source: 'gitlab', scope: 'label', run: unlinked });
+      tasks.push({
+        source: 'gitlab',
+        scope: 'label',
+        run: ctx.gitlab?.length ? async () => ({ items: [] }) : unlinked,
+      });
     for (const p of projects.slice(0, 3)) {
       tasks.push({
         source: 'gitlab',
@@ -496,6 +505,16 @@ export async function labelEvidence(
   }
   return {
     label: label.name,
+    notices: sources.filter(s => s.status === 'not_linked').map(({ source }) => ({
+      source,
+      reason: 'no_accessible_label_link',
+      nextAction: source === 'team'
+        ? q.includeOutsideTeam
+          ? 'report_outside_team_separately'
+          : 'suggest_label_management_or_request_outside_search'
+        : 'check_plugin_grant_and_label',
+    })),
+    answerFormat: 'Use one short line per requested source with fact, exact reference and pending check. No preamble, duplicate summary or separate reference list. State missing links once. Do not broaden scope.',
     sources,
     elapsedMs: Math.round(performance.now() - started),
     googleSvnBindings: q.googleSvnFocus ? ctx.googleSvn!.length : undefined,

@@ -1,3 +1,4 @@
+import { scanInventory } from './inventory-queue.js';
 import { summarize } from './google-svn-review.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -409,4 +410,35 @@ test('recommendations distinguish SVN path changes from new conflicts and duplic
   assert.ok(
     duplicate.rows.every((r) => r.recommendation && !r.recommendation.action),
   );
+});
+
+
+test('inventory fills an open slot before the slow sibling finishes', async () => {
+  const queue = ['root'];
+  const slow = Promise.withResolvers<void>();
+  const visited: string[] = [];
+  let active = 0, peak = 0;
+  const work = scanInventory(queue, 2, async name => {
+    peak = Math.max(peak, ++active);
+    visited.push(name);
+    if (name === 'root') queue.push('slow', 'fast');
+    if (name === 'fast') queue.push('child');
+    if (name === 'slow') await slow.promise;
+    active--;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const beforeRelease = [...visited];
+  slow.resolve();
+  await work;
+  assert.equal(peak, 2);
+  assert.deepEqual(beforeRelease, ['root', 'slow', 'fast', 'child']);
+});
+
+test('inventory stops scheduling on failure and preserves serial traversal', async () => {
+  const visited: number[] = [];
+  await assert.rejects(scanInventory([1, 2, 3], 1, async n => {
+    visited.push(n);
+    if (n === 2) throw Error('revoked');
+  }), /revoked/);
+  assert.deepEqual(visited, [1, 2]);
 });

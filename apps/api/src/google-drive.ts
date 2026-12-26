@@ -1,3 +1,4 @@
+import { scanInventory } from './inventory-queue.js';
 import type { DriveItem } from './google-svn-compare.js';
 import { z } from 'zod';
 import { HttpError } from './drive-db.js';
@@ -468,11 +469,7 @@ export function googleDrive(
             if (cursor) cursors.add(cursor);
           } while (cursor);
         }
-        for (let start = 0; start < queue.length; ) {
-          const batch = queue.slice(start, start + 4);
-          start += batch.length;
-          await Promise.all(batch.map(scan));
-        }
+        await scanInventory(queue, 4, scan);
         if (scanState)
           scanState.next = delta ? { token: delta.token, folders } : undefined;
         return files.sort((a, b) => a.id.localeCompare(b.id));
