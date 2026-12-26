@@ -1,3 +1,4 @@
+import { rankedMail } from './mail-subject.js';
 import { reconcileWbs, wbsTasks } from './wbs.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -38,8 +39,15 @@ export const labelInput = {
     .object({
       provider: z.enum(['bizbee', 'naver']),
       connectionId: z.uuid().optional(),
-      terms: focus,
-      since: z.iso.date().optional(),
+      terms: focus.describe(
+        'Short subject keywords, one per entry. Omit generic reply words.',
+      ),
+      since: z.iso
+        .date()
+        .optional()
+        .describe(
+          'Only if the user gives a lower date bound for mail. Never infer from a WBS as-of date.',
+        ),
     })
     .optional(),
 };
@@ -507,13 +515,13 @@ export async function labelEvidence(
             true,
           );
         let found = await search(label.name);
-        let hits = rank(found.messages, m.terms, (x) => x.subject);
+        let hits = rankedMail(found.messages, m.terms);
         let limited = found.totalMatches > 30;
         for (const alias of names.slice(1, 3)) {
           if (hits.length) break;
           found = await search(alias);
           limited ||= found.totalMatches > 30;
-          hits = rank(found.messages, m.terms, (x) => x.subject);
+          hits = rankedMail(found.messages, m.terms);
         }
         limited ||= !hits.length && names.length > 3;
         const items = await Promise.all(
@@ -635,7 +643,7 @@ export async function labelEvidence(
               : 'check_plugin_grant_and_label',
       })),
     answerFormat: wbs
-      ? 'Answer now when requested sources have evidence. Use one short row per task (sheet/row, dates, role, planned vs reported rate, risk), then one line for issue numbers and one for dated mail. Cite shared column letters once. No duplicate references. A possible omission is not a reason to repeat searches.'
+      ? 'Answer immediately in at most 5 short lines when requested evidence is present. Cite the workbook and common column letters once. Do not repeat the mail lookup for a date or a reply already in the supplied thread. Use one short row per task (sheet/row, dates, role, planned vs reported rate, risk), then one line for issue numbers and one for dated mail. Cite shared column letters once. No duplicate references. A possible omission is not a reason to repeat searches.'
       : 'Use one short line per requested source with fact, exact reference and pending check. No preamble, duplicate summary or separate reference list. State missing links once. Do not broaden scope.',
     sources,
     elapsedMs: Math.round(performance.now() - started),

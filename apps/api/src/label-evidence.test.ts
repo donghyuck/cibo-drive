@@ -1,3 +1,4 @@
+import { rankedMail } from './mail-subject.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { z } from 'zod';
@@ -354,4 +355,67 @@ test('both issue topics survive a crowded first project page', async () => {
   assert.ok(
     result.sources[1].items.some((i) => i.citation.endsWith('/issues/9')),
   );
+});
+
+test('compound mail clues reuse the current authorized inbox page with exact UID and explicit since', async () => {
+  const { adapters, run } = fixture();
+  const searchCalls: unknown[] = [];
+  const reads: number[] = [];
+  const subject = 'FW: Re: 교육청 SSO 연계 협약서 초안 공유의 건';
+  Object.assign(adapters.mail, {
+    search: async (_: string, args: unknown) => {
+      searchCalls.push(args);
+      return {
+        uidValidity: '0',
+        totalMatches: 3,
+        messages: [
+          { uid: 12, subject: '교육청 협약 추진 회신' },
+          { uid: 11, subject, messageRef: 'original' },
+          { uid: 10, subject: 'SSO 교육 일정' },
+        ],
+      };
+    },
+    read: async (_: string, args: { uid: number; messageRef: string }) => {
+      reads.push(args.uid);
+      assert.equal(args.messageRef, 'original');
+      return { subject, text: '대표자명 수정' };
+    },
+  });
+  const result = await run(
+    schema.parse({
+      label: 'GOE',
+      mail: {
+        provider: 'bizbee',
+        terms: ['SSO 협약 회신'],
+        since: '2026-12-01',
+      },
+    }),
+  );
+  assert.deepEqual(searchCalls, [
+    {
+      connectionId: 'mailbox',
+      folder: 'INBOX',
+      query: '교육청',
+      since: '2026-12-01',
+      limit: 30,
+    },
+  ]);
+  assert.deepEqual(reads, [11]);
+  assert.equal(result.sources[0].items[0].text, '대표자명 수정');
+  assert.ok(result.sources[0].items[0].citation.includes(subject));
+});
+
+test('mail ranking keeps anchors, rejects generic replies and prefers exact phrases', () => {
+  const near = { subject: 'SSO 연계 협약서 수정' },
+    exact = { subject: 'SSO 협약' },
+    wrong = { subject: 'lesson 협약 회신' };
+  assert.deepEqual(rankedMail([wrong, near, exact], ['SSO 협약']), [
+    exact,
+    near,
+  ]);
+  assert.deepEqual(rankedMail([near, wrong], ['SSO·협약 회신']), [near]);
+  assert.deepEqual(rankedMail([wrong, near], ['회신', '메일']), []);
+  assert.deepEqual(rankedMail([near], ['협약서 수정'.normalize('NFD')]), [
+    near,
+  ]);
 });
