@@ -264,6 +264,7 @@ test('WBS, issues and mail share one request; a changed file invalidates the rep
   const q = schema.parse({
     label: 'GOE',
     wbs: { terms: ['SSO', '로그인'], asOf: '2026-12-26' },
+    gitlab: { kind: 'issues', terms: ['SSO', '로그인'] },
     mail: request.mail,
   });
   const result = await run(q);
@@ -308,6 +309,7 @@ test('three linked projects share the two GitLab request slots and preserve part
     schema.parse({
       label: 'GOE',
       wbs: { terms: ['SSO', '로그인'], asOf: '2026-12-26' },
+      gitlab: { kind: 'issues', terms: ['SSO', '로그인'] },
     }),
   );
   assert.equal(calls, 6);
@@ -315,4 +317,41 @@ test('three linked projects share the two GitLab request slots and preserve part
   const projects = result.sources.filter((x) => x.source === 'gitlab');
   assert.equal(projects.length, 3);
   assert.ok(projects.every((p) => p.limited && p.items.length === 1));
+});
+
+test('a WBS-only request never queries GitLab or mail, including after revocation', async () => {
+  const { run, adapters, starts } = fixture();
+  Object.assign(adapters.review, { workbook: async () => null });
+  const r = await run(
+    schema.parse({ label: 'GOE', wbs: { terms: ['SSO'], asOf: '2026-12-26' } }),
+  );
+  assert.deepEqual(
+    r.sources.map((s) => [s.source, s.status]),
+    [['wbs', 'not_linked']],
+  );
+  assert.equal(starts.size, 0);
+});
+
+test('both issue topics survive a crowded first project page', async () => {
+  const { run, adapters } = fixture();
+  Object.assign(adapters.review, { workbook: async () => null });
+  Object.assign(adapters.git, {
+    read: async (_: unknown, a: { query: string }) => ({
+      items: (a.query === 'SSO' ? [9] : [1, 2, 3, 4]).map((iid) => ({
+        iid,
+        title: a.query,
+      })),
+    }),
+  });
+  const result = await run(
+    schema.parse({
+      label: 'GOE',
+      wbs: { terms: ['로그인'], asOf: '2026-12-26' },
+      gitlab: { kind: 'issues', terms: ['로그인', 'SSO'] },
+    }),
+  );
+  assert.equal(result.sources[1].items.length, 3);
+  assert.ok(
+    result.sources[1].items.some((i) => i.citation.endsWith('/issues/9')),
+  );
 });
