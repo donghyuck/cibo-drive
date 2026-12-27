@@ -648,3 +648,45 @@ dialog.outbound-mail [role=alert] {margin:0;max-height:20vh;overflow:auto}
 .mybox-connect small,.mybox-permissions p {line-height:1.6;color:var(--muted)}
 .mybox-permissions fieldset {min-width:0;margin:0;padding:10px 16px;border:1px solid var(--line);border-radius:12px}
 .mybox-permissions legend {font-weight:600;padding:0 5px;overflow-wrap:anywhere}
+
+/* Let the service name and description use the card width even when an
+   integration reports a long setup requirement or has several actions. */
+.plugin-catalog-body:has(> .plugin-start-help) { padding-block-start: calc(var(--plugin-hero-overlap) + 18px); }
+.plugin-directory[data-view=browse][data-collection=grid] .plugin-card {
+  grid-template-columns: 28px minmax(0, 1fr);
+  row-gap: 12px;
+}
+.plugin-directory[data-view=browse][data-collection=grid] .plugin-card > .plugin-actions {
+  grid-area: auto / 2;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+}
+.plugin-directory .plugin-card > .plugin-actions > span {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+.plugin-directory[data-view=browse][data-collection=list] .plugin-card {
+  grid-template-columns: 28px minmax(0, 1fr) minmax(0, 36%);
+}
+.plugin-directory[data-view=browse][data-collection=list] .plugin-actions { align-items: center; }
+@container (max-width: 630px) {
+  .plugin-directory[data-view=browse][data-collection=list] .plugin-card {grid-template-columns:28px minmax(0,1fr)}
+  .plugin-directory[data-view=browse][data-collection=list] .plugin-card > .plugin-actions {
+    grid-area:auto / 2;
+    justify-content:flex-start;
+  }
+}
+
+/* A single circular control fits next to the title; reserve the second
+   line only for a status or text action. */
+.plugin-directory[data-view=browse][data-collection=grid] .plugin-card:has(> .plugin-actions .plugin-icon-control) {
+  grid-template-columns:28px minmax(0,1fr) auto;
+}
+.plugin-directory[data-view=browse][data-collection=grid] .plugin-card > .plugin-actions:has(.plugin-icon-control) {
+  grid-area:1 / 3;
+}

@@ -70,26 +70,35 @@ export function BackupSettings() {
   const [confirmation, setConfirmation] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loadError,setLoadError]=useState('');
+  const [attempt,retry]=useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    const load = async (first: boolean) => {
+    let loading=false;
+    const load = async () => {
+      if (loading) return;
+      loading=true;
       try {
         const data = await api('admin/backup', { signal: controller.signal });
         if (controller.signal.aborted) return;
-        if (first) setPolicy(data.settings);
+        // Recover from an initial failure without replacing an unsaved edit.
+        setPolicy(current=>current??data.settings);
+        setLoadError('');
         setStatus(data.status);
         setArchives(data.archives);
       } catch (error) {
-        if (!controller.signal.aborted) setMessage((error as Error).message);
+        if (!controller.signal.aborted) setLoadError((error as Error).message);
+      } finally {
+        loading=false;
       }
     };
-    void load(true);
-    const timer = setInterval(() => void load(false), 15000);
+    void load();
+    const timer = setInterval(() => void load(), 15000);
     return () => {
       controller.abort();
       clearInterval(timer);
     };
-  }, []);
+  }, [attempt]);
   async function send(run: boolean) {
     setBusy(true);
     try {
@@ -124,7 +133,11 @@ export function BackupSettings() {
       <p>
         <strong><LocalizedUiText id="ui.storage-location"/></strong> <LocalizedUiText id="ui.encrypted-copies-are-kept-on-the"/></p>
       {message && <p role="status"><UiMessage text={message}/></p>}
-      {!policy && !message && <ContentSkeleton layout="settings" count={3} label={localizedUi("ui.loading-backup-schedule")}/>}
+      {loadError&&<div className="backup-load-error">
+        <p role="alert"><UiMessage text={loadError}/></p>
+        <button type="button" onClick={()=>{setLoadError('');retry(n=>n+1);}}><LocalizedUiText id="ui.try-again"/></button>
+      </div>}
+      {!policy && !loadError && <ContentSkeleton layout="settings" count={3} label={localizedUi("ui.loading-backup-schedule")}/>}
       {policy && (
         <>
           <BackupCapacity disk={archives?.disk} />

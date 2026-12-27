@@ -141,3 +141,20 @@ body:has(.document-note-page[data-appearance=night]) {color-scheme:dark;backgrou
 .shell .home-services :is(.home-providers button>svg,.home-providers span) {color:var(--link-color)}
 .shell .home-providers button:hover {background:var(--hover)}
 .shell .home-providers button:active {background:var(--active)}
+
+/* Keep account controls clear of the screen edge and allow the approval
+   header to reflow before the localized actions collide with the wordmark. */
+.shell:is(.approval-shell,.landing-shell) .drive-masthead {
+  height:auto;min-height:64px;padding-block:10px;flex-wrap:wrap;gap:8px 12px;
+}
+.shell:is(.approval-shell,.landing-shell) .approval-masthead-actions {
+  margin-inline-start:auto;gap:8px;max-width:100%;flex-wrap:wrap;justify-content:flex-end;
+}
+.shell.approval-shell .approval-details {overflow-wrap:anywhere}
+@media(max-width:550px){
+  .shell.approval-shell .drive-masthead {padding-block:14px 4px}
+  .shell.approval-shell .approval-masthead-actions {flex-basis:100%}
+  .shell.approval-shell .approval-masthead-actions button:last-child {padding-inline:14px}
+  .shell.landing-shell .service-links {flex-wrap:wrap;gap:4px 12px;padding:8px 12px}
+  .shell.landing-shell .service-links a {display:inline-flex;min-height:40px;align-items:center}
+}

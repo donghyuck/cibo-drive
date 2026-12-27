@@ -201,3 +201,15 @@ html[lang="en"] .archive-about .archive-intro h1 {letter-spacing:-.04em;font-siz
 @media(max-width:760px){.public-site .archive-rail,.public-site:has(.archive-about) .archive-rail{padding:10px 16px;gap:8px}.public-site .archive-navigation,.public-site:has(.archive-about) .archive-navigation{order:3;width:100%;gap:4px}.public-site .archive-navigation a{padding:7px 10px;font-size:.85rem}.public-header-actions .theme-switch span{display:none}.public-site .public-brand{font-size:18px}}
 
 .public-site .policy-date {color:var(--muted);}
+
+@media (max-width: 520px) {
+  .public-site .archive-navigation, .public-site:has(.archive-about) .archive-navigation {
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;
+  }
+  .public-site .archive-navigation a, .public-site:has(.archive-about) .archive-navigation a {
+    display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px;
+    white-space:normal;text-align:center;line-height:1.3;text-wrap:balance;word-break:keep-all;
+  }
+  .public-site .archive-rail,.public-site:has(.archive-about) .archive-rail {padding:10px 12px}
+  .public-site .public-brand,.public-site:has(.archive-about) .public-brand {font-size:17px;padding-inline:4px}
+}

@@ -70,11 +70,15 @@ export function NotificationCenter({accountId,pendingCount,onOpenMembers,onOpenB
   },[visible]);
   useEffect(()=>{
     if(!open)return;
-    function outside(event:PointerEvent){
+    function outside(event:PointerEvent | FocusEvent){
       if(event.target instanceof Node&&!root.current?.contains(event.target))setOpen(false);
     }
     document.addEventListener('pointerdown',outside);
-    return ()=>document.removeEventListener('pointerdown',outside);
+    document.addEventListener('focusin',outside);
+    return ()=>{
+      document.removeEventListener('pointerdown',outside);
+      document.removeEventListener('focusin',outside);
+    };
   },[open]);
 
   const backupUnread=canManage&&failure>acknowledged;
@@ -84,6 +88,7 @@ export function NotificationCenter({accountId,pendingCount,onOpenMembers,onOpenB
     setAcknowledged(latest);
     try{localStorage.setItem(key,String(latest));}catch{}
   }
+  const countText=label(count+'건의 확인할 알림',count+(count===1?' unread notification':' unread notifications'));
   function close(focus=false){
     setOpen(false);
     if(focus)trigger.current?.focus();
@@ -93,13 +98,13 @@ export function NotificationCenter({accountId,pendingCount,onOpenMembers,onOpenB
     if(event.key==='Escape'&&open){event.preventDefault();event.stopPropagation();close(true);}
   }}>
     <button ref={trigger} type="button" className="notification-bell" aria-label={label('알림','Notifications')}
-      aria-expanded={open} aria-controls={panelId} aria-describedby={panelId+'-count'} title={label('알림','Notifications')+' '+count} onClick={()=>setOpen(!open)}>
+      aria-expanded={open} aria-controls={open?panelId:undefined} aria-describedby={panelId+'-count'} title={label('알림','Notifications')+' '+count} onClick={()=>setOpen(!open)}>
       <Bell size={20} aria-hidden="true"/>
       {count>0&&<span className="notification-badge" aria-hidden="true">{Math.min(count,99)}{count>99?'+':''}</span>}
     </button>
-    <span id={panelId+'-count'} className="notification-sr">{count}{label('건의 확인할 알림',' unread notifications')}</span>
+    <span id={panelId+'-count'} className="notification-sr">{countText}</span>
     {open&&<section id={panelId} className="notification-popover" aria-label={label('알림 목록','Notification list')}>
-      <header><div><h2>{label('알림','Notifications')}</h2><small>{count} {label('건의 확인할 알림','unread notifications')}</small></div>
+      <header><div><h2>{label('알림','Notifications')}</h2><small>{countText}</small></div>
         <button type="button" className="icon" aria-label={label('알림 닫기','Close notifications')} onClick={()=>close(true)}><X size={18}/></button></header>
       {!count&&<p className="notification-empty">{label('확인할 새 알림이 없습니다.','You’re all caught up.')}</p>}
       {canManage&&pendingCount>0&&<section className="notification-item" aria-label={label('멤버 승인 알림','Member approval notification')}>

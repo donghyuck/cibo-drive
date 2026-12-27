@@ -1986,3 +1986,25 @@ img[data-image-state="loading"] {
 /* Keep web research tools available as secondary navigation. */
 
 .drive-overview[data-personal-only] :is(.drive-overview-summary,.drive-overview-groups) {grid-template-columns:1fr}
+
+.workspace-settings-frame .settings-picker {display:none}
+@media (max-width:760px) {
+  .workspace-settings-frame .settings-nav nav {display:none}
+  .workspace-settings-frame .settings-nav {padding:10px 14px}
+  .workspace-settings-frame .settings-picker {
+    display:flex;align-items:center;justify-content:space-between;width:100%;max-width:100%;min-height:44px;
+    padding-inline:14px;font:inherit;color:var(--ink);
+    background-color:var(--field);border:1px solid var(--control-line);
+    border-radius:var(--radius-pill);text-overflow:ellipsis;
+  }
+  .workspace-settings-frame .settings-frame-header {padding:6px 10px 6px 16px}
+  .workspace-settings-frame .settings-frame-header .workspace-close {width:44px;height:44px}
+  .workspace-settings-frame .settings-content {padding:16px 14px 24px}
+}
+@container (max-width: 470px) {
+  .settings-content .member-auto-approval > header {flex-direction:column;align-items:stretch;gap:12px}
+  .settings-content .member-approval-actions {width:100%}
+  .settings-content .member-approval-actions button {flex:1 1 auto;min-height:44px;white-space:normal}
+}
+.backup-load-error {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.backup-load-error p {margin:0}
