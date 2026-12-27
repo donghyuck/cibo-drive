@@ -13,6 +13,8 @@ type Compare = (
   binding: string,
 ) => Promise<{ rows: Rows; checkedAt: string; hasExclusions?: boolean }>;
 type Link = {
+  history: boolean;
+  svnId: string;
   account: string;
   id: string;
   label: string;
@@ -21,6 +23,10 @@ type Link = {
   root: string;
 };
 export type Review = ReturnType<typeof googleSvnReview> & {
+  history:(token:string,account:string,id:string)=>Promise<{
+    entries:Awaited<ReturnType<ReturnType<typeof import('./svn-history.js').createSvnHistory>>>;
+    path:string;valid:()=>Promise<boolean>;
+  }|null>;
   workbook:(token:string,account:string,id:string)=>Promise<{
     id:string;path:string;version:string;rows:import('./wbs.js').SheetRow[];valid:()=>Promise<boolean>
   }|null>;
@@ -119,7 +125,7 @@ export function googleSvnReview(db: Pool, compare: Compare) {
   async function allowed(token: string, id?: string) {
     const result = await db.query<Link>(
       `
-      SELECT d.account_id AS account,b.id,b.mcp_review_label AS label,b.directory,b.drive_id AS drive,b.root_id AS root
+      SELECT d.account_id AS account,b.mcp_history AS history,b.svn_id AS "svnId",b.id,b.mcp_review_label AS label,b.directory,b.drive_id AS drive,b.root_id AS root
       FROM (${tokenAccess('$1')}) auth
       JOIN personal_drive_connection d ON d.account_id=auth.member AND d.provider='google'
       JOIN google_svn_binding b ON b.drive_id=d.id

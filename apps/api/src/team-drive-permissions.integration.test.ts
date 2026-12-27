@@ -238,10 +238,18 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.equal((await labeled('없는 라벨')).teamEvidence,undefined);
   assert.deepEqual((await labeled()).teamEvidence?.results,[]);
   await db.query('INSERT INTO team_item_label(space_id,item_id,label_id) VALUES(1,$1,$2)',[rootA,labelId]);
+  const weeklyLabel=async()=>mcp.callTool({name:'search_label_evidence',arguments:{
+    label:'GOE',weekly:{start:'2026-12-21',end:'2026-12-27'},
+  }});
+  const weekly=await weeklyLabel();
+  assert.notEqual(weekly.isError,true);
+  assert.ok(JSON.stringify(weekly.structuredContent).includes(fileA.id));
+  assert.ok(!JSON.stringify(weekly.structuredContent).includes(fileB.id));
   const inherited=(await labeled()).teamEvidence!.results;
   assert.equal((await integrated())[0].items[0].id,fileA.id);
   assert.ok(inherited.length && inherited.every(hit=>hit.fileId===fileA.id && hit.previewUrl.includes(fileA.id)));
   await db.query('UPDATE drive_label SET inherit=false WHERE id=$1',[labelId]);
+  assert.ok(!JSON.stringify((await weeklyLabel()).structuredContent).includes(fileA.id));
   assert.deepEqual((await labeled()).teamEvidence?.results,[]);
   await db.query('INSERT INTO team_item_label(space_id,item_id,label_id) VALUES(1,$1,$2),(1,$3,$2)',[fileA.id,labelId,fileB.id]);
   assert.deepEqual(new Set((await labeled('교육청')).teamEvidence!.results.map(x=>x.fileId)),new Set([fileA.id,fileB.id]));

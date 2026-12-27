@@ -3,6 +3,10 @@ name: compare-mail-and-documents
 description: Compare requests, deadlines, or decisions in Naver or Bizbee email with requirements and evidence in team documents on Cibo Drive.
 ---
 
+회사 메일을 포함한 프로젝트 전체 주간 점검을 요청하면 아래 개별 검색 규칙보다 먼저 `search_label_evidence`에 label과 weekly={start,end}만 전달한다. 한국 시간 기준 시작일과 기준일을 YYYY-MM-DD로 지정한다. 이번 주는 월요일부터 오늘까지, 지난주는 월요일부터 일요일까지다. 최대 7일이며 사용자 지정 시트나 메일 연결이 있으면 weekly.sheet 또는 weekly.connectionId로 제한한다. 회사 메일이 요청되지 않았다면 weekly를 쓰지 않는다.
+
+주간 실적, 지연·누락 후보, 회신 확인 필요 순서로 정리한다. 같은 업무 ID나 전체 업무명으로 연결된 근거만 결합한다. 팀 문서 원문 링크, WBS 시트와 셀, 이슈 URL, SVN 경로와 리비전, 메일 날짜·제목과 UID를 각 판단에 붙인다. 현재 진척률과 주간 증감은 구분하고 커밋이나 이슈 종료만으로 완료 처리하지 않는다. 메일은 제목의 라벨·별칭 일치 후보이므로 본문에서 프로젝트와 실제 요청을 확인한다. replied는 보낸편지함에서 직접 회신이 확인된 경우다. no_direct_reply_found는 기준일까지 직접 회신을 찾지 못한 후보이며 unconfirmed는 미확인이다. 다른 채널 회신이나 일정표 누락을 단정하지 않는다. 연결·권한·조회 범위 제한과 충돌은 표시한다. SVN 이력은 Google Drive 플러그인 → SVN 연결 폴더에서 별도로 허용해야 한다.
+
 라벨 업무의 WBS·진척·지연·누락 질문은 `search_label_evidence` 한 번에 label, wbs={terms: 짧은 업무명 단서 배열, asOf: 기준일 YYYY-MM-DD, sheet: 지정한 시트명(선택)}를 전달한다. GitLab 이슈 대조를 요청한 경우에만 gitlab={kind:"issues",terms:질문의 짧은 이슈 단서 최대 2개}를 함께 넣는다. 로그인과 SSO가 함께 나오면 두 단서를 모두 넣는다. 회사 메일을 요청하면 mail={provider:"bizbee",terms:["SSO","협약"]}처럼 해당 질문의 짧은 제목 단서를 나눠 넣는다. 회신·전달 같은 표현은 제외한다. 사용자가 메일 검색 시작일을 지정한 경우에만 since를 넣고 WBS 기준일을 메일 시작일에 적용하지 않는다. 동기화 상태를 요청할 때만 googleSvnFocus를 넣는다. WBS 미연결 시 플러그인 → Google Drive → SVN 연결 폴더 → WBS 엑셀 연결을 안내한다.
 요청한 출처에 근거가 있으면 누락 후보를 확정하려고 재검색하지 않는다. 제목·진행 안내 없이 작업별 한 줄, 이슈 한 줄, 메일 한 줄로 답하고 공통 셀 열은 한 번만 표기한다. 회신 본문에 원요청이 있으면 같은 메일을 다시 조회하지 않는다. 작업별로 시트와 셀 주소, 담당자 또는 직무, 계획일과 실제 진척률, 이슈 번호와 메일 제목·날짜를 근거로 짧게 답한다. 산정률·추정·과거 기록은 현재 실적과 구분한다. 기한이 지나도 실적이 비어 있으면 확인 필요다. topic_only와 unconfirmed는 누락 후보이며 완료나 누락을 단정하지 않는다. 요청하지 않은 열이나 본문을 인용하지 않는다.
 

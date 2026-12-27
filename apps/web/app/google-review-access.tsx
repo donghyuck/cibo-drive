@@ -14,6 +14,7 @@ type Binding = {
   directory: string;
   address: string;
   reviewEnabled: boolean;
+  historyEnabled: boolean;
   wbsFile: string|null;
 };
 
@@ -194,12 +195,14 @@ export function GoogleReviewSettings({ path }: { path: string }) {
                   setBindings((old) =>
                     old?.map((item) =>
                       item.id === b.id
-                        ? { ...item, reviewEnabled: value, wbsFile:value?item.wbsFile:null }
+                        ? { ...item, reviewEnabled: value, historyEnabled:value&&item.historyEnabled, wbsFile:value?item.wbsFile:null }
                         : item,
                     ),
                   )
                 }
               />
+              {b.reviewEnabled&&<HistoryAccess binding={b} path={path} changed={enabled=>
+                setBindings(old=>old?.map(item=>item.id===b.id?{...item,historyEnabled:enabled}:item))}/>}
               {b.reviewEnabled&&<button className="commit-access-link" type="button" onClick={()=>setWorkbook(b)}>
                 {b.wbsFile?label('WBS 읽기 관리','Manage WBS access'):label('WBS 엑셀 연결','Link a WBS workbook')}
               </button>}
@@ -312,4 +315,25 @@ function WorkbookAccess({path,binding,close,changed}:{path:string;binding:Bindin
       </footer>
     </div>
   </PluginConnectDialog>
+}
+
+function HistoryAccess({binding,path,changed}:{binding:Binding;path:string;changed:(value:boolean)=>void}){
+  const {label}=useDriveLocale();
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  async function save(enabled:boolean){
+    setBusy(true);setError('');
+    try{
+      const result=await post(path+'/svn/'+binding.id+'/history-access?'+new URLSearchParams({root:binding.root}),{enabled});
+      changed(result.enabled);
+    }catch(e){setError((e as Error).message)}
+    finally{setBusy(false)}
+  }
+  return <div>
+    <SettingSwitch label={label('에이전트의 SVN 이력 읽기','Agent access to SVN history')}
+      description={label('이 경로의 최근 커밋 메시지와 작성자, 날짜를 주간 보고에 사용합니다. 여러 폴더에 걸친 메시지도 포함될 수 있습니다.',
+        'Weekly reports can read recent commit messages, authors and dates for this path. Messages may cover multiple folders.')}
+      checked={binding.historyEnabled} disabled={busy} onChange={e=>void save(e.target.checked)}/>
+    {error&&<small role="alert"><UiMessage text={error}/></small>}
+  </div>;
 }
