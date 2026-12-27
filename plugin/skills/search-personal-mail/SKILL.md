@@ -3,6 +3,10 @@ name: search-personal-mail
 description: Search and read the user's connected Naver or Bizbee inbox via Cibo Drive, read relevant attachments, prepare drafts for user-approved sending and reply or forward on explicit request, then summarize relevant messages with their subject, sender and date.
 ---
 
+이슈 구현·누락 또는 추가 검수를 확인할 때는 search_label_evidence에 label과 weekly={mode:"wbs_gitlab",start,end,verifyIssues:{project:저장소 이름 또는 정확한 경로,numbers:이슈 번호 배열}}을 넣어 한 번 호출한다. 최대 3건이며 기간은 WBS 기준이다. 번호를 지정한 이슈는 기간 밖이라도 확인한다. 프로젝트가 불명확하면 라벨의 프로젝트 목록을 확인하고 다른 저장소의 같은 번호와 섞지 않는다.
+
+weekly.issueMapping의 tracking(일정 연결), review.implementation(구현 근거), requiresReview(추가 검수)를 각각 표시한다. wbs_link_missing은 현재 WBS 직접 연결 누락이다. source_verified는 대상 브랜치에 MR의 변경 코드가 남아 있다는 뜻이다. reported_gap은 MR 인수 기준에 명시한 미구현, unverified는 근거 부족이다. MR, 실제 파일 줄, 시험 기록을 인용한다. reported는 작성자 기록이고 ci는 동일 SHA의 파이프라인이다. 직접 시험을 실행했다고 말하지 않는다. 일부 충족·미검증 화면과 실패·건너뜀을 밝히고 이슈 종료나 병합을 전체 구현·운영 배포의 증거로 해석하지 않는다.
+
 WBS와 GitLab 이슈만 대조할 때는 `search_label_evidence`에 label과 weekly={mode:"wbs_gitlab",start,end}만 넣어 한 번 호출한다. 회사 메일, SVN 및 팀 파일은 조회하지 않는다. 이슈 번호별로 연결 근거와 미확인 범위를 구분한다.
 
 회사 메일을 포함한 프로젝트 전체 주간 점검을 요청하면 아래 개별 검색 규칙보다 먼저 `search_label_evidence`에 label과 weekly를 **한 번에** 전달한다. weekly에는 start, end와 함께 사용자가 알려준 사업명(projectName), 약칭 배열(abbreviations), 관련 키워드 배열(keywords)을 처음부터 넣는다. 모르는 값은 추측하지 않는다. 한국 시간 기준 시작일과 기준일을 YYYY-MM-DD로 지정한다. 이번 주는 월요일부터 오늘까지, 지난주는 월요일부터 일요일까지다. 최대 7일이며 사용자 지정 시트나 메일 연결이 있으면 weekly.sheet 또는 weekly.connectionId로 제한한다. 회사 메일이 요청되지 않았다면 weekly를 쓰지 않는다.

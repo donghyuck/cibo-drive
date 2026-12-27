@@ -1,3 +1,4 @@
+import {inspectIssue} from './implementation-review.js';
 import { randomUUID, createHash } from 'node:crypto';
 import express from 'express';
 import { z } from 'zod';
@@ -528,6 +529,26 @@ export function gitlab(settings: Settings) {
       if(after.sealed_token!==c.sealed_token || after.project_id!==c.project_id) throw missing();
     }};
   }
+  async function implementation(u:Actor,bindingId:string,labelId:string,iid:number){
+    const resolve=async()=>{
+      const {rows:[c]}=await db.query<Connection & {project_id:string;project_path:string}>(
+        `SELECT c.*,p.project_id,p.project_path FROM gitlab_project p
+        JOIN gitlab_connection c ON c.id=p.connection_id
+        JOIN gitlab_project_label l ON l.project=p.id AND l.space_id=p.space_id
+        WHERE p.id=$1 AND p.space_id=$2 AND c.account_id=$3 AND p.review_enabled AND l.label=$4`,
+        [bindingId,u.space_id,u.id,labelId]);
+      if(!c)throw missing();
+      return c;
+    };
+    const c=await resolve();
+    const request=client(c);
+    const result=await inspectIssue((path,params)=>request('projects/'+c.project_id+'/'+path,params),
+      String(c.project_id),c.origin+'/'+c.project_path,iid);
+    const after=await resolve();
+    if(after.sealed_token!==c.sealed_token||after.project_id!==c.project_id||after.project_path!==c.project_path)
+      throw missing();
+    return result;
+  }
   async function read(u: Actor, raw: unknown, review = false, recentIssues=false) {
     const q = parse(input, raw);
     const query = () =>
@@ -655,6 +676,7 @@ export function gitlab(settings: Settings) {
     configure,
     remove,
     read,
+    implementation,
     original,
     authorize,
     context,

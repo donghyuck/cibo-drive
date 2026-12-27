@@ -1,3 +1,4 @@
+import type { Implementation } from './implementation-review.js';
 import { z } from 'zod';
 import type { personalMail } from './personal-mail.js';
 import type { wbsTasks } from './wbs.js';
@@ -11,7 +12,22 @@ const clue = z
   .regex(/^[^\x00-\x1f\x7f]+$/);
 export const weeklyInput = z
   .object({
-    mode: z.literal('wbs_gitlab').optional().describe('Set wbs_gitlab for WBS and GitLab only. No team documents, mail or SVN.'),
+    mode: z
+      .literal('wbs_gitlab')
+      .optional()
+      .describe(
+        'Set wbs_gitlab for WBS and GitLab only. No team documents, mail or SVN.',
+      ),
+    verifyIssues: z
+      .object({
+        project: z.string().trim().min(1).max(512).optional(),
+        numbers: z.array(z.number().int().positive().safe()).min(1).max(3),
+      })
+      .strict()
+      .optional()
+      .describe(
+        'Only for implementation checks. Exact linked project path or unique repository name, and 1–3 issue numbers.',
+      ),
     start: z.iso.date(),
     end: z.iso.date(),
     sheet: z.string().trim().min(1).max(100).optional(),
@@ -31,6 +47,10 @@ export const weeklyInput = z
       .describe('Distinctive project topic phrases, not generic requests'),
   })
   .strict()
+  .refine(
+    (v) => !v.verifyIssues || v.mode === 'wbs_gitlab',
+    'Implementation checks require wbs_gitlab mode',
+  )
   .refine(
     ({ start, end }) =>
       start <= end && Date.parse(end) - Date.parse(start) <= 6 * 86400000,
@@ -258,6 +278,7 @@ type Source = {
     id: string;
     citation: string;
     text: string;
+    implementation?: Implementation;
     issue?: { overdue: boolean };
     signals?: import('./issue-mapping.js').IssueSignals;
     request?: boolean;
@@ -329,6 +350,7 @@ export function weeklyReport(week: Week, plans: Plan[], sources: Source[]) {
         const chosen = candidates.filter((c) => c.match === best);
         return {
           reference: issue.citation,
+          implementation: issue.implementation,
           ids: issue.signals?.ids.slice(0, 10),
           confidence: !best
             ? 'unmapped'
@@ -492,6 +514,17 @@ export function weeklyDelivery(
     issueMapping: report.issueMatches.map((m) => ({
       ref: ref(m.reference),
       status: m.confidence,
+      ...(m.implementation && {
+        review: m.implementation,
+        tracking: !coverage.allLinkedWorkbooksRead
+          ? 'wbs_unverified'
+          : m.confidence === 'direct'
+            ? 'linked'
+            : m.confidence === 'unmapped' &&
+                m.implementation.implementation === 'source_verified'
+              ? 'wbs_link_missing'
+              : 'verify_mapping',
+      }),
       ids: m.ids,
       candidates: m.candidates.map((c) => ({
         wbs: c.wbs,

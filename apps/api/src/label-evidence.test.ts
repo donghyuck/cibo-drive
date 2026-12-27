@@ -1,3 +1,4 @@
+import { inspectIssue, validationNotes } from './implementation-review.js';
 import { sentReplies } from './weekly-mail.js';
 import { weeklyDelivery, weeklyReport, within } from './weekly-review.js';
 import { wbsTasks } from './wbs.js';
@@ -782,15 +783,216 @@ test('weekly WBS reconciles beyond the display budget and does not report a link
   assert.match(result.nextAction!, /answer_now/);
 });
 
-test('WBS and issue mapping reads only the two requested sources',async()=>{
-  const {adapters,run,starts}=fixture();
-  Object.assign(adapters.review,{
-    workbook:async()=>({id:'w',version:'5',path:'WBS.xlsx',valid:async()=>true,rows:weeklyRows}),
-    history:async()=>{starts.add('history');throw Error('unexpected history')},
+test('WBS and issue mapping reads only the two requested sources', async () => {
+  const { adapters, run, starts } = fixture();
+  Object.assign(adapters.review, {
+    workbook: async () => ({
+      id: 'w',
+      version: '5',
+      path: 'WBS.xlsx',
+      valid: async () => true,
+      rows: weeklyRows,
+    }),
+    history: async () => {
+      starts.add('history');
+      throw Error('unexpected history');
+    },
   });
-  const result=await run(schema.parse({label:'GOE',weekly:{...week,mode:'wbs_gitlab'}}));
-  assert.deepEqual(result.sources.map(s=>s.source),['wbs','gitlab']);
-  assert.deepEqual([...starts],['git']);
-  assert.equal(result.weekly?.coverage.analyzedRows,3);
-  assert.equal(result.notices?.length,0);
+  const result = await run(
+    schema.parse({ label: 'GOE', weekly: { ...week, mode: 'wbs_gitlab' } }),
+  );
+  assert.deepEqual(
+    result.sources.map((s) => s.source),
+    ['wbs', 'gitlab'],
+  );
+  assert.deepEqual([...starts], ['git']);
+  assert.equal(result.weekly?.coverage.analyzedRows, 3);
+  assert.equal(result.notices?.length, 0);
+});
+
+test('implementation review distinguishes recorded acceptance gaps from unverified or unrelated merges', async () => {
+  const notes = validationNotes(
+    '| 버튼 | 미구현 | 대기 |\n| 로그인 | 일부 | 미확인 |\n- verify: OK\n- gradlew test 50건, 실패 0\n- [ ] manual check',
+  );
+  assert.deepEqual(notes.missing, ['버튼']);
+  assert.equal(notes.partial.length, 1);
+  assert.ok(notes.manualPending && notes.testsReported && notes.verifyReported);
+  const unrelated = await inspectIssue(
+    async (endpoint) => ({
+      body: endpoint.endsWith('closed_by')
+        ? [{ state: 'merged', iid: 9, project_id: 990 }]
+        : [
+            {
+              state: 'merged',
+              iid: 10,
+              project_id: 1,
+              description: 'Closes #1090',
+            },
+          ],
+    }),
+    '1',
+    'https://test.invalid/p',
+    109,
+  );
+  assert.equal(unrelated.implementation, 'unverified');
+  const mr = {
+    iid: 9,
+    project_id: 1,
+    state: 'merged',
+    description: '| 화면 | 미구현 | 다음 일정 |',
+  };
+  const missing = await inspectIssue(
+    async (path) => ({ body: path.endsWith('closed_by') ? [mr] : mr }),
+    '1',
+    'https://test.invalid/p',
+    109,
+  );
+  assert.equal(missing.implementation, 'reported_gap');
+  assert.equal(missing.requiresReview, true);
+});
+
+test('closed issues, changed-away code and unrelated CI do not establish current implementation', async () => {
+  const mr = {
+    project_id: 1,
+    iid: 5,
+    state: 'merged',
+    sha: 'a'.repeat(40),
+    target_branch: 'develop',
+    head_pipeline: { id: 42, sha: 'b'.repeat(40), status: 'success' },
+  };
+  const audit = await inspectIssue(
+    async (path) => {
+      if (path.endsWith('closed_by')) return { body: [mr] };
+      if (path.endsWith('/5')) return { body: mr };
+      if (path.includes('branches/'))
+        return { body: { commit: { id: 'c'.repeat(40) } } };
+      if (path.endsWith('/diffs'))
+        return {
+          body: [
+            { new_path: 'app.js', diff: '+function displayPanel() {' },
+            { new_path: 'tests/guide.js', diff: '+function displayPanel() {' },
+          ],
+        };
+      assert.equal(path, 'repository/files/app.js');
+      return {
+        body: {
+          file_path: 'app.js',
+          encoding: 'base64',
+          content: Buffer.from('different').toString('base64'),
+        },
+      };
+    },
+    '1',
+    'https://test.invalid/p',
+    42,
+  );
+  assert.equal(audit.implementation, 'unverified');
+  assert.ok(audit.requiresReview);
+  assert.equal(audit.ci, undefined);
+});
+
+test('implementation audit is scoped to exact project, skips other sources and identifies missing WBS linkage', async () => {
+  const { adapters, run, starts } = fixture();
+  const q = schema.parse({
+    label: 'GOE',
+    weekly: {
+      ...week,
+      mode: 'wbs_gitlab',
+      verifyIssues: { project: 'project', numbers: [109, 113] },
+    },
+  });
+  Object.assign(adapters.review, {
+    workbook: async () => ({
+      id: 'w',
+      path: 'WBS.xlsx',
+      version: '1',
+      rows: weeklyRows,
+      valid: async () => true,
+    }),
+  });
+  Object.assign(adapters.git, {
+    read: async (_: unknown, { kind, iid }: { kind: string; iid: number }) => {
+      assert.equal(kind, 'issue');
+      return {
+        items: [
+          {
+            iid,
+            state: 'closed',
+            title: 'Guide ' + iid,
+            created_at: '2024-01-01',
+          },
+        ],
+      };
+    },
+    implementation: async () => ({
+      implementation: 'source_verified',
+      requiresReview: true,
+    }),
+  });
+  const result = await run(q);
+  assert.ok(result.weekly);
+  const wire = weeklyDelivery(result.weekly, result.sources);
+  assert.deepEqual(
+    wire.weekly.issueMapping.map((i) => i.tracking),
+    ['wbs_link_missing', 'wbs_link_missing'],
+  );
+  assert.deepEqual([...starts], []);
+  adapters.git.context = async () => ({
+    ...ctx,
+    gitlab: [binding, { ...binding, path: 'other/project' }],
+  });
+  assert.equal((await run(q)).status, 'select_project');
+  assert.throws(() =>
+    schema.parse({
+      label: 'x',
+      weekly: { ...week, verifyIssues: { numbers: [109] } },
+    }),
+  );
+});
+
+test('only a pipeline for the same SHA and project can supply a test report', async () => {
+  const sha = 'a'.repeat(40);
+  const mr = {
+    iid: 3,
+    project_id: 1,
+    state: 'merged',
+    sha,
+    target_branch: 'main',
+    head_pipeline: { id: 55, project_id: 1, sha, status: 'success' },
+  };
+  const calls: string[] = [];
+  const audit = await inspectIssue(
+    async (path) => {
+      calls.push(path);
+      if (path.endsWith('closed_by')) return { body: [mr] };
+      if (path.endsWith('/3')) return { body: mr };
+      if (path.includes('branches/')) return { body: { commit: { id: sha } } };
+      if (path.endsWith('/diffs'))
+        return {
+          body: [
+            { new_path: 'src/view.ts', diff: '+function renderPanel() {' },
+          ],
+        };
+      if (path.endsWith('test_report_summary'))
+        return {
+          body: {
+            total: { count: 7, success: 6, skipped: 1, error: 0, failed: 0 },
+          },
+        };
+      return {
+        body: {
+          file_path: 'src/view.ts',
+          encoding: 'base64',
+          content: Buffer.from('function renderPanel() {').toString('base64'),
+        },
+      };
+    },
+    '1',
+    'https://test.invalid/p',
+    14,
+  );
+  assert.equal(audit.ci?.tests?.skipped, 1);
+  assert.equal(audit.requiresReview, true);
+  assert.equal(audit.implementation, 'source_verified');
+  assert.ok(calls.includes('pipelines/55/test_report_summary'));
 });
