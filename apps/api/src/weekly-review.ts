@@ -377,3 +377,94 @@ export function weeklyReport(week: Week, plans: Plan[], sources: Source[]) {
     rule: 'WBS is a current snapshot, not a historical percentage. A commit or issue closure alone does not prove completion. Mail subject and body matches are leads only. No direct reply found is not proof of no response. Verify possible omissions against the returned rows and cite sources.',
   };
 }
+
+// Keep the weekly MCP payload small without discarding evidence during matching.
+// Each citation occurs once. Keep source metadata ahead of lower-priority examples.
+export function weeklyDelivery(
+  report: ReturnType<typeof weeklyReport>,
+  sources: Source[],
+) {
+  const refs = new Map<string, number>();
+  const ref = (s: string) => {
+    if (!refs.has(s)) refs.set(s, refs.size + 1);
+    return refs.get(s)!;
+  };
+  const clip = (s: string, n: number) =>
+    s.length > n ? s.slice(0, n) + '…' : s;
+  const evidence = sources.map((s) => ({
+    source: s.source,
+    status: s.status,
+    scope: s.scope,
+    limited: s.limited,
+    items: s.items.map((x) => {
+      const base = { ref: ref(x.citation), citation: x.citation };
+      if (s.source === 'gitlab' && x.issue) {
+        const row = JSON.parse(x.text);
+        return {
+          ...base,
+          title: clip(String(row.title), 100),
+          state: row.state,
+          updated: dayKst(row.updated),
+          closed: dayKst(row.closed),
+          due: row.due,
+          overdue: x.issue.overdue,
+        };
+      }
+      if (s.source === 'wbs') return base;
+      return {
+        ...base,
+        text: clip(x.text, s.source === 'svn' ? 220 : 650),
+        request: x.request,
+        reply: x.reply,
+      };
+    }),
+  }));
+  const { start, end, timeZone, coverage, partial } = report;
+  const weekly = {
+    start,
+    end,
+    timeZone,
+    coverage: { ...coverage },
+    partial,
+    possibleOmissionRefs: report.possibleOmissions.map(ref),
+    unverifiedRefs: report.unmappedWithoutFullWbs.map(ref),
+    tasks: report.tasks.map((t) => {
+      const book = sources.find(
+        (s) =>
+          s.source === 'wbs' &&
+          s.items.some((x) => t.citation.endsWith('id=' + x.id)),
+      );
+      const file = book?.items.find((x) => t.citation.endsWith('id=' + x.id));
+      const cell = (key: string) => t.cells[key]?.split('!').pop();
+      return {
+        book: file ? ref(file.citation) : t.citation,
+        sheet: t.sheet,
+        row: t.row,
+        id: t.id,
+        name: clip(t.name, 90),
+        owner: t.owner,
+        due: t.due,
+        done: t.done,
+        actual: t.actual,
+        planned: t.planned,
+        status: t.status,
+        cells: {
+          due: cell('due'),
+          done: cell('done'),
+          actual: cell('progress'),
+        },
+        ...(t.links.length
+          ? { links: t.links.map((l) => ref(l.reference)) }
+          : {}),
+      };
+    }),
+  };
+  // A presentation limit must never change the full counts or create omissions.
+  const budget = 10500;
+  let size = JSON.stringify({ sources: evidence, weekly }).length;
+  while (weekly.tasks.length > 3 && size > budget) {
+    size -= JSON.stringify(weekly.tasks.pop()).length;
+  }
+  weekly.coverage.detailRows = weekly.tasks.length;
+  return { sources: evidence, weekly };
+}

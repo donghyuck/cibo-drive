@@ -1,5 +1,5 @@
 import { sentReplies } from './weekly-mail.js';
-import { weeklyReport, within } from './weekly-review.js';
+import { weeklyDelivery, weeklyReport, within } from './weekly-review.js';
 import { wbsTasks } from './wbs.js';
 import { rankedMail } from './mail-subject.js';
 import assert from 'node:assert/strict';
@@ -519,6 +519,14 @@ test('weekly review scopes SVN, issues and mail to a WBS without implying comple
     result.sources.map((s) => s.source),
     ['team', 'wbs', 'mail', 'svn', 'gitlab'],
   );
+  const wire = weeklyDelivery(result.weekly, result.sources);
+  const body = JSON.stringify(wire);
+  assert.match(body, /UID 8/);
+  assert.match(body, /r51/);
+  assert.equal(wire.weekly.coverage.analyzedRows, 3);
+  assert.ok(wire.weekly.tasks.some((t) => t.cells.actual === 'D2'));
+  assert.equal(body.split('https://drive.google.com/open?id=w').length, 2);
+  assert.ok(body.length < JSON.stringify(result).length);
   assert.equal(result.weekly.delayed.length, 1);
   assert.equal(result.weekly.needsProgressCheck.length, 1);
   const login = result.weekly.tasks.find((t) => t.id === '1.2')!;
