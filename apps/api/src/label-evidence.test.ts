@@ -1,3 +1,5 @@
+import { HttpError } from './drive-db.js';
+import { mergeRequestCi, pipelineById } from './gitlab-ci-evidence.js';
 import { inspectIssue, validationNotes } from './implementation-review.js';
 import { sentReplies } from './weekly-mail.js';
 import { weeklyDelivery, weeklyReport, within } from './weekly-review.js';
@@ -888,7 +890,8 @@ test('closed issues, changed-away code and unrelated CI do not establish current
   );
   assert.equal(audit.implementation, 'unverified');
   assert.ok(audit.requiresReview);
-  assert.equal(audit.ci, undefined);
+  assert.equal(audit.ci?.state, 'lookup_failed');
+  assert.equal(audit.ci?.tests, undefined);
 });
 
 test('implementation audit is scoped to exact project, skips other sources and identifies missing WBS linkage', async () => {
@@ -995,4 +998,99 @@ test('only a pipeline for the same SHA and project can supply a test report', as
   assert.equal(audit.requiresReview, true);
   assert.equal(audit.implementation, 'source_verified');
   assert.ok(calls.includes('pipelines/55/test_report_summary'));
+});
+
+
+test('CI distinguishes no pipeline, skipped, pending, missing report and verified failure on a green pipeline', async () => {
+  const head = { id: 7, project_id: 3, sha: 'a'.repeat(40), status: 'success' };
+  const mr = { project_id: 3, sha: head.sha };
+  const base = 'https://example.test/p';
+  const zero = { count: 0, success: 0, skipped: 0, error: 0, failed: 0 };
+  assert.equal(
+    (await mergeRequestCi(async () => ({ body: [] }), mr, base)).state,
+    'pipeline_not_found',
+  );
+  for (const [status, state] of [
+    ['skipped', 'not_run'],
+    ['running', 'pending'],
+    ['manual', 'pending'],
+  ]) {
+    let calls = 0;
+    const result = await mergeRequestCi(
+      async () => {
+        calls++;
+        return { body: [] };
+      },
+      { ...mr, head_pipeline: { ...head, status } },
+      base,
+    );
+    assert.equal(result.state, state);
+    assert.equal(calls, 0);
+  }
+  const summary = async (body: unknown) =>
+    mergeRequestCi(
+      async () => ({ body }),
+      { ...mr, head_pipeline: head },
+      base,
+    );
+  const empty = await summary({ total: zero, test_suites: [] });
+  assert.equal(empty.state, 'report_missing');
+  assert.equal(empty.tests, undefined);
+  const green = await summary({
+    total: { ...zero, count: 3, success: 1, failed: 1, skipped: 1 },
+  });
+  assert.equal(green.state, 'reported');
+  assert.equal(green.status, 'success');
+  assert.equal(green.tests?.failed, 1);
+  for (const invalid of [
+    {},
+    { total: { ...zero, suite_error: 'bad' } },
+    { total: { ...zero, count: 1 } },
+    { total: { ...zero, count: -1, failed: -1 } },
+  ]) {
+    assert.equal((await summary(invalid)).state, 'lookup_failed');
+  }
+});
+
+test('CI classifies denials, timeouts and hidden resources at the failing stage without exposing errors', async () => {
+  const head = { id: 7, project_id: 3, sha: 'a'.repeat(40), status: 'success' };
+  for (const code of [401, 403, 404, 429, 502, 504]) {
+    for (const stage of ['pipeline_list', 'test_report']) {
+      const result = await mergeRequestCi(
+        async () => {
+          throw new HttpError(code, 'private');
+        },
+        {
+          project_id: 3,
+          sha: head.sha,
+          head_pipeline: stage === 'test_report' ? head : undefined,
+        },
+        'https://example.test/p',
+      );
+      assert.equal(
+        result.state,
+        [401, 403].includes(code) ? 'permission_denied' : 'lookup_failed',
+      );
+      assert.equal(result.stage, stage);
+      assert.equal(result.tests, undefined);
+      assert.ok(!JSON.stringify(result).includes('private'));
+    }
+  }
+  const wrong = await pipelineById(
+    async () => ({ body: head }),
+    '4',
+    'https://example.test/p',
+    7,
+  );
+  assert.equal(wrong.state, 'lookup_failed');
+  assert.equal(
+    (
+      await mergeRequestCi(
+        async () => ({ body: [{ ...head, sha: 'b'.repeat(40) }] }),
+        head,
+        'x',
+      )
+    ).reason,
+    'identity_mismatch',
+  );
 });

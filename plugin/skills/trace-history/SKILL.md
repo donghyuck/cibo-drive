@@ -3,6 +3,10 @@ name: trace-history
 description: Cibo Drive의 문서 버전, 메일 요청, Google Drive와 SVN의 차이, GitLab 커밋 중 여러 출처를 연결해 변경 경위나 반영 여부를 추적할 때 사용한다.
 ---
 
+GitLab CI와 시험 보고서 확인만 요청한 경우 inspect_gitlab_ci에 project(연결된 정확한 프로젝트 경로), issueNumbers(이슈 번호 최대 3개), pipelineIds(파이프라인 ID 최대 5개)를 전달한다. 같은 프로젝트의 조회는 한 번에 묶는다. WBS나 다른 저장소는 조회하지 않는다.
+
+ci.state에 따라 pipeline_not_found는 해당 SHA에 보이는 파이프라인 없음, not_run은 실행 건너뜀, pending은 대기·진행 중, report_missing은 게시된 시험 결과 없음, permission_denied는 인증·권한 부족, lookup_failed는 조회 실패로 표시한다. 404는 비공개 가능성이 있어 미실행으로 단정하지 않는다. reported일 때만 tests의 전체·성공·실패·건너뜀·오류를 표시한다. 파이프라인 성공과 모든 시험 통과는 다르다. MR 작성자 기록과 비교용 파이프라인은 구분한다. 다른 SHA의 결과를 해당 이슈에 대입하지 않는다.
+
 이슈 구현·누락 또는 추가 검수를 확인할 때는 search_label_evidence에 label과 weekly={mode:"wbs_gitlab",start,end,verifyIssues:{project:저장소 이름 또는 정확한 경로,numbers:이슈 번호 배열}}을 넣어 한 번 호출한다. 최대 3건이며 기간은 WBS 기준이다. 번호를 지정한 이슈는 기간 밖이라도 확인한다. 프로젝트가 불명확하면 라벨의 프로젝트 목록을 확인하고 다른 저장소의 같은 번호와 섞지 않는다.
 
 weekly.issueMapping의 tracking(일정 연결), review.implementation(구현 근거), requiresReview(추가 검수)를 각각 표시한다. wbs_link_missing은 현재 WBS 직접 연결 누락이다. source_verified는 대상 브랜치에 MR의 변경 코드가 남아 있다는 뜻이다. reported_gap은 MR 인수 기준에 명시한 미구현, unverified는 근거 부족이다. MR, 실제 파일 줄, 시험 기록을 인용한다. reported는 작성자 기록이고 ci는 동일 SHA의 파이프라인이다. 직접 시험을 실행했다고 말하지 않는다. 일부 충족·미검증 화면과 실패·건너뜀을 밝히고 이슈 종료나 병합을 전체 구현·운영 배포의 증거로 해석하지 않는다.

@@ -1,3 +1,4 @@
+import {pipelineById,lookupError,type GitLabGet} from './gitlab-ci-evidence.js';
 import {inspectIssue} from './implementation-review.js';
 import { randomUUID, createHash } from 'node:crypto';
 import express from 'express';
@@ -529,6 +530,37 @@ export function gitlab(settings: Settings) {
       if(after.sealed_token!==c.sealed_token || after.project_id!==c.project_id) throw missing();
     }};
   }
+  async function inspectCi(u:Actor,projectPath:string,issues:number[],pipelineIds:number[]){
+    if(!issues.length&&!pipelineIds.length)throw invalid();
+    const enabled=(await projects(u,true)).filter(p=>p.path===projectPath || p.path.split('/').pop()===projectPath);
+    if(enabled.length!==1)throw missing();
+    const bindingId=enabled[0].bindingId;
+    const resolve=async()=>{
+      const {rows:[c]}=await db.query<Connection & {project_id:string;project_path:string}>(
+        `SELECT c.*,p.project_id,p.project_path FROM gitlab_project p JOIN gitlab_connection c ON c.id=p.connection_id
+         WHERE p.id=$1 AND (p.space_id=$2 OR p.space_id IS NULL) AND c.account_id=$3 AND p.review_enabled`,
+        [bindingId,u.space_id,u.id]);
+      if(!c || c.project_path!==enabled[0].path || String(c.project_id)!==String(enabled[0].projectId))throw missing();
+      return c;
+    };
+    const c=await resolve(),request=client(c),base=c.origin+'/'+c.project_path;
+    const get:GitLabGet=(path,params)=>request('projects/'+c.project_id+'/'+path,params);
+    const checkedIssues=[];
+    for(const iid of new Set(issues)){
+      const issue=base+'/-/issues/'+iid;
+      try{
+        const result=await inspectIssue(get,String(c.project_id),base,iid,true);
+        checkedIssues.push({iid,issue,mr:result.mr,reported:result.reported,ci:result.ci,
+          reason:'reason' in result?result.reason:undefined});
+      }catch(e){checkedIssues.push({iid,issue,ci:lookupError(e,'merge_request')})}
+    }
+    const pipelines=[];
+    for(const id of new Set(pipelineIds))pipelines.push({pipelineId:id,ci:await pipelineById(get,String(c.project_id),base,id)});
+    const after=await resolve();
+    if(after.sealed_token!==c.sealed_token||after.origin!==c.origin)throw missing();
+    return {project:c.project_path,issues:checkedIssues,pipelines,
+      rule:'Keep MR-reported counts separate from verified CI tests. pipeline_not_found means no visible pipeline for this exact SHA. report_missing means no published test results. Neither proves tests never ran. Never substitute a branch pipeline.'};
+  }
   async function implementation(u:Actor,bindingId:string,labelId:string,iid:number){
     const resolve=async()=>{
       const {rows:[c]}=await db.query<Connection & {project_id:string;project_path:string}>(
@@ -677,6 +709,7 @@ export function gitlab(settings: Settings) {
     remove,
     read,
     implementation,
+    inspectCi,
     original,
     authorize,
     context,

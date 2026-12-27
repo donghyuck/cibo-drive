@@ -1,8 +1,9 @@
+import {
+  mergeRequestCi,
+  lookupError,
+  type GitLabGet as Get,
+} from './gitlab-ci-evidence.js';
 // Read only from the selected GitLab project. Never follow URLs from issue/MR text.
-type Get = (
-  endpoint: string,
-  params?: Record<string, string | number>,
-) => Promise<{ body: unknown; next?: number | null }>;
 type Row = Record<string, unknown>;
 const obj = (x: unknown): Row =>
   x && typeof x === 'object' && !Array.isArray(x) ? (x as Row) : {};
@@ -60,46 +61,6 @@ export function validationNotes(description: string) {
     manualPending: manual?.slice(0, 120),
     partial: partial.slice(0, 4),
     missing: missing.slice(0, 4),
-  };
-}
-
-async function pipeline(get: Get, mr: Row, base: string) {
-  let head = obj(mr.head_pipeline);
-  if (!positive(head.id) && sha(mr.sha)) {
-    const list = await get('pipelines', {
-      sha: String(mr.sha),
-      per_page: 5,
-    }).catch(() => null);
-    head =
-      rows(list?.body).find(
-        (p) =>
-          p.sha === mr.sha && String(p.project_id) === String(mr.project_id),
-      ) ?? {};
-  }
-  if (
-    !positive(head.id) ||
-    !sha(mr.sha) ||
-    head.sha !== mr.sha ||
-    String(head.project_id ?? mr.project_id) !== String(mr.project_id)
-  )
-    return;
-  const info = {
-    url: base + '/-/pipelines/' + head.id,
-    status: String(head.status),
-    sha: head.sha,
-  };
-  const report = await get(
-    'pipelines/' + head.id + '/test_report_summary',
-  ).catch(() => null);
-  const total = obj(obj(report?.body).total);
-  const counts = ['count', 'success', 'failed', 'skipped', 'error'];
-  return {
-    ...info,
-    ...(counts.every(
-      (k) => Number.isSafeInteger(total[k]) && Number(total[k]) >= 0,
-    )
-      ? { tests: Object.fromEntries(counts.map((k) => [k, total[k]])) }
-      : {}),
   };
 }
 
@@ -191,21 +152,28 @@ export async function inspectIssue(
   projectId: string,
   base: string,
   iid: number,
+  ciOnly = false,
 ) {
   if (!positive(iid)) throw Error('Invalid issue');
   const scoped = (m: Row) =>
     positive(m.iid) &&
     String(m.project_id) === projectId &&
     m.state === 'merged';
+  let relationError: unknown;
   const closed = await get('issues/' + iid + '/closed_by', {
     per_page: 20,
-  }).catch(() => null);
+  }).catch((e) => {
+    relationError = e;
+    return null;
+  });
   let matches = rows(closed?.body).filter(scoped);
   if (!matches.length) {
     const list = await get('merge_requests', {
       state: 'merged',
       search: '#' + iid,
       per_page: 20,
+    }).catch((e) => {
+      throw relationError ?? e;
     });
     const closes = new RegExp(
       '(?:^|\\s)(?:closes?|fixes|resolves?)\\s+#' + iid + '(?![0-9])',
@@ -220,6 +188,9 @@ export async function inspectIssue(
       implementation: 'unverified',
       requiresReview: true,
       reason: 'no_verified_merge',
+      ci: relationError
+        ? lookupError(relationError, 'merge_request')
+        : undefined,
     } as const;
   const selected = matches.sort((a, b) =>
     String(b.merged_at).localeCompare(String(a.merged_at)),
@@ -228,8 +199,10 @@ export async function inspectIssue(
   if (!scoped(mr) || mr.iid !== selected.iid)
     throw Error('Changed merge request');
   const notes = validationNotes(String(mr.description ?? ''));
-  const source = await sourceEvidence(get, mr, base).catch(() => undefined);
-  const ci = await pipeline(get, mr, base);
+  const source = ciOnly
+    ? undefined
+    : await sourceEvidence(get, mr, base).catch(() => undefined);
+  const ci = await mergeRequestCi(get, mr, base);
   const present = !!source?.files.length;
   const implementation = notes.missing.length
     ? 'reported_gap'
@@ -244,7 +217,8 @@ export async function inspectIssue(
       !!notes.partial.length ||
       !!notes.manualPending ||
       notes.reportedFailure ||
-      !ci?.tests ||
+      ci.state !== 'reported' ||
+      !ci.tests ||
       ci.status !== 'success' ||
       !Number(ci.tests.count) ||
       ci.tests.success !== ci.tests.count ||
