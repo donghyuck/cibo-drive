@@ -395,3 +395,15 @@ test('cell offsets survive multiline values and astral characters across search 
   const detail=officeDetails(last,last.offset,(at,n)=>Array.from(text).slice(at,at+n).join(''));
   assert.equal(detail.cellCitations?.at(-1)?.previewUrl,'B3=25');
 });
+
+test('displayed locations follow source page numbers, not internal chunk ordinals',async()=>{
+  const {citationLocation,citeAt}=await import('./citation-location.js');
+  const page={unit:'page' as const,start:5,end:5,segment:3};
+  const url='https://example.test/?file=one&segment=3&offset=0&length=795&revision=0&read=1';
+  assert.equal(citeAt(citationLocation('report.pdf',page),url),'[5쪽]('+url+')');
+  assert.equal(citationLocation('deck.PPTX',page),'슬라이드 5');
+  assert.equal(citationLocation('book.epub',{...page,unit:'chapter'}),'전자책 구간 5');
+  assert.equal(citationLocation('guide.docx',{...page,unit:'paragraph',end:7}),'문단 5–7');
+  assert.equal(citationLocation('unknown.pdf',{...page,start:0}),'원문');
+  assert.equal(citeAt('A] B!B3',url),'[A\\] B!B3]('+url+')');
+});

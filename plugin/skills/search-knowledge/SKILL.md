@@ -3,6 +3,9 @@ name: search-knowledge
 description: Cibo Drive, 시보드라이브, 회사 드라이브 또는 도서관에서 파일명을 모르는 채 업무 질문이나 개념으로 관련 자료를 찾고 원문 근거가 있는 답을 요청할 때 사용한다.
 ---
 
+단일 질문에는 처음부터 대상과 필요한 항목을 모두 넣는다. 전체 결과를 확인하고 답이 있으면 바로 답변한다. 엑셀은 제목과 헤더 다음의 실제 데이터 셀, 전자책은 정의가 나온 문단, 운영 지침은 해당 조건과 명령이 적힌 문단을 인용한다. 결과 개수·표현·언어만 바꿔 같은 근거를 다시 찾지 않는다. 실제 누락·충돌이나 사용자가 요구한 추가 검증은 예외다.
+인용은 해당 결과의 citations[].markdown을 그대로 사용한다. 셀은 cellCitations[].markdown을 쓴다. 쪽수는 location의 실제 쪽수만 표시한다. segment, offset, resultIndex는 내부 위치이므로 쪽수로 사용하거나 1을 더하지 않는다. 쪽수를 확인할 수 없으면 숫자를 만들지 않는다.
+
 서로 다른 문서를 비교할 때는 단일 문서 검색보다 먼저 `search_comparison_evidence`를 한 번 사용한다. 각 questions 항목에 원래 대상명·날짜(연월일)·단위·조건을 빠짐없이 넣는다. 날짜가 있는 보고서는 filenameTerms에 제목 단서와 날짜를 따로 넣고, 주기와 기간처럼 한쪽에만 해당하는 개념은 대상별 concepts에 넣는다. primaryEvidence가 가리키는 문단과 각 대상의 다른 문단까지 확인해 충분하면 그 자리에서 인용한다.
 이미 받은 본문이 질문의 숫자·단위·일정·조건을 모두 뒷받침하면 링크 재취득, 문구 재확인, 출력 형식 변경을 위해 도구를 다시 부르지 않는다. 동일 요청을 반복하지 않는다. 날짜·판본 불일치, 충돌, 실제 근거 부족, 명시적 전수 확인은 필요한 대상만 추가 조회한다. 문서만 요청한 경우 메일은 조회하지 않는다.
 
@@ -25,7 +28,7 @@ notices는 현재 권한에서 연결을 확인할 수 없다는 뜻이다. 팀 
 
 팀 자료 비교는 첫 호출에서 `search_comparison_evidence`에 대상별 questions와 hints를 한 번에 보낸다. 비교 전에 파일 목록만 따로 찾지 않는다. 이미 확인한 파일은 fileId와 expectedRevision으로 고정한다. 사용자가 책이나 문서를 지명하면 해당 대상에만 requiredTitle로 제목을 그대로 전달한다. 단순 주제를 책 제목으로 추정하지 않는다. 날짜별 보고서는 각 질문에 해당 날짜 하나와 자료 종류를 넣고 두 단서를 filenameTerms에도 넣는다. 주제별 비교는 원문에 나온 기관·자료 유형·제품·기술 용어 등 식별 단서가 두 개 이상이면 대상별 filenameTerms에 넣는다. 본문에 쓰일 한영 동의어는 fields의 aliases에 넣는다.
 
-비교 결과를 인용할 때는 사용한 문단과 같은 targetIndex·resultIndex의 citations[].markdown을 통째로 복사한다. 단일 검색은 해당 results의 previewUrl, 원문 읽기는 해당 구간의 citationMarkdown을 그대로 사용한다. 파일 ID, segment, offset, length, revision, read를 직접 계산하거나 이웃 문단의 값과 조합하지 않는다. 링크가 없으면 임의로 만들지 않는다.
+비교 결과를 인용할 때는 사용한 문단과 같은 targetIndex·resultIndex의 citations[].markdown을 통째로 복사한다. 단일 검색은 해당 citations[].markdown, 원문 읽기는 해당 구간의 citationMarkdown을 그대로 사용한다. 파일 ID, segment, offset, length, revision, read를 직접 계산하거나 이웃 문단의 값과 조합하지 않는다. 링크가 없으면 임의로 만들지 않는다.
 
 서적을 지명하지 않은 개념 비교에서는 제목이 비슷한 자료의 본문을 대조한다. 한국어 질문에 영어 자료가 포함될 수 있으면 대상별 concepts에 원문 용어를 별칭으로 함께 넣는다. 개념을 단순 언급한 자료보다 질문에서 요구한 관계와 조건을 직접 설명한 구간을 인용한다. 특정 책을 명시한 요청은 해당 책에 한정한다.
 
