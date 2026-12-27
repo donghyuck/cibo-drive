@@ -193,6 +193,28 @@ function bestExcerpt(text:string,field:Field) {
 
 // Keep different file IDs even when filenames or dates look alike. A file
 // revision is content history for this ID; filename version strings are clues.
+// Bind each literal to its own result. A shared chapter label is not a citation key.
+// These are candidates, never a semantic judgment about what the text proves.
+type MatchedHit = {index:number;hit:Evidence;matches:ReturnType<typeof bestExcerpt>[]};
+function conditionEvidence(hits:MatchedHit[], fields:Field[]) {
+  const candidates=hits.map(({index,hit,matches})=>{
+    const lines=fields.map((field,i)=>{
+      const line=matches[i]?.fieldLine;
+      if(!line || !hit.previewUrl || !hit.text.includes(line) || /[?？]$/u.test(line))return;
+      const title=normalizedText(line).replace(/[\s:：.]+$/u,'');
+      if([field.label,...field.aliases].some(t=>normalizedText(t)===title))return;
+      return line;
+    });
+    return {index,hit,lines,count:lines.filter(Boolean).length};
+  }).sort((a,b)=>b.count-a.count || a.index-b.index);
+  return fields.map(({label},fieldIndex)=>{
+    const source=candidates.find(c=>c.lines[fieldIndex]);
+    return source ? {fieldIndex,label,status:'candidate' as const,quote:source.lines[fieldIndex]!,
+      resultIndex:source.index,previewUrl:source.hit.previewUrl}
+      : {fieldIndex,label,status:'unconfirmed' as const};
+  });
+}
+
 export function describeComparisonEvidence(results:Evidence[],fields:Field[]){
   const groups=new Map<string,{identity:Identity;hits:{index:number;hit:Evidence}[]}>();
   results.forEach((hit,index)=>{
@@ -204,15 +226,17 @@ export function describeComparisonEvidence(results:Evidence[],fields:Field[]){
   return {
     requestedFields:fields.map(field=>field.label),
     documents:[...groups.values()].map(({identity,hits})=>{
-      const covered=fields.flatMap((field,fieldIndex)=>{
-        const candidates=hits.flatMap(({index,hit})=>{
-          const match=bestExcerpt(hit.text,field);
+      const matched=hits.map(({index,hit})=>({index,hit,matches:fields.map(field=>bestExcerpt(hit.text,field))}));
+      const covered=fields.flatMap((_field,fieldIndex)=>{
+        const candidates=matched.flatMap(({index,matches})=>{
+          const match=matches[fieldIndex];
           return match?[{fieldIndex,resultIndex:index,...match}]:[];
         }).sort((a,b)=>b.score-a.score||a.resultIndex-b.resultIndex);
         const chosen=candidates.filter((candidate,index)=>candidates.findIndex(other=>other.excerpt===candidate.excerpt)===index).slice(0,2);
         return chosen.map(({score:_score,...match})=>match);
       });
       return {...identity,resultIndexes:hits.map(h=>h.index),fieldCoverage:covered,
+        ...(fields.length>1?{conditionEvidence:conditionEvidence(matched,fields)}:{}),
         unmatchedFieldIndexes:fields.flatMap((_field,fieldIndex)=>covered.some(m=>m.fieldIndex===fieldIndex)?[]:[fieldIndex])};
     }),
   };

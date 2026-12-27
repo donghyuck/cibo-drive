@@ -537,6 +537,17 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
     return (await s3.send(new GetObjectCommand({Bucket:bucket,Key:key}))).Body as Readable;
   })) {}
   while(await indexNext(db,embeddings)) {}
+  const compound=await identityMcp.callTool({name:'search_passages',arguments:{
+    fileId:recovery.id,question:'복구 기한과 예외 조건',fields:[{label:'복구 기한'},{label:'예외 조건'}],
+  }});
+  assert.notEqual(compound.isError,true);
+  const mapped=compound.structuredContent as any;
+  const [deadline,exception]=mapped.documents[0].conditionEvidence;
+  assert.equal(deadline.quote,'복구 기한은 30분 이내입니다.');
+  assert.equal(deadline.previewUrl,mapped.results[deadline.resultIndex].previewUrl);
+  assert.ok(mapped.citations[deadline.resultIndex].markdown.endsWith('('+deadline.previewUrl+')'));
+  assert.deepEqual(exception,{fieldIndex:1,label:'예외 조건',status:'unconfirmed'});
+  assert.match(mapped.nextAction,/미확인/);
   const pairedArgs={questions:['시스템 백업 주기','교육플랫폼 2025년 12월 19일 DB 백업 보관 기간'],hints:[{fileId:backupPolicy.id},null],limit:1};
   const pair=await identityMcp.callTool({name:'search_comparison_evidence',arguments:pairedArgs});
   assert.notEqual(pair.isError,true,JSON.stringify(pair.content).slice(0,180));
