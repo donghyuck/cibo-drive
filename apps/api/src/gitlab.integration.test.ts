@@ -69,6 +69,16 @@ app.use('/api',driveRouter({...storage,db,origin,serverEnv:env,clientId:'test',m
     if(endpoint==='groups')return {body:[{id:7,full_path:'team'}]};
     if(endpoint==='projects'||endpoint==='groups/7/projects')return {body:[project]};
     if(endpoint==='projects/32')return {body:project};
+    const mr={iid:65,project_id:32,state:'merged',target_branch:'develop',sha:'a'.repeat(40),description:'Closes #42\n| mobile | 일부 | 확인 필요 |\nverify: OK'};
+    if(endpoint==='projects/32/issues/42')return {body:{iid:42,title:'New dashboard',state:'closed'}};
+    if(endpoint==='projects/32/issues/42/closed_by')return {body:[mr]};
+    if(endpoint==='projects/32/merge_requests/65')return {body:mr};
+    if(endpoint==='projects/32/repository/branches/develop')return {body:{commit:{id:'d'.repeat(40)}}};
+    if(endpoint==='projects/32/merge_requests/65/diffs')return {body:[{new_path:'src/guide.js',diff:'+function showUserGuide() {'}]};
+    if(endpoint==='projects/32/repository/files/src%2Fguide.js'){
+      assert.equal(url.searchParams.get('ref'),'d'.repeat(40));
+      return {body:{file_path:'src/guide.js',encoding:'base64',content:Buffer.from('function showUserGuide() {\n'+secret).toString('base64')}};
+    }
     if(endpoint==='projects/32/repository/commits')return {body:[{id:'abc12345',title:'Dashboard',message:'Dashboard order',private_field:secret}]};
     if(endpoint==='projects/32/repository/tree')return {body:[{id:'abc',type:'blob',name:'README.md',path:'README.md'}]};
     if(endpoint==='projects/32/repository/files/README.md'){
@@ -157,6 +167,15 @@ await page.getByRole('dialog').getByRole('button',{name:/README.md/}).click();
 await page.getByText('hello',{exact:true}).waitFor();await shot('linked');await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
 assert.equal((await call('list_gitlab_projects')).structuredContent.projects.length,1);
 assert.equal((await call('get_label_context',{label:'GOE'})).structuredContent.gitlab[0].bindingId,bindingId);
+const auditArgs={label:'GOE',weekly:{mode:'wbs_gitlab',start:'2026-12-21',end:'2026-12-27',verifyIssues:{project:'goe',numbers:[42]}}};
+const audit=await call('search_label_evidence',auditArgs);
+const mapping=audit.structuredContent.weekly.issueMapping[0];
+assert.equal(mapping.tracking,'wbs_unverified');
+assert.equal(mapping.review.implementation,'source_verified');
+assert.equal(mapping.review.requiresReview,true);
+assert.equal(mapping.review.mr.iid,65);
+assert.match(mapping.review.source.files[0].url,/guide.js#L1$/);
+assert.ok(!JSON.stringify(audit).includes(token));
 const labelArgs={label:'GOE',gitlab:{terms:['dashboard']}};
 const integrated=await call('search_label_evidence',labelArgs);
 assert.match(JSON.stringify(integrated.structuredContent),/team\/goe\/-\/commit\/abc12345/);
@@ -174,6 +193,7 @@ await owner.request.put(url+'/projects/'+bindingId,{headers,data:{labels:[label.
 gate.resolve();assert.ok((await pending).isError);
 assert.deepEqual((await call('list_gitlab_projects')).structuredContent.projects,[]);
 assert.ok(!JSON.stringify(await call('search_label_evidence',labelArgs)).includes('abc12345'));
+assert.ok(!JSON.stringify(await call('search_label_evidence',auditArgs)).includes('guide.js'));
 assert.equal((await owner.request.delete(url+'/connections/'+catalog.accounts[0].id,{headers})).status(),204);
 assert.equal((await db.query('select count(*)::int n from gitlab_project_label')).rows[0].n,0);
 // New independent account, no team membership, direct server address, web and MCP.

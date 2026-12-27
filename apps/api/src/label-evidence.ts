@@ -1,4 +1,5 @@
-import {issueSignals} from './issue-mapping.js';
+import type { Implementation } from './implementation-review.js';
+import { issueSignals } from './issue-mapping.js';
 import {
   weeklyInput,
   weeklyMail,
@@ -76,7 +77,8 @@ type Context = {
 };
 type Scope = 'label' | 'outside_label' | 'keyword_only';
 type Evidence = {
-  signals?:ReturnType<typeof issueSignals>;
+  implementation?: Implementation;
+  signals?: ReturnType<typeof issueSignals>;
   id: string;
   citation: string;
   text: string;
@@ -206,14 +208,15 @@ export async function labelEvidence(
     ).rows;
   }
   const mappingOnly = week?.mode === 'wbs_gitlab';
-  const question = week && !mappingOnly
-    ? [
-        label.name,
-        week.start,
-        week.end,
-        '주간 진행 실적 지연 이슈 요청 일정',
-      ].join(' ')
-    : q.teamQuestion;
+  const question =
+    week && !mappingOnly
+      ? [
+          label.name,
+          week.start,
+          week.end,
+          '주간 진행 실적 지연 이슈 요청 일정',
+        ].join(' ')
+      : q.teamQuestion;
   if (question) {
     for (const outside of q.includeOutsideTeam ? [false, true] : [false]) {
       tasks.push({
@@ -479,11 +482,23 @@ export async function labelEvidence(
         date: undefined,
       }
     : q.gitlab;
+  const verify = week?.verifyIssues;
+  const selected = verify?.project;
   const projects = gl
-    ? ctx.gitlab!.filter(
-        (p) => !gl.project || norm(p.path).includes(norm(gl.project)),
+    ? ctx.gitlab!.filter((p) =>
+        selected
+          ? [p.path, p.path.split('/').pop()].includes(selected)
+          : !gl.project || norm(p.path).includes(norm(gl.project)),
       )
     : [];
+  if (verify && projects.length !== 1)
+    return {
+      status: 'select_project',
+      nextAction:
+        'Select one authorized project by its full path before checking issue numbers.',
+      matches: ctx.gitlab!.map((p) => p.path),
+      sources: [],
+    };
   if (gl) {
     if (!projects.length)
       tasks.push({
@@ -494,7 +509,7 @@ export async function labelEvidence(
     // GitLab permits two active reads. Share both slots across all linked
     // projects and search terms, without blocking the Drive or mail tasks.
     const slots = [Promise.resolve(), Promise.resolve()];
-    function issueRead(read: () => ReturnType<typeof git.read>) {
+    function issueRead<T>(read: () => Promise<T>) {
       const next = slots.shift()!.then(read);
       slots.push(
         next.then(
@@ -512,15 +527,24 @@ export async function labelEvidence(
           // Search linked projects by the caller's terms. Never forward
           // private workbook values or email text to the GitLab server.
           const focused = !week && wbs && gl.kind === 'issues';
-          const queries = focused
-            ? [...new Set(gl.terms)].slice(0, 2)
-            : [undefined];
+          const numbers = verify ? [...new Set(verify.numbers)] : undefined;
+          const queries = numbers
+            ? numbers.map(() => undefined)
+            : focused
+              ? [...new Set(gl.terms)].slice(0, 2)
+              : [undefined];
           const attempts = await Promise.allSettled(
-            queries.map((query) =>
+            queries.map((query, index) =>
               issueRead(() =>
                 git.read(
                   actor,
-                  { bindingId: p.bindingId, kind: gl.kind, query },
+                  numbers
+                    ? {
+                        bindingId: p.bindingId,
+                        kind: 'issue',
+                        iid: numbers[index],
+                      }
+                    : { bindingId: p.bindingId, kind: gl.kind, query },
                   true,
                   !!week,
                 ),
@@ -537,17 +561,46 @@ export async function labelEvidence(
             unknown
           >[];
           if (week) {
-            const hits = all.filter(
-              (r) =>
-                [r.updated_at, r.created_at, r.closed_at, r.due_date].some(
-                  (v) => within(week, v),
-                ) ||
-                (r.state === 'opened' &&
-                  typeof r.due_date === 'string' &&
-                  r.due_date < week.start),
-            );
+            const hits = numbers
+              ? all.filter((r) => numbers.includes(Number(r.iid)))
+              : all.filter(
+                  (r) =>
+                    [r.updated_at, r.created_at, r.closed_at, r.due_date].some(
+                      (v) => within(week, v),
+                    ) ||
+                    (r.state === 'opened' &&
+                      typeof r.due_date === 'string' &&
+                      r.due_date < week.start),
+                );
+            const reviews = new Map<number, Implementation>();
+            if (numbers)
+              await Promise.all(
+                hits.map((r) =>
+                  issueRead(async () => {
+                    const iid = Number(r.iid);
+                    try {
+                      reviews.set(
+                        iid,
+                        await git.implementation(
+                          actor,
+                          p.bindingId,
+                          label.id,
+                          iid,
+                        ),
+                      );
+                    } catch {
+                      reviews.set(iid, {
+                        implementation: 'unverified',
+                        requiresReview: true,
+                        reason: 'lookup_failed',
+                      });
+                    }
+                  }),
+                ),
+              );
             return {
               limited:
+                (numbers !== undefined && numbers.length !== hits.length) ||
                 projects.length > 3 ||
                 pages.some((p) => !!p.nextPage) ||
                 hits.length > 10 ||
@@ -556,8 +609,12 @@ export async function labelEvidence(
                 ),
               items: hits.slice(0, 10).map((r) => ({
                 id: p.bindingId + '/' + r.iid,
+                implementation: reviews.get(Number(r.iid)),
                 citation: p.origin + '/' + p.path + '/-/issues/' + r.iid,
-                signals:issueSignals(String(r.title??''),String(r.text??'')),
+                signals: issueSignals(
+                  String(r.title ?? ''),
+                  String(r.text ?? ''),
+                ),
                 issue: {
                   state: String(r.state),
                   due: typeof r.due_date === 'string' ? r.due_date : null,
@@ -813,13 +870,15 @@ export async function labelEvidence(
                   : 'suggest_label_management_or_request_outside_search'
                 : 'check_plugin_grant_and_label',
       })),
-    answerFormat: mappingOnly
-      ? 'Use weekly.coverage totals and group every GitLab issue by issueMapping status. Cite the matching sheet row and issue. An unmapped issue is not proof of omitted implementation.'
-      : week
-      ? 'Answer now in up to 10 short rows. Group by weekly progress, delayed or missing work, and pending replies. Cite aggregate totals from coverage, not the number of detail rows. Cite every statement using exact references and WBS cells. Distinguish evidence from leads. Do not infer a weekly change from a current percentage. Report unconfirmed and limited sources.'
-      : wbs
-        ? 'Answer immediately in at most 5 short lines when requested evidence is present. Cite the workbook and common column letters once. Do not repeat the mail lookup for a date or a reply already in the supplied thread. Use one short row per task (sheet/row, dates, role, planned vs reported rate, risk), then one line for issue numbers and one for dated mail. Cite shared column letters once. No duplicate references. A possible omission is not a reason to repeat searches.'
-        : 'Use one short line per requested source with fact, exact reference and pending check. No preamble, duplicate summary or separate reference list. State missing links once. Do not broaden scope.',
+    answerFormat: verify
+      ? 'Use weekly.issueMapping.review. Distinguish WBS tracking gaps, explicit reported implementation gaps, and pending acceptance. Cite MR, target source lines and validation evidence separately. Report manual checks and failures. Neither merged nor missing evidence proves completion or absence. MR notes are reported results, not live test execution. Do not infer deployment. Explicit issue IDs are checked regardless of week.'
+      : mappingOnly
+        ? 'Use weekly.coverage totals and group every GitLab issue by issueMapping status. Cite the matching sheet row and issue. An unmapped issue is not proof of omitted implementation.'
+        : week
+          ? 'Answer now in up to 10 short rows. Group by weekly progress, delayed or missing work, and pending replies. Cite aggregate totals from coverage, not the number of detail rows. Cite every statement using exact references and WBS cells. Distinguish evidence from leads. Do not infer a weekly change from a current percentage. Report unconfirmed and limited sources.'
+          : wbs
+            ? 'Answer immediately in at most 5 short lines when requested evidence is present. Cite the workbook and common column letters once. Do not repeat the mail lookup for a date or a reply already in the supplied thread. Use one short row per task (sheet/row, dates, role, planned vs reported rate, risk), then one line for issue numbers and one for dated mail. Cite shared column letters once. No duplicate references. A possible omission is not a reason to repeat searches.'
+            : 'Use one short line per requested source with fact, exact reference and pending check. No preamble, duplicate summary or separate reference list. State missing links once. Do not broaden scope.',
     sources,
     elapsedMs: Math.round(performance.now() - started),
     googleSvnBindings:
@@ -829,7 +888,7 @@ export async function labelEvidence(
     scopeNote: mappingOnly
       ? 'Selected WBS and linked GitLab issues only. GitLab is limited to recent updates. Ignore other services.'
       : week
-      ? 'Team documents and WBS are reference snapshots. SVN covers the latest 20 log entries per granted path. GitLab uses the first page ordered by last update. Only current issue states are available. Company INBOX searches subjects and current body text for project anchors, not a label binding. Sent checks cover direct replies only.'
-      : 'Mail is an INBOX keyword match only. Google/SVN shows changed paths only. GitLab checks the latest page. No match is not proof of absence.',
+        ? 'Team documents and WBS are reference snapshots. SVN covers the latest 20 log entries per granted path. GitLab uses the first page ordered by last update. Only current issue states are available. Company INBOX searches subjects and current body text for project anchors, not a label binding. Sent checks cover direct replies only.'
+        : 'Mail is an INBOX keyword match only. Google/SVN shows changed paths only. GitLab checks the latest page. No match is not proof of absence.',
   };
 }
