@@ -5,9 +5,29 @@
 		reverse_proxy api:4000
 	}
 	handle {
-		root * /srv
 		@publicPages path /about /terms /privacy /notes
-		rewrite @publicPages {path}.html
-		file_server
+		@live file {
+			root /config/cibo/live/site
+			try_files /index.html
+		}
+		@previous {
+			path /_next/static/*
+			not file {
+				root /config/cibo/live/site
+				try_files {path}
+			}
+			file {
+				root /config/cibo/live/previous
+				try_files {path}
+			}
+		}
+		route {
+			root @previous /config/cibo/live/previous
+			root @live /config/cibo/live/site
+			root * /srv
+			rewrite @publicPages {path}.html
+			header Cache-Control "no-cache"
+			file_server
+		}
 	}
 }

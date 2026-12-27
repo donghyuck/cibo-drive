@@ -200,3 +200,53 @@ GRANT cibo_drive_scoped TO <서비스_DB_계정> WITH SET TRUE;
 ```
 
 애플리케이션은 자체 스키마·테이블 소유권으로 필요한 권한을 부여하고, 기존 사용자의 이전 멤버십은 유지합니다. 별도 환경 복원 시에도 이 역할을 준비하거나 복원 계정의 역할 생성 권한을 확인합니다.
+
+## 웹 정적 파일만 교체하고 이전 버전으로 복구하기
+
+운영 웹은 Caddy 한 개를 계속 실행한다. 빌드와 패키지 설치는 개발 PC나 CI에서 수행한다. 서버에는 검토한 정적 출력물만 전달한다. API·DB·TLS 설정이나 Caddy 이미지 자체를 변경할 때는 이 절차의 무중단 범위에 포함되지 않는다.
+
+### 준비
+
+- 현재 운영 이미지와 배포할 출력물의 API 호환성을 확인한다. `/config`는 기존 Compose의 영구 볼륨이어야 한다. 기존 Caddyfile과 새 파일의 HTTPS 설정, API 주소 및 사용자 지정 규칙을 대조한다.
+- `free -m`의 available, Docker 통계와 여유 디스크를 확인한다. 웹 한도 64MiB와 GOMEMLIMIT 42MiB를 유지한다. 전환 중에는 현재·직전·후보 파일과 전송본이 함께 존재할 수 있다. 호스트에 빌드 도구나 두 번째 웹 서버는 필요 없다.
+- 개발 PC에서 아래와 같이 웹 이미지에서 정적 출력물을 꺼낸다. 빈 디렉터리를 사용한다. 이미지 태그와 전송 파일의 SHA-256을 배포 기록에 남긴다.
+
+```sh
+mkdir export
+container=$(docker create "cibo-web:$release")
+docker cp "$container:/srv/." export/
+docker rm -v "$container"
+tar -czf "web-$release.tar.gz" -C export .
+shasum -a 256 "web-$release.tar.gz"
+```
+
+### 전환
+
+서버에 `deploy/web-release.py`, `deploy/Caddyfile`을 같은 디렉터리로 복사한다. 신뢰하는 전송본의 체크섬을 대조하고 빈 경로에 압축을 푼다. Python 3, curl 및 로컬 Docker 실행 권한이 필요하다. 전체 저장소나 인증 파일이 포함된 경로를 지정하지 않는다.
+
+```sh
+origin=https://cibo-drive.duckdns.org
+mkdir "export-$release"
+tar -xzf "web-$release.tar.gz" -C "export-$release"
+sudo python3 web-release.py --origin "$origin" --site "export-$release" --bootstrap
+```
+
+기존 #248 웹의 최초 전환에만 `--bootstrap`을 쓴다. 이 옵션은 현재 컨테이너 내부의 Caddyfile을 검증·무중단 재로드하고 기존 /srv를 복구용으로 보관한다. 이후에는 옵션을 뺀다. 웹 컨테이너 재시작 시 설정이 유지된다. **기존 #248 이미지로 컨테이너를 삭제 후 재생성하면 이전 Caddyfile로 돌아간다.** 이후 계획된 인프라 교체에서는 새 Caddyfile을 포함한 이미지로 WEB_IMAGE를 지정하고 같은 /config 볼륨을 유지한다. 정적 배포 때는 compose up이나 컨테이너 교체를 실행하지 않는다.
+
+HTML이 참조한 Next 정적 파일과 복사본 전체의 SHA-256을 확인한 뒤 /config/cibo/live 링크를 한 번에 교체한다. 홈과 대표 JS·CSS의 HTTPS 응답 바이트, 비로그인 /api/me의 401을 검사한다. 추가 검사가 필요하면 `--check /absolute/path/to/smoke-test`를 준다. 검사 프로그램은 첫 인자로 서비스 주소를 받으며 120초 내에 0으로 종료해야 한다.
+
+### 복구 및 제한
+
+전환 후 검사 실패 시 직전 연결을 복원하고 다시 검사한다. 수동 복구는 다음 명령을 사용한다.
+
+```sh
+sudo python3 web-release.py --origin "$origin" --rollback
+```
+
+- 성공한 두 버전을 보관한다. 수동 복구 시 두 버전이 서로 바뀐다. 일반 응답은 캐시 재검증을 요구하고 현재 버전에 없는 /_next/static/ 파일만 직전 버전에서 찾는다. 두 버전 이상 오래된 탭, 동일한 URL로 변경된 파일 및 API 호환성은 별도 확인한다.
+- 전원 장애나 강제 종료로 /config/cibo/lock이 남았다면 실행 중인 배포가 없는지 확인하고 live/site와 live/previous의 대상 및 실제 홈페이지를 대조한다. 상태 확인 후 비어 있는 lock 디렉터리만 rmdir로 제거한다. 복구 후 검사도 실패하면 API·TLS 상태를 별도로 확인한다.
+- 격리 시험은 로컬 DB와 오브젝트 스토리지, 새로운 apps/web/out 빌드, 서로 다른 JS를 포함한 직전 웹 이미지가 필요하다. Docker Desktop, Chrome, OpenSSL 3 및 cgroup v2 환경에서 실행한다.
+
+```sh
+CIBO_TEST_WEB_IMAGE=cibo-web:pr247-f37419c node --env-file=.env --import tsx --test apps/api/src/web-release.integration.test.ts
+```
