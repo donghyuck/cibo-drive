@@ -1,3 +1,4 @@
+import {citeAt} from './citation-location.js';
 import type { Segment } from './passages.js';
 
 type Position = { offset: number; length: number };
@@ -27,8 +28,10 @@ export function officeDetails(
   const value = (s: Position) =>
     chars.slice(s.offset - offset, s.offset - offset + s.length).join('');
   if (source.sheet && source.cells?.length) {
+    const sheet=source.sheet;
     const cellCitations = source.cells.map((c) => ({
       address: c.address,
+      markdown:citeAt(sheet+'!'+c.address,link(c.offset,c.length)),
       offset: c.offset,
       length: c.length,
       previewUrl: link(c.offset, c.length),

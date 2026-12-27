@@ -379,7 +379,7 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   const urls=allowedRead.structuredContent?.citations as string[];
   assert.ok(urls.length>0);
   assert.deepEqual(allowedRead.structuredContent?.citationMarkdown,
-    urls.map((url,i)=>`[원문 ${i+1}](${url})`));
+    urls.map(url=>`[줄 1](${url})`));
   const remainingFacts=await mcp.callTool({name:'search_comparison_evidence',arguments:factArgs});
   assert.ok(!JSON.stringify(remainingFacts).includes(fileA.id));
   assert.match(JSON.stringify(remainingFacts),new RegExp(fileB.id));
@@ -600,6 +600,7 @@ sys.stdout.buffer.write(b.getvalue())`,ext]);
   const first=(cells.structuredContent!.results as any[])[0];
   assert.equal(first.fileId,book.id);
   const cell=first.cellCitations.find((x:any)=>x.address==='B2');
+  assert.equal(cell.markdown,'[기능😀!B2]('+cell.previewUrl+')');
   const u=new URL(cell.previewUrl);
   assert.equal(u.searchParams.get('file'),book.id);
   const pos=Number(u.searchParams.get('offset'));

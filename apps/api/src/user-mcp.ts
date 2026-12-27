@@ -1,3 +1,4 @@
+import {citationLocation,citeAt} from './citation-location.js';
 import {preferDatedTargets} from './comparison-date.js';
 import {officeDetails} from './office-evidence.js';
 import {labelInput,labelEvidence} from './label-evidence.js';
@@ -807,8 +808,8 @@ function registerKnowledgeTools(
       'search_passages',
       {
         description: knowledge
-          ? 'Search document passages by question. Copy previewUrl verbatim, including all parameters. Use limit=1 for a single citation.'
-          : 'Use first for team document facts including spreadsheets and presentations. Request officeFormat when known. For Excel cite cellCitations[].previewUrl with sheet and address. Use tableRows and numeric slide text for schedules and SLA. If the requested values and links are present, answer now. Do not reissue the search to confirm, shorten or format a citation. Copy previewUrl verbatim, including all parameters. Single-concept explanations first use verified chapter evidence. Other searches use the configured embedding provider. Results combine semantic and keyword relevance and include a permission-checked citation URL. groups contains zero-based result indexes sharing a source; cite distinct supporting passages separately.',
+          ? 'Search document passages by question. Copy the matching location and Markdown link. segment and resultIndex are never page numbers. Preserve every URL parameter. Use limit=1 for a single citation.'
+          : 'Use once for a single factual question. Read all returned passages, including cells, before deciding whether anything is missing. Do not repeat for a different result count or query wording. Request officeFormat when known. For Excel cite cellCitations[].previewUrl with sheet and address. Use tableRows and numeric slide text for schedules and SLA. If the requested values and links are present, answer now. Do not reissue the search to confirm, shorten or format a citation. Copy the matching location and Markdown link. segment and resultIndex are never page numbers. Preserve every URL parameter. Single-concept explanations first use verified chapter evidence. Other searches use the configured embedding provider. Results combine semantic and keyword relevance and include a permission-checked citation URL. groups contains zero-based result indexes sharing a source; cite distinct supporting passages separately.',
         inputSchema: {
           officeFormat:z.enum(['xlsx','pptx']).optional().describe('Restrict to a requested Office format. Include project and first row or cell clues in question.'),
           fileId: z.uuid().optional(),
@@ -821,7 +822,8 @@ function registerKnowledgeTools(
           limit: z.number().int().min(1).max(10).default(5),
         },
         outputSchema: {
-          citations:z.array(z.object({resultIndex:z.number(),markdown:z.string()})).optional(),
+          citations:z.array(z.object({resultIndex:z.number(),location:z.string(),markdown:z.string()})).optional(),
+          nextAction:z.string().optional(),
           groups: z.array(z.array(z.number().int().nonnegative())).optional(),
           requestedFields:z.array(z.string()).optional(),
           documents:z.array(z.object({fileId:z.uuid()}).passthrough()).optional(),
@@ -873,7 +875,14 @@ function registerKnowledgeTools(
           if (trace) {recordMcpEvidence(result.results);recordMcpDiscovery([{fileIds:result.results.map(hit=>hit.fileId)}]);}
           const response=fields.length?{...result,...describeComparisonEvidence(result.results,fields)}:result;
           if(!result.results.length)return response;
-          return {...response,citations:result.results.map((h,i)=>({resultIndex:i,markdown:`[원문 ${i+1}](${h.previewUrl})`}))};
+          const citations=result.results.map((hit,resultIndex)=>{
+            const location=citationLocation(hit.name,hit);
+            return {resultIndex,location,markdown:citeAt(location,hit.previewUrl)};
+          });
+          return {
+            nextAction:'Use this evidence now if it covers the question. Check all returned passages before requesting only genuinely missing or conflicting facts. Use citations[].markdown or the exact cell link. Never use segment or resultIndex as a page.',
+            citations,...response,
+          };
         }),
     );
   if (embeddings) server.registerTool('search_comparison_evidence', {
@@ -968,7 +977,7 @@ function registerKnowledgeTools(
       questions.map((_,i)=>hints?.[i]?.concepts?.map(c=>c.label.normalize('NFC').toLowerCase().trim())??[]));
     // Keep the URL opaque. Never rebuild it from excerpt lengths or page numbers.
     const citations=targets.flatMap(target=>target.results.map((hit,resultIndex)=>({
-      targetIndex:target.index,resultIndex,markdown:`[원문 ${target.index+1}.${resultIndex+1}](${hit.previewUrl})`,
+      targetIndex:target.index,resultIndex,location:citationLocation(hit.name,hit),markdown:citeAt(citationLocation(hit.name,hit),hit.previewUrl),
     })));
     if(trace) trace.answerPlan=answerPlan;
     const primaryEvidence=sources.primaryResultIndexes.map((resultIndex,targetIndex)=>{
@@ -1052,7 +1061,7 @@ function registerKnowledgeTools(
                     ? '동일한 범위와 nextOffset으로 이어 읽으세요.'
                     : null,
           citations,
-          citationMarkdown:citations.map((url:string,i:number)=>`[원문 ${i+1}](${url})`),
+          citationMarkdown:citations.map((url:string,i:number)=>citeAt(citationLocation(page.name,page.segments[i]),url)),
         };
       }),
   );
