@@ -70,6 +70,11 @@ app.use('/api',driveRouter({...storage,db,origin,serverEnv:env,clientId:'test',m
     if(endpoint==='projects'||endpoint==='groups/7/projects')return {body:[project]};
     if(endpoint==='projects/32')return {body:project};
     const mr={iid:65,project_id:32,state:'merged',target_branch:'develop',sha:'a'.repeat(40),description:'Closes #42\n| mobile | 일부 | 확인 필요 |\nverify: OK'};
+    if(endpoint==='projects/32/pipelines'&&url.searchParams.has('sha')){
+      assert.equal(url.searchParams.get('sha'),mr.sha);return {body:[]};
+    }
+    if(endpoint==='projects/32/pipelines/13')return {body:{id:13,project_id:32,sha:'b'.repeat(40),status:'success'}};
+    if(endpoint==='projects/32/pipelines/13/test_report_summary')return {body:{total:{count:7,success:5,failed:1,skipped:1,error:0},private_field:secret}};
     if(endpoint==='projects/32/issues/42')return {body:{iid:42,title:'New dashboard',state:'closed'}};
     if(endpoint==='projects/32/issues/42/closed_by')return {body:[mr]};
     if(endpoint==='projects/32/merge_requests/65')return {body:mr};
@@ -167,6 +172,13 @@ await page.getByRole('dialog').getByRole('button',{name:/README.md/}).click();
 await page.getByText('hello',{exact:true}).waitFor();await shot('linked');await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
 assert.equal((await call('list_gitlab_projects')).structuredContent.projects.length,1);
 assert.equal((await call('get_label_context',{label:'GOE'})).structuredContent.gitlab[0].bindingId,bindingId);
+const ciArgs={project:'team/goe',issueNumbers:[42],pipelineIds:[13]};
+const ci=await call('inspect_gitlab_ci',ciArgs);
+assert.equal(ci.structuredContent.issues[0].ci.state,'pipeline_not_found');
+assert.equal(ci.structuredContent.issues[0].ci.tests,undefined);
+assert.equal(ci.structuredContent.pipelines[0].ci.tests.failed,1);
+assert.equal(ci.structuredContent.pipelines[0].ci.status,'success');
+assert.ok(!JSON.stringify(ci).includes(token));
 const auditArgs={label:'GOE',weekly:{mode:'wbs_gitlab',start:'2026-12-21',end:'2026-12-27',verifyIssues:{project:'goe',numbers:[42]}}};
 const audit=await call('search_label_evidence',auditArgs);
 const mapping=audit.structuredContent.weekly.issueMapping[0];
@@ -193,6 +205,7 @@ await owner.request.put(url+'/projects/'+bindingId,{headers,data:{labels:[label.
 gate.resolve();assert.ok((await pending).isError);
 assert.deepEqual((await call('list_gitlab_projects')).structuredContent.projects,[]);
 assert.ok(!JSON.stringify(await call('search_label_evidence',labelArgs)).includes('abc12345'));
+assert.ok((await call('inspect_gitlab_ci',ciArgs)).isError);
 assert.ok(!JSON.stringify(await call('search_label_evidence',auditArgs)).includes('guide.js'));
 assert.equal((await owner.request.delete(url+'/connections/'+catalog.accounts[0].id,{headers})).status(),204);
 assert.equal((await db.query('select count(*)::int n from gitlab_project_label')).rows[0].n,0);
@@ -229,13 +242,16 @@ assert.equal((await owner.request.post(url+'/read',{headers,data:{bindingId:pers
 const personalBearer=await (await personal.request.post(origin+'/api/mcp-tokens',{headers,data:{name:'personal-gitlab'}})).json();
 const invoke=async(bearer:string,method:string,params:object={})=>(await personal.request.post(origin+'/api/mcp',{headers:{Authorization:'Bearer '+bearer,Accept:'application/json, text/event-stream'},data:{jsonrpc:'2.0',id:1,method,params}})).json();
 const list=(await invoke(personalBearer.token,'tools/list')).result.tools;
-assert.deepEqual(list.map((tool:{name:string})=>tool.name).sort(),['list_gitlab_projects','read_gitlab_project']);
+assert.deepEqual(list.map((tool:{name:string})=>tool.name).sort(),['inspect_gitlab_ci','list_gitlab_projects','read_gitlab_project']);
+const personalCi=async()=> (await invoke(personalBearer.token,'tools/call',{name:'inspect_gitlab_ci',arguments:ciArgs})).result;
+assert.ok((await personalCi()).isError);
 const personalFile={bindingId:personalId,kind:'file',path:'README.md'};
 assert.ok((await invoke(personalBearer.token,'tools/call',{name:'read_gitlab_project',arguments:personalFile})).result.isError);
 personalPage.once('dialog',d=>d.accept());
 await personalPage.getByRole('switch',{name:'team/goe 에이전트 조회'}).click();
 await personalPage.getByRole('switch',{checked:true}).waitFor();
 assert.equal((await invoke(personalBearer.token,'tools/call',{name:'read_gitlab_project',arguments:personalFile})).result.structuredContent.items[0].text,'hello');
+assert.equal((await personalCi()).structuredContent.pipelines[0].ci.tests.count,7);
 const verifier='a'.repeat(64);
 const auth={client_id:'cibo-chatgpt',response_type:'code',redirect_uri:'https://chatgpt.com/connector_platform_oauth_redirect',state:'test-state',code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',scope:'documents:read',resource:origin+'/api/mcp'};
 const consent=await personal.request.post(origin+'/api/oauth/approve',{headers,data:{...auth,approve:true,spaceId:null}});
