@@ -1,3 +1,5 @@
+import {correlation} from './mcp-timing.js';
+import {datedClues} from './comparison-date.js';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {titleKey,discoveryKey} from './title-match.js';
@@ -68,4 +70,28 @@ test('pairing reserves a shared top hit for the target with no alternative',()=>
   for(const fallback of [hit('C',0.1),{...hit('C',0.9),text:' '},{...hit('C',0.9),previewUrl:''}]){
     assert.deepEqual(comparisonSources([only,{results:[hit('A',0.92),fallback]}]).missingEvidence,[1]);
   }
+});
+
+test('comparison dates require a valid, unambiguous date and preserve day boundaries',()=>{
+  const c=datedClues('연수 플랫폼 2025년 12월 19일 보관 기간',['2025-12-19'])!;
+  assert.ok(new RegExp(c.pattern,'u').test('제품_251219.pdf'));
+  assert.ok(!new RegExp(c.pattern,'u').test('제품_2512190.pdf'));
+  assert.equal(datedClues('2025-02-30 연수 플랫폼'),undefined);
+  assert.equal(datedClues('2025-01-02 부터 2025-01-03 까지'),undefined);
+});
+
+test('concurrent mail is classified without joining distinct turns or logging raw IDs',()=>{
+  const token='sensitive-token';
+  const doc=correlation('search_comparison_evidence',token,{'openai-turn-id':'first-turn'});
+  const same=correlation('search_passages',token,{}, {'openai/turnId':'first-turn'});
+  const mail=correlation('search_mail',token,{'openai-turn-id':'other-turn'});
+  assert.equal(doc.category,'document');
+  assert.equal(mail.category,'mail');
+  assert.ok(doc.turn && doc.turn===same.turn);
+  assert.notEqual(doc.callId,same.callId);
+  assert.notEqual(doc.turn,mail.turn);
+  assert.equal(doc.connection,mail.connection);
+  assert.notEqual(doc.connection,correlation('search_mail','second',{}).connection);
+  assert.equal(correlation('search_mail',token,{}).turn,undefined);
+  assert.doesNotMatch(JSON.stringify(doc),/sensitive-token|first-turn/);
 });

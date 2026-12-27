@@ -525,6 +525,10 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   // be expanded; the other document, even when named, is never searched twice.
   const addPolicy=async(name:string,text:string)=>
     createEntry({...storage,db},{id:legacy,space_id:1},rootA,name,Buffer.from(text));
+  const backupPolicy=await addPolicy('시스템 백업 규정.txt','데이터는 매일 다른 장소로 백업한다.');
+  const scopedReport=await addPolicy('교육플랫폼 점검 보고서_251219.txt','로컬 백업 상태\nDB01 30일\n보관');
+  await addPolicy('교육플랫폼 점검 보고서_251118.txt','DB 백업 보관 기간 10일');
+  for(let i=1;i<=7;i++) await addPolicy('교육플랫폼 점검 보고서_250'+i+'19.txt',i+'월 백업 보관 기간 12일');
   const overview=('로그 보존 기간에 관한 담당자 교육 안내. '.repeat(30)+'\n\n').repeat(18);
   const policy=await addPolicy('로그 정책.txt',overview+'Audit log retention period is 90 days.');
   const recovery=await addPolicy('복구 정책.txt','복구 기한은 30분 이내입니다.');
@@ -533,6 +537,19 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
     return (await s3.send(new GetObjectCommand({Bucket:bucket,Key:key}))).Body as Readable;
   })) {}
   while(await indexNext(db,embeddings)) {}
+  const pairedArgs={questions:['시스템 백업 주기','교육플랫폼 2025년 12월 19일 DB 백업 보관 기간'],hints:[{fileId:backupPolicy.id},null],limit:1};
+  const pair=await identityMcp.callTool({name:'search_comparison_evidence',arguments:pairedArgs});
+  assert.notEqual(pair.isError,true,JSON.stringify(pair.content).slice(0,180));
+  const paired=pair.structuredContent as any;
+  assert.equal(paired.targets[1].results[0].fileId,scopedReport.id);
+  assert.equal(paired.answerPlan.action,'answer_now',JSON.stringify(paired.answerPlan));
+  assert.match(paired.primaryEvidence[1].citation,new RegExp(scopedReport.id));
+  assert.match(paired.targets[1].results[0].text,/30일/);
+  const editions=await identityMcp.callTool({name:'search_comparison_evidence',arguments:{
+    ...pairedArgs,hints:[{fileId:backupPolicy.id},{filenameTerms:['교육플랫폼','보고서']}]}});
+  assert.equal((editions.structuredContent as any).targets[1].identity.fileId,scopedReport.id);
+  const scoped=await mcp.callTool({name:'search_comparison_evidence',arguments:pairedArgs});
+  assert.ok(!JSON.stringify(scoped).includes(scopedReport.id));
   const initial=await identityMcp.callTool({name:'search_passages',arguments:{
     fileId:policy.id,question:'로그 보존 기간',limit:10}});
   assert.notEqual(initial.isError,true);

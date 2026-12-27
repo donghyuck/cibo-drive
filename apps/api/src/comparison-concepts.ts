@@ -10,6 +10,7 @@ const vocabulary = [
   ['평가','평가하다','evaluate','evaluation','metrics'], ['분리','별도','separate','separately','independently'],
   ['정확도','accuracy'], ['재현율','recall'], ['정밀도','precision'],
   ['복구','recovery','restore'], ['기간','period'], ['기한','deadline'], ['보존','보관','retention'],
+  ['백업','backup'],['주기','매일','매주','매월','daily','weekly','monthly','frequency'],
   ['한도','limit'], ['간격','interval'], ['재시도','retry','retries'],
   ['납품','delivery'], ['재고','inventory','stock'], ['메모리','memory'],
   ['사용량','usage'], ['합계','총액','total'], ['부가세','VAT'], ['버전','version'],
@@ -18,10 +19,11 @@ const vocabulary = [
 const filler=new Set('the and for with how what when are from compare between 비교 문서 관련 내용 확인 실제 알려 알려줘 원문 자료 각각 기준 설명 대한 사업 질문 보고서'.split(' '));
 const normalize=(s:string)=>s.normalize('NFC').toLowerCase().replace(/\s+/gu,' ').trim();
 const spacedHangul=(text:string)=>text.replace(/(?<=[가-힣]) (?=[가-힣])/gu,'');
-const quantity=/\d[\d,.]*\s*(?:원|개|일|영업일|년|개월|분|시간|건|명|%|[kmgt]b\b|days?\b|hours?\b|minutes?\b|units?\b|years?\b)|[₩$€]\s*\d|\d+\.\d+\.\d+/iu;
+const quantity=/\d[\d,.]*\s*(?:원|개|일|영업일|주|년|개월|분|시간|건|명|%|[kmgt]b\b|days?\b|hours?\b|minutes?\b|units?\b|years?\b)|[₩$€]\s*\d|\d+\.\d+\.\d+/iu;
 export const asksQuantity=(question:string)=>/(?:얼마|몇\s*[년개일분건명]|최소|최대|한도|사용량|총액|합계|버전|기한|기간|how many|how much|deadline|limit|version)/iu.test(question);
 function matches(text:string,term:string){
   if(!term)return false;
+  if(term==='db')return /(?:^|[^a-z0-9])db[0-9]*(?![a-z0-9])/.test(text);
   if(!/^[a-z0-9]+$/.test(term))return text.includes(term);
   return new RegExp('(?:^|[^a-z0-9])'+term+'(?:$|[^a-z0-9])').test(text);
 }
@@ -42,6 +44,13 @@ export function comparisonConcepts(question:string,fields:Field[],clues:string[]
     if(terms.some(t=>matches(q,t)))add(terms);
   }
   for(const group of vocabulary)if(group.some(t=>matches(q,t)))add(group);
+  // Physical separation is evidence for a separate backup, but never for
+  // unrelated uses of 'separate' (e.g. separate retrieval evaluation).
+  if(/백업|backup/i.test(q)&&/분리|별도|separate/i.test(q))
+    add(['별도','다른 장치','다른 장소','별도 매체','offsite','off-site','separate device']);
+  // Duration qualifiers often appear on the next line of an extracted table.
+  if(/보[존관]\s*기간|retention period/i.test(q))add(['보관 기간','보존 기간','보관','보존','기간','retention period']);
+  if(/백업\s*주기|backup frequency/i.test(q))add(['백업 주기','주기','매일','매주','매월','backup frequency']);
   // Literal topic words help rank, but filenames and dates are not body requirements.
   const names=new Set(clues.flatMap(questionTerms));
   const words=questionTerms(q).filter(t=>!filler.has(t)&&!names.has(t)&&!/^\d+$/.test(t));

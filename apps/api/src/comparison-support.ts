@@ -177,9 +177,13 @@ function bestExcerpt(text:string,field:Field) {
     // A shortened context window need not mean the field line itself was cut.
     // For prose only accept a complete literal sentence inside the excerpt.
     // A bare fragment ending at a chunk boundary still needs verification.
-    const fieldLine=excerpt.includes(line.trim()) ? line.trim()
+    let fieldLine=excerpt.includes(line.trim()) ? line.trim()
       : line.split(/(?<=[.!?。])\s+/u).find(sentence=>
           /[.!?。]$/u.test(sentence) && containsAlias(sentence,alias) && Array.from(sentence).length<=260);
+    if(/^(보관|보존)$/.test(line.trim()) && /\d+\s*(일|주|개월|년)\s*$/.test(lines[index-1]??'')){
+      const pair=lines[index-1]+'\n'+line;
+      if(Array.from(pair).length<=260)fieldLine=pair;
+    }
     if(fieldLine && !excerpt.includes(fieldLine))excerpt=fieldLine;
     best={score,excerpt,clipped:start>0||start+260<chars.length,
       ...(fieldLine && excerpt.includes(fieldLine)?{fieldLine}:{})};
