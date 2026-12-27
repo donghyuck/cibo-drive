@@ -1,3 +1,4 @@
+import {weeklyDelivery} from './weekly-review.js';
 import {citationLocation,citeAt} from './citation-location.js';
 import {preferDatedTargets} from './comparison-date.js';
 import {officeDetails} from './office-evidence.js';
@@ -273,6 +274,13 @@ function userServer(
       if(trace)trace.tool='search_label_evidence';
       const result=await labelEvidence(args,{settings,actor,tokenHash,review,git,box,mail});
       if(result.sources.some(s=>s.source==='team'&&s.items.length))await recordChatRead();
+      if('weekly' in result && result.weekly){
+        const compact=weeklyDelivery(result.weekly,result.sources);
+        if(trace?.weeklyCoverage)trace.weeklyCoverage.examples=compact.weekly.tasks.length;
+        return {label:result.label,nextAction:result.nextAction,...compact,notices:result.notices,
+          answerFormat:result.answerFormat+' Match numeric refs to sources[].items[].ref. Cite mail UID and SVN revisions from sources. Do not infer completion from issue state. No direct reply match is inconclusive.',
+          scopeNote:result.scopeNote,elapsedMs:result.elapsedMs};
+      }
       return result;
     })));
     server.registerTool('get_label_context', {
