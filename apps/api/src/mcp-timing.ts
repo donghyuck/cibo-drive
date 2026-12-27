@@ -23,6 +23,7 @@ type Trace = {
   vectorCache?: 'hit' | 'miss';
   parallel?: Array<{index:number; expanded?:boolean; ms:number; stages:Trace['stages']; vectorCache?:Trace['vectorCache']}>;
   answerPlan?: {action:string; gaps:{index:number;reasons:string[]}[]; verifiedEnds:{index:number;resultIndex:number}[]};
+  weeklyCoverage?:{rows:number;examples:number;delayed:number;check:number;requests:number};
   labelSources?:Array<{source:string;scope:string;status:string;ms:number;limited:boolean;evidence:Array<{idHash:string;citationHash:string;textHash:string;metadataOnly:boolean}>}>;
   resultReady?: number;
   evidence?: Array<{fileHash: string; citationHash: string; textHash: string}>;
