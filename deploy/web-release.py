@@ -64,8 +64,11 @@ class Release:
         if not self.args.bootstrap:
             raise RuntimeError('Review the installed Caddyfile and use --bootstrap once')
         run('docker', 'cp', str(config), self.web + ':' + CONF + '.next')
-        self.execute('caddy', 'validate', '--adapter', 'caddyfile', '--config', CONF + '.next')
-        self.execute('caddy', 'reload', '--adapter', 'caddyfile', '--config', CONF + '.next')
+        # Caddy's local load endpoint validates and applies the configuration
+        # transactionally. Avoid starting two extra Go processes in the 64 MiB cgroup.
+        self.execute('wget', '-Y', 'off', '-qO-', '-T', '15', '--header',
+                     'Content-Type: text/caddyfile', '--post-file', CONF + '.next',
+                     'http://127.0.0.1:2019/load')
         self.execute('mv', CONF + '.next', CONF)
 
     def stage(self, site):
@@ -132,8 +135,12 @@ class Release:
             if not old:
                 if self.args.rollback:
                     raise RuntimeError('No previous release')
-                old = 'site-' + uuid4().hex
-                self.shell('cp -a /srv "$1"', old)
+                # Docker copies the bootstrap snapshot outside the serving process's
+                # cgroup. Keep it on disk, never buffer the export in Python.
+                with tempfile.TemporaryDirectory() as tmp:
+                    snapshot = Path(tmp) / 'snapshot'
+                    run('docker', 'cp', self.web + ':/srv', str(snapshot))
+                    old = self.stage(snapshot)
             if self.args.rollback:
                 new = self.shell('basename "$(readlink live/previous)"')
             else:

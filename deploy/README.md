@@ -231,6 +231,10 @@ tar -xzf "web-$release.tar.gz" -C "export-$release"
 sudo python3 web-release.py --origin "$origin" --site "export-$release" --bootstrap
 ```
 
+최초 전환 시 실행 중인 Caddy의 컨테이너 내부 관리 주소 `127.0.0.1:2019/load`로 설정을 보낸다. 추가 Caddy 프로세스를 시작하지 않고 기존 서버가 설정을 검증하고 적용한다. 관리 포트를 외부에 공개하지 않는다. 이 단계에는 Alpine 이미지의 wget이 필요하다. 기존 /srv의 복구용 사본은 Docker를 통해 호스트 임시 디렉터리에 꺼낸 뒤 체크섬을 확인하며 배치한다. 호스트에 웹 출력물 한 벌만큼 디스크 여유를 추가로 확보한다. /tmp가 메모리 파일 시스템이면 디스크 기반 전용 디렉터리를 만들고 `sudo env TMPDIR=/경로 python3 ...`로 지정한다. 일반 배포와 수동 복구에서는 이 두 단계를 건너뛴다.
+
+메모리를 점검할 때는 배포 전후의 `memory.events`에서 max, oom, oom_kill 증가량을 확인한다. max는 메모리 한도에 걸린 횟수이며 장애 건수가 아니다. `memory.peak`는 이전 배포 기록도 포함하므로 `memory.current`와 `memory.stat`의 anon·file을 같은 시간에 기록한다. 격리 시험은 웹 컨테이너의 파일 캐시를 24MiB 채우고 동일 CPU 아키텍처에서 한도 도달 횟수가 늘지 않는지 검사한다.
+
 기존 #248 웹의 최초 전환에만 `--bootstrap`을 쓴다. 이 옵션은 현재 컨테이너 내부의 Caddyfile을 검증·무중단 재로드하고 기존 /srv를 복구용으로 보관한다. 이후에는 옵션을 뺀다. 웹 컨테이너 재시작 시 설정이 유지된다. **기존 #248 이미지로 컨테이너를 삭제 후 재생성하면 이전 Caddyfile로 돌아간다.** 이후 계획된 인프라 교체에서는 새 Caddyfile을 포함한 이미지로 WEB_IMAGE를 지정하고 같은 /config 볼륨을 유지한다. 정적 배포 때는 compose up이나 컨테이너 교체를 실행하지 않는다.
 
 HTML이 참조한 Next 정적 파일과 복사본 전체의 SHA-256을 확인한 뒤 /config/cibo/live 링크를 한 번에 교체한다. 홈과 대표 JS·CSS의 HTTPS 응답 바이트, 비로그인 /api/me의 401을 검사한다. 추가 검사가 필요하면 `--check /absolute/path/to/smoke-test`를 준다. 검사 프로그램은 첫 인자로 서비스 주소를 받으며 120초 내에 0으로 종료해야 한다.
