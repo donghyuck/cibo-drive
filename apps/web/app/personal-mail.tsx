@@ -20,11 +20,6 @@ type Connection = {
   chatSendTokenId:string|null;
   driveAttachmentEnabled:boolean;
 };
-const names = { naver: '네이버 메일', bizbee: 'Bizbee 메일' };
-const descriptions = {
-  naver: '스마트메일함과 자동 분류로 받은 메일을 정리합니다.',
-  bizbee: '회사 계정으로 업무 메일을 주고받고 메일함을 관리합니다.',
-};
 const base = 'personal-mail';
 
 function MailProviderLogo({ provider }: { provider: Connection['provider'] }) {
@@ -52,7 +47,12 @@ export function PersonalMail({
   settingsId?: string;
   onSettingsBack: () => void;
 }) {
-  const {t:localizedUi,language}=useUiLocale();
+  const {t:localizedUi,language,label}=useUiLocale();
+  const names = {naver:label('네이버 메일','NAVER Mail'),bizbee:label('Bizbee 메일','Bizbee Mail')};
+  const descriptions = {
+    naver:label('네이버 메일에서 요청과 첨부파일을 찾아봅니다.', 'Find requests and attachments in NAVER Mail.'),
+    bizbee:label('회사 메일에서 업무 요청과 회신을 확인합니다.', 'Review requests and replies in your company mailbox.'),
+  };
 
   const [catalog, setCatalog] = useState<{ configured: boolean; connections: Connection[] }>();
   const [provider, setProvider] = useState<Connection['provider']>();
@@ -159,7 +159,7 @@ export function PersonalMail({
                   current && { ...current, connections: [...current.connections, connection] },
               );
               setProvider(undefined);
-              notify({ message: names[connection.provider] + '에 연결했습니다.' });
+              notify({ message: label(names[connection.provider]+'에 연결했습니다.', 'Connected to '+names[connection.provider]+'.') });
               onConnected();
             });
           }}

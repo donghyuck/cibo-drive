@@ -294,7 +294,7 @@ test(
       await drawer.waitFor({state:'hidden'});
       await touchPage.getByRole('heading',{name:'설정',exact:true}).waitFor();
       await touchBackup.waitFor({state:'hidden'});
-      await touchPage.getByRole('button',{name:'테마 설정',exact:true}).tap();
+      await touchPage.getByRole('combobox',{name:'설정 메뉴'}).selectOption('theme');
       await touchPage.getByRole('heading',{name:'테마 설정',exact:true}).waitFor();
       await touchPage.getByRole('button',{name:'작업 공간으로 돌아가기'}).tap();
       await touchPage.getByRole('button',{name:'알림',exact:true}).tap();
@@ -434,6 +434,13 @@ test(
     await autoBackup.waitFor();
     const originalViewport = owner.viewportSize();
     await owner.setViewportSize({width:420,height:800});
+    const settingsPicker = owner.getByRole('combobox',{name:'설정 메뉴'});
+    assert.equal(await settingsPicker.inputValue(),'backup');
+    assert.ok((await owner.locator('.settings-content').boundingBox())!.y < 235);
+    await settingsPicker.selectOption('language');
+    await owner.getByLabel('표시 언어',{exact:true}).waitFor();
+    await settingsPicker.selectOption('backup');
+    await autoBackup.waitFor();
     const switchLayout = await autoBackup.evaluate(input=>{
       const row=input.closest('.setting-switch-row')!;
       const description=row.querySelector('small')!;
@@ -478,6 +485,16 @@ test(
     assert.ok((await stat(join(backupDirectory, 'requested'))).isFile());
     assert.equal((await editor.request.get(backupUrl)).status(), 403);
     await setting(owner,'멤버 관리');
+    const pendingRow = owner.getByRole('row').filter({hasText:'editor@example.invalid'}).first();
+    await pendingRow.waitFor();
+    await owner.setViewportSize({width:320,height:760});
+    const tableViewport=owner.locator('.member-split > .account-list-scroll');
+    assert.ok(await tableViewport.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    assert.ok(await pendingRow.evaluate(row=>{
+      const bounds=row.getBoundingClientRect();
+      return [...row.querySelectorAll('button')].every(b=>!b.offsetWidth||b.getBoundingClientRect().bottom<=bounds.bottom+1);
+    }));
+    if (originalViewport) await owner.setViewportSize(originalViewport);
     const form = owner
       .locator('form')
       .filter({ hasText: 'editor@example.invalid' });
@@ -3045,6 +3062,14 @@ test(
     await personalOnly.getByRole('heading',{name:'Plugins',exact:true}).waitFor();
     await personalOnly.getByRole('region',{name:'GitLab',exact:true}).getByText('GitLab',{exact:true}).first().waitFor();
     await personalOnly.getByText('Microsoft OneDrive',{exact:true}).first().waitFor();
+    const desktopSize=personalOnly.viewportSize()!;
+    for(const width of [1280,768,360]){
+      await personalOnly.setViewportSize({width,height:800});
+      const cards=personalOnly.locator('.plugin-directory .plugin-card');
+      const widths=await cards.evaluateAll(nodes=>nodes.map(node=>node.querySelector('strong')?.parentElement?.getBoundingClientRect().width));
+      assert.ok(widths.length>0 && widths.every(w=>w!==undefined&&w>=100),JSON.stringify(widths));
+    }
+    await personalOnly.setViewportSize(desktopSize);
     await setting(personalOnly,'Language');
     await personalOnly.locator('.language-settings').getByLabel('Display language').selectOption('ko');
     await personalOnly.getByRole('button',{name:'작업 공간으로 돌아가기'}).click();

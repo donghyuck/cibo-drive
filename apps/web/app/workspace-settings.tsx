@@ -1,3 +1,4 @@
+import {Dropdown} from './ui-controls';
 import {CloseButton} from './workspace-buttons';
 import { ChartColumn, SlidersHorizontal, Database, Languages, Tags, DatabaseBackup, ListChecks, Plug, SunMoon, UserRound, UsersRound } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
@@ -43,26 +44,40 @@ export function WorkspaceSettings({panel, available, onSelect, onClose, children
   const activeItem = operations ?? groups[0].items.find(([panels]) => panels.some(key => key === panel));
   const scopes = activeItem?.[0].flatMap(key => key in scopeNames && available(key)
     ? [{key, name: scopeNames[key as keyof typeof scopeNames]}] : []) ?? [];
+  const sections = groups.map(group => ({
+    label: label(group.label[0],group.label[1]),
+    items: group.items.flatMap(([panels, korean, english, Icon]) => {
+      const destination = panels.find(available);
+      return destination ? [{destination, name:label(korean,english), Icon,
+        current:panels.some(key=>key===panel)}] : [];
+    }),
+  })).filter(group=>group.items.length);
+  const selected = sections.flatMap(group=>group.items).find(item=>item.current);
+  const menuLabel = label('설정 메뉴','Settings menu');
+  const pending = pendingCount ? label(`승인 대기 ${pendingCount}명`,`${pendingCount} pending`) : '';
   return <section className="workspace-settings workspace-settings-frame" aria-labelledby="workspace-settings-title">
     <header className="settings-frame-header">
       <h1 id="workspace-settings-title" ref={heading} tabIndex={-1}>{label('설정','Settings')}</h1>
       <CloseButton onClick={onClose} label={label('작업 공간으로 돌아가기','Back to workspace')} />
     </header>
     <div className="settings-nav">
-      <nav aria-label={label('설정 메뉴','Settings menu')}>
-        {groups.map(group => {
-          const items = group.items.flatMap(([panels, korean, english, Icon]) => {
-            const destination = panels.find(available);
-            return destination ? [{destination, korean, english, Icon, current:panels.some(key => key === panel)}] : [];
-          });
-          return items.length ? <section key={group.label[0]}>
-            <h2>{label(group.label[0],group.label[1])}</h2>
-            {items.map(({destination,korean,english,Icon,current}) => <button key={destination} type="button"
-              aria-current={current ? 'page' : undefined} onClick={() => { if (!current) onSelect(destination); }}>
-              <Icon size={17} aria-hidden />{label(korean,english)}{destination==='accounts'&&pendingCount>0&&<span className="member-count-badge" aria-hidden="true">{pendingCount}</span>}
-            </button>)}
-          </section> : null;
-        })}
+      <Dropdown className="settings-picker" label={menuLabel} value={selected?.destination}
+        onChange={event=>onSelect(event.currentTarget.value as SettingsPanel)}>
+        {sections.map(group=><optgroup key={group.label} label={group.label}>
+          {group.items.map(({destination,name})=><option key={destination} value={destination}>
+            {destination==='accounts'&&pending?name+' · '+pending:name}
+          </option>)}
+        </optgroup>)}
+      </Dropdown>
+      <nav aria-label={menuLabel}>
+        {sections.map(group=><section key={group.label}>
+          <h2>{group.label}</h2>
+          {group.items.map(({destination,name,Icon,current})=><button key={destination} type="button"
+            aria-description={destination==='accounts'&&pending?pending:undefined} aria-current={current?'page':undefined} onClick={()=>{if(!current)onSelect(destination);}}>
+            <Icon size={17} aria-hidden />{name}
+            {destination==='accounts'&&pending&&<span className="member-count-badge" aria-hidden="true">{pendingCount}</span>}
+          </button>)}
+        </section>)}
       </nav>
     </div>
     <div className="settings-content" data-operations={unifiedOperations || undefined}>
