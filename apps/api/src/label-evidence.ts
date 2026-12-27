@@ -1,3 +1,4 @@
+import {issueSignals} from './issue-mapping.js';
 import {
   weeklyInput,
   weeklyMail,
@@ -29,7 +30,7 @@ export const labelInput = {
   weekly: weeklyInput
     .optional()
     .describe(
-      'Only for requested whole-project weekly reviews including company mail. Inclusive KST dates, max 7 days. Use label and weekly alone.',
+      'Use mode=wbs_gitlab for WBS/issue mapping only. Omit mode only for explicit whole-project reviews including mail. Inclusive KST dates, max 7 days. Use label and weekly alone.',
     ),
   teamQuestion: z.string().trim().min(1).max(1000).optional(),
   includeOutsideTeam: z.boolean().default(false),
@@ -75,6 +76,7 @@ type Context = {
 };
 type Scope = 'label' | 'outside_label' | 'keyword_only';
 type Evidence = {
+  signals?:ReturnType<typeof issueSignals>;
   id: string;
   citation: string;
   text: string;
@@ -203,7 +205,8 @@ export async function labelEvidence(
       )
     ).rows;
   }
-  const question = week
+  const mappingOnly = week?.mode === 'wbs_gitlab';
+  const question = week && !mappingOnly
     ? [
         label.name,
         week.start,
@@ -426,7 +429,7 @@ export async function labelEvidence(
     });
   }
   // Workbook permission never implies permission to query another service.
-  if (week) {
+  if (week && !mappingOnly) {
     tasks.push({
       source: 'mail',
       scope: 'keyword_only',
@@ -554,6 +557,7 @@ export async function labelEvidence(
               items: hits.slice(0, 10).map((r) => ({
                 id: p.bindingId + '/' + r.iid,
                 citation: p.origin + '/' + p.path + '/-/issues/' + r.iid,
+                signals:issueSignals(String(r.title??''),String(r.text??'')),
                 issue: {
                   state: String(r.state),
                   due: typeof r.due_date === 'string' ? r.due_date : null,
@@ -809,7 +813,9 @@ export async function labelEvidence(
                   : 'suggest_label_management_or_request_outside_search'
                 : 'check_plugin_grant_and_label',
       })),
-    answerFormat: week
+    answerFormat: mappingOnly
+      ? 'Use weekly.coverage totals and group every GitLab issue by issueMapping status. Cite the matching sheet row and issue. An unmapped issue is not proof of omitted implementation.'
+      : week
       ? 'Answer now in up to 10 short rows. Group by weekly progress, delayed or missing work, and pending replies. Cite aggregate totals from coverage, not the number of detail rows. Cite every statement using exact references and WBS cells. Distinguish evidence from leads. Do not infer a weekly change from a current percentage. Report unconfirmed and limited sources.'
       : wbs
         ? 'Answer immediately in at most 5 short lines when requested evidence is present. Cite the workbook and common column letters once. Do not repeat the mail lookup for a date or a reply already in the supplied thread. Use one short row per task (sheet/row, dates, role, planned vs reported rate, risk), then one line for issue numbers and one for dated mail. Cite shared column letters once. No duplicate references. A possible omission is not a reason to repeat searches.'
@@ -820,7 +826,9 @@ export async function labelEvidence(
       q.googleSvnFocus || wbs ? ctx.googleSvn!.length : undefined,
     gitlabBindings: gl ? projects.length : undefined,
     bindingLimit: 3,
-    scopeNote: week
+    scopeNote: mappingOnly
+      ? 'Selected WBS and linked GitLab issues only. GitLab is limited to recent updates. Ignore other services.'
+      : week
       ? 'Team documents and WBS are reference snapshots. SVN covers the latest 20 log entries per granted path. GitLab uses the first page ordered by last update. Only current issue states are available. Company INBOX searches subjects and current body text for project anchors, not a label binding. Sent checks cover direct replies only.'
       : 'Mail is an INBOX keyword match only. Google/SVN shows changed paths only. GitLab checks the latest page. No match is not proof of absence.',
   };

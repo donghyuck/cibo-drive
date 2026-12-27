@@ -1,3 +1,4 @@
+import { issueSignals, taskSignals, suggest } from './issue-mapping.js';
 export type SheetRow = {
   sheet: string;
   row: number;
@@ -56,6 +57,12 @@ function columns(cells: SheetRow['cells']) {
     planned: find(/^계획(진척률|진행률|공정률)$/),
     estimate: find(/(산정률|추정률|예상진척률)$/),
     recorded: find(/^기준일$/),
+    requirement: find(/^(요구사항|요구)(번호|id)$/),
+    screen: find(/^(화면|screen)(번호|id)$/),
+    feature: find(/^(기능명|기능|feature)$/),
+    criteria: find(/^(완료·?확인기준|완료기준|검사기준|인수기준)$/),
+    note: find(/^(비고|설명)$/),
+    parent: find(/^(상위업무|상위wbs|parent)(id)?$/),
     kind: find(/^기록구분$/),
   };
 }
@@ -65,7 +72,7 @@ export function wbsTasks(
   terms: string[],
   asOf: string,
   sheet?: string,
-  allTasks=false,
+  allTasks = false,
 ) {
   const headers = new Map<string, SheetRow>();
   const history = new Map<
@@ -75,6 +82,11 @@ export function wbsTasks(
   const plans = [];
   for (const r of rows) {
     const c = r.cells;
+    const labels = Object.values(c).map(normalize);
+    if (labels.includes('선행id') && labels.includes('후행id')) {
+      headers.delete(r.sheet);
+      continue;
+    }
     if (columns(c).task) {
       headers.set(r.sheet, r);
       continue;
@@ -103,7 +115,8 @@ export function wbsTasks(
     if (
       !h.due ||
       (sheet && sheet !== r.sheet) ||
-      (!allTasks && !terms.some((t) => normalize(name).includes(normalize(t)) || id === t))
+      (!allTasks &&
+        !terms.some((t) => normalize(name).includes(normalize(t)) || id === t))
     )
       continue;
     const due = date(c[h.due] ?? '', r.epoch);
@@ -111,6 +124,18 @@ export function wbsTasks(
     plans.push({
       id,
       name,
+      ...(allTasks && {
+        signals: taskSignals(
+          name,
+          [h.requirement, h.screen, h.feature, h.criteria, h.note]
+            .map((k) => c[k] ?? '')
+            .join(' '),
+          c[h.feature],
+        ),
+        parentId:
+          c[h.parent]?.trim() ||
+          (id?.includes('.') ? id.slice(0, id.lastIndexOf('.')) : undefined),
+      }),
       sheet: r.sheet,
       row: r.row,
       owner: c[h.owner] ?? null,
@@ -140,12 +165,29 @@ export function wbsTasks(
         !all.some(
           (q) =>
             q.id === p.id &&
-            q.name === p.name &&
+            (q.name === p.name ||
+              (p.id &&
+                p.sheet !== q.sheet &&
+                q.start === p.start &&
+                /제출용/.test(p.sheet) &&
+                !/제출용/.test(q.sheet))) &&
             q.due === p.due &&
             (q.cells.progress || q.cells.estimate),
         ),
     )
     .map((p) => {
+      const parent = p.parentId
+        ? all.find(
+            (other) =>
+              other.sheet === p.sheet && other.id === p.parentId && other !== p,
+          )
+        : undefined;
+      const isParent =
+        !!p.id &&
+        all.some(
+          (other) =>
+            other.sheet === p.sheet && other.parentId === p.id && other !== p,
+        );
       const previous = p.id
         ? history.get(p.id + '|' + normalize(p.name))
         : undefined;
@@ -167,7 +209,16 @@ export function wbsTasks(
               : p.actual === null
                 ? 'past_due_needs_confirmation'
                 : 'past_due_incomplete';
-      return { ...p, previous, missing, status };
+      return {
+        ...p,
+        isParent,
+        ...(parent
+          ? { parent: { id: parent.id, name: parent.name, row: parent.row } }
+          : {}),
+        previous,
+        missing,
+        status,
+      };
     });
 }
 
@@ -175,7 +226,12 @@ type Source = {
   source: string;
   status: string;
   limited: boolean;
-  items: { id: string; citation: string; text: string }[];
+  items: {
+    id: string;
+    citation: string;
+    text: string;
+    signals?: ReturnType<typeof issueSignals>;
+  }[];
 };
 type Task = ReturnType<typeof wbsTasks>[number];
 // Only explicit task identifiers or the full title establish a direct link.
@@ -184,17 +240,27 @@ export function reconcileWbs(
   tasks: Array<{ task: Task; citation: string }>,
   sources: Source[],
   terms: string[],
-  weekly=false,
+  weekly = false,
 ) {
   const external = sources.filter(
-    (s) => s.source === 'gitlab' || s.source === 'mail' || (weekly && ['team','svn'].includes(s.source)),
+    (s) =>
+      s.source === 'gitlab' ||
+      s.source === 'mail' ||
+      (weekly && ['team', 'svn'].includes(s.source)),
   );
   const requests = external.flatMap((s) =>
-    s.items.map((item) => ({ source: s.source, item,
-      body: normalize(item.text + ' ' + (s.source === 'mail' ? item.citation : '')),
+    s.items.map((item) => ({
+      source: s.source,
+      item,
+      body: normalize(
+        item.text + ' ' + (s.source === 'mail' ? item.citation : ''),
+      ),
     })),
   );
   const matched = new Set<string>();
+  const planIds = new Set(
+    tasks.map((p) => p.task.id?.toLowerCase()).filter(Boolean),
+  );
   const rows = tasks.map(({ task, citation }) => {
     const title = normalize(task.name);
     const links = requests.flatMap(({ source, item, body }) => {
@@ -215,7 +281,51 @@ export function reconcileWbs(
           body.includes(normalize(t)),
       );
       // An explicit, different work item takes precedence over a reused title.
-      if (weekly && task.id && !code && /\bwbs[\s:#-]+[a-z]*\d/i.test(item.text)) return [];
+      if (
+        weekly &&
+        task.id &&
+        !code &&
+        /\bwbs[\s:#-]+[a-z]*\d/i.test(item.text)
+      ) {
+        const child =
+          source === 'gitlab' &&
+          [...item.text.matchAll(/\bwbs[\s:#-]+(\d+(?:\.\d+)+)/gi)].find(
+            (m) =>
+              !planIds.has(m[1]) &&
+              m[1].slice(0, m[1].lastIndexOf('.')) === task.id,
+          );
+        if (child)
+          return [
+            {
+              source,
+              reference: item.citation,
+              match: 'scope',
+              overlap: ['WBS ' + child[1] + ' → ' + task.id],
+            },
+          ];
+        return [];
+      }
+      if (weekly && source === 'gitlab' && task.isParent && (code || exact))
+        return [
+          {
+            source,
+            reference: item.citation,
+            match: 'scope',
+            overlap: [task.name],
+          },
+        ];
+      if (
+        weekly &&
+        source === 'gitlab' &&
+        !code &&
+        item.signals &&
+        task.signals
+      ) {
+        const hint = suggest(task.signals, item.signals);
+        if (hint?.match === 'conflict') return [];
+        if (hint && (!exact || hint.match === 'identifier'))
+          return [{ source, reference: item.citation, ...hint }];
+      }
       if (!code && !exact && !overlap.length) return [];
       if (code || exact) matched.add(item.id);
       return [
