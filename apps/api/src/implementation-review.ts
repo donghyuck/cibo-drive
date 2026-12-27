@@ -1,3 +1,4 @@
+import { acceptance, criteria, criterionFiles } from './acceptance-evidence.js';
 import {
   mergeRequestCi,
   lookupError,
@@ -64,7 +65,12 @@ export function validationNotes(description: string) {
   };
 }
 
-async function sourceEvidence(get: Get, mr: Row, base: string) {
+async function sourceEvidence(
+  get: Get,
+  mr: Row,
+  base: string,
+  titles: string[] = [],
+) {
   const branch = mr.target_branch;
   if (!safePath(branch)) return;
   const head = sha(
@@ -100,6 +106,26 @@ async function sourceEvidence(get: Get, mr: Row, base: string) {
         String(d.new_path),
       ),
   );
+  if (titles.length) {
+    const proof = await criterionFiles(
+      get,
+      base,
+      head,
+      changes.map((d) => ({
+        new_path: String(d.new_path),
+        diff: String(d.diff),
+      })),
+      titles,
+      isTest,
+    );
+    return {
+      head,
+      files: proof.flatMap((p) => p.source),
+      testFiles,
+      partial: true,
+      proof,
+    };
+  }
   const files = [];
   for (const change of candidates.slice(0, 4)) {
     const path = String(change.new_path);
@@ -153,12 +179,19 @@ export async function inspectIssue(
   base: string,
   iid: number,
   ciOnly = false,
+  includeAcceptance = false,
 ) {
   if (!positive(iid)) throw Error('Invalid issue');
   const scoped = (m: Row) =>
     positive(m.iid) &&
     String(m.project_id) === projectId &&
     m.state === 'merged';
+  const issue = includeAcceptance
+    ? obj((await get('issues/' + iid)).body)
+    : undefined;
+  if (issue && (issue.iid !== iid || String(issue.project_id) !== projectId))
+    throw Error('Invalid issue identity');
+  const description = String(issue?.description ?? '');
   let relationError: unknown;
   const closed = await get('issues/' + iid + '/closed_by', {
     per_page: 20,
@@ -188,6 +221,15 @@ export async function inspectIssue(
       implementation: 'unverified',
       requiresReview: true,
       reason: 'no_verified_merge',
+      ...(includeAcceptance
+        ? {
+            acceptance: await acceptance(get, description, '', {
+              stage: 'merge_request',
+              state: 'lookup_failed',
+              reason: 'no_verified_merge',
+            }),
+          }
+        : {}),
       ci: relationError
         ? lookupError(relationError, 'merge_request')
         : undefined,
@@ -199,9 +241,17 @@ export async function inspectIssue(
   if (!scoped(mr) || mr.iid !== selected.iid)
     throw Error('Changed merge request');
   const notes = validationNotes(String(mr.description ?? ''));
-  const source = ciOnly
-    ? undefined
-    : await sourceEvidence(get, mr, base).catch(() => undefined);
+  const mrText = String(mr.description ?? '');
+  const issueCriteria = includeAcceptance ? criteria(description) : [];
+  const titles = includeAcceptance
+    ? (issueCriteria.length ? issueCriteria : criteria(mrText))
+        .slice(0, 16)
+        .map((c) => c.title)
+    : [];
+  const source =
+    ciOnly && !titles.length
+      ? undefined
+      : await sourceEvidence(get, mr, base, titles).catch(() => undefined);
   const ci = await mergeRequestCi(get, mr, base);
   const present = !!source?.files.length;
   const implementation = notes.missing.length
@@ -211,6 +261,17 @@ export async function inspectIssue(
       : 'unverified';
   return {
     implementation,
+    ...(includeAcceptance
+      ? {
+          acceptance: await acceptance(
+            get,
+            description,
+            mrText,
+            ci,
+            source?.proof,
+          ),
+        }
+      : {}),
     requiresReview:
       !present ||
       !!notes.missing.length ||
