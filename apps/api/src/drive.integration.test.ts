@@ -422,6 +422,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
     'get_label_context',
     'get_mail_draft_status',
     'get_workspace_permissions',
+    'inspect_gitlab_ci',
     'list_document_types',
     'list_file_versions',
     'list_folder',
