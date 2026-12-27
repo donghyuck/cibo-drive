@@ -1,5 +1,10 @@
 {$SITE_ADDRESS} {
 	import /etc/caddy/site.d/*.caddy
+	# Keep the mounted certificate challenge directory independent of releases.
+	handle /.well-known/acme-challenge/* {
+		root * /srv
+		file_server
+	}
 	@api path /api/* /.well-known/oauth-*
 	handle @api {
 		reverse_proxy api:4000

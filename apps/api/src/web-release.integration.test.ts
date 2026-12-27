@@ -107,9 +107,16 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   })();
   const previous=await docker('inspect','-f','{{.State.StartedAt}}',id);
   const get=async(path:string)=>{const response=await context.request.get(origin+path);assert.equal(response.status(),200,path);return response.text()};
+  const challenge='/.well-known/acme-challenge/';
+  await docker('exec',id,'mkdir','-p','/srv'+challenge);
+  const checkChallenge=async(token:string)=>{
+    await docker('exec',id,'touch','/srv'+challenge+token);
+    assert.equal(await get(challenge+token),'');
+  };
   const baseline=await get('/');
   const chunk=await get(stale);
   await release('--bootstrap','--site',site);
+  await checkChallenge('after-switch');
   await memory('deployed');
   assert.equal(await get('/'),html);
   assert.equal((await context.request.get(origin+'/terms')).headers()['cache-control'],'no-cache');
@@ -132,6 +139,7 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   await tab.locator('.drive-shell').waitFor({timeout:10000});
   await release('--site',site,'--check','/usr/bin/false').then(()=>assert.fail('expected rollback'),e=>assert.match(e.stdout,/Restored/));
   assert.equal(await get('/'),baseline);
+  await checkChallenge('after-restore');
   await memory('restored');
   await release('--rollback');
   assert.equal(await get('/'),html);
