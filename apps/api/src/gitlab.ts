@@ -530,7 +530,7 @@ export function gitlab(settings: Settings) {
       if(after.sealed_token!==c.sealed_token || after.project_id!==c.project_id) throw missing();
     }};
   }
-  async function inspectCi(u:Actor,projectPath:string,issues:number[],pipelineIds:number[]){
+  async function inspectCi(u:Actor,projectPath:string,issues:number[],pipelineIds:number[],includeAcceptance=false){
     if(!issues.length&&!pipelineIds.length)throw invalid();
     const enabled=(await projects(u,true)).filter(p=>p.path===projectPath || p.path.split('/').pop()===projectPath);
     if(enabled.length!==1)throw missing();
@@ -549,8 +549,8 @@ export function gitlab(settings: Settings) {
     for(const iid of new Set(issues)){
       const issue=base+'/-/issues/'+iid;
       try{
-        const result=await inspectIssue(get,String(c.project_id),base,iid,true);
-        checkedIssues.push({iid,issue,mr:result.mr,reported:result.reported,ci:result.ci,
+        const result=await inspectIssue(get,String(c.project_id),base,iid,true,includeAcceptance);
+        checkedIssues.push({iid,issue,...('mr' in result?{mr:result.mr,reported:result.reported}:{}),ci:result.ci,acceptance:result.acceptance,
           reason:'reason' in result?result.reason:undefined});
       }catch(e){checkedIssues.push({iid,issue,ci:lookupError(e,'merge_request')})}
     }

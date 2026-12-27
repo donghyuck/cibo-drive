@@ -1,3 +1,4 @@
+import { acceptance, criteria, criterionFiles } from './acceptance-evidence.js';
 import { HttpError } from './drive-db.js';
 import { mergeRequestCi, pipelineById } from './gitlab-ci-evidence.js';
 import { inspectIssue, validationNotes } from './implementation-review.js';
@@ -1000,7 +1001,6 @@ test('only a pipeline for the same SHA and project can supply a test report', as
   assert.ok(calls.includes('pipelines/55/test_report_summary'));
 });
 
-
 test('CI distinguishes no pipeline, skipped, pending, missing report and verified failure on a green pipeline', async () => {
   const head = { id: 7, project_id: 3, sha: 'a'.repeat(40), status: 'success' };
   const mr = { project_id: 3, sha: head.sha };
@@ -1093,4 +1093,98 @@ test('CI classifies denials, timeouts and hidden resources at the failing stage 
     ).reason,
     'identity_mismatch',
   );
+});
+
+test('issue criteria match reordered MR evidence without turning source or a checked box into a pass', async () => {
+  const issue =
+    '## Acceptance Criteria\n- [x] AC-1 로그인 후 메뉴\n- [ ] AC-10 작은 화면\n- [ ] 파일 삭제\n## Validation\n- [x] build';
+  const mr =
+    '## 수용 기준\n| 조건 | 결과 | 검수 |\n|---|---|---|\n| AC-10 작은 화면 | 일부 | 375px 미확인 |\n| AC-1 로그인 후 메뉴 | 충족 | 수동 확인 완료 |';
+  const get = async () => ({
+    body: {
+      test_suites: [
+        {
+          test_cases: [
+            { name: 'AC-1 login', status: 'success' },
+            { name: 'AC-10 small', status: 'failed' },
+          ],
+        },
+      ],
+    },
+  });
+  const ci = {
+    id: 3,
+    state: 'reported',
+    stage: 'test_report',
+    reason: 'test_summary',
+    tests: { count: 2, success: 1, failed: 1, error: 0, skipped: 0 },
+  } as const;
+  const a = await acceptance(get, issue, mr, ci);
+  assert.equal(a.total, 3);
+  assert.deepEqual(
+    a.criteria.map((x) => x.decision),
+    ['reported_met', 'failed_or_gap', 'unconfirmed'],
+  );
+  assert.deepEqual(
+    a.criteria.map((x) => x.automation.ciResult),
+    ['passed', 'failed', 'unconfirmed'],
+  );
+  assert.deepEqual(
+    a.criteria.map((x) => x.manual),
+    ['reported', 'pending', 'unconfirmed'],
+  );
+  const partial = await acceptance(get, issue, mr, {
+    ...ci,
+    tests: { ...ci.tests, count: 4, success: 3 },
+  });
+  assert.equal(partial.criteria[0].automation.ciResult, 'partial');
+  assert.equal(criteria('## Validation\n- [x] passed').length, 0);
+});
+
+test('source links must be live at the target SHA; a test file is not a test run', async () => {
+  const head = 'f'.repeat(40);
+  const files = await criterionFiles(
+    async (path, params) => {
+      assert.equal(params?.ref, head);
+      const name = decodeURIComponent(path.split('/').pop()!);
+      const text = name.endsWith('test.js')
+        ? 'assert.equal(localStorage.getItem(key), null);'
+        : 'localStorage.setItem(key, value);';
+      return {
+        body: {
+          file_path: name,
+          encoding: 'base64',
+          content: Buffer.from(text).toString('base64'),
+        },
+      };
+    },
+    'https://example.test/team/repo',
+    head,
+    [
+      { new_path: 'guide.js', diff: '+localStorage.setItem(key, value);' },
+      {
+        new_path: 'guide.test.js',
+        diff: '+assert.equal(localStorage.getItem(key), null);',
+      },
+    ],
+    ['X를 누르면 다시 나오지 않는다'],
+    (p) => p.endsWith('.test.js'),
+  );
+  const a = await acceptance(
+    async () => {
+      throw Error('must not read');
+    },
+    '## 인수 조건\n- [ ] X를 누르면 다시 나오지 않는다',
+    '',
+    {
+      state: 'pipeline_not_found',
+      stage: 'pipeline_list',
+      reason: 'no_visible_pipeline_for_sha',
+    },
+    files,
+  );
+  assert.match(a.criteria[0].source[0].url, /guide.js#L1$/);
+  assert.equal(a.criteria[0].automation.scripts.length, 1);
+  assert.equal(a.criteria[0].automation.ciResult, 'unconfirmed');
+  assert.equal(a.criteria[0].decision, 'unconfirmed');
 });

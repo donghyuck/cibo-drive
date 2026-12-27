@@ -69,13 +69,13 @@ app.use('/api',driveRouter({...storage,db,origin,serverEnv:env,clientId:'test',m
     if(endpoint==='groups')return {body:[{id:7,full_path:'team'}]};
     if(endpoint==='projects'||endpoint==='groups/7/projects')return {body:[project]};
     if(endpoint==='projects/32')return {body:project};
-    const mr={iid:65,project_id:32,state:'merged',target_branch:'develop',sha:'a'.repeat(40),description:'Closes #42\n| mobile | 일부 | 확인 필요 |\nverify: OK'};
+    const mr={iid:65,project_id:32,state:'merged',target_branch:'develop',sha:'a'.repeat(40),description:'Closes #42\n## Acceptance Criteria\n| mobile | 일부 | 확인 필요 |\n## Validation\nverify: OK'};
     if(endpoint==='projects/32/pipelines'&&url.searchParams.has('sha')){
       assert.equal(url.searchParams.get('sha'),mr.sha);return {body:[]};
     }
     if(endpoint==='projects/32/pipelines/13')return {body:{id:13,project_id:32,sha:'b'.repeat(40),status:'success'}};
     if(endpoint==='projects/32/pipelines/13/test_report_summary')return {body:{total:{count:7,success:5,failed:1,skipped:1,error:0},private_field:secret}};
-    if(endpoint==='projects/32/issues/42')return {body:{iid:42,title:'New dashboard',state:'closed'}};
+    if(endpoint==='projects/32/issues/42')return {body:{project_id:32,iid:42,title:'New dashboard',state:'closed',description:'## Acceptance Criteria\n- [ ] mobile'}};
     if(endpoint==='projects/32/issues/42/closed_by')return {body:[mr]};
     if(endpoint==='projects/32/merge_requests/65')return {body:mr};
     if(endpoint==='projects/32/repository/branches/develop')return {body:{commit:{id:'d'.repeat(40)}}};
@@ -179,6 +179,13 @@ assert.equal(ci.structuredContent.issues[0].ci.tests,undefined);
 assert.equal(ci.structuredContent.pipelines[0].ci.tests.failed,1);
 assert.equal(ci.structuredContent.pipelines[0].ci.status,'success');
 assert.ok(!JSON.stringify(ci).includes(token));
+assert.equal(ci.structuredContent.issues[0].acceptance,undefined);
+const audited=await call('inspect_gitlab_ci',{...ciArgs,includeAcceptance:true});
+const condition=audited.structuredContent.issues[0].acceptance.criteria[0];
+assert.equal(condition.decision,'partial');
+assert.equal(condition.manual,'pending');
+assert.equal(condition.automation.ciResult,'unconfirmed');
+assert.ok(!JSON.stringify(audited).includes(token));
 const auditArgs={label:'GOE',weekly:{mode:'wbs_gitlab',start:'2026-12-21',end:'2026-12-27',verifyIssues:{project:'goe',numbers:[42]}}};
 const audit=await call('search_label_evidence',auditArgs);
 const mapping=audit.structuredContent.weekly.issueMapping[0];
