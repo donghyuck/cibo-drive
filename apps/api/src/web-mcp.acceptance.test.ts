@@ -735,6 +735,11 @@ test(
     assert.ok(await teamHero.getByRole('button',{name:'첫 질문',exact:true}).isVisible());
     assert.equal(await mobileScope.isVisible(),false);
     assert.equal(await editor.getByRole('searchbox',{name:'파일명 검색'}).isVisible(),true);
+    const queryBox=editor.getByRole('searchbox',{name:'파일명 검색'});
+    assert.ok(await queryBox.evaluate(input=>{
+      const box=input.parentElement!.getBoundingClientRect(), rect=input.getBoundingClientRect();
+      return rect.top>box.top && rect.bottom<box.bottom && getComputedStyle(input).borderTopWidth==='0px';
+    }));
     const mobileHero = await editor.locator('.folder-top.workspace-hero').boundingBox();
     assert.ok(mobileHero && mobileHero.height<=116,JSON.stringify(mobileHero));
     for (const view of ['격자 보기','목록 보기']) {
@@ -1471,6 +1476,23 @@ test(
     await recentRow.locator('.document-format-icon').getByText('TXT',{exact:true}).waitFor();
     assert.ok((await recentRow.innerText()).includes(destination));
     assert.equal(Math.round((await recentRow.boundingBox())!.height),56);
+    const recents=recentHome.locator('.recent-document-list');
+    await recents.getByRole('button',{name:'격자 보기'}).click();
+    const tile=recents.locator('.file-grid-card').filter({hasText:renamed});
+    await tile.locator('button').waitFor();
+    const priorViewport=recentHome.viewportSize()!;
+    for(const width of [1280,360,320]){
+      await recentHome.setViewportSize({width,height:800});
+      assert.ok(await tile.evaluate(card=>{
+        const bounds=card.getBoundingClientRect();
+        const footer=card.querySelector('footer')!.getBoundingClientRect();
+        const label=card.querySelector('.filename')!.getBoundingClientRect();
+        return card.scrollWidth<=card.clientWidth+1 && label.bottom<=footer.top+1 &&
+          footer.bottom<=bounds.bottom+1 && footer.top>bounds.top+150;
+      }));
+    }
+    await recentHome.setViewportSize(priorViewport);
+    await recents.getByRole('button',{name:'목록 보기'}).click();
     await recentRow.scrollIntoViewIfNeeded();
     const recentPosition=await recentRow.evaluate(row=>row.getBoundingClientRect().top);
     await recentRow.getByRole('cell',{name:'TXT',exact:true}).click();
