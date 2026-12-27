@@ -115,7 +115,7 @@ function lineSignal(title: string, line: string) {
     /메인|홈|home/i.test(title) &&
     /말풍선|안내|guide/i.test(title) &&
     /나오지 않|제거|삭제|remove/i.test(title) &&
-    /[-_](?:helper|guide)\b/i.test(line)
+    /[-_](?:\(\?:)?(?:helper|guide)\b(?!\.[jt]s)/i.test(line)
   )
     return 'main guide removal';
   const tag = id(title);
@@ -128,6 +128,21 @@ function lineSignal(title: string, line: string) {
   const literal = title.match(/`([\w.-]{4,80})`/)?.[1];
   if (literal && line.includes(literal)) return literal;
   return signals.find(([q, s]) => q.test(title) && s.test(line))?.[2];
+}
+
+// Setup code may mention the same asset or storage key. Only cite an
+// assertion, and prefer a check of persisted visibility over a click.
+function assertionSignal(title: string, line: string) {
+  if (/^\s*(?:\/\/|\/\*|\*|#)/.test(line) ||
+      !/\b(?:assert\w*|expect|verify|should)\b/i.test(line)) return;
+  if (/다시 나오지|새로고침|재노출|persist/i.test(title)) {
+    return /(?:localStorage|sessionStorage|(?:open|reload)\(.*hidden)/i.test(line)
+      ? 'dismissal persistence' : undefined;
+  }
+  const signal = lineSignal(title, line);
+  if (signal === 'main guide removal' &&
+      !/doesNotMatch|not[._]|absent|notContain|toBeHidden/i.test(line)) return;
+  return signal;
 }
 
 export async function criterionFiles(
@@ -219,13 +234,16 @@ export async function criterionFiles(
         });
         continue;
       }
-      const index = lines.findIndex(
-        (l) => (test || added.has(l.trim())) && !!lineSignal(title, l),
-      );
+      const signal = test ? assertionSignal : lineSignal;
+      const index = lines.findIndex((l) => {
+        if (!test && !added.has(l.trim())) return false;
+        const basis = signal(title, l);
+        return !!basis && (test || basis !== 'main guide removal');
+      });
       if (index >= 0)
         bucket.push({
           url: url + '#L' + (index + 1),
-          basis: lineSignal(title, lines[index])!,
+          basis: signal(title, lines[index])!,
         });
     }
     seen.add(c.new_path.endsWith('.svg') ? 'svg' : c.new_path);

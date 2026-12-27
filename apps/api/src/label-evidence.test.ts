@@ -1188,3 +1188,21 @@ test('source links must be live at the target SHA; a test file is not a test run
   assert.equal(a.criteria[0].automation.ciResult, 'unconfirmed');
   assert.equal(a.criteria[0].decision, 'unconfirmed');
 });
+
+test('guide evidence cites assertions rather than loading or setting up a test', async () => {
+  const script = [
+    "const script = read('character-guide.js');",
+    'const localStorage = fakeStorage();',
+    'assert.equal(first.close(), 1);',
+    'assert.equal(open(page, store).guide.hidden, true);',
+    'assert.doesNotMatch(home, /db-(?:helper|guide)/);',
+  ].join('\n');
+  const proof = await criterionFiles(
+    async () => ({body:{file_path:'guide.test.js',encoding:'base64',content:Buffer.from(script).toString('base64')}}),
+    'https://example.test/repo','a'.repeat(40),
+    [{new_path:'guide.test.js',diff:'+test'}],
+    ['메인 말풍선을 제거한다','닫으면 다시 나오지 않는다'],()=>true,
+  );
+  assert.match(proof[0].automation[0].url, /#L5$/);
+  assert.match(proof[1].automation[0].url, /#L4$/);
+});
