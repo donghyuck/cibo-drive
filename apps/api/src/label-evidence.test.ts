@@ -1,3 +1,6 @@
+import { sentReplies } from './weekly-mail.js';
+import { weeklyReport, within } from './weekly-review.js';
+import { wbsTasks } from './wbs.js';
 import { rankedMail } from './mail-subject.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -418,4 +421,239 @@ test('mail ranking keeps anchors, rejects generic replies and prefers exact phra
   assert.deepEqual(rankedMail([near], ['협약서 수정'.normalize('NFD')]), [
     near,
   ]);
+});
+
+const week = { start: '2026-12-21', end: '2026-12-27' };
+const weeklyRows = [
+  {
+    A: 'WBS',
+    B: '업무명',
+    C: '계획 완료',
+    D: '진척률',
+    E: '담당자',
+    F: '실제 완료',
+  },
+  { A: '1.2', B: '로그인 검증', C: '2026-12-22', D: '60%', E: 'QA', F: '' },
+  { A: '1.3', B: '보고서 제출', C: '2026-12-23', D: '', E: 'PM', F: '' },
+  {
+    A: '1.4',
+    B: '화면 설계',
+    C: '2026-12-21',
+    D: '100%',
+    E: 'UX',
+    F: '2026-12-21',
+  },
+].map((cells, i) => ({ cells, row: i + 1, sheet: '일정', epoch: false }));
+
+test('weekly review scopes SVN, issues and mail to a WBS without implying completion', async () => {
+  const { adapters, run } = fixture();
+  let valid = true;
+  Object.assign(adapters.review, {
+    workbook: async () => ({
+      id: 'w',
+      version: '5',
+      path: 'WBS.xlsx',
+      valid: async () => true,
+      rows: weeklyRows,
+    }),
+    history: async () => ({
+      path: 'https://svn.example/trunk/',
+      valid: async () => valid,
+      entries: [
+        {
+          revision: '51',
+          author: 'qa',
+          date: '2026-12-20T15:00:00Z',
+          message: 'WBS 1.2 테스트 추가',
+        },
+        {
+          revision: '52',
+          author: 'qa',
+          date: '2026-12-27T15:00:00Z',
+          message: 'next-week-secret',
+        },
+      ],
+    }),
+  });
+  adapters.git.read = async () =>
+    ({
+      items: [
+        {
+          iid: 5,
+          title: '로그인 검증',
+          updated_at: '2026-12-23',
+          state: 'closed',
+        },
+        {
+          iid: 7,
+          title: '추가 연계 요청',
+          created_at: '2026-12-24',
+          state: 'opened',
+        },
+      ],
+    }) as any;
+  const date = '2026-12-23T00:00:00Z';
+  Object.assign(adapters.mail, {
+    list: async () => [{ ...account, address: 'me@example.test' }],
+    search: async () => ({
+      uidValidity: '42',
+      totalMatches: 2,
+      messages: [
+        { uid: 8, subject: '[GOE] 로그인 검증 요청', date },
+        { uid: 9, subject: '[GOE2] unrelated-secret', date },
+      ],
+    }),
+    read: async () => ({
+      date,
+      from: ['qa@example.test'],
+      subject: '[GOE] 로그인 검증 요청',
+      text: '결과 부탁합니다.',
+      messageId: '<id@example.test>',
+    }),
+    replies: async () => [{ status: 'no_direct_reply_found' }],
+  });
+  const q = schema.parse({ label: 'GOE', weekly: week });
+  const result = await run(q);
+  assert.ok(result.weekly);
+  assert.deepEqual(
+    result.sources.map((s) => s.source),
+    ['team', 'wbs', 'mail', 'svn', 'gitlab'],
+  );
+  assert.equal(result.weekly.delayed.length, 1);
+  assert.equal(result.weekly.needsProgressCheck.length, 1);
+  const login = result.weekly.tasks.find((t) => t.id === '1.2')!;
+  assert.equal(login.actual, 60);
+  assert.equal(login.cells.progress, '일정!D2');
+  assert.deepEqual(
+    login.links.map((l) => l.source),
+    ['mail', 'svn', 'gitlab'],
+  );
+  assert.match(login.links[1].reference, /r51/);
+  assert.equal(
+    result.weekly.tasks.find((t) => t.id === '1.4')!.completedThisWeek,
+    true,
+  );
+  assert.deepEqual(result.weekly.possibleOmissions, [
+    'https://git.example/team/project/-/issues/7',
+  ]);
+  assert.equal(result.weekly.replies[0].status, 'no_direct_reply_found');
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /unrelated-secret|next-week-secret/,
+  );
+  assert.equal(result.weekly.partial, true);
+  assert.equal(result.weekly.completedThisWeek.length, 1);
+  assert.equal(result.weekly.dueThisWeek.length, 3);
+  assert.ok(
+    result.weekly.missingFields.some((t) =>
+      t.fields.includes('current_progress'),
+    ),
+  );
+  adapters.mail.read = async () => {
+    throw new Error('lost permission');
+  };
+  const restricted = await run(q);
+  assert.equal(
+    restricted.sources.find((s) => s.source === 'mail')?.status,
+    'unavailable',
+  );
+  assert.deepEqual(restricted.weekly?.replies, []);
+  assert.ok(restricted.weekly?.tasks.length);
+
+  valid = false;
+  await assert.rejects(run(q), /scope changed/);
+  assert.throws(() =>
+    schema.parse({ label: 'GOE', weekly: { ...week, end: '2026-12-28' } }),
+  );
+  await assert.rejects(run({ ...q, includeOutsideTeam: true }), /weekly alone/);
+});
+
+test('same task links to team text, not outside-label documents or similar WBS codes', () => {
+  const task = wbsTasks(weeklyRows, ['1.2'], week.end)[0];
+  const source = {
+    source: 'team',
+    status: 'ok',
+    scope: 'label',
+    limited: false,
+    items: [
+      { id: 'a', text: 'WBS 1.2 검토 중', citation: 'doc#1' },
+      { id: 'b', text: 'WBS 1.20 로그인 검증', citation: 'doc#2' },
+    ],
+  };
+  const result = weeklyReport(
+    week,
+    [{ task, citation: 'w' }],
+    [source, { ...source, scope: 'outside_label' }],
+  );
+  assert.deepEqual(
+    result.tasks[0].links.map((l) => l.reference),
+    ['doc#1'],
+  );
+  const limited = weeklyReport(
+    week,
+    [{ task, citation: 'w' }],
+    [
+      { source: 'wbs', status: 'ok', scope: 'label', limited: true, items: [] },
+      {
+        source: 'gitlab',
+        scope: 'label',
+        status: 'ok',
+        limited: false,
+        items: [
+          {
+            id: '1',
+            text: 'unrelated request',
+            citation: 'issue-1',
+            issue: { overdue: true },
+          },
+        ],
+      },
+    ],
+  );
+  assert.deepEqual(limited.possibleOmissions, []);
+  assert.deepEqual(limited.unmappedWithoutFullWbs, ['issue-1']);
+  assert.deepEqual(limited.overdueIssues, ['issue-1']);
+  assert.equal(within(week, '2026-12-27T14:59:59Z'), true);
+  assert.equal(within(week, '2026-12-27T15:00:00Z'), false);
+});
+
+test('sent mail requires a direct matching parent, recipient, account and date; incomplete evidence is unknown', async () => {
+  const msg = {
+    date: '2026-12-22T10:00:00Z',
+    messageId: '<req@example.test>',
+    recipients: ['a@example.test'],
+  };
+  const envelope = {
+    inReplyTo: msg.messageId,
+    date: '2026-12-23T10:00:00Z',
+    from: [{ address: 'me@example.test' }],
+    to: [{ address: 'a@example.test' }],
+  };
+  let released = 0;
+  const client: any = {
+    list: async () => [{ path: 'Sent Messages', flags: new Set(['\\Sent']) }],
+    mailbox: { uidValidity: 43 },
+    getMailboxLock: async () => ({ release: () => released++ }),
+    search: async () => [19],
+    fetchAll: async () => [{ uid: 19, envelope }],
+  };
+  const check = async () =>
+    (await sentReplies(client, 'me@example.test', [msg], week.end))[0];
+  assert.match((await check()).citation!, /Sent Messages.*UID 19/);
+  for (const change of [
+    { inReplyTo: '<other>' },
+    { from: [] },
+    { to: [] },
+    { date: '2026-12-28T00:00:00Z' },
+  ]) {
+    client.fetchAll = async () => [
+      { uid: 19, envelope: { ...envelope, ...change } },
+    ];
+    assert.equal((await check()).status, 'unconfirmed');
+  }
+  client.search = async () => [];
+  assert.equal((await check()).status, 'no_direct_reply_found');
+  assert.equal(released, 6);
+  client.list = async () => [];
+  assert.equal((await check()).status, 'unconfirmed');
 });

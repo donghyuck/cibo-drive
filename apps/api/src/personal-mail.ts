@@ -1,3 +1,4 @@
+import {sentReplies,type RequestHeader} from './weekly-mail.js';
 import { attachmentFormat, attachmentContent } from './mail-attachment.js';
 import express from 'express';
 import { createHash, randomUUID } from 'node:crypto';
@@ -734,5 +735,7 @@ export function personalMail(settings: Settings) {
   router.post('/read', async (req, res) =>
     res.json(await read(owner(res), validate(mailRead, req.body))),
   );
-  return { router, list, folders, search, read, attachment };
+  const replies=(owner:string,id:string,address:string,requests:RequestHeader[],end:string)=>
+    use(owner,id,true,client=>sentReplies(client,address,requests,end));
+  return { router, list, folders, search, read, attachment, replies };
 }

@@ -797,6 +797,18 @@ sys.stdout.buffer.write(b.getvalue())
       workbook.size=String(workbookBytes.length);
       workbook.sha256Checksum=createHash('sha256').update(workbookBytes).digest('hex');
       items.push(workbook);
+      const historyUrl=accessUrl.replace('/review-access','/history-access');
+      const grantHistory=(enabled:boolean)=>owner.request.post(historyUrl,{headers,data:{enabled}});
+      const historyFlag=async()=>(await db.query('SELECT mcp_history FROM google_svn_binding WHERE id=$1',[binding.id])).rows[0].mcp_history;
+      assert.equal(await historyFlag(),false);
+      assert.equal((await other.request.post(historyUrl,{headers,data:{enabled:true}})).status(),404);
+      assert.equal((await grantHistory(true)).status(),200);
+      assert.equal(await historyFlag(),true);
+      assert.equal((await owner.request.post(accessUrl,{headers,data:{enabled:false}})).status(),200);
+      assert.equal(await historyFlag(),false);
+      assert.equal((await grantHistory(true)).status(),404);
+      assert.equal((await owner.request.post(accessUrl,{headers,data:{enabled:true}})).status(),200);
+      assert.equal(await historyFlag(),false);
       const wbsUrl=accessUrl.replace('/review-access','/wbs-access');
       const permissionWbs=(fileId:string|null)=>owner.request.post(wbsUrl,{headers,data:{fileId}});
       const taskArgs={label:'GOE',wbs:{asOf:'2026-12-26',terms:['SSO']}};
@@ -805,6 +817,9 @@ sys.stdout.buffer.write(b.getvalue())
       assert.equal((await other.request.post(wbsUrl,{headers,data:{fileId:'workbook'}})).status(),404);
       assert.ok((await permissionWbs('secret')).status()>=400);
       assert.equal((await permissionWbs('workbook')).status(),200);
+      const weekly=await call('search_label_evidence',{label:'GOE',weekly:{start:'2026-12-21',end:'2026-12-26'}});
+      assert.ok(weekly.structuredContent.weekly.tasks.some((t:any)=>t.owner==='담당A'));
+      assert.equal(weekly.structuredContent.sources.find((s:any)=>s.source==='svn').status,'not_linked');
       const wbsReport=await inspectWbs();
       assert.match(wbsReport,/담당A/);
       assert.match(wbsReport,/past_due_incomplete/);

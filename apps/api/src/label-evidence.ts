@@ -1,3 +1,9 @@
+import {
+  weeklyInput,
+  weeklyMail,
+  weeklyReport,
+  within,
+} from './weekly-review.js';
 import { rankedMail } from './mail-subject.js';
 import { reconcileWbs, wbsTasks } from './wbs.js';
 import { createHash } from 'node:crypto';
@@ -20,6 +26,11 @@ const term = z
 const focus = z.array(term).min(1).max(6);
 export const labelInput = {
   label: term,
+  weekly: weeklyInput
+    .optional()
+    .describe(
+      'Only for requested whole-project weekly reviews including company mail. Inclusive KST dates, max 7 days. Use label and weekly alone.',
+    ),
   teamQuestion: z.string().trim().min(1).max(1000).optional(),
   includeOutsideTeam: z.boolean().default(false),
   wbs: z
@@ -68,6 +79,9 @@ type Evidence = {
   citation: string;
   text: string;
   metadataOnly?: boolean;
+  request?: boolean;
+  reply?: { status: string; citation?: string };
+  issue?: { state: string; due: string | null; overdue: boolean };
 };
 type Batch = {
   items: Evidence[];
@@ -136,6 +150,18 @@ export async function labelEvidence(
   q: Query,
   { settings, tokenHash, actor, git, box, review, mail }: Context,
 ) {
+  const week = q.weekly;
+  if (
+    week &&
+    (q.includeOutsideTeam ||
+      q.mail ||
+      q.gitlab ||
+      q.wbs ||
+      q.googleSvnFocus ||
+      q.myboxFilename ||
+      q.teamQuestion)
+  )
+    throw new Error('Use label and weekly alone');
   const started = performance.now();
   const { db, origin, embeddings } = settings;
   const space = actor.space_id;
@@ -177,8 +203,15 @@ export async function labelEvidence(
       )
     ).rows;
   }
-  if (q.teamQuestion) {
-    const question = q.teamQuestion;
+  const question = week
+    ? [
+        label.name,
+        week.start,
+        week.end,
+        '주간 진행 실적 지연 이슈 요청 일정',
+      ].join(' ')
+    : q.teamQuestion;
+  if (question) {
     for (const outside of q.includeOutsideTeam ? [false, true] : [false]) {
       tasks.push({
         source: 'team',
@@ -222,7 +255,7 @@ export async function labelEvidence(
     task: ReturnType<typeof wbsTasks>[number];
     citation: string;
   }> = [];
-  const wbs = q.wbs;
+  const wbs = week ? { terms: [], asOf: week.end, sheet: week.sheet } : q.wbs;
   if (wbs) {
     const links = ctx.googleSvn!.slice(0, 3);
     if (!links.length)
@@ -239,7 +272,24 @@ export async function labelEvidence(
           );
           if (!file) return unlinked();
           checks.push(file.valid);
-          const matches = wbsTasks(file.rows, wbs.terms, wbs.asOf, wbs.sheet);
+          const matches = wbsTasks(
+            file.rows,
+            wbs.terms,
+            wbs.asOf,
+            wbs.sheet,
+            !!week,
+          );
+          if (week) {
+            const priority = (t: (typeof matches)[number]) =>
+              t.status.startsWith('past_due')
+                ? 0
+                : within(week, t.done) || within(week, t.due)
+                  ? 1
+                  : t.start && t.start <= week.end && !t.done
+                    ? 2
+                    : 3;
+            matches.sort((a, b) => priority(a) - priority(b));
+          }
           const rows = matches.slice(0, 12).map((task) => ({
             task,
             citation:
@@ -367,7 +417,56 @@ export async function labelEvidence(
     });
   }
   // Workbook permission never implies permission to query another service.
-  const gl = q.gitlab;
+  if (week) {
+    tasks.push({
+      source: 'mail',
+      scope: 'keyword_only',
+      run: () => weeklyMail(week, names, mail, actor.id, tokenHash, checks),
+    });
+    const links = ctx.googleSvn ?? [];
+    if (!links.length)
+      tasks.push({ source: 'svn', scope: 'label', run: unlinked });
+    let queue = Promise.resolve();
+    for (const g of links.slice(0, 3)) {
+      tasks.push({
+        source: 'svn',
+        scope: 'label',
+        run: async () => {
+          const pending = queue.then(() =>
+            review.history(tokenHash, actor.id, g.bindingId),
+          );
+          queue = pending.then(
+            () => {},
+            () => {},
+          );
+          const log = await pending;
+          if (!log) return unlinked();
+          checks.push(log.valid);
+          const hits = log.entries.filter((e) => within(week, e.date));
+          return {
+            limited:
+              links.length > 3 ||
+              log.entries.length >= 20 ||
+              hits.length > 10 ||
+              hits.some((e) => e.message.length > 500),
+            items: hits.slice(0, 10).map((e) => ({
+              id: g.bindingId + '/' + e.revision,
+              citation: log.path + ' · r' + e.revision + ' · ' + e.date,
+              text: [e.author, e.message.slice(0, 500)].join(' · '),
+            })),
+          };
+        },
+      });
+    }
+  }
+  const gl = week
+    ? {
+        kind: 'issues' as const,
+        terms: [],
+        project: undefined,
+        date: undefined,
+      }
+    : q.gitlab;
   const projects = gl
     ? ctx.gitlab!.filter(
         (p) => !gl.project || norm(p.path).includes(norm(gl.project)),
@@ -400,7 +499,7 @@ export async function labelEvidence(
         run: async () => {
           // Search linked projects by the caller's terms. Never forward
           // private workbook values or email text to the GitLab server.
-          const focused = wbs && gl.kind === 'issues';
+          const focused = !week && wbs && gl.kind === 'issues';
           const queries = focused
             ? [...new Set(gl.terms)].slice(0, 2)
             : [undefined];
@@ -411,6 +510,7 @@ export async function labelEvidence(
                   actor,
                   { bindingId: p.bindingId, kind: gl.kind, query },
                   true,
+                  !!week,
                 ),
               ),
             ),
@@ -424,6 +524,49 @@ export async function labelEvidence(
             string,
             unknown
           >[];
+          if (week) {
+            const hits = all.filter(
+              (r) =>
+                [r.updated_at, r.created_at, r.closed_at, r.due_date].some(
+                  (v) => within(week, v),
+                ) ||
+                (r.state === 'opened' &&
+                  typeof r.due_date === 'string' &&
+                  r.due_date < week.start),
+            );
+            return {
+              limited:
+                projects.length > 3 ||
+                pages.some((p) => !!p.nextPage) ||
+                hits.length > 10 ||
+                hits.some(
+                  (r) => r.truncated || String(r.text ?? '').length > 700,
+                ),
+              items: hits
+                .slice(0, 10)
+                .map((r) => ({
+                  id: p.bindingId + '/' + r.iid,
+                  citation: p.origin + '/' + p.path + '/-/issues/' + r.iid,
+                  issue: {
+                    state: String(r.state),
+                    due: typeof r.due_date === 'string' ? r.due_date : null,
+                    overdue:
+                      r.state === 'opened' &&
+                      typeof r.due_date === 'string' &&
+                      r.due_date < week.end,
+                  },
+                  text: JSON.stringify({
+                    title: r.title,
+                    state: r.state,
+                    created: r.created_at,
+                    updated: r.updated_at,
+                    closed: r.closed_at,
+                    due: r.due_date,
+                    description: String(r.text ?? '').slice(0, 700),
+                  }),
+                })),
+            };
+          }
           const rows = focused
             ? [...new Map(all.map((r) => [r.iid, r])).values()]
             : all;
@@ -624,10 +767,12 @@ export async function labelEvidence(
   }
   return {
     label: label.name,
-    ...(wbs && {
-      asOf: wbs.asOf,
-      comparison: reconcileWbs(schedule, sources, wbs.terms),
-    }),
+    ...(week && { weekly: weeklyReport(week, schedule, sources) }),
+    ...(!week &&
+      wbs && {
+        asOf: wbs.asOf,
+        comparison: reconcileWbs(schedule, sources, wbs.terms),
+      }),
     notices: sources
       .filter((s) => s.status === 'not_linked')
       .map(({ source }) => ({
@@ -636,22 +781,27 @@ export async function labelEvidence(
         nextAction:
           source === 'wbs'
             ? 'select_workbook_in_google_plugin'
-            : source === 'team'
-              ? q.includeOutsideTeam
-                ? 'report_outside_team_separately'
-                : 'suggest_label_management_or_request_outside_search'
-              : 'check_plugin_grant_and_label',
+            : source === 'svn'
+              ? 'allow_svn_history_in_google_plugin'
+              : source === 'team'
+                ? q.includeOutsideTeam
+                  ? 'report_outside_team_separately'
+                  : 'suggest_label_management_or_request_outside_search'
+                : 'check_plugin_grant_and_label',
       })),
-    answerFormat: wbs
-      ? 'Answer immediately in at most 5 short lines when requested evidence is present. Cite the workbook and common column letters once. Do not repeat the mail lookup for a date or a reply already in the supplied thread. Use one short row per task (sheet/row, dates, role, planned vs reported rate, risk), then one line for issue numbers and one for dated mail. Cite shared column letters once. No duplicate references. A possible omission is not a reason to repeat searches.'
-      : 'Use one short line per requested source with fact, exact reference and pending check. No preamble, duplicate summary or separate reference list. State missing links once. Do not broaden scope.',
+    answerFormat: week
+      ? 'Group by weekly progress, delayed or missing work, and pending replies. Cite every statement using exact references and WBS cells. Distinguish evidence from leads. Do not infer a weekly change from a current percentage. Report unconfirmed and limited sources.'
+      : wbs
+        ? 'Answer immediately in at most 5 short lines when requested evidence is present. Cite the workbook and common column letters once. Do not repeat the mail lookup for a date or a reply already in the supplied thread. Use one short row per task (sheet/row, dates, role, planned vs reported rate, risk), then one line for issue numbers and one for dated mail. Cite shared column letters once. No duplicate references. A possible omission is not a reason to repeat searches.'
+        : 'Use one short line per requested source with fact, exact reference and pending check. No preamble, duplicate summary or separate reference list. State missing links once. Do not broaden scope.',
     sources,
     elapsedMs: Math.round(performance.now() - started),
     googleSvnBindings:
       q.googleSvnFocus || wbs ? ctx.googleSvn!.length : undefined,
     gitlabBindings: gl ? projects.length : undefined,
     bindingLimit: 3,
-    scopeNote:
-      'Mail is an INBOX keyword match only. Google/SVN shows changed paths only. GitLab checks the latest page. No match is not proof of absence.',
+    scopeNote: week
+      ? 'Team documents and WBS are reference snapshots. SVN covers the latest 20 log entries per granted path. GitLab uses the first page ordered by last update. Only current issue states are available. Company INBOX matches label keywords in subjects, not a label binding. Sent checks cover direct replies only.'
+      : 'Mail is an INBOX keyword match only. Google/SVN shows changed paths only. GitLab checks the latest page. No match is not proof of absence.',
   };
 }

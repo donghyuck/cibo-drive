@@ -65,6 +65,7 @@ export function wbsTasks(
   terms: string[],
   asOf: string,
   sheet?: string,
+  allTasks=false,
 ) {
   const headers = new Map<string, SheetRow>();
   const history = new Map<
@@ -102,7 +103,7 @@ export function wbsTasks(
     if (
       !h.due ||
       (sheet && sheet !== r.sheet) ||
-      !terms.some((t) => normalize(name).includes(normalize(t)) || id === t)
+      (!allTasks && !terms.some((t) => normalize(name).includes(normalize(t)) || id === t))
     )
       continue;
     const due = date(c[h.due] ?? '', r.epoch);
@@ -183,9 +184,10 @@ export function reconcileWbs(
   tasks: Array<{ task: Task; citation: string }>,
   sources: Source[],
   terms: string[],
+  weekly=false,
 ) {
   const external = sources.filter(
-    (s) => s.source === 'gitlab' || s.source === 'mail',
+    (s) => s.source === 'gitlab' || s.source === 'mail' || (weekly && ['team','svn'].includes(s.source)),
   );
   const requests = external.flatMap((s) =>
     s.items.map((item) => ({ source: s.source, item })),
@@ -204,7 +206,7 @@ export function reconcileWbs(
         new RegExp(
           '(?:^|[^a-z0-9])wbs[\\s:#-]*' +
             task.id.replaceAll('.', '\\.') +
-            '(?![.a-z0-9])',
+            '(?![.a-z0-9_-])',
           'i',
         ).test(item.text);
       const overlap = terms.filter(
@@ -213,6 +215,8 @@ export function reconcileWbs(
           normalize(task.name).includes(normalize(t)) &&
           body.includes(normalize(t)),
       );
+      // An explicit, different work item takes precedence over a reused title.
+      if (weekly && task.id && !code && /\bwbs[\s:#-]+[a-z]*\d/i.test(item.text)) return [];
       if (!code && !exact && !overlap.length) return [];
       if (code || exact) matched.add(item.id);
       return [

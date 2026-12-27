@@ -1,3 +1,6 @@
+import {createSvnHistory} from './svn-history.js';
+import {personalSvnCredentials} from './personal-svn.js';
+import {directoryUrl} from './svn-directories.js';
 import {readWbsRows} from './document-text.js';
 import {mybox} from './mybox.js';
 import {authError,authStatus,credentialIdentity,type PersonalAuth} from './personal-auth.js';
@@ -570,9 +573,9 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const entry=await connection(actor(res),findId(req),undefined,'google');
     const roots=new Map(selectedFolders(entry).map(r=>[r.id,r.name]));
     const {rows}=await db.query<{
-      id:string;root:string;folderId:string;directory:string;address:string;grantLabel:string|null;wbsFile:string|null;
+      id:string;root:string;folderId:string;directory:string;address:string;grantLabel:string|null;historyEnabled:boolean;wbsFile:string|null;
     }>(`SELECT b.id,b.root_id AS root,b.folder_id AS "folderId",b.directory,s.address,
-               b.mcp_review_label AS "grantLabel",b.mcp_wbs_file AS "wbsFile"
+               b.mcp_review_label AS "grantLabel",b.mcp_history AS "historyEnabled",b.mcp_wbs_file AS "wbsFile"
         FROM google_svn_binding b JOIN personal_svn_connection s ON s.id=b.svn_id
         WHERE b.drive_id=$1 AND s.account_id=$2 AND b.root_id=ANY($3::text[])
         ORDER BY b.root_id,b.directory,b.id`,[entry.id,entry.account_id,[...roots.keys()]]);
@@ -595,7 +598,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     res.set('Cache-Control','private, no-store').json({bindings:rows.map(r=>({
       id:r.id,root:r.root,rootName:roots.get(r.root),directory:r.directory,address:r.address,
       folderName:r.folderId===r.root?roots.get(r.root):names.get(r.id)??r.grantLabel,
-      reviewEnabled:r.grantLabel!==null,wbsFile:r.wbsFile,
+      reviewEnabled:r.grantLabel!==null,historyEnabled:r.historyEnabled,wbsFile:r.wbsFile,
     }))});
   });
   // Only the signed-in owner can grant access. Revocation works even when
@@ -614,8 +617,19 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       const browser=google.browser((await validDriveToken(entry)).access,AbortSignal.timeout(20000));
       label=await browser.folderLabel(root,link.folder_id);
     }
-    const result=await db.query('UPDATE google_svn_binding SET mcp_review_label=$4,mcp_wbs_file=CASE WHEN $4::text IS NULL THEN NULL ELSE mcp_wbs_file END WHERE '+where,[...args,label]);
+    const result=await db.query('UPDATE google_svn_binding SET mcp_review_label=$4,mcp_history=(mcp_history AND $4::text IS NOT NULL),mcp_wbs_file=CASE WHEN $4::text IS NULL THEN NULL ELSE mcp_wbs_file END WHERE '+where,[...args,label]);
     if(!result.rowCount)throw new HttpError(404,'연결을 확인하세요.');
+    res.json({enabled});
+  });
+  router.post('/google/:id/svn/:binding/history-access',async(req,res)=>{
+    const entry=await connection(actor(res),findId(req),undefined,'google');
+    const root=selectedRoot(entry,req.query.root).id;
+    const id=parse(z.uuid(),req.params.binding,'연결을 확인하세요.');
+    const enabled=parse(z.boolean(),req.body?.enabled,'이력 조회 권한을 확인하세요.');
+    const result=await db.query(
+      'UPDATE google_svn_binding SET mcp_history=$4 WHERE drive_id=$1 AND root_id=$2 AND id=$3 AND mcp_review_label IS NOT NULL',
+      [entry.id,root,id,enabled]);
+    if(!result.rowCount)throw new HttpError(404,'검토를 허용한 연결을 확인하세요.');
     res.json({enabled});
   });
   const review = googleSvnReview(db,async(account,drive,root,id)=>{
@@ -624,6 +638,22 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const browser=google.browser((await validDriveToken(entry)).access,AbortSignal.timeout(90000));
     return svn.compare({drive,account,root},browser,id,true);
   });
+  const recentHistory=createSvnHistory();
+  async function history(token:string,account:string,id:string){
+    const grant=await review.grant(token,id);
+    if(!grant?.history||grant.account!==account)return null;
+    const {row,password}=await personalSvnCredentials(settings,grant.svnId,account);
+    const url=directoryUrl(row.address,grant.directory);
+    const entries=await recentHistory(url,row.username,password);
+    const valid=async()=>{
+      const current=await review.grant(token,id);
+      if(!current?.history||current.account!==account||current.svnId!==grant.svnId||
+        current.root!==grant.root||current.directory!==grant.directory)return false;
+      const fresh=await personalSvnCredentials(settings,current.svnId,account);
+      return fresh.row.sealed_password===row.sealed_password && fresh.row.address===row.address;
+    };
+    return {entries,path:url.href,valid};
+  }
   // A review grant covers metadata only. Workbook access is per file and
   // can be revoked without a live Google session.
   async function workbookLink(drive:string,root:string,id:string){
@@ -1311,5 +1341,5 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     selectedRoot(await connection({id:account},drive,undefined,provider),root);
     return ids;
   }
-  return { callback, router, labelTrail, review:{...review,workbook,commits:proposals} };
+  return { callback, router, labelTrail, review:{...review,history,workbook,commits:proposals} };
 }

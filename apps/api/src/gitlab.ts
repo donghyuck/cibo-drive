@@ -243,6 +243,8 @@ function present(raw: unknown, kind: Query['kind']) {
     'ref',
     'created_at',
     'updated_at',
+    'closed_at',
+    'due_date',
     'committed_date',
     'source_branch',
     'target_branch',
@@ -526,7 +528,7 @@ export function gitlab(settings: Settings) {
       if(after.sealed_token!==c.sealed_token || after.project_id!==c.project_id) throw missing();
     }};
   }
-  async function read(u: Actor, raw: unknown, review = false) {
+  async function read(u: Actor, raw: unknown, review = false, recentIssues=false) {
     const q = parse(input, raw);
     const query = () =>
       db.query<Connection & { project_id: string; project_path: string }>(
@@ -540,6 +542,7 @@ export function gitlab(settings: Settings) {
     const [tail, params] = route(q);
     const res = await client(c)('projects/' + c.project_id + '/' + tail, {
       ...params,
+      ...(recentIssues&&q.kind==='issues'?{order_by:'updated_at',sort:'desc'}:{}),
       page: q.page ?? 1,
       per_page: perPage,
     });
