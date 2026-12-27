@@ -3,6 +3,8 @@ name: compare-mail-and-documents
 description: Compare requests, deadlines, or decisions in Naver or Bizbee email with requirements and evidence in team documents on Cibo Drive.
 ---
 
+WBS와 GitLab 이슈만 대조할 때는 `search_label_evidence`에 label과 weekly={mode:"wbs_gitlab",start,end}만 넣어 한 번 호출한다. 회사 메일, SVN 및 팀 파일은 조회하지 않는다. 이슈 번호별로 연결 근거와 미확인 범위를 구분한다.
+
 회사 메일을 포함한 프로젝트 전체 주간 점검을 요청하면 아래 개별 검색 규칙보다 먼저 `search_label_evidence`에 label과 weekly를 **한 번에** 전달한다. weekly에는 start, end와 함께 사용자가 알려준 사업명(projectName), 약칭 배열(abbreviations), 관련 키워드 배열(keywords)을 처음부터 넣는다. 모르는 값은 추측하지 않는다. 한국 시간 기준 시작일과 기준일을 YYYY-MM-DD로 지정한다. 이번 주는 월요일부터 오늘까지, 지난주는 월요일부터 일요일까지다. 최대 7일이며 사용자 지정 시트나 메일 연결이 있으면 weekly.sheet 또는 weekly.connectionId로 제한한다. 회사 메일이 요청되지 않았다면 weekly를 쓰지 않는다.
 
 주간 점검은 한 번의 결과로 답한다. weekly.coverage는 선택된 WBS 전체 일정 행을 대조한 집계이고 weekly.tasks는 우선순위별 예시다. 상위 공정을 포함한 행 수와 업무 수를 구분한다. 일부 출처의 limited, 미연결, 확인 필요 또는 예시 개수 때문에 같은 조회를 반복하거나 별도 메일 검색을 실행하지 않는다. 확인 가능한 근거와 범위만 간결히 제시한다. 안내·자동 알림과 실제 회신 요청은 구분한다. 아래 개별 출처 검색 규칙은 주간 점검 이외의 질문에만 적용한다.

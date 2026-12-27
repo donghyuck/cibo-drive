@@ -11,6 +11,7 @@ const clue = z
   .regex(/^[^\x00-\x1f\x7f]+$/);
 export const weeklyInput = z
   .object({
+    mode: z.literal('wbs_gitlab').optional().describe('Set wbs_gitlab for WBS and GitLab only. No team documents, mail or SVN.'),
     start: z.iso.date(),
     end: z.iso.date(),
     sheet: z.string().trim().min(1).max(100).optional(),

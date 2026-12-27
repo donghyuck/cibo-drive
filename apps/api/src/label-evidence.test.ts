@@ -781,3 +781,16 @@ test('weekly WBS reconciles beyond the display budget and does not report a link
   assert.deepEqual(report.possibleOmissions, []);
   assert.match(result.nextAction!, /answer_now/);
 });
+
+test('WBS and issue mapping reads only the two requested sources',async()=>{
+  const {adapters,run,starts}=fixture();
+  Object.assign(adapters.review,{
+    workbook:async()=>({id:'w',version:'5',path:'WBS.xlsx',valid:async()=>true,rows:weeklyRows}),
+    history:async()=>{starts.add('history');throw Error('unexpected history')},
+  });
+  const result=await run(schema.parse({label:'GOE',weekly:{...week,mode:'wbs_gitlab'}}));
+  assert.deepEqual(result.sources.map(s=>s.source),['wbs','gitlab']);
+  assert.deepEqual([...starts],['git']);
+  assert.equal(result.weekly?.coverage.analyzedRows,3);
+  assert.equal(result.notices?.length,0);
+});
