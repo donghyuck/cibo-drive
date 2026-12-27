@@ -76,3 +76,10 @@ test('a different report date is not sufficient even if all field values match',
  assert.ok(report('보고서_251118.pdf').gaps[0].reasons.includes('verify_date'));
  assert.equal(report('보고서_251219.pdf').action,'answer_now');
 });
+
+test('a condition without a supporting line cannot trigger answer_now',()=>{
+  const heading={...doc,conditionEvidence:[{fieldIndex:0,status:'unconfirmed'}]};
+  const plan=check({...target,documents:[heading]});
+  assert.equal(plan.action,'verify_gaps');
+  assert.ok(plan.gaps[0].reasons.includes('missing_fields'));
+});

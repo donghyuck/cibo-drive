@@ -11,6 +11,7 @@ type Target={
     fileId:string;revision:number;
     fieldCoverage:Array<{fieldIndex:number;resultIndex:number;excerpt:string;clipped:boolean;fieldLine?:string}>;
     unmatchedFieldIndexes:number[];
+    conditionEvidence?:Array<{fieldIndex:number;status:string}>;
   }>;
 };
 
@@ -48,7 +49,8 @@ export function comparisonAnswerPlan(
     const missingRequired=assessment.missing.some(group=>group.some(term=>requiredConcepts[index]?.includes(term)));
     if(weak.includes(index)||!assessment.sufficient||!concepts[index].length||missingRequired)
       reasons.push('partial_concepts');
-    if(!document || document.unmatchedFieldIndexes.some(applies)) reasons.push('missing_fields');
+    if(!document || document.unmatchedFieldIndexes.some(applies) ||
+       document.conditionEvidence?.some(c=>c.status==='unconfirmed' && applies(c.fieldIndex))) reasons.push('missing_fields');
     if(scopes[index]==='full')reasons.push('full_read_requested');
     const endIndex=target.results.findIndex(r=>same(r)&&r.verifiedEnd);
     if(scopes[index]==='end'){

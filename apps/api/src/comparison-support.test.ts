@@ -95,3 +95,47 @@ test('concurrent mail is classified without joining distinct turns or logging ra
   assert.equal(correlation('search_mail',token,{}).turn,undefined);
   assert.doesNotMatch(JSON.stringify(doc),/sensitive-token|first-turn/);
 });
+
+test('compound EPUB citations prefer the complete definition over a later partial passage in the same chapter',()=>{
+  const base={fileId:'book',revision:2,name:'Architecture.epub',path:[],storageId:1,registeredAt:'',start:76};
+  const passage=(segment:number,offset:number,text:string)=>({...base,segment,offset,text,
+    previewUrl:'https://example.test/?file=book&segment='+segment+'&offset='+offset+'&source=A%2FB'});
+  const fields=[
+    {label:'배포 독립성',aliases:['independent deployment']},
+    {label:'기능 응집도',aliases:['functional cohesion']},
+    {label:'외부 구현 정적 결합도',aliases:['external implementation static coupling']},
+  ];
+  const coupling='Low external implementation static coupling';
+  const complete=passage(102,1578,['Independent deployment is required','High functional cohesion',coupling].join('\n'));
+  const partial=passage(104,550,'Dynamic coupling concerns communication.\n'+coupling);
+  for(const hits of [[partial,complete],[complete,partial]]){
+    const evidence=describeComparisonEvidence(hits,fields).documents[0].conditionEvidence!;
+    assert.equal(evidence.length,3);
+    for(const item of evidence){
+      assert.equal(item.status,'candidate');
+      assert.equal(item.previewUrl,complete.previewUrl);
+      assert.equal(hits[item.resultIndex!],complete);
+      assert.ok(complete.text.includes(item.quote!));
+    }
+  }
+  const only=describeComparisonEvidence([partial],fields).documents[0].conditionEvidence!;
+  assert.deepEqual(only.map(e=>e.status),['unconfirmed','unconfirmed','candidate']);
+  assert.ok(only.slice(0,2).every(e=>!('previewUrl' in e)));
+  assert.equal(only[2].quote,coupling);
+});
+
+test('split conditions keep their own URLs, amounts and exceptions without borrowing other revisions or headings',()=>{
+  const base={fileId:'policy',name:'Rules.pdf',revision:2,path:[],storageId:1,registeredAt:'',start:1,segment:0,offset:0};
+  const hits=[
+    {...base,text:'검수 기한은 납품 후 10일 이내 (공휴일 제외)',previewUrl:'deadline'},
+    {...base,text:'지체 배상금은 하루 0.1%\n상한액:\n면제 사유?',previewUrl:'penalty'},
+    {...base,revision:1,text:'상한액 5%',previewUrl:'old'},
+    {...base,fileId:'other',text:'면제 사유는 천재지변',previewUrl:'other'},
+  ];
+  const fields=['검수 기한','지체 배상금','상한액','면제 사유'].map(label=>({label,aliases:[]}));
+  const doc=describeComparisonEvidence(hits,fields).documents[0];
+  assert.deepEqual(doc.conditionEvidence!.map(e=>e.previewUrl),['deadline','penalty',undefined,undefined]);
+  assert.equal(doc.conditionEvidence![0].quote,hits[0].text);
+  assert.equal(doc.conditionEvidence![1].quote,'지체 배상금은 하루 0.1%');
+  assert.equal(describeComparisonEvidence(hits,fields.slice(0,1)).documents[0].conditionEvidence,undefined);
+});
