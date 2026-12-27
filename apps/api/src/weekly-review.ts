@@ -3,12 +3,31 @@ import type { personalMail } from './personal-mail.js';
 import type { wbsTasks } from './wbs.js';
 import { reconcileWbs } from './wbs.js';
 
+const clue = z
+  .string()
+  .trim()
+  .min(2)
+  .max(80)
+  .regex(/^[^\x00-\x1f\x7f]+$/);
 export const weeklyInput = z
   .object({
     start: z.iso.date(),
     end: z.iso.date(),
     sheet: z.string().trim().min(1).max(100).optional(),
     connectionId: z.uuid().optional(),
+    projectName: clue
+      .optional()
+      .describe('Full project name supplied by the user'),
+    abbreviations: z
+      .array(clue)
+      .max(3)
+      .optional()
+      .describe('Known project abbreviations, never guess'),
+    keywords: z
+      .array(clue)
+      .max(4)
+      .optional()
+      .describe('Distinctive project topic phrases, not generic requests'),
   })
   .strict()
   .refine(
@@ -85,41 +104,59 @@ export async function weeklyMail(
   const since = new Date(Date.parse(week.start) - 86400000)
     .toISOString()
     .slice(0, 10);
-  const found = new Map<
-    number,
-    Parameters<Mail['read']>[1] & { subject: string }
-  >();
-  let limited = names.length > 3;
-  for (const query of names.slice(0, 3)) {
-    const page = await mail.search(
-      owner,
-      { connectionId, folder: 'INBOX', query, since, limit: 30 },
-      true,
-    );
-    limited ||= page.totalMatches > 30;
-    for (const msg of page.messages) {
-      if (!within(week, msg.date) || !subjectMatch(msg.subject, names))
-        continue;
-      found.set(msg.uid, {
-        connectionId,
-        folder: 'INBOX',
-        uid: msg.uid,
-        uidValidity: page.uidValidity,
-        messageRef: msg.messageRef,
-        subject: msg.subject,
-      });
-    }
-  }
+  const anchors = [
+    ...new Set([
+      ...names,
+      ...(week.projectName ? [week.projectName] : []),
+      ...(week.abbreviations ?? []),
+    ]),
+  ];
+  const keywords = [...new Set(week.keywords ?? [])];
+  const queries = [
+    ...new Set([
+      names[0],
+      week.projectName,
+      ...(week.abbreviations ?? []),
+      ...keywords,
+      ...names.slice(1),
+    ]),
+  ].filter((s): s is string => !!s);
+  // Search TEXT in one mailbox session. A broad keyword hit alone cannot establish scope.
+  const before = new Date(Date.parse(week.end) + 2 * 86400000)
+    .toISOString()
+    .slice(0, 10);
+  const page = await mail.search(
+    owner,
+    { connectionId, folder: 'INBOX', since, limit: 50 },
+    true,
+    { queries: queries.slice(0, 12), before },
+  );
+  let limited = queries.length > 12 || page.totalMatches > 50;
+  const found = new Map(
+    page.messages.filter((m) => within(week, m.date)).map((m) => [m.uid, m]),
+  );
   const selected = [...found.values()]
-    .sort((a, b) => b.uid - a.uid)
-    .slice(0, 6);
+    .sort(
+      (a, b) =>
+        Number(subjectMatch(b.subject, anchors)) -
+          Number(subjectMatch(a.subject, anchors)) || b.uid - a.uid,
+    )
+    .slice(0, 12);
   const requests = [];
-  for (const { subject, ...ref } of selected) {
+  for (const { subject, uid, messageRef } of selected) {
+    const ref = {
+      connectionId,
+      folder: 'INBOX',
+      uid,
+      uidValidity: page.uidValidity,
+      messageRef,
+    };
     const r = await mail.read(owner, ref, true);
-    if (subject !== r.subject || !within(week, r.date))
-      throw Error('changed message');
-    const text = r.text.slice(0, 1600);
-    limited ||= r.truncated || r.text.length > text.length;
+    if (subject !== r.subject || !within(week, r.date)) {
+      limited = true;
+      continue;
+    }
+    const text = r.text;
     const recipients = (r.replyTo?.length ? r.replyTo : r.from).flatMap((a) =>
       a ? [a.toLowerCase()] : [],
     );
@@ -127,16 +164,38 @@ export async function weeklyMail(
     const current = text.split(
       /^(?:>|-{2,}\s*(?:Original Message|Forwarded message)|On .+wrote:|보낸 사람:)/im,
     )[0];
+    const inSubject = subjectMatch(subject, anchors);
+    const inBody = subjectMatch(current, anchors);
+    const topics = keywords.filter((k) =>
+      (subject + ' ' + current)
+        .normalize('NFC')
+        .toLowerCase()
+        .includes(k.normalize('NFC').toLowerCase()),
+    );
+    if (!inSubject && !inBody) {
+      limited ||= !!r.truncated;
+      continue;
+    }
+    limited ||= !!r.truncated || current.length > 1600;
     const request =
       /요청|부탁|회신\s*(?:바랍|주세|해)|해\s*주세|please|could you|request|[?？]/i.test(
         (/^\s*(re|fw|fwd|답장|전달)\s*:/i.test(subject) ? '' : subject) +
           ' ' +
-          current,
+          current.replace(/https?:\/\/\S+/gi, ''),
       );
+    const position = inSubject
+      ? 0
+      : Math.max(
+          0,
+          ...anchors.map((a) => current.toLowerCase().indexOf(a.toLowerCase())),
+        );
+    const start = Math.max(0, position - 480);
     requests.push({
+      matchedBy: inSubject ? 'subject' : 'body',
+      topics,
       ref,
       subject,
-      text: current.trim(),
+      text: current.slice(start, start + 1600).trim(),
       date,
       request,
       header: { recipients, messageId: r.messageId, date },
@@ -156,25 +215,29 @@ export async function weeklyMail(
     } catch {
       limited = true;
     }
-  const items = requests.map(({ ref, subject, text, date, request }) => {
-    const reply = request
-      ? (replies.shift() ?? { status: 'unconfirmed' as const })
-      : undefined;
-    return {
-      id: [connectionId, 'INBOX', ref.uidValidity, ref.uid].join('/'),
-      citation: [
-        'bizbee',
-        'INBOX',
-        date,
-        subject,
-        'UID ' + ref.uid,
-        'UIDVALIDITY ' + ref.uidValidity,
-      ].join(' · '),
-      text: subject + '\n' + text,
-      request,
-      reply,
-    };
-  });
+  const items = requests.map(
+    ({ ref, subject, text, date, request, matchedBy, topics }) => {
+      const reply = request
+        ? (replies.shift() ?? { status: 'unconfirmed' as const })
+        : undefined;
+      return {
+        matchedBy,
+        topics,
+        id: [connectionId, 'INBOX', ref.uidValidity, ref.uid].join('/'),
+        citation: [
+          'bizbee',
+          'INBOX',
+          date,
+          subject,
+          'UID ' + ref.uid,
+          'UIDVALIDITY ' + ref.uidValidity,
+        ].join(' · '),
+        text: subject + '\n' + text,
+        request,
+        reply,
+      };
+    },
+  );
   return {
     items,
     limited:
@@ -206,7 +269,7 @@ export function weeklyReport(week: Week, plans: Plan[], sources: Source[]) {
       (s.source === 'mail' && s.scope === 'keyword_only'),
   );
   const comparison = reconcileWbs(plans, scoped, [], true);
-  const tasks = plans.map(({ task: t, citation }, i) => ({
+  const all = plans.map(({ task: t, citation }, i) => ({
     id: t.id,
     name: t.name,
     owner: t.owner,
@@ -220,13 +283,15 @@ export function weeklyReport(week: Week, plans: Plan[], sources: Source[]) {
     completedThisWeek: within(week, t.done),
     dueThisWeek: within(week, t.due),
     citation,
+    sheet: t.sheet,
+    row: t.row,
     cells: t.cells,
     links: comparison.rows[i].links,
   }));
   const requests = scoped
     .filter((s) => s.source === 'mail')
     .flatMap((s) => s.items.filter((x) => x.request));
-  const linked = new Set(tasks.flatMap((t) => t.links.map((l) => l.reference)));
+  const linked = new Set(all.flatMap((t) => t.links.map((l) => l.reference)));
   const hasWbs =
     plans.length > 0 &&
     scoped.some((s) => s.source === 'wbs') &&
@@ -240,10 +305,48 @@ export function weeklyReport(week: Week, plans: Plan[], sources: Source[]) {
       )
       .map((x) => x.citation),
   );
+  // Compare every recognized schedule row before bounding the display payload.
+  // Give linked rows, this week's milestones and real delays independent slots.
+  const delayed = all.filter((t) => t.status === 'past_due_incomplete');
+  const needs = all.filter((t) => t.status === 'past_due_needs_confirmation');
+  const due = all.filter((t) => t.dueThisWeek);
+  const done = all.filter((t) => t.completedThisWeek);
+  const linkedRows = all.filter((t) => t.links.length);
+  const prioritized = [delayed, due, done, linkedRows, needs, all];
+  const selected = new Set<(typeof all)[number]>();
+  for (let i = 0; i < all.length && selected.size < 24; i++) {
+    for (const list of prioritized)
+      if (list[i] && selected.size < 24) selected.add(list[i]);
+  }
+  const tasks = [...selected];
+  const coverage = {
+    analyzedRows: all.length,
+    detailRows: tasks.length,
+    allLinkedWorkbooksRead: hasWbs,
+    completedThisWeek: done.length,
+    dueThisWeek: due.length,
+    delayed: delayed.length,
+    needsProgressCheck: needs.length,
+    linkedRows: linkedRows.length,
+    missingOwner: all.filter((t) => !t.owner).length,
+    missingDue: all.filter((t) => !t.due).length,
+    missingProgress: all.filter((t) => t.actual === null).length,
+    sheets: [...new Set(all.map((t) => t.sheet))].map((sheet) => {
+      const rows = all.filter((t) => t.sheet === sheet).map((t) => t.row);
+      return {
+        sheet,
+        count: rows.length,
+        first: Math.min(...rows),
+        last: Math.max(...rows),
+      };
+    }),
+    note: 'Counts include parent rows. Use these totals, not the selected examples. A blank actual is not a confirmed delay.',
+  };
   return {
     start: week.start,
     end: week.end,
     timeZone: 'Asia/Seoul',
+    coverage,
     tasks,
     completedThisWeek: tasks
       .filter((t) => t.completedThisWeek)
@@ -271,6 +374,6 @@ export function weeklyReport(week: Week, plans: Plan[], sources: Source[]) {
       sent: r.reply?.citation,
     })),
     partial: comparison.partial,
-    rule: 'WBS is a current snapshot, not a historical percentage. A commit or issue closure alone does not prove completion. Mail subject matches are leads only. No direct reply found is not proof of no response. Verify possible omissions against the returned rows and cite sources.',
+    rule: 'WBS is a current snapshot, not a historical percentage. A commit or issue closure alone does not prove completion. Mail subject and body matches are leads only. No direct reply found is not proof of no response. Verify possible omissions against the returned rows and cite sources.',
   };
 }

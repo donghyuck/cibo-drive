@@ -407,10 +407,12 @@ export function personalMail(settings: Settings) {
     owner: string,
     args: z.infer<typeof mailSearch>,
     mcp = false,
+    weekly?: {queries:string[];before:string},
   ) =>
     mailbox(owner, args, mcp, async (client, uidValidity) => {
       const criteria: SearchObject = {
-        ...(args.query && { text: args.query }),
+        ...(weekly ? {before:weekly.before,...(weekly.queries.length===1
+          ? {text:weekly.queries[0]} : {or:weekly.queries.map(text=>({text}))})} : args.query && { text: args.query }),
         ...(args.sender && { from: args.sender }),
         ...(args.since && { since: args.since }),
         ...(args.unreadOnly && { seen: false }),

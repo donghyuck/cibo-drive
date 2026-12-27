@@ -279,18 +279,7 @@ export async function labelEvidence(
             wbs.sheet,
             !!week,
           );
-          if (week) {
-            const priority = (t: (typeof matches)[number]) =>
-              t.status.startsWith('past_due')
-                ? 0
-                : within(week, t.done) || within(week, t.due)
-                  ? 1
-                  : t.start && t.start <= week.end && !t.done
-                    ? 2
-                    : 3;
-            matches.sort((a, b) => priority(a) - priority(b));
-          }
-          const rows = matches.slice(0, 12).map((task) => ({
+          const rows = (week ? matches : matches.slice(0, 12)).map((task) => ({
             task,
             citation:
               file.path +
@@ -305,13 +294,33 @@ export async function labelEvidence(
           }));
           schedule.push(...rows);
           return {
-            items: rows.map(({ task, citation }) => ({
-              id: file.id,
-              citation,
-              text: JSON.stringify(task),
-            })),
+            items: week
+              ? rows.length
+                ? [
+                    {
+                      id: file.id,
+                      citation:
+                        file.path +
+                        ' · v' +
+                        file.version +
+                        ' · https://drive.google.com/open?id=' +
+                        file.id,
+                      text: JSON.stringify({
+                        analyzedRows: rows.length,
+                        detail: 'weekly.tasks',
+                        totals: 'weekly.coverage',
+                      }),
+                    },
+                  ]
+                : []
+              : rows.map(({ task, citation }) => ({
+                  id: file.id,
+                  citation,
+                  text: JSON.stringify(task),
+                })),
             limited:
-              links.length < ctx.googleSvn!.length || matches.length > 12,
+              links.length < ctx.googleSvn!.length ||
+              (!week && matches.length > 12),
           };
         },
       });
@@ -542,29 +551,27 @@ export async function labelEvidence(
                 hits.some(
                   (r) => r.truncated || String(r.text ?? '').length > 700,
                 ),
-              items: hits
-                .slice(0, 10)
-                .map((r) => ({
-                  id: p.bindingId + '/' + r.iid,
-                  citation: p.origin + '/' + p.path + '/-/issues/' + r.iid,
-                  issue: {
-                    state: String(r.state),
-                    due: typeof r.due_date === 'string' ? r.due_date : null,
-                    overdue:
-                      r.state === 'opened' &&
-                      typeof r.due_date === 'string' &&
-                      r.due_date < week.end,
-                  },
-                  text: JSON.stringify({
-                    title: r.title,
-                    state: r.state,
-                    created: r.created_at,
-                    updated: r.updated_at,
-                    closed: r.closed_at,
-                    due: r.due_date,
-                    description: String(r.text ?? '').slice(0, 700),
-                  }),
-                })),
+              items: hits.slice(0, 10).map((r) => ({
+                id: p.bindingId + '/' + r.iid,
+                citation: p.origin + '/' + p.path + '/-/issues/' + r.iid,
+                issue: {
+                  state: String(r.state),
+                  due: typeof r.due_date === 'string' ? r.due_date : null,
+                  overdue:
+                    r.state === 'opened' &&
+                    typeof r.due_date === 'string' &&
+                    r.due_date < week.end,
+                },
+                text: JSON.stringify({
+                  title: r.title,
+                  state: r.state,
+                  created: r.created_at,
+                  updated: r.updated_at,
+                  closed: r.closed_at,
+                  due: r.due_date,
+                  description: String(r.text ?? '').slice(0, 700),
+                }),
+              })),
             };
           }
           const rows = focused
@@ -746,8 +753,17 @@ export async function labelEvidence(
     )
       throw new Error('team changed');
   }
+  const report = week ? weeklyReport(week, schedule, sources) : undefined;
   const trace = mcpTrace.getStore();
   if (trace) {
+    if (report)
+      trace.weeklyCoverage = {
+        rows: report.coverage.analyzedRows,
+        examples: report.tasks.length,
+        delayed: report.coverage.delayed,
+        check: report.coverage.needsProgressCheck,
+        requests: report.replies.length,
+      };
     recordMcpEvidence(teamHits);
     trace.labelSources = sources.map(
       ({ source, scope, status, ms, limited, items }) => ({
@@ -767,7 +783,11 @@ export async function labelEvidence(
   }
   return {
     label: label.name,
-    ...(week && { weekly: weeklyReport(week, schedule, sources) }),
+    ...(report && {
+      weekly: report,
+      nextAction:
+        'answer_now: Use the full weekly.coverage totals and cite the selected task cells. Do not repeat this call to expand rows or recheck missing links, mail, counts or limitations. Report gaps as unconfirmed.',
+    }),
     ...(!week &&
       wbs && {
         asOf: wbs.asOf,
@@ -790,7 +810,7 @@ export async function labelEvidence(
                 : 'check_plugin_grant_and_label',
       })),
     answerFormat: week
-      ? 'Group by weekly progress, delayed or missing work, and pending replies. Cite every statement using exact references and WBS cells. Distinguish evidence from leads. Do not infer a weekly change from a current percentage. Report unconfirmed and limited sources.'
+      ? 'Answer now in up to 10 short rows. Group by weekly progress, delayed or missing work, and pending replies. Cite aggregate totals from coverage, not the number of detail rows. Cite every statement using exact references and WBS cells. Distinguish evidence from leads. Do not infer a weekly change from a current percentage. Report unconfirmed and limited sources.'
       : wbs
         ? 'Answer immediately in at most 5 short lines when requested evidence is present. Cite the workbook and common column letters once. Do not repeat the mail lookup for a date or a reply already in the supplied thread. Use one short row per task (sheet/row, dates, role, planned vs reported rate, risk), then one line for issue numbers and one for dated mail. Cite shared column letters once. No duplicate references. A possible omission is not a reason to repeat searches.'
         : 'Use one short line per requested source with fact, exact reference and pending check. No preamble, duplicate summary or separate reference list. State missing links once. Do not broaden scope.',
@@ -801,7 +821,7 @@ export async function labelEvidence(
     gitlabBindings: gl ? projects.length : undefined,
     bindingLimit: 3,
     scopeNote: week
-      ? 'Team documents and WBS are reference snapshots. SVN covers the latest 20 log entries per granted path. GitLab uses the first page ordered by last update. Only current issue states are available. Company INBOX matches label keywords in subjects, not a label binding. Sent checks cover direct replies only.'
+      ? 'Team documents and WBS are reference snapshots. SVN covers the latest 20 log entries per granted path. GitLab uses the first page ordered by last update. Only current issue states are available. Company INBOX searches subjects and current body text for project anchors, not a label binding. Sent checks cover direct replies only.'
       : 'Mail is an INBOX keyword match only. Google/SVN shows changed paths only. GitLab checks the latest page. No match is not proof of absence.',
   };
 }

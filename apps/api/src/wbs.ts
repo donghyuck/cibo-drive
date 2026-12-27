@@ -190,16 +190,15 @@ export function reconcileWbs(
     (s) => s.source === 'gitlab' || s.source === 'mail' || (weekly && ['team','svn'].includes(s.source)),
   );
   const requests = external.flatMap((s) =>
-    s.items.map((item) => ({ source: s.source, item })),
+    s.items.map((item) => ({ source: s.source, item,
+      body: normalize(item.text + ' ' + (s.source === 'mail' ? item.citation : '')),
+    })),
   );
   const matched = new Set<string>();
   const rows = tasks.map(({ task, citation }) => {
-    const links = requests.flatMap(({ source, item }) => {
-      const body = normalize(
-        item.text + ' ' + (source === 'mail' ? item.citation : ''),
-      );
-      const exact =
-        normalize(task.name).length >= 4 && body.includes(normalize(task.name));
+    const title = normalize(task.name);
+    const links = requests.flatMap(({ source, item, body }) => {
+      const exact = title.length >= 4 && body.includes(title);
       const code =
         task.id &&
         /^[a-zA-Z0-9._-]{1,40}$/.test(task.id) &&

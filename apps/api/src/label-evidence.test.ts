@@ -657,3 +657,119 @@ test('sent mail requires a direct matching parent, recipient, account and date; 
   client.list = async () => [];
   assert.equal((await check()).status, 'unconfirmed');
 });
+
+test('weekly mail uses a single text search, verifies the current body and excludes keyword-only and quoted matches', async () => {
+  const { adapters, run } = fixture();
+  const date = '2026-12-23T00:00:00Z';
+  const samples = [
+    ['자동 알림', '사업명 - [교육청 지방공무원 역량진단 구축] 검토 완료'],
+    ['[EDU] 확인', '일정 회신 부탁합니다.'],
+    ['다른 사업', '타 기관 역량진단 요청 unrelated-secret'],
+    ['이전 공지', '안녕하세요\n> 교육청 이전 요청 quoted-secret'],
+    ['공지', '[Project Atlas] 결과 요청'],
+  ];
+  let searches = 0,
+    replyChecks = 0;
+  Object.assign(adapters.mail, {
+    search: async (
+      _o: string,
+      _args: unknown,
+      _mcp: boolean,
+      opts: { queries: string[] },
+    ) => {
+      searches++;
+      assert.deepEqual(
+        new Set(opts.queries),
+        new Set(['교육청', 'GOE', 'EDU', '역량진단', 'Project Atlas']),
+      );
+      return {
+        uidValidity: '2',
+        totalMatches: samples.length,
+        messages: samples.map(([subject], uid) => ({ uid, subject, date })),
+      };
+    },
+    read: async (_o: string, { uid }: { uid: number }) => ({
+      subject: samples[uid][0],
+      text: samples[uid][1],
+      date,
+      from: [],
+    }),
+    replies: async (
+      _o: string,
+      _id: string,
+      _address: string,
+      requests: unknown[],
+    ) => {
+      replyChecks = requests.length;
+      return requests.map(() => ({ status: 'unconfirmed' }));
+    },
+  });
+  const result = await run(
+    schema.parse({
+      label: 'GOE',
+      weekly: {
+        ...week,
+        projectName: 'Project Atlas',
+        abbreviations: ['EDU'],
+        keywords: ['역량진단'],
+      },
+    }),
+  );
+  const mail = result.sources.find((s) => s.source === 'mail')!;
+  assert.equal(searches, 1);
+  assert.equal(mail.items.length, 3);
+  assert.equal(replyChecks, 2);
+  assert.equal(
+    mail.items.find((m) => m.text.includes('자동 알림'))?.request,
+    false,
+  );
+  assert.doesNotMatch(JSON.stringify(result), /unrelated-secret|quoted-secret/);
+});
+
+test('weekly WBS reconciles beyond the display budget and does not report a linked final row as omitted', async () => {
+  const { adapters, run } = fixture();
+  const rows = [
+    weeklyRows[0],
+    ...Array.from({ length: 70 }, (_, i) => ({
+      sheet: '일정',
+      epoch: false,
+      row: i + 2,
+      cells: {
+        A: String(i + 1),
+        B: '업무 ' + (i + 1),
+        C: i === 69 ? '2026-12-22' : '2026-12-01',
+        D: i === 69 ? '45%' : '',
+        E: '담당자',
+      },
+    })),
+  ];
+  Object.assign(adapters.review, {
+    workbook: async () => ({
+      id: 'file',
+      path: 'WBS.xlsx',
+      version: '1',
+      valid: async () => true,
+      rows,
+    }),
+    history: async () => null,
+  });
+  adapters.git.read = async () =>
+    ({
+      items: [
+        { iid: 1, title: 'WBS 70', updated_at: '2026-12-23', state: 'opened' },
+      ],
+    }) as any;
+  const result = await run(schema.parse({ label: 'GOE', weekly: week }));
+  const report = result.weekly!;
+  assert.equal(report.coverage.analyzedRows, 70);
+  assert.equal(report.coverage.detailRows, 24);
+  assert.equal(report.coverage.needsProgressCheck, 69);
+  assert.equal(report.coverage.delayed, 1);
+  assert.equal(report.coverage.linkedRows, 1);
+  assert.equal(
+    report.tasks.find((t) => t.id === '70')?.cells.progress,
+    '일정!D71',
+  );
+  assert.deepEqual(report.possibleOmissions, []);
+  assert.match(result.nextAction!, /answer_now/);
+});
