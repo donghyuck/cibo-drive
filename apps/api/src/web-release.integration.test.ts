@@ -86,11 +86,15 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   const memory=async(label:string)=>{
     const data=await docker('exec',id,'cat','/sys/fs/cgroup/memory.stat','/sys/fs/cgroup/memory.events');
     const metrics=Object.fromEntries(data.split('\n').filter(line=>/^(anon|file|oom|oom_kill|max) /.test(line)).map(line=>line.split(' ')));
-    t.diagnostic(JSON.stringify({label,...metrics}));
+    const peak=Number(await docker('exec',id,'cat','/sys/fs/cgroup/memory.peak'));
+    t.diagnostic(JSON.stringify({label,...metrics,peak}));
     assert.equal(metrics.oom,'0');
     assert.equal(metrics.oom_kill,'0');
+    return Number(metrics.max);
   };
-  await memory('baseline');
+  // Match the file cache already charged to the live 64 MiB container before deployment.
+  await docker('exec',id,'dd','if=/dev/zero','of=/tmp/warm-cache','bs=1M','count=24');
+  const initialMax=await memory('baseline');
   const failures:string[]=[];
   let count=0;
   const monitor=(async()=>{
@@ -115,6 +119,14 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   };
   const baseline=await get('/');
   const chunk=await get(stale);
+  // A rejected config must leave both the running and on-disk configuration intact.
+  const badScript=join(dir,'web-release.py');
+  await cp('deploy/web-release.py',badScript);
+  await writeFile(join(dir,'Caddyfile'),'invalid {\n');
+  const installed=await docker('exec',id,'cat','/etc/caddy/Caddyfile');
+  await assert.rejects(cmd('python3',[badScript,'--origin',origin,'--container',id,'--bootstrap','--site',site]),/wget/);
+  assert.equal(await docker('exec',id,'cat','/etc/caddy/Caddyfile'),installed);
+  assert.equal(await get('/'),baseline);
   await release('--bootstrap','--site',site);
   await checkChallenge('after-switch');
   await memory('deployed');
@@ -145,11 +157,20 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   assert.equal(await get('/'),html);
   await release('--rollback');
   assert.equal(await get('/'),baseline);
+  await release('--site',site);
+  assert.equal(await get('/'),html);
+  await memory('regular');
+  await release('--rollback');
+  assert.equal(await get('/'),baseline);
   await rm(join(site,fresh));
   await assert.rejects(release('--site',site),/No such file/);
   assert.equal(await get('/'),baseline);
   assert.equal(await cookies(),original);
   assert.equal(await docker('inspect','-f','{{.State.StartedAt}}',id),previous);
+  const finalMax=await memory('final');
+  // Emulated Caddy includes translation memory. Enforce the cache budget on native runs.
+  const arch=await docker('image','inspect','-f','{{.Architecture}}',image);
+  if(arch===(process.arch==='x64'?'amd64':process.arch))assert.equal(finalMax,initialMax);
   running=false;await monitor;
   t.diagnostic(JSON.stringify({requests:count*2,failures:failures.length,peak:await docker('exec',id,'cat','/sys/fs/cgroup/memory.peak')}));
   assert.ok(count>10);assert.deepEqual(failures,[]);
