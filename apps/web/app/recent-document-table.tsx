@@ -12,8 +12,8 @@ import {sourceUrl} from '../design-preview/locations';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const recentFilesUrl=(ids:string)=>'recent-files?'+new URLSearchParams({ids});
 
-function RecentRow({item,preview,state,checked,onOpen,onSampleOpen,opening}:{
-  item:RecentDocument;preview:boolean;state?:RecentFileState;checked:boolean;
+function RecentRow({item,grid,preview,state,checked,onOpen,onSampleOpen,opening}:{
+  item:RecentDocument;grid:boolean;preview:boolean;state?:RecentFileState;checked:boolean;
   onOpen:(id:string, trigger:HTMLButtonElement|null)=>void;onSampleOpen?:(id:string)=>void;opening:boolean;
 }){
   const {language,text:localize}=useUiLocale();
@@ -24,24 +24,33 @@ function RecentRow({item,preview,state,checked,onOpen,onSampleOpen,opening}:{
   const date=info?.registered_at ?? item.registered_at;
   const path=(info?.location ?? item.path).join(' / ');
   const format=name.includes('.')?name.split('.').pop()?.toUpperCase():'—';
-  const body=<span className="file-table-name">
-    <span className="file-table-thumb" aria-hidden="true">
-      <DocumentArt name={name} src={info?.hasThumbnail ? '/api/files/'+encodeURIComponent(item.id)+'/thumbnail' : undefined}/>
+  const body=<>
+    <span className={grid?'file-icon':'file-table-thumb'} aria-hidden="true">
+      <DocumentArt name={name} className={grid?'art-thumbnail':undefined}
+        src={info?.hasThumbnail ? '/api/files/'+encodeURIComponent(item.id)+'/thumbnail' : undefined}/>
     </span>
-    <span className="file-table-label"><span className="file-table-title">{name}</span>
+    <span className={grid?'filename':'file-table-label'}>
+      <span className="file-table-title" title={name}>{name}</span>
       <small className={state?.status==='deleted'?'recent-deleted':undefined}>{status?localize(status):path}</small>
     </span>
-  </span>;
+  </>;
+  const content=grid?body:<span className="file-table-name">{body}</span>;
+  const registered=date ? <time dateTime={date}>{new Date(date).toLocaleDateString(language)}</time>:'—';
+  const size=fileSize(info?.size ?? item.size ?? null);
   const action=info && !opening ? ()=>onOpen(item.id,button.current) : undefined;
+  const entry=preview
+    ? <a href={sourceUrl(item.id)} target="_blank" rel="noopener" onClick={()=>onSampleOpen?.(item.id)}>{content}</a>
+    : info ? <button type="button" ref={button} className="recent-document-open" disabled={opening} onClick={event=>{
+        event.stopPropagation();
+        action?.();
+      }}>{content}</button> : grid ? <div>{content}</div> : content;
+  if(grid)return <li className="file-grid-card">
+    {entry}
+    <footer className="file-grid-footer"><span>{registered}</span><span>{size}</span><span>{format}</span></footer>
+  </li>;
   return <tr data-recent-open={action ? true : undefined} onClick={action}>
-    <td className="file-table-entry">{preview
-      ? <a href={sourceUrl(item.id)} target="_blank" rel="noopener" onClick={()=>onSampleOpen?.(item.id)}>{body}</a>
-      : info ? <button type="button" ref={button} className="recent-document-open" disabled={opening} onClick={event=>{
-          event.stopPropagation();
-          action?.();
-        }}>{body}</button> : body}</td>
-    <td>{date ? <time dateTime={date}>{new Date(date).toLocaleDateString(language)}</time>:'—'}</td>
-    <td>{fileSize(info?.size ?? item.size ?? null)}</td><td>{format}</td>
+    <td className="file-table-entry">{entry}</td>
+    <td>{registered}</td><td>{size}</td><td>{format}</td>
   </tr>;
 }
 
@@ -93,14 +102,17 @@ export function RecentDocumentTable({items,preview=false,onSampleOpen,onOpen}:{i
   const listing=usePage(items,ids);
   const view=useListLayout('cibo.recent.layout');
   if(!items.length)return <p className="empty-state"><LocalizedUiText id="ui.no-recently-opened-documents"/></p>;
+  const grid=view.layout==='grid';
+  const entries=listing.items.map(item=><RecentRow key={item.id} grid={grid} item={item} preview={preview}
+        state={files.find(file=>file.id===item.id)} checked={checked||!uuid.test(item.id)}
+        onOpen={open} onSampleOpen={onSampleOpen} opening={opening}/>);
   return <div className="workspace recent-document-list" data-team-documents="true">
     <FileLayoutSwitch {...view}/>
-    <div className="file-table-scroll" data-collection={view.layout}><table className="file-table" aria-label={localizedUi("ui.recent-documents")}>
+    {grid ? <ul className="items grid" data-collection="grid" aria-label={localizedUi("ui.recent-documents")}>{entries}</ul>
+    : <div className="file-table-scroll" data-collection={view.layout}><table className="file-table" aria-label={localizedUi("ui.recent-documents")}>
       <colgroup><col/><col className="recent-date"/><col className="recent-size"/><col className="recent-format"/></colgroup>
       <thead><tr>{[localizedUi("ui.name"),localizedUi("ui.added"),localizedUi("ui.size"),localizedUi("ui.format")].map(title=><th key={title} scope="col">{title}</th>)}</tr></thead>
-      <tbody>{listing.items.map(item=><RecentRow key={item.id} item={item} preview={preview}
-        state={files.find(file=>file.id===item.id)} checked={checked||!uuid.test(item.id)}
-        onOpen={open} onSampleOpen={onSampleOpen} opening={opening}/>)}</tbody>
-    </table></div>{listing.controls}
+      <tbody>{entries}</tbody>
+    </table></div>}{listing.controls}
   </div>;
 }

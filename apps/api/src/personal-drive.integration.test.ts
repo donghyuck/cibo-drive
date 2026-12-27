@@ -545,6 +545,10 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal(await nameButton.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
   const personalSearch = page.getByRole('searchbox',{name:'파일 이름 검색',exact:true});
   await personalSearch.fill('uploaded');
+  assert.ok(await personalSearch.evaluate(input=>{
+    const box=input.parentElement!.getBoundingClientRect(),rect=input.getBoundingClientRect();
+    return rect.top>box.top && rect.bottom<box.bottom && getComputedStyle(input).borderTopWidth==='0px';
+  }));
   assert.equal(await page.getByRole('button',{name:'budget-personal.txt',exact:true}).count(),0);
   await page.getByRole('button',{name:'uploaded.txt',exact:true}).click();
   await page.getByRole('button',{name:'최근 열어본 파일',exact:true}).click();
