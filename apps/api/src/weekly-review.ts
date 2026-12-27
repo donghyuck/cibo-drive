@@ -258,6 +258,7 @@ type Source = {
     citation: string;
     text: string;
     issue?: { overdue: boolean };
+    signals?: import('./issue-mapping.js').IssueSignals;
     request?: boolean;
     reply?: { status: string; citation?: string };
   }>;
@@ -271,6 +272,8 @@ export function weeklyReport(week: Week, plans: Plan[], sources: Source[]) {
   const comparison = reconcileWbs(plans, scoped, [], true);
   const all = plans.map(({ task: t, citation }, i) => ({
     id: t.id,
+    parent: t.parent,
+    isParent: t.isParent,
     name: t.name,
     owner: t.owner,
     start: t.start,
@@ -292,6 +295,56 @@ export function weeklyReport(week: Week, plans: Plan[], sources: Source[]) {
     .filter((s) => s.source === 'mail')
     .flatMap((s) => s.items.filter((x) => x.request));
   const linked = new Set(all.flatMap((t) => t.links.map((l) => l.reference)));
+  const issueMatches = scoped
+    .filter((s) => s.source === 'gitlab')
+    .flatMap((s) =>
+      s.items.map((issue) => {
+        const candidates = all.flatMap((t) =>
+          t.links
+            .filter(
+              (l) => l.source === 'gitlab' && l.reference === issue.citation,
+            )
+            .map((l) => ({
+              wbs: t.id,
+              sheet: t.sheet,
+              row: t.row,
+              parent: t.parent?.id,
+              match: l.match,
+              reasons: l.overlap,
+              citation: t.citation,
+            })),
+        );
+        const priority = [
+          'wbs_id',
+          'identifier',
+          'title',
+          'screen',
+          'feature',
+          'scope',
+        ];
+        const best = priority.find((kind) =>
+          candidates.some((c) => c.match === kind),
+        );
+        const chosen = candidates.filter((c) => c.match === best);
+        return {
+          reference: issue.citation,
+          ids: issue.signals?.ids.slice(0, 10),
+          confidence: !best
+            ? 'unmapped'
+            : chosen.length > 1
+              ? 'ambiguous'
+              : best === 'screen'
+                ? 'screen_match'
+                : best === 'feature'
+                  ? 'similar_function'
+                  : best === 'scope'
+                    ? 'broader_scope'
+                    : 'direct',
+          candidates: chosen.slice(0, 3),
+          moreCandidates: chosen.length > 3,
+        };
+      }),
+    );
   const hasWbs =
     plans.length > 0 &&
     scoped.some((s) => s.source === 'wbs') &&
@@ -321,6 +374,7 @@ export function weeklyReport(week: Week, plans: Plan[], sources: Source[]) {
   const tasks = [...selected];
   const coverage = {
     analyzedRows: all.length,
+    parentRows: all.filter((t) => t.isParent).length,
     detailRows: tasks.length,
     allLinkedWorkbooksRead: hasWbs,
     completedThisWeek: done.length,
@@ -347,6 +401,7 @@ export function weeklyReport(week: Week, plans: Plan[], sources: Source[]) {
     end: week.end,
     timeZone: 'Asia/Seoul',
     coverage,
+    issueMatches,
     tasks,
     completedThisWeek: tasks
       .filter((t) => t.completedThisWeek)
@@ -419,6 +474,13 @@ export function weeklyDelivery(
       };
     }),
   }));
+  const books = sources
+    .filter((s) => s.source === 'wbs')
+    .flatMap((s) => s.items);
+  const refForBook = (citation: string) => {
+    const file = books.find((x) => citation.endsWith('id=' + x.id));
+    return file ? ref(file.citation) : citation;
+  };
   const { start, end, timeZone, coverage, partial } = report;
   const weekly = {
     start,
@@ -426,18 +488,26 @@ export function weeklyDelivery(
     timeZone,
     coverage: { ...coverage },
     partial,
+    issueMapping: report.issueMatches.map((m) => ({
+      ref: ref(m.reference),
+      status: m.confidence,
+      ids: m.ids,
+      candidates: m.candidates.map((c) => ({
+        wbs: c.wbs,
+        parent: c.parent,
+        book: refForBook(c.citation),
+        row: c.sheet + '!' + c.row,
+        by: c.match,
+        reason: c.reasons.slice(0, 4),
+      })),
+      ...(m.moreCandidates ? { more: true } : {}),
+    })),
     possibleOmissionRefs: report.possibleOmissions.map(ref),
     unverifiedRefs: report.unmappedWithoutFullWbs.map(ref),
     tasks: report.tasks.map((t) => {
-      const book = sources.find(
-        (s) =>
-          s.source === 'wbs' &&
-          s.items.some((x) => t.citation.endsWith('id=' + x.id)),
-      );
-      const file = book?.items.find((x) => t.citation.endsWith('id=' + x.id));
       const cell = (key: string) => t.cells[key]?.split('!').pop();
       return {
-        book: file ? ref(file.citation) : t.citation,
+        book: refForBook(t.citation),
         sheet: t.sheet,
         row: t.row,
         id: t.id,

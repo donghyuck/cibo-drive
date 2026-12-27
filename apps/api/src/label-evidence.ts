@@ -1,3 +1,4 @@
+import {issueSignals} from './issue-mapping.js';
 import {
   weeklyInput,
   weeklyMail,
@@ -75,6 +76,7 @@ type Context = {
 };
 type Scope = 'label' | 'outside_label' | 'keyword_only';
 type Evidence = {
+  signals?:ReturnType<typeof issueSignals>;
   id: string;
   citation: string;
   text: string;
@@ -554,6 +556,7 @@ export async function labelEvidence(
               items: hits.slice(0, 10).map((r) => ({
                 id: p.bindingId + '/' + r.iid,
                 citation: p.origin + '/' + p.path + '/-/issues/' + r.iid,
+                signals:issueSignals(String(r.title??''),String(r.text??'')),
                 issue: {
                   state: String(r.state),
                   due: typeof r.due_date === 'string' ? r.due_date : null,

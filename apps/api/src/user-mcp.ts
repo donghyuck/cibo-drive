@@ -278,7 +278,7 @@ function userServer(
         const compact=weeklyDelivery(result.weekly,result.sources);
         if(trace?.weeklyCoverage)trace.weeklyCoverage.examples=compact.weekly.tasks.length;
         return {label:result.label,nextAction:result.nextAction,...compact,notices:result.notices,
-          answerFormat:result.answerFormat+' Match numeric refs to sources[].items[].ref. Cite mail UID and SVN revisions from sources. Do not infer completion from issue state. No direct reply match is inconclusive.',
+          answerFormat:result.answerFormat+' Match numeric refs to sources[].items[].ref. Use issueMapping to separate direct links, screen_match, similar_function, broader_scope, ambiguous and unmapped. Never claim omission or completion based on a candidate or an unmatched title. Cite mail UID and SVN revisions from sources. Do not infer completion from issue state. No direct reply match is inconclusive.',
           scopeNote:result.scopeNote,elapsedMs:result.elapsedMs};
       }
       return result;
