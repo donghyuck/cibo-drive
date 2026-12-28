@@ -461,6 +461,10 @@ function makeOutbox(settings: Settings) {
         400,
         '중복 주소를 제거하고 수신자를 30명 이내로 지정하세요.',
       );
+    // A personal draft can be opened from a different workspace. Adding a
+    // team file must still use the draft's original, authorized workspace.
+    if (fileIds.length && (!d.owner.space_id || d.owner.space_id !== user(res).space_id))
+      throw unavailable();
     const refs = await files(d.owner, fileIds);
     const owner = await account(
       d.owner,

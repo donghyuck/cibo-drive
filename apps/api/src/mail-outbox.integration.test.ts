@@ -748,6 +748,11 @@ test(
     assert.equal((await owner.request.get(api+'mail-drafts/'+webOnly.id)).status(),404);
     const inspected=(await (await noTeam.request.get(api+'mail-drafts/'+webOnly.id)).json());
     assert.ok(inspected.nonce);
+    const addTeamFile=await noTeam.request.patch(api+'mail-drafts/'+webOnly.id,{
+      headers,data:{nonce:inspected.nonce,body:inspected.mail.text,
+        to:inspected.mail.to,cc:[],bcc:[],subject:'No team',fileIds:[id]},
+    });
+    assert.equal(addTeamFile.status(),404);
     assert.equal((await personalPost('mail-drafts/'+webOnly.id,{action:'send',nonce:inspected.nonce,confirm:true})).status(),200);
     assert.equal(deliveries.length,beforePersonal+1);
     const foreign=(await db.query('SELECT tkn_idntfr AS id FROM mcp_acs_tkn WHERE tkn_sha256=$1',[accessDigest(secondToken,origin)])).rows[0];
