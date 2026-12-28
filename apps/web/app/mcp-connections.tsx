@@ -69,6 +69,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
         <a className="chatgpt-connect primary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
           <Plug2 size={16} aria-hidden="true" /> <LocalizedUiText id="ui.connect-in-chatgpt"/></a>
         </div>
+        <p>{label('이미 연결했다면 ChatGPT에서 해당 계정을 선택하세요. 같은 계정은 ‘다시 연결’을, 다른 계정을 함께 쓰려면 ‘다른 계정 연결’을 선택하세요. 별칭은 연결을 구분하는 이름입니다.', 'If already connected, select the account in ChatGPT. Use Reconnect for the same account or Connect another account to add a second one. A nickname just identifies the connection.')}</p>
         <ChatGPTWebGuide/>
         <div className="connection-actions">
           <a className="chatgpt-connect connection-secondary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true"/><LocalizedUiText id="ui.open-chatgpt-plugins"/></a>

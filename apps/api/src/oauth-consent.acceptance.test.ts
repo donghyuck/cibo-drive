@@ -50,6 +50,13 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
       const params=new URLSearchParams({client_id,redirect_uri,state,response_type:'code',code_challenge_method:'S256',
         code_challenge:createHash('sha256').update(verifier).digest('base64url'),
         scope:edit?'documents:read documents:write documents:edit':'documents:read'});
+      if (!team) {
+        await page.route(origin+'/api/personal-mail',route=>route.fulfill({json:{connections:[
+          {provider:'bizbee',address:'fixture@example.invalid',mcpEnabled:true,sendEnabled:edit,attachmentEnabled:false},
+          {provider:'bizbee',address:'blocked@example.invalid',mcpEnabled:false,sendEnabled:false},
+        ]}}));
+        await page.route(origin+'/api/personal-mail/sending',route=>route.fulfill({json:{bizbee:true}}));
+      }
       await page.goto(origin+'/api/oauth/authorize?'+params);
       const card=page.locator('.oauth-card');
       await card.waitFor();
@@ -59,6 +66,16 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
       assert.ok(await page.locator('.oauth-shell').evaluate(e=>getComputedStyle(e).backgroundImage.includes('login-ink-city')));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       const approve=card.locator('.oauth-actions button').last();
+      await card.locator('.oauth-scope-note').waitFor();
+      assert.equal(await approve.innerText(),locale==='ko-KR'?'연결 승인':'Approve connection');
+      assert.equal(await card.getByText(/GitLab 프로젝트 조회|Read GitLab projects|blocked@example.invalid/).count(),0);
+      assert.equal(await card.getByText(/내 회사 메일|My company email/).count(),team?0:1);
+      if(!team) {
+        assert.equal(await card.locator('.oauth-reduced').count(),0);
+        assert.equal(await card.getByText('fixture@example.invalid').count(),1);
+        assert.equal(await card.getByText(/초안 작성이 가능합니다|Search, read and draft/).count(),edit?1:0);
+        assert.equal(await card.getByText(/초안 작성과 발송은 꺼져|Drafting and sending are unavailable/).count(),edit?0:1);
+      }
       const narrowed=edit&&role!=='editor';
       assert.equal(await approve.isDisabled(),edit&&!narrowed);
       assert.equal(await card.locator('input:checked').count(),0);
@@ -70,7 +87,7 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
         await card.locator('input').nth(1).check();
         assert.ok(await approve.isEnabled());
       }
-      if(narrowed) assert.ok(await card.locator('.oauth-reduced').innerText());
+      if(narrowed&&team) assert.ok(await card.locator('.oauth-reduced').innerText());
       await approve.click();
       await page.waitForURL(url=>url.searchParams.get('state')===state&&url.origin==='https://chatgpt.com');
       const query=new URL(page.url()).searchParams;

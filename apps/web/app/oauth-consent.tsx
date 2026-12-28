@@ -1,4 +1,5 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
+import {api} from './drive-api';
 import {ArrowRight, BookOpen, Check, FileDown, FilePenLine, FolderPlus, ShieldCheck, Trash2} from 'lucide-react';
 import {useDriveLocale, UiMessage} from './drive-language';
 import {Button} from './ui-controls';
@@ -20,6 +21,35 @@ type Props = {
   decide: (choice:Decision)=>void;
 };
 
+type Mail = {provider:'bizbee'|'naver';address:string;mcpEnabled:boolean;sendEnabled:boolean;attachmentEnabled:boolean};
+type PersonalAccess = {mail:Mail[]; gitlab:boolean; sending: Record<string,boolean>};
+
+function usePersonalAccess(team:boolean, legacy:boolean, companyMail:boolean, active:boolean) {
+  const [access,setAccess]=useState<PersonalAccess>();
+  const [failed,setFailed]=useState(false);
+  const [attempt,retry]=useState(0);
+  useEffect(()=>{
+    if(legacy || !active) return;
+    const controller=new AbortController();
+    const opts={signal:controller.signal};
+    setFailed(false);
+    const withMail=team||companyMail;
+    Promise.all([
+      withMail?api('personal-mail',opts):{connections:[]},
+      withMail?api('personal-mail/sending',opts):{},
+      api('gitlab',opts),
+    ]).then(([catalog,sending,git])=>{
+      if(controller.signal.aborted)return;
+      setAccess({
+        mail:catalog.connections.filter((c:Mail)=>c.mcpEnabled&&(team||c.provider==='bizbee')),
+        gitlab:git.projects.some((p:{reviewEnabled:boolean})=>p.reviewEnabled),sending,
+      });
+    }).catch(()=>{if(!controller.signal.aborted)setFailed(true)});
+    return ()=>controller.abort();
+  },[team,legacy,companyMail,active,attempt]);
+  return {access,failed,reload:()=>retry(n=>n+1)};
+}
+
 export function OAuthConsent({request,email,team,active,viewer,busy,error,decide}:Props) {
   const {t,label}=useDriveLocale();
   const [choices,setChoices]=useState<Record<Choice,boolean>>({
@@ -29,6 +59,8 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
   const legacy=request.client_id==='cibo-knowledge';
   const scope=new Set(request.scope?.split(' '));
   const companyMail=['cibo-chatgpt','cibo-codex'].includes(request.client_id);
+  const {access,failed,reload}=usePersonalAccess(!!team,legacy,companyMail,active);
+  const loading=active&&!legacy&&!access;
   const readOnlyTeam=companyMail && (!team || viewer) && scope.has('documents:write');
   const write=!readOnlyTeam && scope.has('documents:write');
   const required=[
@@ -55,18 +87,29 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
     <div className="oauth-brand"><img src="/icon.png" width="46" height="46" alt="Cibo Drive"/><ArrowRight size={18} aria-hidden/><strong>{app}</strong></div>
     <h1 id="consent-title">{label(app+' 연결을 승인할까요?', 'Connect to '+app+'?')}</h1>
     <p className="oauth-account">{email}<br/><strong>{team || label('개인 계정','Personal account')}</strong></p>
-    {readOnlyTeam && <p className="oauth-reduced">{team
-      ? label('조회자 계정으로 연결합니다. 팀 파일 생성·수정·삭제는 허용되지 않습니다.','Connecting as a viewer. Team files cannot be created, edited or deleted.')
-      : label('개인 연결만 사용합니다. 팀 저장소 권한은 부여되지 않습니다.','Only your personal connections are available. No team storage access is granted.')}</p>}
+    {app==='ChatGPT' && <p className="oauth-alias">{label('ChatGPT에서 입력한 별칭은 연결을 구분하는 이름입니다. 위 로그인 계정의 권한으로 연결됩니다.', 'A ChatGPT nickname labels this connection. Access comes from the account shown above.')}</p>}
+    {readOnlyTeam && team && <p className="oauth-reduced">{label('조회자 계정으로 연결합니다. 팀 파일 생성·수정·삭제는 허용되지 않습니다.','Connecting as a viewer. Team files cannot be created, edited or deleted.')}</p>}
     <div className="oauth-permissions">
-      <div><BookOpen size={19} aria-hidden/><span><strong>{team?label('팀 문서 검색과 본문 읽기','Search and read team documents'):label('개인 GitLab 프로젝트 조회','Read personal GitLab projects')}</strong>
-        <small>{legacy?t('ui.cibo-knowledge-only-uses-filename-search'):team?label('내가 볼 수 있는 문서와 에이전트 사용을 허용한 연결에 접근합니다. 메일 발송은 별도 승인이 필요합니다.','Access documents you can view and connections enabled for agents. Sending email requires separate approval.'):label('에이전트 접근을 허용한 프로젝트만 조회합니다.','Only projects enabled for agents.')}</small></span>
+      {team && <div><BookOpen size={19} aria-hidden/><span><strong>{label('팀 문서 검색과 본문 읽기','Search and read team documents')}</strong>
+        <small>{legacy?t('ui.cibo-knowledge-only-uses-filename-search'):label('이 팀에서 볼 수 있는 문서와 에이전트 사용을 허용한 자료만 이용합니다.','Only documents you can view and sources enabled for agent access are available.')}</small></span>
         <span className="oauth-state"><Check size={14} aria-hidden/>{label('기본','Included')}</span>
-      </div>
-      {companyMail && <div><ShieldCheck size={19} aria-hidden/><span>
-        <strong>{label('내 회사 메일','My company email')}</strong>
-        <small>{label('내가 열람을 허용한 비즈비 계정만 사용합니다. 팀 권한과 별개이며, 발송은 허용 설정과 매번 승인이 필요합니다.', 'Only Bizbee accounts you enabled are available, independently of team access. Sending requires permission and your approval each time.')}</small>
-      </span><span className="oauth-state">{label('개인','Personal')}</span></div>}
+      </div>}
+      {loading && !failed && <p role="status">{label('연결 권한 확인 중…','Checking connections…')}</p>}
+      {failed && <p role="alert">{label('연결 권한을 확인하지 못했습니다.','Could not check your connections.')} <button type="button" onClick={reload}>{label('다시 확인','Retry')}</button></p>}
+      {access?.gitlab && <div><BookOpen size={19} aria-hidden/><span><strong>{label('GitLab 프로젝트 조회','Read GitLab projects')}</strong>
+        <small>{label('에이전트 접근을 허용한 프로젝트만 조회합니다.','Only projects enabled for agents.')}</small></span></div>}
+      {access?.mail.map(mail=>{
+        const send=mail.sendEnabled&&access.sending[mail.provider];
+        return <div key={mail.provider+mail.address}><ShieldCheck size={19} aria-hidden/><span>
+          <strong>{mail.provider==='bizbee'?label('내 회사 메일','My company email'):label('네이버 메일','NAVER Mail')}</strong>
+          <small>{mail.address}</small>
+          <small>{send ? label('메일 검색, 본문 읽기, 초안 작성이 가능합니다. 발송 전 수신자와 내용을 확인하고 매번 승인해야 합니다.', 'Search, read and draft mail. Review the recipients and content and approve each send.') : label('메일 검색과 본문 읽기만 가능합니다. 초안 작성과 발송은 꺼져 있습니다.', 'Search and read only. Drafting and sending are unavailable.')}</small>
+          {send && <small>{label('새 연결은 웹에서 발송을 승인합니다. 채팅에서 승인하려면 연결 후 메일 설정에서 이 연결을 선택하세요.', 'New connections require web approval. To approve in chat, select this connection in mail settings after connecting.')}</small>}
+          {mail.attachmentEnabled && <small>{label('첨부파일 읽기 허용','Attachment reading enabled')}</small>}
+        </span><span className="oauth-state">{send?label('승인 후 발송','Approval required'):label('읽기','Read')}</span></div>
+      })}
+      {access&&!team&&!access.gitlab&&!access.mail.length&&<p>{label('현재 사용을 허용한 개인 서비스가 없습니다. 연결 후 플러그인 → 내 연결에서 허용할 수 있습니다.','No personal services enabled yet. Enable them in Plugins → My connections.')}</p>}
+      {access&&<p className="oauth-scope-note">{label('내 연결에서 허용한 서비스만 사용합니다. 나중에 허용하거나 해제한 내용도 반영됩니다.','Only enabled connections are used. Changes in My connections apply after approval too.')}</p>}
       {options.map(({key,title,help,icon:Icon})=><label key={key}>
         <Icon size={19} aria-hidden/><span><strong>{title}</strong><small>{help}</small></span>
         <span className="oauth-state">{key==='approveOriginals'?label('선택','Optional'):label('필수','Required')}
@@ -82,8 +125,8 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
     <p id="consent-hint" aria-live="polite">{hint}</p>
     <div className="oauth-actions">
       <Button disabled={busy} onClick={()=>respond(false)}>{t('ui.deny')}</Button>
-      <Button className="primary" aria-describedby="consent-hint" disabled={busy || !!hint} onClick={()=>respond(true)}>
-        {busy?t('ui.processing-2'):write?t('ui.approve-read-and-write'):t('ui.approve-read-access')}
+      <Button className="primary" aria-describedby="consent-hint" disabled={busy || loading || !!hint} onClick={()=>respond(true)}>
+        {busy?t('ui.processing-2'):label('연결 승인','Approve connection')}
       </Button>
     </div>
   </section>
