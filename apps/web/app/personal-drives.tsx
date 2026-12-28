@@ -44,7 +44,7 @@ import { StoragePermissions } from './storage-permissions';
 export type PersonalWorkspace = 'plugins' | 'personal' | 'storage-search';
 type DriveRoot = { id: string; name: string };
 export type DriveAuth = {state:'ok'|'expiring'|'reauth_required';expiresAt:string|null};
-export type Connection = { auth?:DriveAuth; id: string; provider: 'onedrive'|'google'|'mybox'; revision?:number; grants?:{root:string;create:boolean;readOriginal:boolean}[]; configured: boolean; rootName: string | null; roots: DriveRoot[] };
+export type Connection = { writeAccess?:boolean; auth?:DriveAuth; id: string; provider: 'onedrive'|'google'|'mybox'; revision?:number; grants?:{root:string;create:boolean;readOriginal:boolean}[]; configured: boolean; rootName: string | null; roots: DriveRoot[] };
 type Catalog = { providers: { id: string; configured: boolean }[]; connections: Connection[] };
 type Entry = {
   labelIds?:string[];
@@ -166,7 +166,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   };
   function connectDrive(providerId: string,renewDrive?:string,confirmLinkedFolders=false) {
     void run(async () => {
-      const result = await post(base + '/start', {provider:providerId,...(renewDrive?{renewDrive,confirmLinkedFolders}:providerId==='google'&&syncOnConnect?{write:true}:{})});
+      const result = await post(base + '/start', {provider:providerId,...(renewDrive?{renewDrive,confirmLinkedFolders}:syncOnConnect?{write:true}:{})});
       if(result.requiresConfirmation){const entry=catalog?.connections.find(c=>c.id===renewDrive);if(!entry)throw new Error(label('연결을 확인하세요.','Check the connection.'));setLegacyRenewal(entry);return;}
       window.location.assign(result.url);
     });
@@ -186,7 +186,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
     {!settings && <PluginDirectoryToolbar layoutSwitch={<FileLayoutSwitch {...pluginLayout} className="plugin-layout-switch"/>} view={pluginTab} category={pluginCategory} query={pluginQuery}
       onView={viewPlugins} onCategory={(category) => changeFilters({ category })} onQuery={(query) => changeFilters({ query })}/>}
     {(!settings||notice==='renewed'||notice==='failed'||notice==='denied') && notice && <p role={(notice.startsWith('connected')||notice==='renewed') ? 'status' : 'alert'}>
-      {initialSettingsId&&(notice==='failed'||notice==='denied')?label('인증 갱신이 완료되지 않았습니다. 기존 설정은 유지됩니다. 같은 서비스 계정으로 다시 인증해 주세요.','Authentication renewal was not completed. Existing settings were kept. Sign in again with the same provider account.'):notice==='renewed'?label('인증을 갱신했습니다. 기존 폴더와 권한 설정을 유지했습니다.','Authentication renewed. Existing folders and permissions were kept.'):notice==='connected-write'?label('Google Drive 쓰기 권한을 연결했습니다. 기존 폴더에서 다시 비교하고 작업을 선택하세요.','Google Drive write access granted. Review and select the changes in your existing folder.'):googleNotice?(notice==='connected'?label('Google Drive가 연결됐습니다. 사용할 폴더를 선택하세요.','Google Drive is connected. Select a folder.'):notice==='denied'?label('Google Drive 연결을 취소했습니다.','Google Drive connection canceled.'):label('Google Drive 인증에 실패했습니다. 다시 연결하세요.','Google Drive authentication failed. Try again.')):notice === 'connected' ? label('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.', 'OneDrive is connected. Select a folder to use.')
+      {initialSettingsId&&(notice==='failed'||notice==='denied')?label('인증 갱신이 완료되지 않았습니다. 기존 설정은 유지됩니다. 같은 서비스 계정으로 다시 인증해 주세요.','Authentication renewal was not completed. Existing settings were kept. Sign in again with the same provider account.'):notice==='renewed'?label('인증을 갱신했습니다. 기존 폴더와 권한 설정을 유지했습니다.','Authentication renewed. Existing folders and permissions were kept.'):notice==='connected-write'&&!googleNotice?label('OneDrive 쓰기 권한을 추가했습니다. 기존 폴더는 그대로 유지됩니다.','OneDrive write access added. Your linked folders are unchanged.'):notice==='connected-write'?label('Google Drive 쓰기 권한을 연결했습니다. 기존 폴더에서 다시 비교하고 작업을 선택하세요.','Google Drive write access granted. Review and select the changes in your existing folder.'):googleNotice?(notice==='connected'?label('Google Drive가 연결됐습니다. 사용할 폴더를 선택하세요.','Google Drive is connected. Select a folder.'):notice==='denied'?label('Google Drive 연결을 취소했습니다.','Google Drive connection canceled.'):label('Google Drive 인증에 실패했습니다. 다시 연결하세요.','Google Drive authentication failed. Try again.')):notice === 'connected' ? label('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.', 'OneDrive is connected. Select a folder to use.')
         : notice === 'denied' ? label('OneDrive 연결을 취소했습니다.', 'OneDrive connection canceled.')
           : label('OneDrive 연결에 실패했습니다. 다시 시도하세요.', 'Could not connect OneDrive. Try again.')}
     </p>}
@@ -204,8 +204,8 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
       icon={providerIcon(driveDialog)} busy={busy} onClose={() => { setDriveDialog(undefined); setError(''); }}>
       <ol className="connection-howto"><li>{label('아래 연결 버튼으로 서비스 로그인 화면을 엽니다. 별도의 API 키는 필요하지 않습니다.','Select Connect to open the provider sign-in. No separate API key is required.')}</li><li>{label('사용할 개인 계정으로 로그인하고 필요한 권한을 확인하여 허용합니다.','Sign in with the account you want to use and review the permissions.')}</li><li>{label('Cibo Drive로 돌아오면 사용할 폴더를 선택하고 AI 에이전트 권한을 확인하세요.','When you return to Cibo Drive, select folders and review AI permissions.')}</li></ol>
       <p><a href={driveDialog==='google'?'https://drive.google.com/':'https://onedrive.live.com/'} target="_blank" rel="noopener noreferrer">{label(providerName(driveDialog)+' 계정 열기', 'Open '+providerName(driveDialog))} ↗</a></p>
-      {driveDialog==='google'&&<label className="google-connect-write"><input type="checkbox" disabled={busy} checked={syncOnConnect} onChange={e=>setSyncOnConnect(e.target.checked)}/>{label('파일 업로드·폴더 생성 및 SVN 동기화 쓰기 권한 요청','Request write access for uploads, folder creation and SVN sync')}</label>}
-      <p>{driveDialog==='google'&&syncOnConnect?label('Google Drive 전체 읽기·쓰기 권한을 한 번에 요청합니다. 동기화는 폴더 연결 후 선택한 작업을 확인할 때만 실행됩니다.','Request read and write access to your entire Google Drive together. Sync runs only when you confirm selected actions.'):driveDialog==='google'?label('Google에서 드라이브 전체 읽기 권한을 요청합니다. 폴더 선택 후 Cibo Drive에는 선택한 폴더와 하위 항목만 표시됩니다. 파일을 수정하지 않습니다.','Google requests read access to your entire Drive. After setup Cibo shows only the selected folder and its contents. Files are not modified.'):label('Microsoft에 로그인한 뒤 Cibo Drive에서 사용할 폴더를 선택하세요.', 'Sign in to Microsoft, then choose the folders to use in Cibo Drive.')}</p>
+      <label className="google-connect-write"><input type="checkbox" disabled={busy} checked={syncOnConnect} onChange={e=>setSyncOnConnect(e.target.checked)}/>{driveDialog==='onedrive'?label('파일 업로드·폴더 생성·이름 변경·휴지통 이동을 위한 쓰기 권한 요청','Request write access to upload files, create folders, rename items and move them to the recycle bin'):label('파일 업로드·폴더 생성 및 SVN 동기화 쓰기 권한 요청','Request write access for uploads, folder creation and SVN sync')}</label>
+      <p>{driveDialog==='google'&&syncOnConnect?label('Google Drive 전체 읽기·쓰기 권한을 한 번에 요청합니다. 동기화는 폴더 연결 후 선택한 작업을 확인할 때만 실행됩니다.','Request read and write access to your entire Google Drive together. Sync runs only when you confirm selected actions.'):driveDialog==='google'?label('Google에서 드라이브 전체 읽기 권한을 요청합니다. 폴더 선택 후 Cibo Drive에는 선택한 폴더와 하위 항목만 표시됩니다. 파일을 수정하지 않습니다.','Google requests read access to your entire Drive. After setup Cibo shows only the selected folder and its contents. Files are not modified.'):syncOnConnect?label('Microsoft에 OneDrive 파일 읽기·쓰기 권한을 요청합니다. Cibo Drive에서 사용할 폴더는 로그인 후 선택하세요.','Microsoft will request read and write access to your OneDrive files. Choose folders after sign-in.'):label('OneDrive 파일 읽기 권한만 요청합니다. 쓰기 권한은 나중에 내 연결에서 추가할 수 있습니다.','Read-only access to OneDrive files. You can add write access later in My connections.')}</p>
       {error && <p role="alert"><UiMessage text={error}/></p>}
       <button type="button" className="plugin-connect-primary preview-primary" disabled={busy} onClick={() => connectDrive(driveDialog)}>
         {busy ? <PluginConnectionProgress>{label('로그인 화면을 여는 중…', 'Opening sign-in…')}</PluginConnectionProgress>
@@ -244,6 +244,11 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
           {entry.configured ? label('드라이브 열기', 'Open drive') : label('폴더 선택','Select folder')}
         </button>
         <button type="button" disabled={busy} onClick={()=>entry.provider==='mybox'?(setReplacing(entry),setDriveDialog('mybox')):connectDrive(entry.provider,entry.id)}>{label('인증 갱신','Renew authentication')}</button>
+        {entry.provider==='onedrive'&&entry.writeAccess===false&&<button type="button" disabled={busy} onClick={()=>void run(async()=>{
+          const result=await post(base+'/start',{provider:'onedrive',upgradeDrive:entry.id});
+          if(result.alreadyWritable){window.location.reload();return;}
+          window.location.assign(result.url);
+        })}>{label('쓰기 권한 추가','Add write access')}</button>}
         {disconnect === entry.id ? <>
           <button type="button" data-remove disabled={busy} onClick={() => void run(async () => {
             await removeConnection(entry.id);

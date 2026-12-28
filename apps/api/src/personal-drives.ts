@@ -298,13 +298,14 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     try {
       const target=pending.upgrade_drive;
       const renew=pending.renewal_drive;
-      const token = provider==='google'?await google.exchange(code.data,pending.verifier,!!target||pending.request_write):await graph.exchange(code.data,pending.verifier,renew?pending.request_write:true);
+      const token = provider==='google'?await google.exchange(code.data,pending.verifier,!!target||pending.request_write):await graph.exchange(code.data,pending.verifier,pending.request_write);
+      if(provider==='onedrive'&&hasWriteScope(token)!==pending.request_write)return back('failed');
       const identity=await providerIdentity(provider,token.access);
       const expiry='refreshExpiresAt' in token&&typeof token.refreshExpiresAt==='number'?new Date(token.refreshExpiresAt):null;
       let upgradeRevision:number|undefined;
       if(target){
-        if(provider!=='google'||token.scope!==writeScope)return back('failed');
-        const prior=await connection({id:pending.account_id},target,undefined,'google');
+        if(provider==='google'?token.scope!==writeScope:!hasWriteScope(token))return back('failed');
+        const prior=await connection({id:pending.account_id},target,undefined,provider);
         upgradeRevision=prior.credential_revision;
         const old=await validDriveToken(prior);
         if(await providerIdentity(provider,old.access)!==identity)return back('failed');
@@ -329,7 +330,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
           return;
         }
         if(target){
-          const locked=await connection({id:pending.account_id},target,tx,'google');
+          const locked=await connection({id:pending.account_id},target,tx,provider);
           if(locked.credential_revision!==upgradeRevision||(locked.provider_identity_hash&&locked.provider_identity_hash!==identity))throw new HttpError(409,'연결 설정이 변경되었습니다. 다시 열어 주세요.');
           await tx.query('UPDATE personal_drive_connection SET sealed_token=$2,provider_identity_hash=$3,credential_expires_at=$4,credential_revision=credential_revision+1,reauth_required=false,auth_checked_at=now() WHERE id=$1',[locked.id,sealSecret(env,tokenContext(locked),JSON.stringify(token)),identity,expiry]);
           return;
@@ -366,7 +367,13 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
   router.get('/', async (_req, res) => {
     const user=actor(res);
     const boxes=box.enabled?(await db.query("SELECT * FROM personal_drive_connection WHERE account_id=$1 AND provider='mybox' ORDER BY created_at,id",[user.id])).rows.map(row=>box.present(row,user)):[];
-    res.json({ providers: [{ id: 'onedrive', configured }, {id:'google',configured:googleConfigured},{id:'mybox',configured:box.enabled}], connections: [...(await connections(user)).map(publicConnection),...boxes] });
+    const present=(entry:Connection)=>{
+      const info=publicConnection(entry);
+      if(entry.provider!=='onedrive')return info;
+      try { return {...info,writeAccess:hasWriteScope(accessToken(entry))}; }
+      catch { return info; } // Allow renewal when stored credentials cannot be opened.
+    };
+    res.json({ providers: [{ id: 'onedrive', configured }, {id:'google',configured:googleConfigured},{id:'mybox',configured:box.enabled}], connections: [...(await connections(user)).map(present),...boxes] });
   });
 
   router.get('/auth-notices',async(_req,res)=>{
@@ -396,7 +403,9 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const renew=req.body?.renewDrive===undefined?null:parse(z.uuid(),req.body.renewDrive,'연결을 확인하세요.');
     if(renew&&upgrade)throw new HttpError(400,'연결 요청을 확인하세요.');
     const prior=renew?await connection(user,renew,undefined,provider):null;
-    const requestWrite=provider==='google'?!!upgrade||(prior?accessToken(prior).scope===writeScope:req.body?.write===true):(prior?hasWriteScope(accessToken(prior)):true);
+    const requestWrite=!!upgrade || (prior
+      ? (provider==='google' ? accessToken(prior).scope===writeScope : hasWriteScope(accessToken(prior)))
+      : req.body?.write===true);
     let legacy=!!prior&&!prior.provider_identity_hash;
     if(prior&&legacy){
       try{
@@ -411,9 +420,9 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
       if(req.body?.confirmLinkedFolders!==true){res.json({requiresConfirmation:true});return;}
     }
     if(upgrade){
-      if(provider!=='google')throw new HttpError(400,'Google Drive 연결을 확인하세요.');
-      const current=await connection(user,upgrade,undefined,'google');
-      if((await validDriveToken(current)).scope===writeScope){
+      const current=await connection(user,upgrade,undefined,provider);
+      const currentToken=await validDriveToken(current);
+      if(provider==='google'?currentToken.scope===writeScope:hasWriteScope(currentToken)){
         res.json({alreadyWritable:true});
         return;
       }
@@ -1279,7 +1288,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     const entry = await connection(actor(res), findId(req));
     const root = selectedRoot(entry, req.query.root);
     if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, '업로드할 파일을 선택하세요.');
-    const token = await validToken(entry);
+    const token = await validToken(entry,true);
     const folder = req.query.folder === undefined ? root.id : itemId(req.query.folder);
     const target = await scope(token, AbortSignal.timeout(12000))(root.id, folder);
     if (!target.folder) throw new HttpError(404, '업로드할 OneDrive 폴더를 찾을 수 없습니다.');
