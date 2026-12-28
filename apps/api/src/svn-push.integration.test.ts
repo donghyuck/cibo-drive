@@ -35,7 +35,7 @@ test('SVN pull, personal commit, revision verification, conflict isolation and n
     repo + '/conf/svnserve.conf',
     '[general]\nanon-access = none\nauth-access = write\npassword-db = passwd\n',
   );
-  writeFileSync(repo + '/conf/passwd', '[users]\nwriter = ' + pass + '\n', {
+  writeFileSync(repo + '/conf/passwd', '[users]\nwriter = ' + pass + '\nreader = ' + pass + '\n', {
     mode: 0o600,
   });
   const args = [
@@ -180,7 +180,7 @@ test('SVN pull, personal commit, revision verification, conflict isolation and n
   const app = express();
   app.use(express.json());
   app.use((req, res, next) => {
-    res.locals.user = req.path.startsWith('/pull') ? owner : actor;
+    res.locals.user = req.path.startsWith('/pull') || req.get('x-test-owner') === 'yes' ? owner : actor;
     next();
   });
   app.use(
@@ -354,6 +354,23 @@ test('SVN pull, personal commit, revision verification, conflict isolation and n
   );
   const after = await post('pull/:id/preview');
   assert.equal(after.batch.length, 0);
+
+  // Real SVN conflict: a locally modified file may only be overwritten by
+  // the pull owner after confirming the exact file, not by a commit-only user.
+  assert.deepEqual(status.fileUpdates,[]);
+  const ownerStatus=await (await fetch(url+'/push/'+folder+'/status?connectionId='+owner.connection,
+    {headers:{'x-test-owner':'yes'}})).json();
+  const target=ownerStatus.fileUpdates.find((item:any)=>item.id===items.conflict);
+  assert.ok(target?.conflict);
+  const update=await post('pull/:id/preview',{overwriteId:items.conflict});
+  assert.equal(update.changes[0].choice,target.choice);
+  const applied=await post('pull/:id/apply',{overwriteId:items.conflict,token:update.token,
+    selection:[target.choice],overwriteConfirmed:true});
+  assert.equal(applied.applied,1);
+  const currentHash=async(id:string)=>(await db.query('SELECT file_sha256 FROM doc_artcl WHERE artcl_idntfr=$1',[id])).rows[0].file_sha256;
+  assert.equal(await currentHash(items.conflict),sha256(cat('conflict')));
+  assert.equal(await currentHash(items.stale),sha256(Buffer.from('changed-again')));
+  assert.equal(execFileSync('svnlook',['youngest',repo],{encoding:'utf8'}).trim(),'3');
 
   const batch = [];
   for (let n = 0; n < 10; n++)

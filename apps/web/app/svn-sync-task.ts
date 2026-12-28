@@ -5,6 +5,7 @@ import type { Change } from './svn-review-model';
 
 type Request = {
   folderId: string;
+  overwriteId?: string;
   range: string | null;
   rows: Change[];
   includeHidden: boolean;
@@ -69,7 +70,7 @@ async function execute(key: string, request: Request) {
   window.addEventListener('beforeunload', beforeUnload);
   try {
     report({ phase: 'checking' });
-    const options = { includeHidden, includeSubfolders };
+    const options = { includeHidden, includeSubfolders, overwriteId: request.overwriteId };
     const preview = await post(pull + '/preview', options);
     const choices = new Set(
       preview.changes
@@ -100,6 +101,7 @@ async function execute(key: string, request: Request) {
             ...next,
             ...options,
             selection,
+            overwriteConfirmed: request.overwriteId ? true : undefined,
             full,
             deleteConfirmed,
           },

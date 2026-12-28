@@ -55,6 +55,7 @@ const byPath = <T extends { path: string }>(rows: T[]) =>
 const sortPaths = (a: { path: string }, b: { path: string }) =>
   a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
+const localConflict = '팀 폴더 변경 또는 이름 충돌';
 const deferredFolder = '하위 항목 처리 후 다시 확인';
 
 export function planPull(
@@ -93,7 +94,7 @@ export function planPull(
       (b && !localMatches) ||
       (l && r && l.folder !== r.folder)
     )
-      reason = '팀 폴더 변경 또는 이름 충돌';
+      reason = localConflict;
     else if (!policy[action]) reason = '동기화 권한 꺼짐';
     else if (r && !r.folder && r.size > maxFileBytes)
       reason = '단일 파일 크기 한도 초과';
@@ -168,6 +169,65 @@ export function pullChoices(
       .digest('hex')
       .slice(0, 24);
     return { ...c, choice };
+  });
+}
+
+// Separate from normal pulls: a local conflict is never preselected or
+// eligible for a batch. Only the confirmed file ID at the same path can win.
+export function fileUpdates(
+  changes: ReturnType<typeof pullChoices>,
+  remote: SourceItem[],
+  local: Local[],
+  baseline: Base[],
+  allowUpdate: boolean,
+  connectionId: string,
+  directory: string,
+) {
+  if (!allowUpdate) return [];
+  const src = byPath(remote),
+    dest = byPath(local),
+    old = byPath(baseline);
+  const boundPaths = new Map(baseline.map((b) => [b.id, b.path]));
+  return changes.flatMap((c) => {
+    const r = src.get(c.path),
+      l = dest.get(c.path),
+      b = old.get(c.path);
+    if (
+      !r ||
+      !l ||
+      r.folder ||
+      l.folder ||
+      l.nested ||
+      hiddenPath(c.path) ||
+      !r.etag ||
+      r.size > maxFileBytes ||
+      (b && (b.id !== l.id || b.folder || b.etag === r.etag)) ||
+      (boundPaths.has(l.id) && boundPaths.get(l.id) !== c.path) ||
+      (c.reason && c.reason !== localConflict)
+    )
+      return [];
+    const choice = createHash('sha256')
+      .update(
+        JSON.stringify([
+          'overwrite',
+          connectionId,
+          directory,
+          c.choice,
+          !!c.reason,
+        ]),
+      )
+      .digest('hex')
+      .slice(0, 24);
+    return [
+      {
+        ...c,
+        choice,
+        action: 'update' as const,
+        id: l.id,
+        conflict: !!c.reason,
+        reason: null,
+      },
+    ];
   });
 }
 
@@ -261,6 +321,21 @@ export function svnFolderPull(
       throw new HttpError(400, '잘못된 동기화 진행 위치입니다.');
     const selection = req.body?.selection;
     const full = req.body?.full === true;
+    const overwriteId = req.body?.overwriteId;
+    if (
+      overwriteId !== undefined &&
+      (!z.uuid().safeParse(overwriteId) ||
+        full ||
+        after !== undefined ||
+        includeHidden ||
+        req.body?.deleteConfirmed ||
+        (apply &&
+          (req.body?.overwriteConfirmed !== true ||
+            !Array.isArray(selection) ||
+            selection.length !== 1)))
+    ) {
+      throw new HttpError(400, '덮어쓸 파일 한 개를 확인하세요.');
+    }
     if (full && (!includeSubfolders || !selection || !apply))
       throw new HttpError(
         400,
@@ -352,12 +427,13 @@ export function svnFolderPull(
           p.update,
           p.delete,
           p.baseline,
+          ...(overwriteId ? [overwriteId] : []),
           remote,
           items,
           ...(cursor === undefined ? [] : [cursor, selection ?? null, full]),
         ]);
       const token = key(link, local),
-        changes = pullChoices(
+        planned = pullChoices(
           planPull(
             remote,
             local,
@@ -366,6 +442,22 @@ export function svnFolderPull(
           ),
           remote,
           local,
+        );
+      const changes: typeof planned = overwriteId
+        ? fileUpdates(
+            planned,
+            remote,
+            local,
+            link.baseline,
+            link.update,
+            link.id,
+            link.directory,
+          ).filter((c) => c.id === overwriteId)
+        : planned;
+      if (overwriteId && changes.length !== 1)
+        throw new HttpError(
+          409,
+          '파일이나 SVN 변경 상태가 달라졌습니다. 다시 확인하세요.',
         );
       // For full sync, only the signed remaining selection may advance. Never
       // add newly eligible paths not covered by the original confirmation.
@@ -448,11 +540,13 @@ export function svnFolderPull(
       if (!apply) {
         res.json({
           token,
-          items: remote.map(({ path, folder, size }) => ({
-            path,
-            folder,
-            size,
-          })),
+          items: remote
+            .filter((r) => !overwriteId || r.path === changes[0].path)
+            .map(({ path, folder, size }) => ({
+              path,
+              folder,
+              size,
+            })),
           changes,
           batch: batch.map((c) => c.path),
         });

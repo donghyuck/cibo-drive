@@ -16,7 +16,7 @@ import {
   type Change,
   type Local,
 } from './svn-commit.js';
-import { planPull, pullChoices } from './svn-folder-pull.js';
+import { planPull, pullChoices, fileUpdates } from './svn-folder-pull.js';
 import {
   svnPullSource,
   hiddenPath,
@@ -346,6 +346,7 @@ export function svnPush(
       res.json({
         revision: remote.revision,
         canPull,
+        fileUpdates: fileUpdates(incoming, files, localRows, fresh.sync_baseline, canPull && fresh.allow_update, fresh.binding_id, fresh.directory),
         canPush,
         receive,
         send,

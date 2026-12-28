@@ -251,6 +251,7 @@ test('read-only SVN status, nested badges, tabs and safe selection', async (t) =
           canPull: true,
           canPush: true,
           receive: changes,
+          fileUpdates:[{...changes[0],id:labeledFile,conflict:false}],
           send: [
             {
               path: '제안서.pdf',
@@ -274,7 +275,15 @@ test('read-only SVN status, nested badges, tabs and safe selection', async (t) =
       },
     });
   });
+  let overwriteRequest:Record<string,unknown>|undefined;
   await page.route('**/api/svn-folder-sync/**', async (route) => {
+    const body=route.request().postDataJSON();
+    if(body.overwriteId===labeledFile){
+      if(route.request().url().endsWith('/preview'))
+        return route.fulfill({json:{token:'single',changes:[changes[0]]}});
+      overwriteRequest=body;
+      return route.fulfill({contentType:'text/event-stream',body:'data: {"type":"result","applied":1,"next":null}\n\n'});
+    }
     if (!simulate) {
       writes++;
       return route.abort();
@@ -426,6 +435,21 @@ test('read-only SVN status, nested badges, tabs and safe selection', async (t) =
     await page.locator('.grid .svn-mark').first().waitFor();
     assert.equal(await page.locator('.grid .svn-mark').count(), 2);
     await page.setViewportSize({ width: 390, height: 780 });
+    await page.getByRole('button',{name:'일정.xlsx SVN 업데이트',exact:true}).click();
+    const single=page.getByRole('dialog',{name:'SVN 업데이트',exact:true});
+    await single.getByText('SVN · 계획/일정.xlsx').waitFor();
+    assert.ok(await single.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    await screenshot('single-update-mobile');
+    await page.keyboard.press('Escape');
+    await page.getByRole('checkbox',{name:'일정.xlsx 선택',exact:true}).check();
+    await page.getByRole('button',{name:'SVN 업데이트',exact:true}).click();
+    assert.equal(overwriteRequest,undefined);
+    await single.getByRole('button',{name:'이 파일만 덮어쓰기'}).click();
+    await bar.getByText('동기화 완료 · 1개 반영').waitFor();
+    assert.deepEqual(overwriteRequest,{token:'single',includeHidden:false,includeSubfolders:true,
+      overwriteId:labeledFile,overwriteConfirmed:true,selection:['a'],full:false,deleteConfirmed:false});
+    const checked=page.getByRole('checkbox',{name:'일정.xlsx 선택',exact:true});
+    if(await checked.isChecked())await checked.uncheck();
     await screenshot('mobile');
     await bar.locator('.svn-primary').click();
     await dialog.waitFor();

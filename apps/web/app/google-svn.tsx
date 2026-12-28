@@ -1,3 +1,4 @@
+import {SvnFileUpdate} from './svn-file-update';
 import {Dropdown, SearchInput} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
 import { CommitPanel, useGoogleCommit } from './google-commit';
@@ -212,6 +213,7 @@ export function useGoogleSvn(target: Target | undefined, revision?: number) {
         });
   const [direct, setDirect] = useState<{
     ids: string[];
+    replace?: {path:string;snapshot:string};
     binding: string;
     folder: string;
   }>();
@@ -230,6 +232,17 @@ export function useGoogleSvn(target: Target | undefined, revision?: number) {
   function requestCommit(ids: string[]) {
     if (target?.binding && ids.length)
       setDirect({ ids, binding: target.binding.id, folder: target.folder });
+  }
+  function updateButton(entry:{id:string;name:string;folder:boolean;available?:boolean},row=true){
+    const binding=target?.binding, result=current?.result;
+    if(!binding||!result?.writable||current?.updating||entry.folder||entry.available===false)return null;
+    const change=rows.find(r=>r.driveId===entry.id&&!r.folder&&!r.duplicate&&!r.pairedPath&&
+      (r.status==='receive'||r.status==='check')&&r.actions?.includes('replace'));
+    if(!change)return null;
+    return <SvnFileUpdate google row={row} name={entry.name} path={change.path}
+      conflict={change.status==='check'} snapshot={result.snapshot}
+      onApprove={()=>setDirect({binding:binding.id,folder:target!.folder,ids:[entry.id],
+        replace:{path:change.path,snapshot:result.snapshot}})}/>;
   }
   function commitButton(entry: { id: string; name: string; folder: boolean }) {
     if (!target?.binding || entry.folder || !outgoing.has(entry.id))
@@ -306,6 +319,7 @@ export function useGoogleSvn(target: Target | undefined, revision?: number) {
     notice: notice?.scope === noticeScope ? notice : undefined,
     dismissNotice: () => setNotice(undefined),
     commitButton,
+    updateButton,
     outgoing,
     requestCommit,
     direct,
@@ -445,6 +459,14 @@ export function GoogleSvnBar({
       direct.folder !== target.folder
     )
       return;
+    if(direct.replace){
+      if(sync.active||model.result?.snapshot!==direct.replace.snapshot||!model.result?.writable)return;
+      setFileIds(undefined);
+      setChoices([]);
+      showTask();
+      void sync.start(direct.replace.snapshot,[{path:direct.replace.path,action:'replace'}]);
+      return;
+    }
     setFileIds(direct.ids);
     setChoices([]);
     fail('');

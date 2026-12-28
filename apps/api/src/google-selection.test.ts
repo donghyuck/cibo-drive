@@ -184,12 +184,19 @@ test('selection imports only approved files, stages outgoing changes without pub
 test('replace backs up first and restore creates a sibling without overwriting the current version', async () => {
   const f = fixture(),
     file = f.add('local', 'a.txt', 'work', 'old');
+  const other=f.add('second','second.txt','work','untouched');
+  f.source.set('second.txt', Buffer.from('second update'));
   f.source.set('a.txt', Buffer.from('new'));
   const r = await (
     await f.build()
   ).apply([{ path: 'a.txt', action: 'replace' }]);
   assert.ok(r[0].ok);
   assert.equal(file.sha256Checksum, sha(Buffer.from('new')));
+  assert.equal(file.id,'local');
+  assert.equal(file.name,'a.txt');
+  assert.equal(other.sha256Checksum,sha(Buffer.from('untouched')));
+  assert.equal(other.version,'1');
+  assert.equal(f.state.backups!.length,1);
   const b = f.state.backups![0];
   assert.equal(b.hash, sha(Buffer.from('old')));
   const restored = await (

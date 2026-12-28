@@ -18,6 +18,7 @@ export type Change = {
 export type Status = {
   revision: number | null;
   receive: Change[];
+  fileUpdates?: (Change & {id:string;choice:string;conflict:boolean})[];
   send: Change[];
   checkedAt: string;
   canPush: boolean;
