@@ -59,7 +59,9 @@ def build(output, mode=None):
         descriptor['name'] = 'cibo-drive-standalone-' + mode
         descriptor['mcpServers'] = './.mcp.json'
         title = 'Cibo Drive Standalone' + (' Edit' if mode == 'edit' else '')
-        descriptor['interface'] = {**meta, 'displayName': title,
+        descriptor['interface'] = {**manifest['interface'], 'displayName': title,
+                                   'capabilities': ['문서 검색', '출처 확인', 'GitLab 프로젝트 조회'] +
+                                                   (['AI 작업 폴더 파일 편집'] if mode == 'edit' else []),
                                    'logo': './' + asset, 'composerIcon': './' + asset}
         scopes = ['documents:read']
         if mode == 'edit':

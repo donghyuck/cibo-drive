@@ -62,7 +62,8 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
       <AssistantGuide team={!!spaceId} openPlugins={openPlugins}/>
       <section className="mcp-card connection-instructions" aria-labelledby="chatgpt-first-connection">
         <h2 id="chatgpt-first-connection"><LocalizedUiText id="ui.install-and-connect-the-chatgpt-plugin"/></h2>
-        <p>{label('처음 연결할 때는 독립형 ZIP 하나를 선택하세요. 검색만 하려면 읽기용을, 팀 파일을 만들거나 수정할 편집자와 관리자는 편집용을 받으세요.', 'Choose one standalone ZIP. Use Read for search, or Edit if you are a team editor or administrator who needs to create and edit files.')}</p>
+        <p>{label('ChatGPT 웹에서는 기존 앱에 접근할 수 있으면 아래 ‘ChatGPT에서 연결’을 누르세요. 처음 사용하는 개인 계정은 ‘사용자 지정 MCP 서버 추가’에서 아래 직접 연결 설정을 이용하세요.', 'On ChatGPT web, use Connect in ChatGPT if you have access to the existing app. For a new personal account, choose Add custom MCP server and follow the direct setup below.')}</p>
+        <p>{label('독립형 ZIP은 데스크톱 전용 시험판입니다. 읽기용과 편집용 중 하나를 선택하세요.', 'Standalone ZIPs are desktop-only previews. Choose Read or Edit.')}</p>
         <div className="connection-actions">
           <a className="chatgpt-connect primary" href={`/downloads/cibo-drive-standalone-read-${chatgptPlugin.packageVersion}.zip`} download><Download size={16} aria-hidden="true"/>{label('독립형 ZIP · 읽기','Standalone ZIP · Read')}</a>
           {spaceId && <a className="chatgpt-connect connection-secondary" href={`/downloads/cibo-drive-standalone-edit-${chatgptPlugin.packageVersion}.zip`} download><Download size={16} aria-hidden="true"/>{label('독립형 ZIP · 편집','Standalone ZIP · Edit')}</a>}
@@ -71,10 +72,10 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
         <ol className="assistant-steps">
           <li>{label('다운로드한 ZIP은 압축을 풀지 마세요.','Download the plugin ZIP and leave it zipped.')}</li>
           <li>{label('ChatGPT에서 다음 메뉴를 차례로 눌러 받은 파일을 고르세요.','In ChatGPT, follow this path and choose the file you downloaded.')} <strong><LocalizedUiText id="ui.plugins-add-upload-plugin-archive"/></strong></li>
-          <li>{label('추가한 Cibo Drive Standalone에서 연결을 누르고 Google로 로그인한 뒤 요청 권한을 확인해 승인하세요.','In Cibo Drive Standalone, choose Connect, sign in with Google and review the requested permissions.')}</li>
+          <li>{label('데스크톱 앱에서 Cibo Drive Standalone을 열고 연결을 확인하세요. 로그인 요청이 나오면 Google 계정과 권한을 확인하세요.','Open Cibo Drive Standalone in the desktop app. If prompted, review the Google account and requested permissions.')}</li>
           <li>{label('새 채팅에서 Cibo Drive를 선택하고 위의 예시처럼 질문하세요.','Select Cibo Drive in a new chat and try the example above.')}</li>
         </ol>
-        <p>{label('독립형은 시험 버전입니다. 로그인 창이 열리지 않으면 아래 직접 MCP 연결 설정을 확인하세요.', 'Standalone is experimental. If sign-in does not open, see the direct MCP setup below.')}</p>
+        <p>{label('ZIP 설치만으로 웹 연결 권한이 생기지 않습니다. 로그인 창이 열리지 않으면 아래 직접 MCP 연결 설정을 확인하세요.', 'The ZIP does not grant web access. If sign-in does not open, see the direct MCP setup below.')}</p>
         <p>{label('기존 등록 앱 사용자용', 'For existing app users')}</p>
         <a className="chatgpt-connect connection-secondary" href={`/downloads/cibo-drive-${chatgptPlugin.packageVersion}.zip`} download><Download size={16}/><LocalizedUiText id="ui.download-plugin-zip"/> {chatgptPlugin.packageVersion}</a>
         <a className="chatgpt-connect connection-secondary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
