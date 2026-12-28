@@ -118,6 +118,12 @@ try:
         except Exception:
             time.sleep(.4)
     assert get() == 'old'
+    original = Path('compose.yml').read_text()
+    try:
+        Path('compose.yml').write_text(original.replace('profiles: [rollout]', 'profiles: [rollout]\n    mem_limit: 512m'))
+        change('new','old','slot settings')
+    finally:
+        Path('compose.yml').write_text(original)
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         watcher = pool.submit(monitor)
         try:

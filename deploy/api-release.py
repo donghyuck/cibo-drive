@@ -61,6 +61,39 @@ def guard(required):
         raise RuntimeError('Insufficient memory; defer release')
 
 
+def check_slots():
+    # Compare the effective configuration including private host overrides.
+    # Do not print the rendered environment or write it to disk.
+    services = json.loads(compose('config', '--format', 'json'))['services']
+    blue, green = (services[name] for name in SLOTS)
+    green.pop('profiles', None)
+    if blue != green or int(blue.get('mem_limit', 0)) != LIMIT * 1024**2:
+        raise RuntimeError('API slot settings or memory limits differ')
+
+
+def archive_ids(archive):
+    manifest = json.load(archive.extractfile('manifest.json'))
+    if len(manifest) != 1 or manifest[0].get('RepoTags'):
+        raise ValueError('Expected a single untagged Docker image')
+    config = archive.extractfile(manifest[0]['Config']).read()
+    ids = ['sha256:' + hashlib.sha256(config).hexdigest()]
+    # The classic Docker store uses the config digest. The containerd store
+    # uses the OCI descriptor. Accept only a manifest bound to that config.
+    if 'index.json' in archive.getnames():
+        entries = json.load(archive.extractfile('index.json'))['manifests']
+        if len(entries) != 1:
+            raise ValueError('Expected a single platform')
+        digest = entries[0]['digest']
+        if not re.fullmatch('sha256:[0-9a-f]{64}', digest):
+            raise ValueError('Invalid OCI digest')
+        blob = archive.extractfile('blobs/sha256/' + digest[7:]).read()
+        if ('sha256:' + hashlib.sha256(blob).hexdigest() != digest or
+                json.loads(blob).get('config', {}).get('digest') != ids[0]):
+            raise ValueError('OCI manifest does not match image config')
+        ids.append(digest)
+    return ids
+
+
 def import_image(args):
     """Consume only a trusted, externally built archive with out-of-band IDs."""
     if not re.fullmatch('sha256:[0-9a-f]{64}', args.image_id or ''):
@@ -76,11 +109,8 @@ def import_image(args):
             raise ValueError('Archive checksum mismatch')
         source.seek(0)
         with tarfile.open(fileobj=source, mode='r:') as archive:
-            manifest = json.load(archive.extractfile('manifest.json'))
-            if len(manifest) != 1 or manifest[0].get('RepoTags'):
-                raise ValueError('Expected a single untagged Docker image')
-            config = archive.extractfile(manifest[0]['Config']).read()
-            if 'sha256:' + hashlib.sha256(config).hexdigest() != args.image_id:
+            ids = archive_ids(archive)
+            if args.image_id not in ids:
                 raise ValueError('Archive image ID mismatch')
         source.seek(0)
         guard(ADMISSION)
@@ -100,7 +130,12 @@ def import_image(args):
                 if loader.poll() is None:
                     loader.kill()
     guard(ADMISSION)
-    return args.image_id
+    for digest in ids:
+        result = subprocess.run(['docker','image','inspect','--format','{{.Id}}',digest],
+                                capture_output=True, text=True, timeout=30)
+        if result.returncode == 0 and result.stdout.strip() in ids:
+            return result.stdout.strip()
+    raise RuntimeError('Loaded image not found by verified digest')
 
 
 def deploy(args):
@@ -113,6 +148,7 @@ def deploy(args):
 
 
 def deploy_locked(args):
+    check_slots()
     web = container('web')
 
     def execute(*cmd):
@@ -156,8 +192,6 @@ def deploy_locked(args):
     execute('mkdir', '-p', ROOT + '/upstream')
     shell('mkdir lock')
     try:
-        if not args.rollback:
-            image = import_image(args)
         config = Path(__file__).with_name('Caddyfile')
         if execute('cat', CONF) != config.read_text().strip():
             if not args.bootstrap:
@@ -179,8 +213,7 @@ def deploy_locked(args):
         old_image = inspect(current, 'Image')
         if args.rollback and not saved.startswith('sha256:'):
             raise RuntimeError('No verified previous API')
-        if args.rollback:
-            image = saved
+        image = saved if args.rollback else import_image(args)
         target = run('docker', 'image', 'inspect', '--format', '{{.Id}}', image)
         if target == old_image:
             raise RuntimeError('Image already active')
@@ -240,6 +273,7 @@ if __name__ == '__main__':
     cli.add_argument('--sha256')
     cli.add_argument('--image-id')
     action.add_argument('--rollback', action='store_true')
+    action.add_argument('--preflight', action='store_true')
     cli.add_argument('--origin', required=True)
     cli.add_argument('--bootstrap', action='store_true')
     cli.add_argument('--check')
@@ -249,4 +283,10 @@ if __name__ == '__main__':
     args = cli.parse_args()
     if args.rollback and (args.sha256 or args.image_id):
         cli.error('Rollback uses the previous local image only')
-    deploy(args)
+    if args.preflight:
+        guard(ADMISSION)
+        check_slots()
+        guard(ADMISSION)
+        print('API slot settings match')
+    else:
+        deploy(args)

@@ -274,6 +274,8 @@ scp /tmp/cibo-api.tar ubuntu@APP_HOST:~/cibo/cibo-api.tar
 
 ```sh
 # 운영 Compose 디렉터리. 신뢰하는 빌드 기록의 SHA-256과 sha256: 형식 이미지 ID를 각각 사용한다.
+# 운영 추가 설정까지 적용한 양쪽 서비스의 구성이 같은지 검사한다.
+python3 deploy/api-release.py --origin https://example.org --preflight
 python3 deploy/api-release.py --origin https://example.org --archive cibo-api.tar \
   --sha256 "$ARCHIVE_SHA256" --image-id "$IMAGE_ID" --bootstrap
 # 다음 배포는 --bootstrap을 뺀다. --check ./smoke 추가 시 origin을 인자로 받아 실패 시 0 이외의 값으로 종료한다.
@@ -283,7 +285,7 @@ python3 deploy/api-release.py --origin https://example.org --rollback
 
 - 최초 Docker 호출 전과 이미지 반입 전후, 후보 실행 전에 가용량 328 MiB 이상을 요구한다. 후보 상한 232 MiB와 예비 96 MiB의 합이다. 가용량이 310 MiB라면 배포와 수동 복구 모두 보류한다. 정상 서비스는 계속 유지한다.
 - Linux 메모리 대기 지표 full avg10이 5% 이상이면 가용량과 관계없이 중단한다. 이미지 반입 시 0.25초 간격으로, 후보 준비·전환·이전 API 종료 대기 중에는 단계별로 96 MiB를 확인한다. 반입 취소 후 Docker 데몬 내부 작업이 잠시 계속될 수 있다. 메모리 안정화 전 재시도하지 않는다.
-- 파일 해시와 태그 없는 단일 이미지의 구성 해시를 검증한다. 이미지 ID로 실행하고 Compose의 빌드·자동 다운로드를 금지한다. 전환 후 검사나 메모리 확인 실패 시 기존 경로를 먼저 복원하고 후보를 정지한다.
+- 파일 해시와 태그 없는 단일 이미지의 구성 해시를 검증한다. Docker 저장 방식에 따라 같은 구성에 연결된 OCI 매니페스트 ID도 검증한다. 확인된 이미지 ID로 실행하고 Compose의 빌드·자동 다운로드를 금지한다. 전환 후 검사나 메모리 확인 실패 시 기존 경로를 먼저 복원하고 후보를 정지한다.
 - 웹 릴리스와 동일한 잠금을 사용한다. 현재 웹 컨테이너의 설정과 인증서 마운트를 검토한 뒤 최초에만 Caddyfile을 설치한다.
 - Caddy에서 후보의 /healthz와 /api/config에 직접 접속하고 라우팅을 변경한다. 외부 설정 응답이나 추가 검사 실패 시 기존 경로를 복원한다. 쓰기 요청을 재전송하지 않는다.
 - 기본 15초 대기 후 이전 컨테이너에 종료 신호를 보내고 최대 90초 대기한다. 최초 전환의 구버전은 종료 처리가 없으므로 장시간 업로드가 있으면 --drain 초를 늘린다. 새 버전도 제한을 넘긴 연결은 끊길 수 있다.

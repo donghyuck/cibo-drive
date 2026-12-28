@@ -21,7 +21,7 @@ test ! -e "$dest"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 git archive --format=tar -o "$stage/src.tar" "$revision"
-docker buildx build --platform "$platform" --target api -f deploy/Dockerfile \
+docker buildx build --platform "$platform" --provenance=false --target api -f deploy/Dockerfile \
   --label "org.opencontainers.image.revision=$revision" \
   --tag "cibo-api:$revision" --load - < "$stage/src.tar"
 image=$(docker image inspect --format '{{.Id}}' "cibo-api:$revision")
