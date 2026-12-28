@@ -839,11 +839,33 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/preview?root=second&item=second-file')).status(),404);
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/folder')).status(),200);
   await page.locator('#desktop-sidebar').getByRole('button',{name:'휴지통',exact:true}).click();
-  await page.getByRole('button',{name:'개인 OneDrive',exact:true}).click();
+  await page.getByRole('group',{name:'휴지통 보기'}).getByRole('button',{name:'개인 저장소',exact:true}).click();
   const personalTrash = page.getByRole('region',{name:'개인 OneDrive 휴지통',exact:true});
   await personalTrash.getByText('새 테스트 폴더',{exact:true}).waitFor();
-  await personalTrash.getByRole('link',{name:'OneDrive 휴지통 열기',exact:true}).waitFor();
+  const services=page.locator('.personal-trash-services');
+  assert.equal(await services.getByRole('link',{name:'OneDrive 휴지통 열기',exact:true}).getAttribute('href'),'https://onedrive.live.com/recycle');
+  await services.getByText(/팀 휴지통 권한은 개인 저장소에/).waitFor();
+  if(process.env.CIBO_MEMBER_SHOTS) await services.screenshot({path:process.env.CIBO_MEMBER_SHOTS+'/trash.png'});
   assert.equal(await personalTrash.getByRole('button',{name:'휴지통 비우기',exact:true}).count(),0);
+  const tabs=page.getByRole('group',{name:'휴지통 보기'});
+  const catalogPath=origin+'/api/personal-drives';
+  const originalCatalog=await (await owner.request.get(catalogPath)).json();
+  for(const includeOneDrive of [true,false]){
+    await tabs.getByRole('button',{name:'팀 드라이브',exact:true}).click();
+    await page.route(catalogPath,route=>route.fulfill({json:{...originalCatalog,connections:[
+      ...(includeOneDrive?originalCatalog.connections:[]),
+      ...['google','mybox'].map(provider=>({provider,roots:[],id:provider})),
+    ]}}));
+    await tabs.getByRole('button',{name:'개인 저장소',exact:true}).click();
+    assert.equal(await services.getByRole('link',{name:'Google Drive 휴지통 열기'}).getAttribute('href'),'https://drive.google.com/drive/trash');
+    assert.equal(await services.getByRole('link',{name:'MYBOX 열기'}).getAttribute('href'),'https://mybox.naver.com/');
+    assert.equal(await personalTrash.count(),includeOneDrive?1:0);
+    if(includeOneDrive && process.env.CIBO_MEMBER_SHOTS){
+      await personalTrash.getByText('새 테스트 폴더',{exact:true}).waitFor();
+      await services.screenshot({path:process.env.CIBO_MEMBER_SHOTS+'/services.png'});
+    }
+    await page.unroute(catalogPath);
+  }
   await nav.getByRole('button', {name:'플러그인', exact:true}).click();
   await page.getByRole('button', {name:'내 연결',exact:true}).click();
   await page.getByRole('button',{name:/^OneDrive · 문서 .* 설정$/}).click();

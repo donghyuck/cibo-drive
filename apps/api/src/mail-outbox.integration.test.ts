@@ -299,7 +299,7 @@ test(
         ).status(),
         403,
       );
-      if (provider === "naver") {
+      {
         await page.goto(origin);
         await page
           .locator("#desktop-sidebar")
@@ -309,8 +309,13 @@ test(
           .getByRole("button", { name: "내 연결", exact: true })
           .click();
         await page
-          .getByRole("button", { name: /^네이버 메일 .* 설정$/ })
+          .getByRole("button", { name: provider==="naver" ? /^네이버 메일 .* 설정$/ : /^Bizbee 메일 .* 설정$/ })
           .click();
+        const composeButton=page.locator('.mail-compose-action');
+        await composeButton.waitFor();
+        const separation=await composeButton.evaluate(el=>el.getBoundingClientRect().top-el.previousElementSibling!.getBoundingClientRect().bottom);
+        assert.ok(separation>=15,provider+' compose gap: '+separation);
+        if(process.env.CIBO_MEMBER_SHOTS) await page.locator('.plugin-settings-section').filter({has:composeButton}).screenshot({path:process.env.CIBO_MEMBER_SHOTS+'/'+provider+'.png'});
         const chatGrant = page.getByRole("combobox", {
           name: "채팅에서 승인 후 바로 발송",
         });
@@ -332,8 +337,7 @@ test(
           await page.screenshot({
             path: process.env.MODEL_SHOTS + "/attachment-setting.png",
           });
-      } else
-        assert.equal((await patch("/drive-attachments", true)).status(), 200);
+      }
       const accounts = (
         await client.callTool({ name: "list_mail_accounts", arguments: {} })
       ).structuredContent as any;

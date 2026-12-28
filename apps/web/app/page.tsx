@@ -2,6 +2,7 @@
 import {usePage,DetailNavigation,DetailSurface} from './list-controls';
 import {SearchInput,IconButton,Dropdown, Button} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, LanguageSelector, LanguageSettings, useDriveLocale } from './drive-language';
+import {AccountRoleHelp,TeamRoleHelp} from './member-role-help';
 import {OAuthConsent} from './oauth-consent';
 import {ModelSettings} from './model-settings';
 
@@ -180,6 +181,7 @@ function AccountForm({
       <label><LocalizedUiText id="ui.default-account-role"/>{' '}
         <Dropdown className="form-select"
           disabled={a.master}
+          aria-label={localizedUi("ui.default-account-role")} aria-describedby={titleId+'-account'}
           value={a.role}
           onChange={(e) => set({ ...a, role: e.target.value as Role })}
         >
@@ -187,15 +189,15 @@ function AccountForm({
           <option value="editor"><LocalizedUiText id="ui.editor"/></option>
           <option value="admin"><LocalizedUiText id="ui.administrator"/></option>
         </Dropdown>
-        <small className="account-role-detail"><LocalizedUiText id="ui.account-administrators-have-service-operations-permissions"/></small>
       </label>
-      <label><LocalizedUiText id="ui.workspace-role"/><Dropdown className="form-select" aria-label={localizedUi("ui.workspace-role")} value={a.teamRole??a.role} disabled={a.master}
+      <AccountRoleHelp id={titleId+'-account'} role={a.role}/>
+      <label><LocalizedUiText id="ui.workspace-role"/><Dropdown className="form-select" aria-label={localizedUi("ui.workspace-role")} aria-describedby={titleId+'-team'} value={a.teamRole??a.role} disabled={a.master}
           onChange={e=>{const teamRole=e.target.value as Role;set(current=>({...current,teamRole,rootAclEnabled:true,
             drivePermissions:teamRole==='viewer'?current.drivePermissions?.map(root=>({...root,create:false,update:false,delete:false})):current.drivePermissions}));}}>
           <option value="viewer"><LocalizedUiText id="ui.viewer"/></option><option value="editor"><LocalizedUiText id="ui.editor"/></option><option value="admin"><LocalizedUiText id="ui.team-administrator"/></option>
         </Dropdown>
-        <small className="account-role-detail"><LocalizedUiText id="ui.viewers-can-browse-search-and-read"/></small>
       </label>
+      <TeamRoleHelp id={titleId+'-team'} role={a.teamRole??a.role} access={!!a.space_id}/>
       <SettingSwitch label={localizedUi("ui.team-workspace-access")} description={localizedUi("ui.approve-use-of-the-workspace-select")}
           checked={!!a.space_id}
           onChange={(e) => set({ ...a, space_id: e.target.checked ? 1 : null })}
@@ -215,11 +217,12 @@ function AccountForm({
           <SettingSwitch label={space.name+localizedUi("ui.workspace-access")} description={localizedUi("ui.configure-membership-and-access-in-this")}
             checked={space.access} onChange={e=>{const enabled=e.target.checked;updateOtherSpace(space.spaceId,current=>({...current,access:enabled}));}}/>
           {space.access&&<div className="member-policy-details">
-            <label>{space.name} <LocalizedUiText id="ui.role"/> <Dropdown className="form-select" aria-label={space.name+localizedUi("ui.role-2")} value={space.role}
+            <label>{space.name} <LocalizedUiText id="ui.role"/> <Dropdown className="form-select" aria-label={space.name+localizedUi("ui.role-2")} aria-describedby={titleId+'-extra-'+space.spaceId} value={space.role}
               onChange={e=>{const role=e.target.value as Role;updateOtherSpace(space.spaceId,current=>({...current,role,purge:role==='admin'||(role==='editor'&&current.purge),rootAclEnabled:true,
                 drives:role==='viewer'?current.drives.map(root=>({...root,create:false,update:false,delete:false})):current.drives}));}}>
               <option value="viewer"><LocalizedUiText id="ui.viewer"/></option><option value="editor"><LocalizedUiText id="ui.editor"/></option><option value="admin"><LocalizedUiText id="ui.team-administrator"/></option>
             </Dropdown></label>
+            <TeamRoleHelp id={titleId+'-extra-'+space.spaceId} role={space.role}/>
             <DrivePermissionTable roots={space.drives} allowWrites={space.role!=='viewer'}
               onChange={(storageId,key,enabled)=>updateOtherSpace(space.spaceId,current=>({...current,rootAclEnabled:true,drives:current.drives.map(root=>root.storageId!==storageId?root:
                 {...root,[key]:enabled,...(key==='read'&&!enabled?{create:false,update:false,delete:false}:{})})}))}/>
