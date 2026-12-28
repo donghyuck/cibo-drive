@@ -1,5 +1,5 @@
 import {AssistantGuide, ConnectionPath} from './assistant-guide';
-import {Cloud, Mail, GitBranch, MessagesSquare, ArrowRight} from 'lucide-react';
+import {Cloud, Mail, ShieldCheck, GitBranch, MessagesSquare, ArrowRight} from 'lucide-react';
 import {useDriveLocale} from './drive-language';
 import {Accordion} from './ui-controls';
 import type {PluginCategory} from './plugin-directory';
@@ -30,7 +30,10 @@ export function HomeServices({team,openAgent,openPlugins,empty}:{
       </div>
       <button type="button" onClick={openAgent}>{label('연결 방법 보기','How to connect')}</button>
     </div>
-    <Accordion title={label('내 자료를 어디까지 읽을 수 있나요?','Which files can my assistant read?')}>
+    <Accordion className="home-access" title={<span>
+      <ShieldCheck size={20} aria-hidden/>
+      {label('내 자료를 어디까지 읽을 수 있나요?','Which files can my assistant read?')}
+    </span>}>
       {team&&<ConnectionPath/>}
       <AssistantGuide team={team} openPlugins={openPlugins}/>
     </Accordion>
