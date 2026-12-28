@@ -501,7 +501,6 @@
   "ui.use-these-values-for-chatgpt-add": "Use these values for ChatGPT Add → Add custom MCP server or direct connections in other AI apps. These are public Cibo Drive connection details. ZIP installation fills them in automatically.",
   "ui.app-to-connect": "App to connect",
   "ui.chatgpt-direct-mcp-setup": "ChatGPT (direct MCP setup)",
-  "ui.cibo-knowledge-read-only": "Cibo Knowledge (read only)",
   "ui.copy": "Copy",
   "ui.client-secret": "Client secret",
   "ui.leave-blank-this-is-a-public": "Leave blank. This is a public OAuth client.",

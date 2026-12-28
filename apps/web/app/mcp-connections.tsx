@@ -27,7 +27,6 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
     [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false);
   const [client, setClient] = useState('cibo-chatgpt');
-  const selectedEndpoint = client==='cibo-knowledge' ? endpoint.replace(/\/mcp$/, '/knowledge-mcp') : endpoint;
   const command = `codex mcp add cibo-drive-oauth --url '${endpoint}' --oauth-client-id cibo-codex`;
   function copy(value: string, notification: string) {
     return action(async () => {
@@ -90,9 +89,9 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
       <details className="mcp-card mcp-help connection-instructions">
         <summary><LocalizedUiText id="ui.other-ai-apps-or-direct-mcp"/></summary>
         <p><LocalizedUiText id="ui.use-these-values-for-chatgpt-add"/></p>
+        {spaceId && <p>{label('Cibo Drive 하나로 팀 문서의 파일명과 본문을 검색하고 원문을 읽을 수 있어요. 검색만 필요하면 읽기 권한만 승인하세요.', 'Use Cibo Drive to search team files by name or content and read the source text. For search only, grant read access only.')}</p>}
         <label className="connection-client"><LocalizedUiText id="ui.app-to-connect"/><Dropdown value={client} onChange={event=>setClient(event.target.value)}>
             <option value="cibo-chatgpt"><LocalizedUiText id="ui.chatgpt-direct-mcp-setup"/></option>
-            {spaceId && <option value="cibo-knowledge"><LocalizedUiText id="ui.cibo-knowledge-read-only"/></option>}
             <option value="cibo-claude">Claude</option>
             <option value="cibo-gemini">Gemini CLI</option>
             <option value="cibo-codex">Codex</option>
@@ -100,7 +99,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
         </label>
         <dl className="connection-field-list">
           {[
-            [localizedUi("ui.server-address"),selectedEndpoint,localizedUi("ui.mcp-server-url-or-endpoint")],
+            [localizedUi("ui.server-address"),endpoint,localizedUi("ui.mcp-server-url-or-endpoint")],
             [localizedUi("ui.connection-type"),'Streamable HTTP',localizedUi("ui.remote-http-connection")],
             [localizedUi("ui.authentication-method"),'OAuth',localizedUi("ui.browser-sign-in-and-permission-approval")],
             [localizedUi("ui.client-id"),client,localizedUi("ui.public-app-id-no-separate-issue")],

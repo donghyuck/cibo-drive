@@ -501,7 +501,6 @@
   "ui.use-these-values-for-chatgpt-add": "ChatGPT의 추가 → 사용자 지정 MCP 서버 추가를 이용하거나 다른 AI 앱에서 직접 연결할 때 아래 값을 사용하세요. 이 값들은 Cibo Drive에서 제공하는 공개 연결 정보입니다. ZIP 설치 방식에는 별도 입력이 필요 없습니다.",
   "ui.app-to-connect": "연결할 앱",
   "ui.chatgpt-direct-mcp-setup": "ChatGPT (직접 MCP 설정)",
-  "ui.cibo-knowledge-read-only": "Cibo Knowledge (읽기 전용)",
   "ui.copy": "복사",
   "ui.client-secret": "클라이언트 시크릿",
   "ui.leave-blank-this-is-a-public": "비워 두세요. 공개 OAuth 클라이언트입니다.",
