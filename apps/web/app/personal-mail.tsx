@@ -47,8 +47,8 @@ export function PersonalMail({
   settingsId?: string;
   onSettingsBack: () => void;
 }) {
-  const {t:localizedUi,language,label}=useUiLocale();
-  const names = {naver:label('네이버 메일','NAVER Mail'),bizbee:label('Bizbee 메일','Bizbee Mail')};
+  const {t:localizedUi,label}=useUiLocale();
+  const names = {naver:label('네이버 메일','NAVER Mail'),bizbee:label('비즈비 메일','Bizbee Mail')};
   const descriptions = {
     naver:label('네이버 메일에서 요청과 첨부파일을 찾아봅니다.', 'Find requests and attachments in NAVER Mail.'),
     bizbee:label('회사 메일에서 업무 요청과 회신을 확인합니다.', 'Review requests and replies in your company mailbox.'),
@@ -58,7 +58,6 @@ export function PersonalMail({
   const [provider, setProvider] = useState<Connection['provider']>();
   const [compose,showCompose]=useState(false);
   const [sending,setSending]=useState<Record<string,boolean>>({});
-  const [chatConnections,setChatConnections]=useState<{id:string;name:string;issued_at:string}[]>([]);
   const [confirmDisconnect, setConfirmDisconnect] = useState<string>();
   const notify = useContext(OperationNoticeContext);
   const [busy, setBusy] = useState(false);
@@ -66,7 +65,6 @@ export function PersonalMail({
   useEffect(() => {
     const controller = new AbortController();
     api(base+'/sending',{signal:controller.signal}).then(setSending).catch(()=>{});
-    api(base+'/chat-send-connections',{signal:controller.signal}).then(setChatConnections).catch(()=>{});
     api(base, { signal: controller.signal })
       .then(setCatalog)
       .catch((e) => {
@@ -281,24 +279,17 @@ export function PersonalMail({
                     notify({message:enabled?'승인 후 발송을 허용했습니다.':'메일 발송을 차단했습니다.'});
                   });
                 }}/>
-              <div className="plugin-agent mail-approval-mode">
-                <label><LocalizedUiText id="ui.send-directly-after-chat-approval"/><Dropdown value={connection.chatSendTokenId??''}
-                    disabled={busy||!connection.sendEnabled||!connection.mcpEnabled||!sending[connection.provider]}
-                    onChange={e=>{
-                      const tokenId=e.target.value||null;
-                      void run(async()=>{
-                        const updated:Connection=await api(base+'/'+connection.id+'/chat-send',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({tokenId})});
-                        setCatalog(current=>current&&({...current,connections:current.connections.map(c=>c.id===updated.id?updated:c)}));
-                        notify({message:tokenId?'선택한 연결에 메일 발송 권한을 위임했습니다.':'웹 승인 방식으로 변경했습니다.'});
-                      });
-                    }}>
-                    <option value=""><LocalizedUiText id="ui.approve-on-the-web"/></option>
-                    {chatConnections.map(c=><option key={c.id} value={c.id}>{c.name} · {new Date(c.issued_at).toLocaleString(language)}</option>)}
-                    {connection.chatSendTokenId&&!chatConnections.some(c=>c.id===connection.chatSendTokenId)&&<option value={connection.chatSendTokenId}><LocalizedUiText id="ui.previous-connection"/></option>}
-                  </Dropdown>
-                </label>
-                <p><LocalizedUiText id="ui.delegate-actual-sending-to-the-selected"/></p>
-              </div>
+              <ChatApprovalSwitch connection={connection} busy={busy}
+                canSend={!!sending[connection.provider] && connection.mcpEnabled && connection.sendEnabled}
+                save={tokenId=>void run(async()=>{
+                  const updated:Connection=await api(base+'/'+connection.id+'/chat-send',{
+                    method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({tokenId})
+                  });
+                  setCatalog(current=>current&&({...current,connections:current.connections.map(c=>c.id===updated.id?updated:c)}));
+                  notify({message:tokenId
+                    ?label('새 초안부터 선택한 채팅에서 승인하면 발송됩니다.','New drafts can be sent after approval in the selected chat.')
+                    :label('웹에서 승인하도록 변경했습니다.','Switched to web approval.')});
+                })}/>
               <SettingSwitch className="plugin-agent" label={localizedUi("ui.allow-ai-agent-to-request-team")}
                 description={localizedUi("ui.ai-can-designate-team-files-for")}
                 checked={connection.driveAttachmentEnabled}
@@ -321,4 +312,62 @@ export function PersonalMail({
         })}
     </section>
   );
+}
+
+
+type ChatLink = {id:string; name:string; issued_at:string; companyOnly?:boolean};
+
+function ChatApprovalSwitch({connection,canSend,busy,save}:{
+  connection:Connection;canSend:boolean;busy:boolean;save:(id:string|null)=>void;
+}) {
+  const {t,label,language}=useUiLocale();
+  const [links,setLinks]=useState<ChatLink[]>();
+  const [failed,setFailed]=useState(false);
+  const [attempt,retry]=useState(0);
+  const [choice,choose]=useState('');
+  useEffect(()=>{
+    const controller=new AbortController();
+    setFailed(false);
+    setLinks(undefined);
+    api(base+'/chat-send-connections',{signal:controller.signal})
+      .then((rows:ChatLink[])=>{
+        if(!controller.signal.aborted)
+          setLinks(rows.filter(row=>connection.provider==='bizbee'||!row.companyOnly));
+      })
+      .catch(()=>{if(!controller.signal.aborted)setFailed(true)});
+    return ()=>controller.abort();
+  },[attempt,connection.provider]);
+  const enabled=!!connection.chatSendTokenId;
+  const selected=links?.find(link=>link.id===connection.chatSendTokenId);
+  const candidate=links?.length===1 ? links[0] : links?.find(link=>link.id===choice);
+  const name=(link:ChatLink)=>link.name+' · '+new Date(link.issued_at).toLocaleString(language);
+  const displayed=selected??(!enabled&&canSend&&links?.length===1?links[0]:undefined);
+  const hint=!canSend
+    ?label('먼저 메일 열람과 승인 후 메일 발송을 켜세요.','Enable mail reading and sending after approval first.')
+    :failed ?label('연결 목록을 불러오지 못했습니다.','Could not load connections.')
+    :!links ?label('연결 확인 중…','Checking connections…')
+    :enabled&&!selected ?label('이전 연결을 사용할 수 없습니다. 스위치를 끄고 다시 연결하세요.','The previous connection is unavailable. Turn this off and reconnect.')
+    :!links.length ?label('먼저 AI Agent 연결에서 ChatGPT 또는 Codex를 연결하세요.','Connect ChatGPT or Codex in AI Agent connections first.')
+    :!enabled&&!candidate ?label('아래에서 발송을 승인할 연결 하나를 선택한 뒤 켜세요.','Select one connection below before turning this on.')
+    :enabled ?label('이 연결에서 수신자와 내용을 승인하면 웹에서 다시 묻지 않습니다. 다른 연결은 웹 승인이 필요합니다.','Confirm recipients and content in this chat to send without a second web prompt. Other connections still use web approval.')
+    :label('켜면 새 초안부터 채팅에서 한 번 승인해 발송합니다. 끄면 웹에서 승인합니다.','Turn on to approve new drafts once in chat. Turn off to approve on the web.');
+  return <>
+    <SettingSwitch className="plugin-agent" label={t('ui.send-directly-after-chat-approval')}
+      description={<>{hint}{displayed &&
+        <span className="mail-chat-target">{name(displayed)}</span>}</>}
+      checked={enabled} disabled={busy||(!enabled&&(!canSend||!candidate))}
+      onChange={event=>{
+        if(!event.target.checked){choose('');save(null)}
+        else if(candidate)save(candidate.id);
+      }}/>
+    {canSend&&failed&&<button type="button" onClick={()=>retry(n=>n+1)}>{label('다시 확인','Retry')}</button>}
+    {canSend&&!enabled&&links&&links.length>1&&<div className="mail-approval-mode">
+      <label>{label('발송을 승인할 연결','Connection for approval')}
+        <Dropdown value={candidate?.id??''} disabled={busy} onChange={e=>choose(e.target.value)}>
+          <option value="">{label('연결 선택','Select a connection')}</option>
+          {links.map(link=><option key={link.id} value={link.id}>{name(link)}</option>)}
+        </Dropdown>
+      </label>
+    </div>}
+  </>;
 }

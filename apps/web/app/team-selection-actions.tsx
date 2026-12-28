@@ -21,7 +21,7 @@ export function TeamSelectionActions({items,share,writable,reprocess,clear,open,
   const [busy,setBusy]=useState(false);
   const [places,setPlaces]=useState<Destination[]>();
   const [target,setTarget]=useState('');
-  const [senders,setSenders]=useState<{id:string;address:string}[]>([]);
+  const [senders,setSenders]=useState<{id:string;address:string;provider:string}[]>([]);
   const files=items.every(item=>!item.folder);
   const sameRoot=new Set(items.map(item=>item.ancestor_ids?.[0] ?? rootId)).size===1;
   const single=items.length===1?items[0]:undefined;

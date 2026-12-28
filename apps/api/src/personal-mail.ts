@@ -665,7 +665,8 @@ export function personalMail(settings: Settings) {
   });
   router.get('/chat-send-connections', async (_req, res) => {
     const {rows} = await db.query(
-      `SELECT tkn_idntfr AS id,tkn_nm AS name,reg_dt AS issued_at
+      `SELECT tkn_idntfr AS id,tkn_nm AS name,reg_dt AS issued_at,
+         (doc_space_idntfr IS NULL OR doc_space_idntfr IS DISTINCT FROM $2) AS "companyOnly"
        FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND (doc_space_idntfr=$2 OR personal_mail_yn)
        AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND oauth_rsrc_url=$3
        AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now()

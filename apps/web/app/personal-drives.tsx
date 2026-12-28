@@ -124,7 +124,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   function managePlugin(category: Exclude<PluginCategory, 'all'>, query = '', id?: string) {
     const name = category === 'storage' ? providerName(catalog?.connections.find(c=>c.id===id)?.provider??'onedrive')
       : category === 'version' ? (query==='gitlab'?'GitLab':'Apache Subversion (SVN)')
-        : query === 'naver' ? label('네이버 메일', 'NAVER Mail') : label('Bizbee 메일', 'Bizbee Mail');
+        : query === 'naver' ? label('네이버 메일', 'NAVER Mail') : label('비즈비 메일', 'Bizbee Mail');
     if (id) setSettings({ category, id, name });
     else setPluginFilters((current) => ({ ...current, connected: { category, query } }));
     setPluginTab('connected');

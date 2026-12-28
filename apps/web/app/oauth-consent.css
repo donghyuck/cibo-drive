@@ -33,3 +33,7 @@
   .oauth-actions {gap:8px}
 }
 .oauth-card .oauth-reduced {margin:0 0 16px;color:var(--ink);background:var(--active);padding:12px 14px;border-radius:12px;font-size:13px}
+.shell .oauth-permissions>p {display:block;margin:0;font-size:13px;color:var(--muted)}
+.oauth-card .oauth-permissions small {overflow-wrap:anywhere;word-break:keep-all}
+.oauth-card .oauth-permissions .oauth-state {max-width:100px}
+.shell .oauth-card .oauth-alias {color:var(--muted);font-size:13px;margin:0 0 14px;text-align:center;word-break:keep-all}

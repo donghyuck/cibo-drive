@@ -281,3 +281,6 @@
 .shell .trash-provider>div {flex:1 1 300px;min-width:0}
 .shell .trash-provider a {display:inline-flex;align-items:center;gap:6px;min-height:40px;color:var(--link-color);font-size:14px}
 .shell .personal-trash-services h2 {font-size:16px;margin:16px 0 12px}
+
+.shell .index-auth-warning {margin:12px 0;padding:16px;border:1px solid var(--warning);border-radius:14px;background:var(--surface-tint-warning);color:var(--ink)}
+.shell .index-auth-warning p {margin:6px 0 12px;line-height:1.55}

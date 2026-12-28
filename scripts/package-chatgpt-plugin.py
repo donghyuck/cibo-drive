@@ -37,6 +37,7 @@ if not re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-[0-9A-Za-z.-]+)?(
 args.output.parent.mkdir(parents=True, exist_ok=True)
 name, app_id = meta.pop("packageName"), meta.pop("appId")
 asset = "assets/logo.png"
+icon = "assets/icon.png"
 manifest = {
     "name": name,
     "version": version,
@@ -46,8 +47,8 @@ manifest = {
     "apps": "./.app.json",
     "skills": "./skills/",
     "interface": {**meta, "capabilities": ["문서 검색", "출처 확인", "AI 작업 폴더 파일 편집", "Google Drive와 SVN 변경 검토", "GitLab 프로젝트 조회", "개인 메일 첨부 읽기", "메일 발송 초안"],
-                  "logo": "./" + asset, "composerIcon": "./" + asset,
-                  "logoDark": "./" + asset, "composerIconDark": "./" + asset},
+                  "logo": "./" + asset, "composerIcon": "./" + icon,
+                  "logoDark": "./" + asset, "composerIconDark": "./" + icon},
 }
 
 
@@ -62,7 +63,7 @@ def build(output, mode=None):
         descriptor['interface'] = {**manifest['interface'], 'displayName': title,
                                    'capabilities': ['문서 검색', '출처 확인', 'GitLab 프로젝트 조회'] +
                                                    (['AI 작업 폴더 파일 편집'] if mode == 'edit' else []),
-                                   'logo': './' + asset, 'composerIcon': './' + asset}
+                                   'logo': './' + asset, 'composerIcon': './' + icon}
         scopes = ['documents:read']
         if mode == 'edit':
             scopes.extend(['documents:write', 'documents:edit'])
@@ -81,6 +82,7 @@ def build(output, mode=None):
         for path, config in [(".codex-plugin/plugin.json", descriptor), connection]:
             archive.writestr(path, json.dumps(config, ensure_ascii=False, indent=2) + "\n")
         archive.write(root / "plugin" / asset, asset)
+        archive.write(web / "icon.png", icon)
         for skill_name in (
             "search-knowledge", "deep-reading", "explore-knowledge", "compare-evidence",
             "search-personal-mail", "compare-mail-and-documents", "trace-history",
@@ -92,6 +94,3 @@ def build(output, mode=None):
 
 
 build(args.output, args.standalone)
-if args.website:
-    for mode in ('read', 'edit'):
-        build(args.output.with_name(f'cibo-drive-standalone-{mode}-{version}.zip'), mode)

@@ -309,18 +309,18 @@ test(
           .getByRole("button", { name: "내 연결", exact: true })
           .click();
         await page
-          .getByRole("button", { name: provider==="naver" ? /^네이버 메일 .* 설정$/ : /^Bizbee 메일 .* 설정$/ })
+          .getByRole("button", { name: provider==="naver" ? /^네이버 메일 .* 설정$/ : /^비즈비 메일 .* 설정$/ })
           .click();
         const composeButton=page.locator('.mail-compose-action');
         await composeButton.waitFor();
         const separation=await composeButton.evaluate(el=>el.getBoundingClientRect().top-el.previousElementSibling!.getBoundingClientRect().bottom);
         assert.ok(separation>=15,provider+' compose gap: '+separation);
         if(process.env.CIBO_MEMBER_SHOTS) await page.locator('.plugin-settings-section').filter({has:composeButton}).screenshot({path:process.env.CIBO_MEMBER_SHOTS+'/'+provider+'.png'});
-        const chatGrant = page.getByRole("combobox", {
+        const chatGrant = page.getByRole("switch", {
           name: "채팅에서 승인 후 바로 발송",
         });
-        assert.equal(await chatGrant.inputValue(), "");
-        assert.equal(await chatGrant.isEnabled(), true);
+        assert.equal(await chatGrant.isChecked(), false);
+        assert.equal(await chatGrant.isEnabled(), false);
         const grant = page.getByRole("switch", {
           name: "AI Agent 팀 파일 첨부 요청 허용",
         });
@@ -668,7 +668,7 @@ test(
     const form = page.getByRole("dialog", { name: "새 메일 작성" });
     await form
       .getByLabel("보내는 사람")
-      .selectOption({ label: "owner@naver.com" });
+      .selectOption({ label: "네이버 메일 · owner@naver.com" });
     await form.getByLabel("받는 사람").fill("fixture@example.test");
     await form.getByLabel("제목").fill("파일 첨부 확인");
     await form.getByLabel("본문").fill("팀 자료를 첨부합니다.");
@@ -692,7 +692,7 @@ test(
     // No production IMAP/SMTP. All requests use the test mail server above.
     t.mock.method(ImapFlow.prototype,'search',async()=>[7]);
     t.mock.method(ImapFlow.prototype,'fetchAll',async()=>[{uid:7,envelope:{subject:'Report'}}]);
-    const noTeam = await browser.newContext();
+    const noTeam = await browser.newContext({locale:'ko-KR'});
     t.after(()=>noTeam.close());
     const personalPost=(path:string,data:object)=>noTeam.request.post(api+path,{headers,data});
     assert.equal((await personalPost('login',{credential:'personal-mail-only'})).status(),204);
@@ -716,12 +716,12 @@ test(
       code:new URL((await consent.json()).redirect).searchParams.get('code')!,code_verifier:verifier,
     }});
     assert.equal(exchange.status(),200);
-    const {access_token:personalToken,scope:granted}=await exchange.json();
+    const {access_token:personalToken,refresh_token:refreshToken29,scope:granted}=await exchange.json();
     assert.equal(granted,'documents:read');
     const available=await (await noTeam.request.get(api+'personal-mail/chat-send-connections')).json();
     assert.equal(available.length,1);
-    const grantId=available[0].id;
-    const personalClient=new Client({name:'personal-mail',version:'1'});
+
+    let personalClient=new Client({name:'personal-mail',version:'1'});
     await personalClient.connect(new StreamableHTTPClientTransport(new URL(api+'mcp'),{
       requestInit:{headers:{Authorization:'Bearer '+personalToken}},
     }));
@@ -757,8 +757,41 @@ test(
     assert.equal(deliveries.length,beforePersonal+1);
     const foreign=(await db.query('SELECT tkn_idntfr AS id FROM mcp_acs_tkn WHERE tkn_sha256=$1',[accessDigest(secondToken,origin)])).rows[0];
     assert.equal((await setPersonal('/chat-send',{tokenId:foreign.id})).status(),403);
-    assert.equal((await setPersonal('/chat-send',{tokenId:grantId})).status(),200);
-    const confirmed=(await preparePersonal()).structuredContent!;
+    const personalPage=await noTeam.newPage();
+    personalPage.setDefaultTimeout(7000);
+    const openMail=async()=>{
+      await personalPage.goto(origin);
+      await personalPage.locator('#desktop-sidebar').getByRole('button',{name:'플러그인',exact:true}).click();
+      await personalPage.getByRole('button',{name:'내 연결',exact:true}).click();
+      await personalPage.getByRole('button',{name:/^비즈비 메일 .* 설정$/}).click();
+    };
+    const chatSwitch=personalPage.getByRole('switch',{name:'채팅에서 승인 후 바로 발송'});
+    await openMail();
+    for(const expected of [true,false,true]){
+      assert.equal(await chatSwitch.isChecked(),!expected);
+      const saved=personalPage.waitForResponse(r=>r.url().endsWith('/chat-send')&&r.request().method()==='PATCH');
+      await chatSwitch.click();
+      assert.equal((await saved).status(),200);
+      await openMail();
+      assert.equal(await chatSwitch.isChecked(),expected);
+    }
+    await personalPage.close();
+    const secondMailbox=(await (await personalPost('personal-mail',{
+      provider:'bizbee',address:'second@example.test',password:'fixture-only',
+    })).json()).id;
+    assert.ok(secondMailbox && secondMailbox!==personalAccount);
+    const toggleSecond=(enabled:boolean)=>noTeam.request.patch(api+'personal-mail/'+secondMailbox,{headers,data:{enabled}});
+    assert.equal((await toggleSecond(true)).status(),200);
+    assert.equal((await preparePersonal()).isError,true);
+    const specify=(fromAddress:string,fromProvider='bizbee')=>runPersonal('prepare_mail_draft',{
+      ...newMail,connectionId:personalAccount,fileIds:[],fromAddress,fromProvider,
+    });
+    assert.equal((await specify('second@example.test')).isError,true);
+    assert.equal((await specify('personal@example.test','naver')).isError,true);
+    const confirmed=(await specify('personal@example.test')).structuredContent!;
+    assert.equal(confirmed.from,'personal@example.test');
+    assert.equal(confirmed.provider,'bizbee');
+    assert.equal((await toggleSecond(false)).status(),200);
     assert.ok(confirmed.chatApprovalId);
     const sendPersonal=(d:Record<string,unknown>)=>runPersonal('send_approved_mail',{id:d.id,chatApprovalId:d.chatApprovalId});
     assert.equal((await sendPersonal({...confirmed,chatApprovalId:'0'.repeat(64)})).isError,true);
@@ -766,10 +799,65 @@ test(
     assert.equal((await sendPersonal(confirmed)).structuredContent?.state,'accepted');
     await sendPersonal(confirmed);
     assert.equal(deliveries.length,beforePersonal+2);
+    const stale=(await preparePersonal()).structuredContent!;
+    const rotated=await noTeam.request.post(api+'oauth/token',{form:{
+      client_id:'cibo-chatgpt',grant_type:'refresh_token',refresh_token:refreshToken29,
+    }});
+    assert.equal(rotated.status(),200);
+    await personalClient.close();
+    personalClient=new Client({name:'personal-mail',version:'1'});
+    await personalClient.connect(new StreamableHTTPClientTransport(new URL(api+'mcp'),{
+      requestInit:{headers:{Authorization:'Bearer '+(await rotated.json()).access_token}},
+    }));
+    const until=Date.parse(String(stale.expiresAt));
+    assert.equal(stale.validMinutes,30);
+    assert.match(String(stale.expiresAtKst),/ KST$/);
+    const realNow=Date.now;
+    assert.ok(Math.abs(until-realNow()-1800000)<5000);
+    const statusOf=(id:unknown)=>runPersonal('get_mail_draft_status',{id});
+    const replace=(id:unknown,body=newMail.body)=>runPersonal('prepare_mail_draft',{
+      ...newMail,connectionId:personalAccount,fileIds:[],body,replacesExpiredId:id,
+    });
+    try {
+      Date.now=()=>until-1;
+      assert.equal((await statusOf(stale.id)).structuredContent?.state,'pending');
+      Date.now=()=>until;
+      const expired=(await statusOf(stale.id)).structuredContent!;
+      assert.equal(expired.state,'expired');
+      assert.equal(expired.canReplace,true);
+      assert.equal(expired.body,undefined);
+      const blocked=await sendPersonal(stale);
+      assert.equal(blocked.isError,true);
+      assert.equal((blocked.structuredContent?.error as any).code,'MAIL_DRAFT_EXPIRED');
+      assert.match(String(expired.reason),/30분/);
+      assert.equal(expired.expiresAtKst,stale.expiresAtKst);
+      const foreignStatus=await client.callTool({name:'get_mail_draft_status',arguments:{id:stale.id}});
+      assert.equal(foreignStatus.isError,true);
+      assert.equal((foreignStatus.structuredContent?.error as any).code,'MAIL_STATUS_UNAVAILABLE');
+      assert.equal((await statusOf(confirmed.id)).structuredContent?.state,'accepted');
+      assert.equal((await replace(confirmed.id)).isError,true);
+      assert.equal((await replace(stale.id,'Different body')).isError,true);
+      const attempts=await Promise.all([replace(stale.id),replace(stale.id)]);
+      assert.equal(attempts.filter(r=>!r.isError).length,1);
+      const fresh=attempts.find(r=>!r.isError)!.structuredContent!;
+      assert.notEqual(fresh.id,stale.id);
+      assert.notEqual(fresh.chatApprovalId,stale.chatApprovalId);
+      assert.equal((await statusOf(stale.id)).structuredContent?.replacementId,fresh.id);
+      assert.equal((await sendPersonal({...fresh,chatApprovalId:stale.chatApprovalId})).isError,true);
+      assert.equal(deliveries.length,beforePersonal+2);
+      assert.equal((await sendPersonal(fresh)).structuredContent?.state,'accepted');
+      await sendPersonal(fresh);
+      assert.equal(deliveries.length,beforePersonal+3);
+      Date.now=()=>until+1800000;
+      assert.equal((await statusOf(stale.id)).isError,true);
+      assert.equal((await replace(stale.id)).isError,true);
+    } finally {
+      Date.now=realNow;
+    }
     const revokedPersonal=(await preparePersonal()).structuredContent!;
     await setPersonal('/send',{enabled:false});
     assert.equal((await sendPersonal(revokedPersonal)).isError,true);
-    assert.equal(deliveries.length,beforePersonal+2);
+    assert.equal(deliveries.length,beforePersonal+3);
     assert.ok(!(await readPersonal()).isError);
     // The same account also connects while in a team, then loses membership.
     await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,'viewer' FROM user_acnt WHERE oidc_subject='personal-mail-only'");

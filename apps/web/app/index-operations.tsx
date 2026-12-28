@@ -275,7 +275,7 @@ const statusGroups = [
 ] as const;
 type StatusGroup = typeof statusGroups[number];
 
-export function IndexOperations({canRetry}: {canRetry:boolean}) {
+export function IndexOperations({canRetry,openModels}: {canRetry:boolean;openModels?:()=>void}) {
   const {t:localizedUi,text:localize}=useUiLocale();
 
   const { label } = useDriveLocale();
@@ -400,6 +400,12 @@ export function IndexOperations({canRetry}: {canRetry:boolean}) {
             {roots.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Dropdown>
         </label>
+      {canRetry && result?.entries.some(item=>item.status==='failed'&&item.reason==='Embedding HTTP 401') &&
+        <section className="index-auth-warning" role="alert">
+          <strong>{label('임베딩 API 인증 실패 (401)','Embedding API authentication failed (401)')}</strong>
+          <p>{label('API 키가 만료되었거나 유효하지 않을 수 있습니다. AI 모델 설정에서 임베딩 키를 확인하고 ‘검증 후 저장’을 누른 뒤 실패한 문서를 재시도하세요. 같은 키를 쓰는 추론 모델도 확인하세요.', 'The API key may have expired or be invalid. Check the embedding key in AI model settings, verify and save it, then retry the failed documents. Check the inference model if it shares this key.')}</p>
+          {openModels && <button type="button" onClick={openModels}>{label('AI 모델 설정 열기','Open AI model settings')}</button>}
+        </section>}
       {error && <p role="alert"><UiMessage text={error}/></p>}
       {notice && <p role="status"><UiMessage text={notice}/></p>}
       {busy && !result && <ContentSkeleton layout="indexing" label={localizedUi("ui.loading-indexing-status")} />}
@@ -453,7 +459,7 @@ export function IndexOperations({canRetry}: {canRetry:boolean}) {
                     {item.location.join(' / ')}
                   </small>
                 )}
-                {item.reason && <small>{item.reason}</small>}
+                {item.reason && <small>{item.reason==='Embedding HTTP 401' ? label('인증 실패 · 임베딩 API 키 만료 여부 확인 (401)','Authentication failed · Check embedding API key expiry (401)') : item.reason}</small>}
               </div>
               <div className="operation-row-status">
                 <span className="operation-state">

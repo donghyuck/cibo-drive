@@ -31,7 +31,6 @@ export default function About() {
         </div>
         <ChatGPTWebGuide/>
         <div className="guide-links">
-          <a href={`/downloads/cibo-drive-standalone-read-${plugin.packageVersion}.zip`} download><Download size={16}/> <UiText id="public.standalone"/></a>
           <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer"><UiText id="ui.open-chatgpt-plugins"/> <ExternalLink size={16}/></a>
         </div>
       </section>

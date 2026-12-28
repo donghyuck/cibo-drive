@@ -18,7 +18,7 @@
 .home-assistant button {margin-inline-start:auto;white-space:nowrap}
 .ui-disclosure summary {cursor:pointer;justify-content:space-between;padding:14px 4px;list-style:none}
 .ui-disclosure summary::-webkit-details-marker {display:none}
-.ui-disclosure[open] summary svg {transform:rotate(180deg)}
+.ui-disclosure[open] summary > svg {transform:rotate(180deg)}
 .shell .ui-link {width:fit-content;color:var(--accent);padding-block:10px;text-underline-offset:4px}
 .shell .ui-link:hover {text-decoration:underline}
 .home-tools {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -51,3 +51,17 @@
 .shell .home-services .home-providers button:focus-visible {outline-color:var(--highlight)}
 .home-services :is(p,small) {font-weight:400}
 .home-services strong {font-weight:600}
+
+.shell .home-services .home-access {margin-block-start:16px}
+.shell .home-services .home-access > summary {
+  min-height:52px;
+  padding:14px 18px;
+  border:1px solid var(--line);
+  border-radius:var(--radius-card);
+  background:var(--surface);
+  font-weight:600;
+}
+.shell .home-services .home-access > summary:is(:hover,:focus-visible),
+.shell .home-services .home-access[open] > summary {border-color:var(--highlight);background:var(--hover)}
+.home-access > summary > span {display:flex;align-items:center;gap:12px}
+.home-access > summary svg {color:var(--highlight);flex:none}
