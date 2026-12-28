@@ -1,10 +1,12 @@
 services:
-  api:
+  api: &settings
     environment:
       CIBO_BACKUP_SETTINGS_DIR: /settings
     volumes:
       - ./backup/settings:/settings
       - ./backup/settings/status:/settings/status:ro
+  api-green:
+    <<: *settings
   backup:
     image: ${BACKUP_IMAGE:?Set BACKUP_IMAGE}
     restart: unless-stopped

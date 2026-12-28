@@ -32,7 +32,7 @@ services:
     depends_on:
       api: {condition: service_healthy}
 
-  api:
+  api: &api
     <<: *runtime
     image: ${API_IMAGE:?Set API_IMAGE}
     mem_limit: 232m
@@ -77,6 +77,10 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  api-green:
+    <<: *api
+    profiles: [rollout]
 
   extraction:
     <<: *runtime

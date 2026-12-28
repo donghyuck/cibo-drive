@@ -1,0 +1,122 @@
+"""Run with CIBO_TEST_WEB and CIBO_TEST_NODE pointing to local images."""
+import concurrent.futures
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import urllib.request
+import uuid
+
+here = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('release', here.parent / 'api-release.py')
+r = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(r)
+project = 'test-' + uuid.uuid4().hex[:10]
+tmp = tempfile.TemporaryDirectory()
+os.chdir(tmp.name)
+os.environ.update(COMPOSE_PROJECT_NAME=project, COMPOSE_FILE='compose.yml',
+                  API_IMAGE=project + ':old')
+Path('compose.yml').write_text('''
+services:
+  web:
+    image: ${CIBO_TEST_WEB}
+    environment:
+      SITE_ADDRESS: ":80"
+    ports: ["127.0.0.1::80"]
+    mem_limit: 64m
+    volumes: ["config:/config"]
+  api: &api
+    image: ${API_IMAGE}
+    mem_limit: 232m
+    restart: unless-stopped
+  api-green:
+    <<: *api
+    profiles: [rollout]
+volumes:
+  config:
+''')
+Path('slot.cjs').write_bytes((here / 'slot.cjs').read_bytes())
+Path('Dockerfile').write_text('FROM ${BASE}\nCOPY slot.cjs version /\nENTRYPOINT ["node","/slot.cjs"]\n'.replace('${BASE}',os.environ['CIBO_TEST_NODE']))
+arch = r.run('docker','image','inspect','--format','{{.Architecture}}',os.environ['CIBO_TEST_NODE'])
+versions = ('old','new','bad')
+samples = []
+running = True
+
+
+def get(path='/api/config'):
+    req = urllib.request.Request(origin + path, headers={'Cookie':'sid=unchanged'})
+    with urllib.request.urlopen(req,timeout=7) as response:
+        body = json.load(response)
+        assert body['session'] == 'sid=unchanged'
+        return body['version']
+
+
+def monitor():
+    while running:
+        try:
+            samples.append(get())
+        except Exception as e:
+            samples.append(str(e))
+        time.sleep(.04)
+
+
+class Options:
+    bootstrap = True
+    drain = 1
+    wait = 6
+
+
+def change(version, expected, fail=False, check=None, memory=310):
+    o = Options()
+    o.origin, o.rollback, o.check = origin, version is None, check
+    o.image = project + ':' + str(version)
+    r.available = lambda: memory
+    try:
+        r.deploy(o)
+    except (RuntimeError,subprocess.CalledProcessError) as exc:
+        print('Caught',exc)
+        if not fail:
+            raise
+    else:
+        assert not fail
+    assert get() == expected
+    assert sum(bool(r.compose('ps','-q',slot)) for slot in r.SLOTS) == 1
+
+
+try:
+    for v in versions:
+        Path('version').write_text(v)
+        r.run('docker','build','--platform=linux/'+arch,'--network=none','-q','-t',project+':'+v,'.')
+    r.compose('up','-d','web','api')
+    origin = 'http://' + r.compose('port','web','80')
+    for i in range(45):
+        try:
+            if get() == 'old':
+                break
+        except Exception:
+            time.sleep(.4)
+    assert get() == 'old'
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        watcher = pool.submit(monitor)
+        try:
+            change('new','old',True,memory=295)
+            change('bad','old',True)
+            change('new','old',True,check='/usr/bin/false')
+            assert 'new' in samples
+            slow = pool.submit(get,'/api/slow')
+            change('new','new')
+            assert slow.result() == 'old'
+            change('bad','new',True)
+            change(None,'old')
+        finally:
+            running = False
+            watcher.result()
+    print({v:samples.count(v) for v in set(samples)})
+    assert set(samples) == {'old','new'}
+finally:
+    r.compose('down','-v')
+    subprocess.run(['docker','image','rm',project+'-release:api',project+'-release:api-green',*[project+':'+v for v in versions]])
+    tmp.cleanup()

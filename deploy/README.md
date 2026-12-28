@@ -254,3 +254,30 @@ sudo python3 web-release.py --origin "$origin" --rollback
 ```sh
 CIBO_TEST_WEB_IMAGE=cibo-web:pr247-f37419c node --env-file=.env --import tsx --test apps/api/src/web-release.integration.test.ts
 ```
+
+### API 무중단 교체와 직전 이미지 복구
+
+운영과 같은 Compose 프로젝트·파일 조합을 쓰는 Linux 호스트에서 실행한다.
+먼저 새 compose.yml과 사용하는 경우 compose.backup.yml을 함께 설치한다.
+기존 API와 후보가 같은 DB에서 동작하므로 **구버전에서 읽고 쓸 수 있는 스키마 변경만** 허용한다.
+앱 시작 시 마이그레이션과 백그라운드 작업이 실행된다. 롤백은 DB나 외부 쓰기를 되돌리지 않는다.
+후보 이미지는 미리 빌드하고 고유 태그를 사용한다. 백업·추출 작업이 몰리는 시간은 피한다.
+
+```sh
+# 운영 compose.yml이 있는 디렉터리에서 최초 1회만 --bootstrap 사용
+python3 deploy/api-release.py --origin https://example.org --image cibo-api:REVISION --bootstrap
+# 다음 배포. 선택한 검사 프로그램은 origin을 첫 인자로 받고 실패 시 0 이외의 값으로 종료
+python3 deploy/api-release.py --origin https://example.org --image cibo-api:NEXT --check ./smoke
+python3 deploy/api-release.py --origin https://example.org --rollback
+```
+
+- 웹 릴리스와 동일한 잠금을 사용한다. 현재 웹 컨테이너의 설정과 인증서 마운트를 검토한 뒤 최초에만 Caddyfile을 설치한다.
+- 시작 전 MemAvailable 296 MiB 이상이 필요하다. 후보 한도 232 MiB와 예비 64 MiB를 합산한 값이다. 준비 중과 전환 후 여유를 재확인한다. 이 검사는 순간 측정이며 호스트의 다른 프로세스가 쓸 메모리를 예약하지 않는다.
+- Caddy에서 후보의 /healthz와 /api/config에 직접 접속하고 라우팅을 변경한다. 외부 설정 응답이나 추가 검사 실패 시 기존 경로를 복원한다. 쓰기 요청을 재전송하지 않는다.
+- 기본 15초 대기 후 이전 컨테이너에 종료 신호를 보내고 최대 90초 대기한다. 최초 전환의 구버전은 종료 처리가 없으므로 장시간 업로드가 있으면 --drain 초를 늘린다. 새 버전도 제한을 넘긴 연결은 끊길 수 있다.
+- 활성 슬롯과 복구용 이미지 ID는 웹의 /config/cibo/upstream/live.caddy에 남는다. 정지 슬롯을 재사용하거나 검증된 ID로 재생성한다. 복구 이미지 태그와 /config 볼륨을 보존한다.
+- API 전환은 위 명령만 사용한다. 전체 compose up, down, --remove-orphans 또는 이전 웹 이미지 재생성은 활성 슬롯을 중단할 수 있다. 웹·추출 서비스 관리 시 --no-deps로 API 자동 시작을 피한다. API_IMAGE는 추출 서비스에도 쓰이므로 별도 관리한다.
+- 호스트 중단 등으로 잠금이나 두 슬롯이 남으면 웹의 설정 파일과 실제 라우팅, 양쪽 상태를 먼저 대조한다. 기존 프로세스가 종료됐는지 확인한 뒤 비활성 슬롯만 정지하고 잠금을 해제한다.
+
+격리 시험은 CIBO_TEST_WEB에 Caddy Alpine 기반 웹 이미지, CIBO_TEST_NODE에 Node 이미지의 로컬 태그를 지정하고
+`python3 deploy/tests/api-release.py`를 실행한다. 임의의 로컬 포트와 전용 Compose 프로젝트를 사용한다.

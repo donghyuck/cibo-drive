@@ -50,8 +50,13 @@ if (process.env.DATABASE_URL) {
 const host = enableLocalMcp
   ? '127.0.0.1'
   : (process.env.CIBO_API_HOST ?? '127.0.0.1');
-app.listen(port, host, () => {
+const server = app.listen(port, host, () => {
   console.log(`Cibo API: http://${host}:${port}/healthz`);
   if (enableLocalMcp)
     console.log(`MCP preview (no file access): http://127.0.0.1:${port}/mcp`);
+});
+
+// Stop accepting new connections but finish pending uploads and responses.
+process.once('SIGTERM', () => {
+  server.close(() => process.exit(0));
 });
