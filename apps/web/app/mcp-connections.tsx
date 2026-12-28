@@ -62,17 +62,21 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
       <AssistantGuide team={!!spaceId} openPlugins={openPlugins}/>
       <section className="mcp-card connection-instructions" aria-labelledby="chatgpt-first-connection">
         <h2 id="chatgpt-first-connection"><LocalizedUiText id="ui.install-and-connect-the-chatgpt-plugin"/></h2>
-        <p>{label('이미 추가했다면 아래 ‘ChatGPT에서 연결’을 누르세요. 처음이라면 순서대로 따라 해 보세요.','Already installed it? Choose Connect in ChatGPT below. Otherwise follow these steps.')}</p>
+        <p>{label('처음 연결할 때는 독립형 ZIP 하나를 선택하세요. 검색만 하려면 읽기용을, 팀 파일을 만들거나 수정할 편집자와 관리자는 편집용을 받으세요.', 'Choose one standalone ZIP. Use Read for search, or Edit if you are a team editor or administrator who needs to create and edit files.')}</p>
         <div className="connection-actions">
-          <a className="chatgpt-connect primary" href={`/downloads/cibo-drive-${chatgptPlugin.packageVersion}.zip`} download><Download size={16} aria-hidden="true"/><LocalizedUiText id="ui.download-plugin-zip"/> {chatgptPlugin.packageVersion}</a>
+          <a className="chatgpt-connect primary" href={`/downloads/cibo-drive-standalone-read-${chatgptPlugin.packageVersion}.zip`} download><Download size={16} aria-hidden="true"/>{label('독립형 ZIP · 읽기','Standalone ZIP · Read')}</a>
+          {spaceId && <a className="chatgpt-connect connection-secondary" href={`/downloads/cibo-drive-standalone-edit-${chatgptPlugin.packageVersion}.zip`} download><Download size={16} aria-hidden="true"/>{label('독립형 ZIP · 편집','Standalone ZIP · Edit')}</a>}
           <a className="chatgpt-connect connection-secondary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true"/><LocalizedUiText id="ui.open-chatgpt-plugins"/></a>
         </div>
         <ol className="assistant-steps">
-          <li>{label('‘플러그인 ZIP 다운로드’를 눌러 파일을 받으세요. 압축은 풀지 마세요.','Download the plugin ZIP and leave it zipped.')}</li>
+          <li>{label('다운로드한 ZIP은 압축을 풀지 마세요.','Download the plugin ZIP and leave it zipped.')}</li>
           <li>{label('ChatGPT에서 다음 메뉴를 차례로 눌러 받은 파일을 고르세요.','In ChatGPT, follow this path and choose the file you downloaded.')} <strong><LocalizedUiText id="ui.plugins-add-upload-plugin-archive"/></strong></li>
-          <li>{label('Cibo Drive를 추가한 뒤 앱 연결을 누르세요. 지금 쓰는 계정으로 로그인하고 읽기를 승인하세요.','Add Cibo Drive and choose Connect. Sign in with this account and approve read access.')}</li>
+          <li>{label('추가한 Cibo Drive Standalone에서 연결을 누르고 Google로 로그인한 뒤 요청 권한을 확인해 승인하세요.','In Cibo Drive Standalone, choose Connect, sign in with Google and review the requested permissions.')}</li>
           <li>{label('새 채팅에서 Cibo Drive를 선택하고 위의 예시처럼 질문하세요.','Select Cibo Drive in a new chat and try the example above.')}</li>
         </ol>
+        <p>{label('독립형은 시험 버전입니다. 로그인 창이 열리지 않으면 아래 직접 MCP 연결 설정을 확인하세요.', 'Standalone is experimental. If sign-in does not open, see the direct MCP setup below.')}</p>
+        <p>{label('기존 등록 앱 사용자용', 'For existing app users')}</p>
+        <a className="chatgpt-connect connection-secondary" href={`/downloads/cibo-drive-${chatgptPlugin.packageVersion}.zip`} download><Download size={16}/><LocalizedUiText id="ui.download-plugin-zip"/> {chatgptPlugin.packageVersion}</a>
         <a className="chatgpt-connect connection-secondary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
           <Plug2 size={16} aria-hidden="true" /> <LocalizedUiText id="ui.connect-in-chatgpt"/></a>
       </section>
