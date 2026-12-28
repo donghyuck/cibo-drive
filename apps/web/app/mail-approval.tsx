@@ -23,7 +23,9 @@ type Item = {
   folder: boolean;
   size: number | null;
 };
+type Sender = { id:string; address:string; provider:string };
 type Draft = {
+  provider:string;
   id: string;
   state: string;
   nonce: string;
@@ -83,6 +85,8 @@ function DrivePicker({
   select: (items: Item[]) => void;
 }) {
   const {t:localizedUi,language}=useUiLocale();
+  const senderLabel=(provider:string,address:string)=>
+    (provider==='bizbee'?(language==='ko'?'비즈비 메일':'Bizbee Mail'):(language==='ko'?'네이버 메일':'NAVER Mail'))+' · '+address;
 
   const [query, search] = useState('');
   const [trail, setTrail] = useState<Item[]>([]);
@@ -193,12 +197,14 @@ export function MailDialog({
   close,
 }: {
   initialFiles?: Item[];
-  senders?: { id: string; address: string }[];
+  senders?: Sender[];
   initialId?: string;
-  connection?: { id: string; address: string };
+  connection?: Sender;
   close: () => void;
 }) {
   const {t:localizedUi,language}=useUiLocale();
+  const senderLabel=(provider:string,address:string)=>
+    (provider==='bizbee'?(language==='ko'?'비즈비 메일':'Bizbee Mail'):(language==='ko'?'네이버 메일':'NAVER Mail'))+' · '+address;
 
   const dialog = useRef<HTMLDialogElement>(null);
   const [id, setId] = useState(initialId);
@@ -261,10 +267,12 @@ export function MailDialog({
         edit(false);
         agree(false);
       } else if (connection) {
+        const sender=senders && senders.length>1 ? senders.find(s=>s.id===form.get('from')) : connection;
+        if(!sender) throw new Error(localizedUi("ui.choose-sending-account"));
         const result = await post('mail-drafts', {
           ...payload,
           mode: 'new',
-          connectionId: form.get('from') ?? connection.id,
+          connectionId: sender.id, fromProvider:sender.provider, fromAddress:sender.address,
         });
         setId(result.id);
       }
@@ -363,13 +371,13 @@ export function MailDialog({
                   <option value="" disabled><LocalizedUiText id="ui.choose-sending-account"/></option>
                   {senders.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.address}
+                      {senderLabel(s.provider,s.address)}
                     </option>
                   ))}
                 </Dropdown>
               </label>
             ) : (
-              <strong><LocalizedUiText id="ui.from-2"/> {mail?.from ?? connection?.address}</strong>
+              <strong><LocalizedUiText id="ui.from-2"/> {mail && draft ? senderLabel(draft.provider,mail.from) : connection && senderLabel(connection.provider,connection.address)}</strong>
             )}
             {(['to', 'cc', 'bcc'] as const).map((name, i) => (
               <label key={name}>
@@ -447,7 +455,7 @@ export function MailDialog({
             </small>
             <dl>
               {[
-                [localizedUi("ui.from"), mail.from],
+                [localizedUi("ui.from"), senderLabel(draft!.provider,mail.from)],
                 [localizedUi("ui.to"), mail.to.join(', ')],
                 [localizedUi("ui.cc"), mail.cc.join(', ')],
                 [localizedUi("ui.bcc"), mail.bcc.join(', ')],

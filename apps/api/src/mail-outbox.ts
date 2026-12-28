@@ -21,6 +21,8 @@ const title = z
 export const draftInput = z
   .object({
     connectionId: z.uuid(),
+    fromAddress: z.email().max(254).optional(),
+    fromProvider: z.enum(['naver','bizbee']).optional(),
     mode: z.enum(['new', 'reply', 'replyAll', 'forward']),
     source: mailRead.omit({ connectionId: true }).strict().optional(),
     to: recipients.default([]),
@@ -78,6 +80,7 @@ type Draft = {
   nonce: string;
   owner: Actor;
   connection: string;
+  provider: 'naver'|'bizbee';
   version: string;
   attachmentVersion?: string;
   chatApproval: boolean;
@@ -188,7 +191,11 @@ function makeOutbox(settings: Settings) {
     // Team files require current membership. An explicitly approved Bizbee
     // account belongs to its owner and survives workspace changes.
     const {rows:[row]} = await db.query(
-      `SELECT p.* FROM personal_mail_connection p
+      `SELECT p.*, EXISTS (
+         SELECT 1 FROM personal_mail_connection other
+         WHERE other.account_id=p.account_id AND other.provider=p.provider
+           AND other.id<>p.id AND other.mcp_enabled
+       ) AS multiple FROM personal_mail_connection p
        JOIN user_acnt a ON a.acnt_idntfr=p.account_id
        WHERE p.id=$1 AND p.account_id=$2 AND a.acnt_stts_cd='active'
          AND p.mcp_enabled AND p.send_enabled
@@ -256,6 +263,10 @@ function makeOutbox(settings: Settings) {
     )
       throw invalid();
     const sender = await account(actor, connectionId, !!fileIds.length);
+    if ((sender.multiple && !input.fromAddress) ||
+        (input.fromAddress && input.fromAddress.toLowerCase() !== sender.address.toLowerCase()) ||
+        (input.fromProvider && input.fromProvider !== sender.provider))
+      throw new HttpError(400, '보내는 메일 서비스와 전체 이메일 주소를 확인해 주세요.');
     let { to, cc, bcc, subject, body: text } = input;
     let inReplyTo: string | undefined;
     if (source) {
@@ -328,6 +339,7 @@ function makeOutbox(settings: Settings) {
       nonce: randomUUID(),
       owner: actor,
       connection: connectionId,
+      provider: sender.provider,
       version: sender.send_version,
       attachmentVersion:
         actor.token && refs.length
@@ -359,6 +371,7 @@ function makeOutbox(settings: Settings) {
       cc,
       bcc,
       subject,
+      provider: d.provider,
       from: d.mail.from,
       mode: d.mode,
       body: d.mail.text,
@@ -413,6 +426,7 @@ function makeOutbox(settings: Settings) {
       (d.owner.token &&
         d.files.length &&
         owner.drive_attachment_version !== d.attachmentVersion) ||
+      owner.provider !== d.provider ||
       owner.address !== d.mail.from ||
       JSON.stringify(refs) !== JSON.stringify(d.files)
     )
@@ -424,6 +438,7 @@ function makeOutbox(settings: Settings) {
       ...state(d),
       mode: d.mode,
       nonce: d.nonce,
+      provider: d.provider,
       mail: d.mail,
       edited: !!d.edited,
       expiresAt: new Date(d.expires).toISOString(),
@@ -473,6 +488,7 @@ function makeOutbox(settings: Settings) {
     );
     if (
       owner.send_version !== d.version ||
+      owner.provider !== d.provider ||
       owner.address !== d.mail.from ||
       (d.attachmentVersion &&
         owner.drive_attachment_version !== d.attachmentVersion)

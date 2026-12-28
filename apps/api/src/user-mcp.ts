@@ -224,7 +224,7 @@ function registerMailTools(server:McpServer, settings:Settings, mailOwner:string
     }
     const drafts=outbox(settings);
     server.registerTool('prepare_mail_draft',{
-      description:'Prepare an unsent plain-text Bizbee or Naver email only on explicit request. For reply/replyAll supply source from read_mail, omit all recipient fields. Forward quotes the original body without its attachments. For fileIds, check driveAttachmentEnabled in list_mail_accounts. Use only explicitly selected team file IDs. This needs no original download permission. Do not read file contents to attach them. Show the returned sender, recipients, subject, full body and attachment metadata to the user. If chatApprovalId is returned, use send_approved_mail only after the user explicitly approves this exact draft. Otherwise show approvalUrl for web approval. Never open or approve the link yourself.',
+      description:'Prepare an unsent plain-text Bizbee or Naver email only on explicit request. Use list_mail_accounts first. Pass fromProvider and fromAddress matching connectionId. If multiple accounts share a provider, ask for the exact sending address unless explicitly specified. For reply/replyAll supply source from read_mail, omit all recipient fields. Forward quotes the original body without its attachments. For fileIds, check driveAttachmentEnabled in list_mail_accounts. Use only explicitly selected team file IDs. This needs no original download permission. Do not read file contents to attach them. Show the returned sender, recipients, subject, full body and attachment metadata to the user. If chatApprovalId is returned, use send_approved_mail only after the user explicitly approves this exact draft. Otherwise show approvalUrl for web approval. Never open or approve the link yourself.',
       inputSchema:draftInput,annotations:{...propose,idempotentHint:false}
     },args=>tool(()=>drafts.prepare({id:mailOwner,space_id:space,token:tokenHash},args)));
     server.registerTool('send_approved_mail',{
@@ -239,7 +239,13 @@ function registerMailTools(server:McpServer, settings:Settings, mailOwner:string
     server.registerTool('list_mail_accounts',{
       description:'List your personal email connections enabled for this MCP. Match 네이버/Naver or Bizbee to the provider field.',
       inputSchema:{},annotations:readOnly,
-    },()=>tool(async()=>({connections:(await mail.list(mailOwner,true,tokenHash)).filter(c=>space!==null||c.provider==='bizbee')})));
+    },()=>tool(async()=>{
+      const accounts=(await mail.list(mailOwner,true,tokenHash)).filter(c=>space!==null||c.provider==='bizbee');
+      return {connections:accounts.map(c=>({...c,
+        displayName:(c.provider==='bizbee'?'비즈비 메일':'네이버 메일')+' · '+c.address,
+        requiresSenderAddress:accounts.some(other=>other.provider===c.provider&&other.id!==c.id),
+      }))};
+    }));
     server.registerTool('list_mail_folders',{
       description:'List folder paths for a connected personal email account. Use an exact folder path to search.',
       inputSchema:mailAccount,annotations:readOnly,

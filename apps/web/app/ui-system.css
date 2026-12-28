@@ -169,4 +169,5 @@ body:has(.document-note-page[data-appearance=night]) {color-scheme:dark;backgrou
 .shell .plugin-settings-section > button.mail-compose-action {margin-block-start:16px}
 .shell .mail-approval-mode {padding-block:12px;border-bottom:1px solid var(--line)}
 .shell .mail-approval-mode>label {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;justify-content:space-between}
-.shell .mail-approval-mode>p {margin-top:6px}
+.shell .mail-chat-target {display:block;margin-top:4px;overflow-wrap:anywhere}
+.shell .mail-approval-mode select {min-width:0;max-width:100%}
