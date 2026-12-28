@@ -32,3 +32,4 @@
   .oauth-permissions>*>svg {display:none}
   .oauth-actions {gap:8px}
 }
+.oauth-card .oauth-reduced {margin:0 0 16px;color:var(--ink);background:var(--active);padding:12px 14px;border-radius:12px;font-size:13px}

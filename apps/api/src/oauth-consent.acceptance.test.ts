@@ -59,37 +59,37 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
       assert.ok(await page.locator('.oauth-shell').evaluate(e=>getComputedStyle(e).backgroundImage.includes('login-ink-city')));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       const approve=card.locator('.oauth-actions button').last();
-      const denied=edit&&role!=='editor';
-      assert.equal(await approve.isDisabled(),edit);
+      const narrowed=edit&&role!=='editor';
+      assert.equal(await approve.isDisabled(),edit&&!narrowed);
       assert.equal(await card.locator('input:checked').count(),0);
-      assert.equal(await card.locator('input').count(),(edit?2:0)+(team?1:0));
+      assert.equal(await card.locator('input').count(),(edit&&!narrowed?2:0)+(team?1:0));
       if(process.env.CIBO_CONSENT_PREVIEW) await page.screenshot({path:process.env.CIBO_CONSENT_PREVIEW+'/'+[role,edit,locale,appearance,width].join('-')+'.png',fullPage:true});
-      if(edit&&!denied){
+      if(edit&&!narrowed){
         await card.locator('input').nth(0).check();
         assert.ok(await approve.isDisabled());
         await card.locator('input').nth(1).check();
         assert.ok(await approve.isEnabled());
       }
-      if(denied)assert.ok(await card.locator('#consent-hint').innerText());
-      await (denied?card.locator('.oauth-actions button').first():approve).click();
+      if(narrowed) assert.ok(await card.locator('.oauth-reduced').innerText());
+      await approve.click();
       await page.waitForURL(url=>url.searchParams.get('state')===state&&url.origin==='https://chatgpt.com');
       const query=new URL(page.url()).searchParams;
-      if(denied){
-        assert.equal(query.get('error'),'access_denied');
-        assert.equal(query.has('code'),false);
-      }else{
+      {
         const response=await page.request.post(origin+'/api/oauth/token',{form:{
           client_id,redirect_uri,code:query.get('code')!,code_verifier:verifier,grant_type:'authorization_code'}});
         assert.equal(response.status(),200);
         const token=await response.json();
+        assert.equal(token.scope,edit&&!narrowed ? params.get('scope') : 'documents:read');
         const client=new Client({name:'consent-test',version:'1'});
         await client.connect(new StreamableHTTPClientTransport(new URL(origin+'/api/mcp'),{
           requestInit:{headers:{Authorization:'Bearer '+token.access_token}}}));
         const names=(await client.listTools()).tools.map(x=>x.name);
         for(const name of ['list_mail_accounts','search_mail','read_mail','prepare_mail_draft'])
-          assert.equal(names.includes(name),team,name);
+          assert.ok(names.includes(name),name);
         assert.ok(names.includes('list_gitlab_projects'));
-        if (team) {
+        assert.equal(names.includes('search_files'),team);
+        if (role!=='editor') assert.ok(!names.includes('create_folder'));
+        {
           const mail = await client.callTool({name:'list_mail_accounts',arguments:{}});
           assert.ok(!mail.isError);
           assert.deepEqual(mail.structuredContent?.connections,[]);
@@ -101,7 +101,7 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
         assert.equal((await page.request.post(origin+'/api/mcp',{headers:{Authorization:'Bearer '+token.access_token}})).status(),401);
         await client.close();
       }
-      console.log(locale,appearance,width,role,edit?'edit':'read',denied?'blocked':'authorized');
+      console.log(locale,appearance,width,role,edit?'edit':'read',narrowed?'team writes excluded':'authorized');
       await page.close();
     }
   }

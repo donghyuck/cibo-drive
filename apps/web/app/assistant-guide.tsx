@@ -65,7 +65,7 @@ export function AssistantGuide({team,openPlugins}:GuideProps) {
         <h3>{t('견적 요청을 찾아 답장하기','Reply to a quote request')}</h3>
         <ol>
           <li>{t('플러그인에서 비즈비 또는 네이버 메일을 연결하고 메일 열람을 허용하세요.','Connect Bizbee or NAVER Mail in Plugins and allow mail reading.')}</li>
-          <li>{team===false?t('개인 공간에서는 웹에서 메일을 확인하세요. Cibo Drive를 통해 어시스턴트에 메일 검색을 요청하려면 팀 공간이 필요해요.','Read mail on the web. Assistant mail search through Cibo Drive requires team access.'):t('보낸 사람이나 기간을 알려 주면 어시스턴트가 메일을 찾을 수 있어요. 첨부 내용도 필요하면 첨부파일 읽기를 허용하세요.','Give the assistant a sender or date range. Enable attachment reading if you need it to review attachments.')}</li>
+          <li>{team===false?t('팀 공간이 없어도 내가 허용한 비즈비 메일을 검색할 수 있어요. 이전에 GitLab만 승인했다면 Cibo Drive를 다시 연결하세요.','You can search enabled Bizbee accounts without team access. Reconnect Cibo Drive if you previously approved GitLab only.'):t('보낸 사람이나 기간을 알려 주면 어시스턴트가 메일을 찾을 수 있어요. 첨부 내용도 필요하면 첨부파일 읽기를 허용하세요.','Give the assistant a sender or date range. Enable attachment reading if you need it to review attachments.')}</li>
           <li>{t('보내려면 ‘승인 후 메일 발송 허용’을 켜세요. 받는 사람과 첨부파일을 확인하고 웹에서 승인하세요. 채팅 발송을 허용한 연결에서는 채팅에서 승인할 수 있어요.','Enable sending after approval. Check recipients and attachments before approving on the web. Connections authorized for chat sending can use chat approval.')}</li>
         </ol>
       </>}

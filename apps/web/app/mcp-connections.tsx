@@ -57,7 +57,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
   return (
     <section className="admin mcp-connections">
       <h1>{label('ChatGPT와 Claude 연결하기','Connect ChatGPT or Claude')}</h1>
-      <p>{spaceId?label('먼저 자료가 있는 곳을 고르세요. 그다음 질문할 앱을 연결하면 돼요.','Choose where your files are, then connect the app you want to use.'):label('팀 공간 없이도 GitLab을 연결해 질문할 수 있어요. 개인 드라이브와 메일은 웹에서 이용하세요.','You can ask about GitLab without a team workspace. Use the web app for personal drives and mail.')}</p>
+      <p>{spaceId?label('먼저 자료가 있는 곳을 고르세요. 그다음 질문할 앱을 연결하면 돼요.','Choose where your files are, then connect the app you want to use.'):label('팀 공간이 없어도 내가 허용한 회사 메일과 GitLab을 사용할 수 있어요.','Access your enabled Bizbee mail and GitLab connections without a team workspace.')}</p>
       {spaceId && <ConnectionPath/>}
       <h2>{label('어디에 있는 자료를 찾고 싶나요?','Where are your files?')}</h2>
       <AssistantGuide team={!!spaceId} openPlugins={openPlugins}/>
@@ -110,7 +110,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
             [localizedUi("ui.connection-type"),'Streamable HTTP',localizedUi("ui.remote-http-connection")],
             [localizedUi("ui.authentication-method"),'OAuth',localizedUi("ui.browser-sign-in-and-permission-approval")],
             [localizedUi("ui.client-id"),client,localizedUi("ui.public-app-id-no-separate-issue")],
-            [localizedUi("ui.scope"),'documents:read',spaceId ? localizedUi("ui.read-only-scope-for-team-documents") : label('개인 GitLab 프로젝트 읽기 권한','Read personal GitLab projects')],
+            [localizedUi("ui.scope"),'documents:read',spaceId ? localizedUi("ui.read-only-scope-for-team-documents") : label('개인 GitLab 및 승인한 회사 메일','Personal GitLab and authorized company email')],
           ].map(([title,value,description])=><div key={title}><dt>{localize(title)}<small>{localize(description)}</small></dt><dd><code>{value||localizedUi("ui.checking-2")}</code><button type="button" disabled={!value||busy} aria-label={label(title+' 복사','Copy '+title)} onClick={()=>void copy(value,label(title+'를 복사했습니다.','Copied '+title+'.'))}><Copy size={15}/><LocalizedUiText id="ui.copy"/></button></dd></div>)}
           <div><dt><LocalizedUiText id="ui.client-secret"/></dt><dd><LocalizedUiText id="ui.leave-blank-this-is-a-public"/></dd></div>
         </dl>
@@ -254,7 +254,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
               <div>
                 <strong>{c.name}</strong>
                 <small>
-                  {c.oauth ? localizedUi("ui.browser-sign-in") : localizedUi("ui.manual-token")}{c.personal && ' · '+label('개인 GitLab','Personal GitLab')}{c.originals && localizedUi("ui.original-download-permitted")} ·{' '}
+                  {c.oauth ? localizedUi("ui.browser-sign-in") : localizedUi("ui.manual-token")}{c.personal && ' · '+label('개인 연결','Personal connection')}{c.originals && localizedUi("ui.original-download-permitted")} ·{' '}
                   {new Date(c.expires_at).toLocaleDateString(language)}{' '}
                   {c.oauth ? localizedUi("ui.expires-if-unused") : localizedUi("ui.expired")}
                 </small>

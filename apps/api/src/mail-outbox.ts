@@ -6,7 +6,6 @@ import { z } from 'zod';
 import { HttpError } from './drive-db.js';
 import type { Settings } from './drive.js';
 import { aiTree, tree } from './drive-reads.js';
-import { tokenAccess } from './evidence-search.js';
 import { storageFor } from './object-storage.js';
 import { openSecret } from '../../../scripts/recovery/storage.mjs';
 import { mailRead, mailContext, personalMail } from './personal-mail.js';
@@ -53,7 +52,7 @@ const editInput = z
     fileIds: z.array(z.uuid()).max(10),
   })
   .strict();
-type Actor = { id: string; space_id: number; token?: string };
+type Actor = { id: string; space_id: number | null; token?: string };
 type FileRef = {
   id: string;
   name: string;
@@ -185,25 +184,24 @@ function makeOutbox(settings: Settings) {
       if (d.expires <= Date.now() && d.state !== 'sending') drafts.delete(id);
   }
   async function account(actor: Actor, id: string, files: boolean) {
-    if (actor.token) {
-      const {
-        rows: [grant],
-      } = await db.query(
-        'SELECT * FROM (' +
-          tokenAccess('$1') +
-          ") a WHERE a.status='active' AND a.member=$2 AND a.space=$3",
-        [actor.token, actor.id, actor.space_id],
-      );
-      if (!grant) throw unavailable();
-    }
-    const {
-      rows: [row],
-    } = await db.query(
+    if (files && actor.space_id === null) throw unavailable();
+    // Team files require current membership. An explicitly approved Bizbee
+    // account belongs to its owner and survives workspace changes.
+    const {rows:[row]} = await db.query(
       `SELECT p.* FROM personal_mail_connection p
-     JOIN user_acnt a ON a.acnt_idntfr=p.account_id` +
-        " JOIN doc_space_acs_authrt m ON m.acnt_idntfr=p.account_id WHERE p.id=$1 AND p.account_id=$2 AND m.doc_space_idntfr=$3 AND a.acnt_stts_cd='active' AND p.mcp_enabled AND p.send_enabled",
-      [id, actor.id, actor.space_id],
-    );
+       JOIN user_acnt a ON a.acnt_idntfr=p.account_id
+       WHERE p.id=$1 AND p.account_id=$2 AND a.acnt_stts_cd='active'
+         AND p.mcp_enabled AND p.send_enabled
+         AND (
+           (NOT $4 AND p.provider='bizbee' AND ($5::text IS NULL OR EXISTS (
+              SELECT 1 FROM mcp_acs_tkn t WHERE t.tkn_sha256=$5 AND t.acnt_idntfr=a.acnt_idntfr
+                AND t.personal_mail_yn AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))
+           OR (EXISTS (SELECT 1 FROM doc_space_acs_authrt m WHERE m.acnt_idntfr=a.acnt_idntfr
+                       AND m.doc_space_idntfr=$3)
+               AND ($5::text IS NULL OR EXISTS (SELECT 1 FROM mcp_acs_tkn t
+                 WHERE t.tkn_sha256=$5 AND t.acnt_idntfr=a.acnt_idntfr AND t.doc_space_idntfr=$3
+                 AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))
+         )`, [id,actor.id,actor.space_id,files,actor.token??null]);
     if (!row)
       throw new HttpError(403, '메일 연결 설정에서 승인 후 발송을 허용하세요.');
     if (actor.token && files && !row.drive_attachment_enabled)
@@ -219,7 +217,7 @@ function makeOutbox(settings: Settings) {
     if (!actor.token || !tokenId) return false;
     const { rowCount } = await db.query(
       `SELECT 1 FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2
-       AND doc_space_idntfr=$3 AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex')
+       AND (doc_space_idntfr=$3 OR personal_mail_yn) AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex')
        AND oauth_rsrc_url=$4 AND tkn_idntfr=$5 AND expry_dt>now() AND pkce_challenge IS NULL`,
       [actor.token, actor.id, actor.space_id, new URL('/api/mcp', settings.origin).href, tokenId],
     );
@@ -379,7 +377,7 @@ function makeOutbox(settings: Settings) {
     if (
       !d ||
       actor.id !== d.owner.id ||
-      actor.space_id !== d.owner.space_id ||
+      (d.files.length > 0 && actor.space_id !== d.owner.space_id) ||
       (actor.token && actor.token !== d.owner.token)
     )
       throw unavailable();

@@ -7,7 +7,7 @@ import { DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { mailHeaders, smtpEndpoint, type Transport } from "./mail-outbox.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { accessDigest } from "./mcp-oauth.js";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
@@ -684,6 +684,102 @@ test(
     await review.getByRole("button", { name: "요청 취소" }).click();
     await review.getByText("발송 요청을 취소했습니다.").waitFor();
     assert.equal(deliveries.length, attempts);
+
+    // No production IMAP/SMTP. All requests use the test mail server above.
+    t.mock.method(ImapFlow.prototype,'search',async()=>[7]);
+    t.mock.method(ImapFlow.prototype,'fetchAll',async()=>[{uid:7,envelope:{subject:'Report'}}]);
+    const noTeam = await browser.newContext();
+    t.after(()=>noTeam.close());
+    const personalPost=(path:string,data:object)=>noTeam.request.post(api+path,{headers,data});
+    assert.equal((await personalPost('login',{credential:'personal-mail-only'})).status(),204);
+    await db.query("UPDATE user_acnt SET acnt_stts_cd='active' WHERE oidc_subject='personal-mail-only'");
+    const personalAccount=(await (await personalPost('personal-mail',{
+      provider:'bizbee',address:'personal@example.test',password:'fixture-only',
+    })).json()).id;
+    assert.ok(personalAccount);
+    const setPersonal=(path:string,data:object)=>noTeam.request.patch(api+'personal-mail/'+personalAccount+path,{headers,data});
+    const verifier=randomBytes(32).toString('base64url');
+    const callback='https://chatgpt.com/connector_platform_oauth_redirect';
+    const consent=await personalPost('oauth/approve',{
+      client_id:'cibo-chatgpt',response_type:'code',redirect_uri:callback,state:randomUUID(),
+      scope:'documents:read documents:write documents:edit',resource:origin+'/api/mcp',
+      code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',
+      approve:true,approvePersonalMail:true,readOnlyTeam:true,spaceId:null,
+    });
+    assert.equal(consent.status(),200);
+    const exchange=await noTeam.request.post(api+'oauth/token',{form:{
+      client_id:'cibo-chatgpt',grant_type:'authorization_code',redirect_uri:callback,
+      code:new URL((await consent.json()).redirect).searchParams.get('code')!,code_verifier:verifier,
+    }});
+    assert.equal(exchange.status(),200);
+    const {access_token:personalToken,scope:granted}=await exchange.json();
+    assert.equal(granted,'documents:read');
+    const available=await (await noTeam.request.get(api+'personal-mail/chat-send-connections')).json();
+    assert.equal(available.length,1);
+    const grantId=available[0].id;
+    const personalClient=new Client({name:'personal-mail',version:'1'});
+    await personalClient.connect(new StreamableHTTPClientTransport(new URL(api+'mcp'),{
+      requestInit:{headers:{Authorization:'Bearer '+personalToken}},
+    }));
+    t.after(()=>personalClient.close());
+    const runPersonal=(name:string,args:Record<string,unknown>={})=>personalClient.callTool({name,arguments:args});
+    const readPersonal=(account=personalAccount)=>runPersonal('read_mail',{connectionId:account,...source});
+    const preparePersonal=(fileIds:string[]=[])=>runPersonal('prepare_mail_draft',{...newMail,connectionId:personalAccount,fileIds});
+    assert.equal((await readPersonal()).isError,true);
+    assert.equal((await setPersonal('',{enabled:true})).status(),200);
+    assert.equal((await readPersonal(connectionId)).isError,true);
+    assert.equal((await client.callTool({name:'read_mail',arguments:{connectionId:personalAccount,...source}})).isError,true);
+    assert.equal((await runPersonal('search_mail',{connectionId:personalAccount})).structuredContent?.totalMatches,1);
+    assert.match(String((await readPersonal()).structuredContent?.text),/Original text/);
+    assert.equal((await preparePersonal()).isError,true);
+    assert.equal((await setPersonal('/send',{enabled:true})).status(),200);
+    assert.equal((await preparePersonal([id])).isError,true);
+    assert.equal((await personalPost('mail-drafts',{...newMail,connectionId:personalAccount,fileIds:[id]})).status(),404);
+    const directWeb=await personalPost('mail-drafts',{...newMail,connectionId:personalAccount,fileIds:[]});
+    assert.equal(directWeb.status(),201);
+    const beforePersonal=deliveries.length;
+    const webOnly=(await preparePersonal()).structuredContent!;
+    assert.ok(webOnly.approvalUrl);
+    assert.equal(webOnly.chatApprovalId,undefined);
+    assert.equal((await owner.request.get(api+'mail-drafts/'+webOnly.id)).status(),404);
+    const inspected=(await (await noTeam.request.get(api+'mail-drafts/'+webOnly.id)).json());
+    assert.ok(inspected.nonce);
+    assert.equal((await personalPost('mail-drafts/'+webOnly.id,{action:'send',nonce:inspected.nonce,confirm:true})).status(),200);
+    assert.equal(deliveries.length,beforePersonal+1);
+    const foreign=(await db.query('SELECT tkn_idntfr AS id FROM mcp_acs_tkn WHERE tkn_sha256=$1',[accessDigest(secondToken,origin)])).rows[0];
+    assert.equal((await setPersonal('/chat-send',{tokenId:foreign.id})).status(),403);
+    assert.equal((await setPersonal('/chat-send',{tokenId:grantId})).status(),200);
+    const confirmed=(await preparePersonal()).structuredContent!;
+    assert.ok(confirmed.chatApprovalId);
+    const sendPersonal=(d:Record<string,unknown>)=>runPersonal('send_approved_mail',{id:d.id,chatApprovalId:d.chatApprovalId});
+    assert.equal((await sendPersonal({...confirmed,chatApprovalId:'0'.repeat(64)})).isError,true);
+    assert.equal(deliveries.length,beforePersonal+1);
+    assert.equal((await sendPersonal(confirmed)).structuredContent?.state,'accepted');
+    await sendPersonal(confirmed);
+    assert.equal(deliveries.length,beforePersonal+2);
+    const revokedPersonal=(await preparePersonal()).structuredContent!;
+    await setPersonal('/send',{enabled:false});
+    assert.equal((await sendPersonal(revokedPersonal)).isError,true);
+    assert.equal(deliveries.length,beforePersonal+2);
+    assert.ok(!(await readPersonal()).isError);
+    // The same account also connects while in a team, then loses membership.
+    await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,'viewer' FROM user_acnt WHERE oidc_subject='personal-mail-only'");
+    const teamToken='cibo_oauth_'+randomBytes(32).toString('base64url');
+    await db.query("INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,oauth_clnt_id,oauth_rsrc_url,personal_mail_yn) SELECT acnt_idntfr,1,'team-plus-personal',$1,'cibo-chatgpt',$2,true FROM user_acnt WHERE oidc_subject='personal-mail-only'",[accessDigest(teamToken,origin),origin+'/api/mcp']);
+    const mixed=new Client({name:'mixed',version:'1'});
+    await mixed.connect(new StreamableHTTPClientTransport(new URL(api+'mcp'),{requestInit:{headers:{Authorization:'Bearer '+teamToken}}}));
+    t.after(()=>mixed.close());
+    assert.ok((await mixed.listTools()).tools.some(tool=>tool.name==='search_files'));
+    await db.query("DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr IN (SELECT acnt_idntfr FROM user_acnt WHERE oidc_subject='personal-mail-only')");
+    const retained=(await mixed.listTools()).tools.map(t=>t.name);
+    assert.ok(!retained.includes('search_files') && !retained.includes('list_gitlab_projects'));
+    assert.ok(retained.includes('read_mail'));
+    const mixedRead=()=>mixed.callTool({name:'read_mail',arguments:{connectionId:personalAccount,...source}});
+    assert.match(String((await mixedRead()).structuredContent?.text),/Original text/);
+    await setPersonal('',{enabled:false});
+    assert.equal((await mixedRead()).isError,true);
+    assert.equal((await readPersonal()).isError,true);
+    assert.deepEqual((await runPersonal('list_mail_accounts')).structuredContent?.connections,[]);
     assert.deepEqual(clientErrors, []);
   },
 );
