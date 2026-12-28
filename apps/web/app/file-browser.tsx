@@ -1166,7 +1166,7 @@ export function FileBrowser({
       </SvnScope>
       </div>
       {mode === 'trash' && active && (
-        <TrashPage canPurge={canPurge} writable={writable} refreshKey={revision}
+        <TrashPage canPurge={canPurge} writable={teamWritable} refreshKey={revision}
           restore={setManaged}
           onPurged={()=>notify({message:'휴지통에서 삭제했습니다. 원본과 버전의 저장소 정리를 요청했습니다.'})}
           onBack={()=>{

@@ -73,10 +73,13 @@ export function entryRoutes(db: pg.Pool, current?:string|(()=>string|undefined))
     if (res.locals.user.role === 'viewer' && !res.locals.user.purge)
       throw new HttpError(403, '휴지통 관리 권한이 필요합니다.');
     const { rows } = await db.query(
-      `SELECT ${fields}, del_dt AS trashed_at FROM doc_artcl
+      `SELECT ${fields}, del_dt AS trashed_at,
+        drive_root_allowed($2,$1,storage_id,'update') AS "canRestore",
+        drive_root_allowed($2,$1,storage_id,'purge') AS "canPurge"
+      FROM doc_artcl
       WHERE doc_space_idntfr=$1 AND del_grp_idntfr=artcl_idntfr
         AND ${storageOwnedBy('doc_artcl.storage_id', '$1')} ORDER BY del_dt DESC,artcl_idntfr`,
-      [res.locals.user.space_id],
+      [res.locals.user.space_id,res.locals.user.id],
     );
     await addFolderSvnSummaries(db,res.locals.user.space_id,res.locals.user.id,rows.filter(item=>item.folder));
     res.json(rows);

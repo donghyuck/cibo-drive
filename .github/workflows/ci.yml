@@ -44,6 +44,8 @@ jobs:
           NEXT_TELEMETRY_DISABLED: 1
           CIBO_STATIC_EXPORT: 'true'
       - run: npm run test:acceptance
+      - name: Verify personal and team OAuth consent, narrowing and revocation
+        run: node --env-file=.env --import tsx --test apps/api/src/oauth-consent.acceptance.test.ts
       - name: Verify delegated chat mail approval and web mail fallback
         run: node --env-file=.env --import tsx --test apps/api/src/mail-outbox.integration.test.ts
       - run: node --env-file=.env --import tsx --test apps/api/src/svn-review.integration.test.ts

@@ -143,6 +143,26 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   await page.getByRole('navigation',{name:'설정 메뉴'}).getByRole('button',{name:'멤버 관리',exact:true}).click();
   await page.getByRole('button',{name:'member@example.test 권한 편집',exact:true}).click();
   const approval=page.getByRole('dialog',{name:'사용자 권한 편집'});
+  const checkSwitches=async (root:import('playwright-core').Locator)=>{
+    const states=await root.getByRole('switch').evaluateAll(nodes=>nodes.map(el=>{
+      const rect=el.getBoundingClientRect(), track=el.nextElementSibling!.getBoundingClientRect();
+      return {hidden:getComputedStyle(el).opacity==='0',width:rect.width,track:track.width,height:rect.height};
+    }));
+    assert.ok(states.length && states.every(s=>s.hidden&&s.width===s.track&&s.width>=44&&s.height>=36),JSON.stringify(states));
+  };
+  await checkSwitches(approval);
+  const basic=approval.getByLabel('계정 기본 역할',{exact:true});
+  await basic.selectOption('admin');
+  await approval.getByText(/서비스 운영자에게만 지정/).waitFor();
+  await basic.selectOption('viewer');
+  await approval.getByText(/조회자와 편집자는 모두/).waitFor();
+  const roleGuide=approval.getByText('팀 역할 3가지 비교',{exact:true});
+  await roleGuide.click();
+  assert.equal(await approval.locator('.member-role-help dt').count(),3);
+  await approval.getByText(/팀 공간 접근이 꺼져/).waitFor();
+  if(process.env.CIBO_MEMBER_SHOTS) await approval.screenshot({path:process.env.CIBO_MEMBER_SHOTS+'/roles.png'});
+  if(process.env.CIBO_MEMBER_SHOTS) await approval.locator('.member-role-help').last().screenshot({path:process.env.CIBO_MEMBER_SHOTS+'/compare.png'});
+  await roleGuide.click();
   await approval.getByLabel('상태').selectOption('active');
   assert.equal(await approval.getByLabel('팀 공간 접근').isChecked(),false);
   await approval.getByRole('checkbox',{name:'OCI 읽기',exact:true}).check();
@@ -150,6 +170,7 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.equal(await approval.getByRole('checkbox',{name:'NAVER 시험 읽기',exact:true}).isChecked(),false);
   await approval.getByRole('checkbox',{name:'NAVER 시험 읽기',exact:true}).check();
   for(const action of ['생성','수정','삭제']) await approval.getByRole('checkbox',{name:'NAVER 시험 '+action,exact:true}).check();
+  await approval.locator('.member-role-help p[aria-live]').filter({hasText:'생성만 허용'}).waitFor();
   const approved=page.waitForResponse(r=>r.url().endsWith('/api/admin/accounts/'+memberId)&&r.request().method()==='POST');
   await approval.getByRole('button',{name:'저장',exact:true}).click();
   assert.equal((await approved).status(),204);
@@ -413,6 +434,14 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.equal((await mcp.callTool({name:'create_folder',arguments:{parentId:rootB,name:'권한 회수 후 MCP 생성'}})).isError,true);
   assert.equal((await request('entries/'+fileB.id+'/trash',member,'POST',{})).status,204);
   assert.equal((await request('files/'+fileB.id,member)).status,404);
+  const trashRights=async()=> (await (await request('trash',member)).json()).find((row:{id:string})=>row.id===fileB.id);
+  assert.equal((await trashRights()).canRestore,false);
+  assert.equal((await request('entries/'+fileB.id+'/restore',member,'POST',{})).status,403);
+  await grant([config(false),{storageId:2,read:true,create:false,update:true,delete:false}]);
+  const restoreOnly=await trashRights();
+  assert.equal(restoreOnly.canRestore,true);
+  assert.equal(restoreOnly.canPurge,false);
+  await grant([config(false),{storageId:2,read:true,create:false,update:false,delete:true}]);
   assert.equal((await request('files/'+fileA.id,oldSession)).status,200);
 
   // Existing approved and pending accounts are unaffected by the new policy.
@@ -439,9 +468,12 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.ok(await form.getByRole('button',{name:'자동 승인 설정 저장'}).isDisabled());
   const teamName=(await db.query('SELECT doc_space_nm FROM doc_space WHERE doc_space_idntfr=1')).rows[0].doc_space_nm;
   await form.getByRole('switch',{name:teamName+' 공간 접근',exact:true}).check();
+  await checkSwitches(form);
+  if(process.env.CIBO_MEMBER_SHOTS) await form.locator('.member-policy-space').first().screenshot({path:process.env.CIBO_MEMBER_SHOTS+'/switch.png'});
   await form.getByRole('checkbox',{name:'OCI 읽기',exact:true}).check();
   await form.getByRole('switch',{name:'두 번째 팀 공간 접근',exact:true}).check();
   await form.getByRole('combobox',{name:'두 번째 팀 팀 공간 역할'}).selectOption('editor');
+  await form.locator('.member-role-help p[aria-live]').filter({hasText:'생성만 허용'}).waitFor();
   await form.getByRole('checkbox',{name:'두 번째 저장소 읽기',exact:true}).check();
   await form.getByRole('checkbox',{name:'두 번째 저장소 생성',exact:true}).check();
   await form.getByRole('checkbox',{name:'두 번째 저장소 삭제',exact:true}).check();

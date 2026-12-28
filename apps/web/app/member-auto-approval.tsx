@@ -1,3 +1,4 @@
+import {TeamRoleHelp} from './member-role-help';
 import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {useEffect,useState} from 'react';
@@ -109,10 +110,10 @@ export function MemberAutoApprovalSettings({accountId,draftRef}:{accountId:strin
             checked={!!selected} onChange={e=>selectSpace(space,e.target.checked)}/>
           {selected&&<div className="member-policy-details">
             <label><LocalizedUiText id="ui.workspace-role"/> <Dropdown className="form-select" aria-label={space.name+localizedUi("ui.workspace-role-2")}
-              value={selected.role} onChange={e=>setRole(space.spaceId,e.target.value as Role)}>
+              aria-describedby={'auto-team-role-'+space.spaceId} value={selected.role} onChange={e=>setRole(space.spaceId,e.target.value as Role)}>
               <option value="viewer"><LocalizedUiText id="ui.viewer"/></option><option value="editor"><LocalizedUiText id="ui.editor"/></option><option value="admin"><LocalizedUiText id="ui.team-administrator"/></option>
             </Dropdown></label>
-            <p className="account-role-detail"><LocalizedUiText id="ui.team-administrators-can-manage-their-team"/></p>
+            <TeamRoleHelp id={'auto-team-role-'+space.spaceId} role={selected.role}/>
             <section className="account-drive-permissions">
               <DrivePermissionTable roots={selected.drives} allowWrites={selected.role!=='viewer'}
                 onChange={(id,key,enabled)=>setDrive(space.spaceId,id,key,enabled)}/>

@@ -2503,7 +2503,7 @@ test(
     }
     await setPurgeGrant(true);
     const delegated = await (await purge(editor, 'preview', selected)).json();
-    await trash.getByRole('button', { name: '이관 선택 삭제' }).click();
+    await trash.getByRole('button', { name: '이관 영구 삭제' }).click();
     await trash.getByRole('button',{name:'삭제 확정'}).waitFor();
     await setPurgeGrant(false);
     await trash.getByRole('button',{name:'삭제 확정'}).waitFor({state:'hidden'});
@@ -2515,7 +2515,7 @@ test(
     );
     await setPurgeGrant(true);
     assert.equal(await trash.getByRole('button',{name:'삭제 확정'}).count(),0);
-    await trash.getByRole('button', { name: '이관 선택 삭제' }).click();
+    await trash.getByRole('button', { name: '이관 영구 삭제' }).click();
     await trash.getByText(/과거 버전/).waitFor();
     await trash.getByRole('button', { name: '삭제 확정' }).click();
     await operationToast

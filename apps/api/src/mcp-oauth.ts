@@ -169,7 +169,7 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
         WHERE ${condition} AND t.oauth_rsrc_url=$2 AND t.oauth_clnt_id=$${refresh ? 5 : 7}
         AND EXISTS (SELECT 1 FROM user_acnt a
           WHERE a.acnt_idntfr=t.acnt_idntfr AND a.acnt_stts_cd='active' AND (
-          (t.doc_space_idntfr IS NULL AND t.oauth_clnt_id IS DISTINCT FROM 'cibo-knowledge') OR
+          t.personal_mail_yn OR (t.doc_space_idntfr IS NULL AND t.oauth_clnt_id IS DISTINCT FROM 'cibo-knowledge') OR
           EXISTS (SELECT 1 FROM doc_space_acs_authrt m WHERE m.acnt_idntfr=a.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr)))
         RETURNING t.tkn_idntfr,t.wrt_aprv_yn,t.edit_aprv_yn,t.trash_aprv_yn`,
           [
@@ -245,11 +245,15 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
       throw new HttpError(403, '선택한 팀이 변경되었습니다.');
     if (req.body.approve !== true)
       throw new HttpError(400, '읽기 권한 승인 여부를 확인하세요.');
-    const write = request.scope?.split(' ').includes(writeScope) ?? false;
-    const edit = request.scope?.split(' ').includes(editScope) ?? false;
-    const trash = request.scope?.split(' ').includes(trashScope) ?? false;
+    const personalMail = req.body.approvePersonalMail === true &&
+      (request.client_id === 'cibo-chatgpt' || request.client_id === 'cibo-codex');
+    // Consent may narrow requested team scopes, never add them.
+    const readOnly = personalMail && req.body.readOnlyTeam === true;
+    const write = !readOnly && !!request.scope?.split(' ').includes(writeScope);
+    const edit = !readOnly && !!request.scope?.split(' ').includes(editScope);
+    const trash = !readOnly && !!request.scope?.split(' ').includes(trashScope);
     if (!user.space_id && (write || edit || trash || req.body.approveOriginals === true))
-      throw new HttpError(403,'개인 GitLab 연결은 읽기 전용입니다.');
+      throw new HttpError(403,'팀 파일 작업에는 팀 공간이 필요합니다.');
     if (trash && req.body.approveTrash !== true) throw new HttpError(403,'휴지통 관리 승인이 필요합니다.');
     if(edit && req.body.approveEdit !== true) throw new HttpError(403,'기존 항목 편집 승인이 필요합니다.');
     if (write && (req.body.approveWrite !== true || !['editor','admin'].includes(user.role)))
@@ -277,8 +281,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
       if (result.total >= 10)
         throw new HttpError(409, '기존 연결을 해제한 뒤 다시 승인하세요.');
       await client.query(
-        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn,edit_aprv_yn,trash_aprv_yn,original_read_yn)
-         VALUES ($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9,$10,$11,$12)`,
+        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn,edit_aprv_yn,trash_aprv_yn,original_read_yn,personal_mail_yn)
+         VALUES ($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9,$10,$11,$12,$13)`,
         [
           user.id,
           user.space_id,
@@ -288,7 +292,7 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
           request.code_challenge,
           request.client_id,
           clients[request.client_id] + (trash ? ' · 휴지통 관리' : edit ? ' · 파일 편집' : write ? ' · 읽기 및 쓰기' : ' · 브라우저 로그인'),
-          write, edit, trash, request.client_id !== 'cibo-knowledge' && req.body.approveOriginals === true,
+          write, edit, trash, request.client_id !== 'cibo-knowledge' && req.body.approveOriginals === true, personalMail,
         ],
       );
     });

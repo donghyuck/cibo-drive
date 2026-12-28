@@ -281,7 +281,7 @@ export function PersonalMail({
                     notify({message:enabled?'승인 후 발송을 허용했습니다.':'메일 발송을 차단했습니다.'});
                   });
                 }}/>
-              <div className="plugin-agent">
+              <div className="plugin-agent mail-approval-mode">
                 <label><LocalizedUiText id="ui.send-directly-after-chat-approval"/><Dropdown value={connection.chatSendTokenId??''}
                     disabled={busy||!connection.sendEnabled||!connection.mcpEnabled||!sending[connection.provider]}
                     onChange={e=>{
@@ -313,7 +313,7 @@ export function PersonalMail({
                     notify({message:enabled?'팀 파일 첨부 요청을 허용했습니다.':'팀 파일 첨부 요청을 차단했습니다. 기존 첨부 요청도 만료됩니다.'});
                   });
                 }}/>
-              {connection.sendEnabled&&sending[connection.provider]&&<button type="button" onClick={()=>showCompose(true)}><LocalizedUiText id="ui.compose-new-mail"/></button>}
+              {connection.sendEnabled&&sending[connection.provider]&&<button type="button" className="mail-compose-action" onClick={()=>showCompose(true)}><LocalizedUiText id="ui.compose-new-mail"/></button>}
               {compose&&connection.sendEnabled&&<MailDialog connection={connection} close={()=>showCompose(false)}/>}
             </section>
           </article>

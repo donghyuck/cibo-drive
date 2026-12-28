@@ -1,3 +1,4 @@
+import {ChatGPTWebGuide} from './chatgpt-web-guide';
 import {AssistantGuide, ConnectionPath} from './assistant-guide';
 import type {PluginCategory} from './plugin-directory';
 import {Accordion, Dropdown} from './ui-controls';
@@ -56,25 +57,31 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
   return (
     <section className="admin mcp-connections">
       <h1>{label('ChatGPT와 Claude 연결하기','Connect ChatGPT or Claude')}</h1>
-      <p>{spaceId?label('먼저 자료가 있는 곳을 고르세요. 그다음 질문할 앱을 연결하면 돼요.','Choose where your files are, then connect the app you want to use.'):label('팀 공간 없이도 GitLab을 연결해 질문할 수 있어요. 개인 드라이브와 메일은 웹에서 이용하세요.','You can ask about GitLab without a team workspace. Use the web app for personal drives and mail.')}</p>
+      <p>{spaceId?label('먼저 자료가 있는 곳을 고르세요. 그다음 질문할 앱을 연결하면 돼요.','Choose where your files are, then connect the app you want to use.'):label('팀 공간이 없어도 내가 허용한 회사 메일과 GitLab을 사용할 수 있어요.','Access your enabled Bizbee mail and GitLab connections without a team workspace.')}</p>
       {spaceId && <ConnectionPath/>}
       <h2>{label('어디에 있는 자료를 찾고 싶나요?','Where are your files?')}</h2>
       <AssistantGuide team={!!spaceId} openPlugins={openPlugins}/>
       <section className="mcp-card connection-instructions" aria-labelledby="chatgpt-first-connection">
         <h2 id="chatgpt-first-connection"><LocalizedUiText id="ui.install-and-connect-the-chatgpt-plugin"/></h2>
-        <p>{label('이미 추가했다면 아래 ‘ChatGPT에서 연결’을 누르세요. 처음이라면 순서대로 따라 해 보세요.','Already installed it? Choose Connect in ChatGPT below. Otherwise follow these steps.')}</p>
+        <p><LocalizedUiText id="public.connectSteps"/></p>
         <div className="connection-actions">
-          <a className="chatgpt-connect primary" href={`/downloads/cibo-drive-${chatgptPlugin.packageVersion}.zip`} download><Download size={16} aria-hidden="true"/><LocalizedUiText id="ui.download-plugin-zip"/> {chatgptPlugin.packageVersion}</a>
+        <a className="chatgpt-connect connection-secondary" href={`/downloads/cibo-drive-${chatgptPlugin.packageVersion}.zip`} download><Download size={16}/><LocalizedUiText id="ui.download-plugin-zip"/> {chatgptPlugin.packageVersion}</a>
+        <a className="chatgpt-connect connection-secondary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
+          <Plug2 size={16} aria-hidden="true" /> <LocalizedUiText id="ui.connect-in-chatgpt"/></a>
+        </div>
+        <ChatGPTWebGuide/>
+        <p>{label('독립형 ZIP은 데스크톱 전용 시험판입니다. 읽기용과 편집용 중 하나를 선택하세요.', 'Standalone ZIPs are desktop-only previews. Choose Read or Edit.')}</p>
+        <div className="connection-actions">
+          <a className="chatgpt-connect primary" href={`/downloads/cibo-drive-standalone-read-${chatgptPlugin.packageVersion}.zip`} download><Download size={16} aria-hidden="true"/>{label('독립형 ZIP · 읽기','Standalone ZIP · Read')}</a>
+          {spaceId && <a className="chatgpt-connect connection-secondary" href={`/downloads/cibo-drive-standalone-edit-${chatgptPlugin.packageVersion}.zip`} download><Download size={16} aria-hidden="true"/>{label('독립형 ZIP · 편집','Standalone ZIP · Edit')}</a>}
           <a className="chatgpt-connect connection-secondary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true"/><LocalizedUiText id="ui.open-chatgpt-plugins"/></a>
         </div>
         <ol className="assistant-steps">
-          <li>{label('‘플러그인 ZIP 다운로드’를 눌러 파일을 받으세요. 압축은 풀지 마세요.','Download the plugin ZIP and leave it zipped.')}</li>
+          <li>{label('다운로드한 ZIP은 압축을 풀지 마세요.','Download the plugin ZIP and leave it zipped.')}</li>
           <li>{label('ChatGPT에서 다음 메뉴를 차례로 눌러 받은 파일을 고르세요.','In ChatGPT, follow this path and choose the file you downloaded.')} <strong><LocalizedUiText id="ui.plugins-add-upload-plugin-archive"/></strong></li>
-          <li>{label('Cibo Drive를 추가한 뒤 앱 연결을 누르세요. 지금 쓰는 계정으로 로그인하고 읽기를 승인하세요.','Add Cibo Drive and choose Connect. Sign in with this account and approve read access.')}</li>
+          <li>{label('데스크톱 앱에서 Cibo Drive Standalone을 열고 연결을 확인하세요. 로그인 요청이 나오면 Google 계정과 권한을 확인하세요.','Open Cibo Drive Standalone in the desktop app. If prompted, review the Google account and requested permissions.')}</li>
           <li>{label('새 채팅에서 Cibo Drive를 선택하고 위의 예시처럼 질문하세요.','Select Cibo Drive in a new chat and try the example above.')}</li>
         </ol>
-        <a className="chatgpt-connect connection-secondary" href={`https://chatgpt.com/plugins/plugin_${chatgptPlugin.appId}`} target="_blank" rel="noopener noreferrer">
-          <Plug2 size={16} aria-hidden="true" /> <LocalizedUiText id="ui.connect-in-chatgpt"/></a>
       </section>
       <Accordion className="mcp-help" title={label('Claude에서 연결하려면?','How do I connect Claude?')}>
         <p>{label('Claude의 커넥터 설정에서 새 연결을 추가하세요. 이름은 Cibo Drive로 적고, 서버 주소에는 아래 주소를 복사해 넣으세요. 로그인한 뒤 읽기를 허용하세요.','Add a connector named Cibo Drive in Claude. Paste the address below and sign in with the same account to allow reading.')}</p>
@@ -103,7 +110,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
             [localizedUi("ui.connection-type"),'Streamable HTTP',localizedUi("ui.remote-http-connection")],
             [localizedUi("ui.authentication-method"),'OAuth',localizedUi("ui.browser-sign-in-and-permission-approval")],
             [localizedUi("ui.client-id"),client,localizedUi("ui.public-app-id-no-separate-issue")],
-            [localizedUi("ui.scope"),'documents:read',spaceId ? localizedUi("ui.read-only-scope-for-team-documents") : label('개인 GitLab 프로젝트 읽기 권한','Read personal GitLab projects')],
+            [localizedUi("ui.scope"),'documents:read',spaceId ? localizedUi("ui.read-only-scope-for-team-documents") : label('개인 GitLab 및 승인한 회사 메일','Personal GitLab and authorized company email')],
           ].map(([title,value,description])=><div key={title}><dt>{localize(title)}<small>{localize(description)}</small></dt><dd><code>{value||localizedUi("ui.checking-2")}</code><button type="button" disabled={!value||busy} aria-label={label(title+' 복사','Copy '+title)} onClick={()=>void copy(value,label(title+'를 복사했습니다.','Copied '+title+'.'))}><Copy size={15}/><LocalizedUiText id="ui.copy"/></button></dd></div>)}
           <div><dt><LocalizedUiText id="ui.client-secret"/></dt><dd><LocalizedUiText id="ui.leave-blank-this-is-a-public"/></dd></div>
         </dl>
@@ -247,7 +254,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
               <div>
                 <strong>{c.name}</strong>
                 <small>
-                  {c.oauth ? localizedUi("ui.browser-sign-in") : localizedUi("ui.manual-token")}{c.personal && ' · '+label('개인 GitLab','Personal GitLab')}{c.originals && localizedUi("ui.original-download-permitted")} ·{' '}
+                  {c.oauth ? localizedUi("ui.browser-sign-in") : localizedUi("ui.manual-token")}{c.personal && ' · '+label('개인 연결','Personal connection')}{c.originals && localizedUi("ui.original-download-permitted")} ·{' '}
                   {new Date(c.expires_at).toLocaleDateString(language)}{' '}
                   {c.oauth ? localizedUi("ui.expires-if-unused") : localizedUi("ui.expired")}
                 </small>

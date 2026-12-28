@@ -1,0 +1,108 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID, randomBytes,createHash} from 'node:crypto';
+import {once} from 'node:events';
+import {fileURLToPath} from 'node:url';
+import type {AddressInfo} from 'node:net';
+import express from 'express';
+import pg from 'pg';
+import {S3Client} from '@aws-sdk/client-s3';
+import {chromium} from 'playwright-core';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import {driveRouter} from './drive.js';
+import {migrate} from './database.js';
+
+test('new non-owner accounts approve the same ChatGPT client without prior grants',async t=>{
+  const connectionString=process.env.DATABASE_URL!;
+  assert.ok(['localhost','127.0.0.1'].includes(new URL(connectionString).hostname));
+  const admin=new pg.Pool({connectionString});
+  const schema='consent_'+randomUUID().replaceAll('-','');
+  await admin.query('CREATE SCHEMA '+schema);
+  const db=new pg.Pool({connectionString,options:'-c search_path='+schema});
+  const s3=new S3Client({region:'us-east-1',endpoint:'http://127.0.0.1:1',credentials:{accessKeyId:'fixture',secretAccessKey:'fixture'}});
+  t.after(async()=>{s3.destroy();await db.end();await admin.query('DROP SCHEMA '+schema+' CASCADE');await admin.end()});
+  await migrate(db);
+  const app=express(),server=app.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.close();server.closeAllConnections()});
+  const origin='http://127.0.0.1:'+(server.address() as AddressInfo).port;
+  app.use('/api',driveRouter({db,origin,s3,bucket:'fixture',clientId:'fixture',masterSubject:'nobody',
+    verify:async subject=>({subject,email:subject+'@example.invalid'})}));
+  app.use(express.static(fileURLToPath(new URL('../../web/out/',import.meta.url))));
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  t.after(()=>browser.close());
+  const redirect_uri='https://chatgpt.com/connector_platform_oauth_redirect';
+  const client_id='cibo-chatgpt';
+  for (const role of ['editor','viewer','personal']) {
+    const team=role!=='personal';
+    await db.query("INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd) VALUES('https://accounts.google.com',$1,$2,'active','viewer')",[role,role+'@example.invalid']);
+    if(team) await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,$2 FROM user_acnt WHERE oidc_subject=$1",[role,role]);
+    for(const locale of ['ko-KR','en-US']) for(const appearance of ['day','night'])
+    for(const width of [390,1280]) for (const edit of [true,false]) {
+      const page=await browser.newPage({locale,viewport:{width,height:844}});
+      page.setDefaultTimeout(6000);
+      await page.addInitScript(theme=>localStorage.setItem('cibo.appearance',theme),appearance);
+      await page.route(redirect_uri+'?*',route=>route.fulfill({body:'fixture'}));
+      assert.equal((await page.request.post(origin+'/api/login',{headers:{Origin:origin},data:{credential:role}})).status(),204);
+      const verifier=randomBytes(32).toString('base64url');
+      const state=randomUUID();
+      const params=new URLSearchParams({client_id,redirect_uri,state,response_type:'code',code_challenge_method:'S256',
+        code_challenge:createHash('sha256').update(verifier).digest('base64url'),
+        scope:edit?'documents:read documents:write documents:edit':'documents:read'});
+      await page.goto(origin+'/api/oauth/authorize?'+params);
+      const card=page.locator('.oauth-card');
+      await card.waitFor();
+      await page.locator('html[lang="'+locale.slice(0,2)+'"]').waitFor({state:'attached'});
+      await page.locator('.oauth-shell[data-appearance="'+appearance+'"]').waitFor();
+      assert.equal(await page.locator('.drive-shell').count(),0);
+      assert.ok(await page.locator('.oauth-shell').evaluate(e=>getComputedStyle(e).backgroundImage.includes('login-ink-city')));
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      const approve=card.locator('.oauth-actions button').last();
+      const narrowed=edit&&role!=='editor';
+      assert.equal(await approve.isDisabled(),edit&&!narrowed);
+      assert.equal(await card.locator('input:checked').count(),0);
+      assert.equal(await card.locator('input').count(),(edit&&!narrowed?2:0)+(team?1:0));
+      if(process.env.CIBO_CONSENT_PREVIEW) await page.screenshot({path:process.env.CIBO_CONSENT_PREVIEW+'/'+[role,edit,locale,appearance,width].join('-')+'.png',fullPage:true});
+      if(edit&&!narrowed){
+        await card.locator('input').nth(0).check();
+        assert.ok(await approve.isDisabled());
+        await card.locator('input').nth(1).check();
+        assert.ok(await approve.isEnabled());
+      }
+      if(narrowed) assert.ok(await card.locator('.oauth-reduced').innerText());
+      await approve.click();
+      await page.waitForURL(url=>url.searchParams.get('state')===state&&url.origin==='https://chatgpt.com');
+      const query=new URL(page.url()).searchParams;
+      {
+        const response=await page.request.post(origin+'/api/oauth/token',{form:{
+          client_id,redirect_uri,code:query.get('code')!,code_verifier:verifier,grant_type:'authorization_code'}});
+        assert.equal(response.status(),200);
+        const token=await response.json();
+        assert.equal(token.scope,edit&&!narrowed ? params.get('scope') : 'documents:read');
+        const client=new Client({name:'consent-test',version:'1'});
+        await client.connect(new StreamableHTTPClientTransport(new URL(origin+'/api/mcp'),{
+          requestInit:{headers:{Authorization:'Bearer '+token.access_token}}}));
+        const names=(await client.listTools()).tools.map(x=>x.name);
+        for(const name of ['list_mail_accounts','search_mail','read_mail','prepare_mail_draft'])
+          assert.ok(names.includes(name),name);
+        assert.ok(names.includes('list_gitlab_projects'));
+        assert.equal(names.includes('search_files'),team);
+        if (role!=='editor') assert.ok(!names.includes('create_folder'));
+        {
+          const mail = await client.callTool({name:'list_mail_accounts',arguments:{}});
+          assert.ok(!mail.isError);
+          assert.deepEqual(mail.structuredContent?.connections,[]);
+        }
+        const grants = await (await page.request.get(origin+'/api/mcp-tokens')).json();
+        assert.equal(grants.length,1);
+        const revoked=await page.request.delete(origin+'/api/mcp-tokens/'+grants[0].id,{headers:{Origin:origin}});
+        assert.equal(revoked.status(),204);
+        assert.equal((await page.request.post(origin+'/api/mcp',{headers:{Authorization:'Bearer '+token.access_token}})).status(),401);
+        await client.close();
+      }
+      console.log(locale,appearance,width,role,edit?'edit':'read',narrowed?'team writes excluded':'authorized');
+      await page.close();
+    }
+  }
+});
