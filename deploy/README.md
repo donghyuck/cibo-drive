@@ -88,7 +88,9 @@ services:
       - ./db-ca.pem:/etc/cibo/db-ca.pem:ro
 ```
 
-## 3. 개발 PC 또는 CI에서 이미지 빌드
+## 3. 최초 설치용 이미지 빌드 (개발 PC 또는 CI)
+
+아래 3~4단계는 비어 있는 서버의 최초 설치 전용이다. 기존 1GB 운영 서버의 API 갱신은 아래 **API 무중단 교체와 직전 이미지 복구** 절차를 사용한다.
 
 배포할 커밋을 체크아웃한 저장소 루트에서 실행한다. 대상 서버의 `uname -m`이 `x86_64`이면 `linux/amd64`, `aarch64`이면 `linux/arm64`를 지정한다. 다른 아키텍처에서 빌드하려면 해당 플랫폼을 지원하는 Buildx 빌더가 필요하다.
 
@@ -144,7 +146,7 @@ docker compose -f compose.yml exec -T api node apps/api/dist/check-infra.js
 
 업데이트 전 쓰기를 멈추려면 앱 서버에서 `docker compose -f compose.yml stop web api extraction objects`를 실행한다. DB 서버에서 전용 DB의 `pg_dump -Fc` 백업을 만들고, 같은 시점의 SeaweedFS 데이터 디렉터리 전체를 백업한다. 자격증명과 Caddy 인증서 볼륨도 별도로 보호한다. 사본은 서버 밖에 보관하고 별도 환경에서 DB와 원본을 함께 복원해 파일 다운로드를 확인한다.
 
-새 버전은 3단계에서 새 태그로 빌드해 전송한 뒤 서버에서 `docker load`하고, 서버의 Compose에 `extraction` 서비스와 `CIBO_INLINE_EXTRACTION=false` 설정을 반영하고 기존 `.env`의 이미지 태그를 바꾼다. 기존 운영 설정의 저장소·백업·TLS 항목을 보존한 뒤 4단계의 기동·검증 명령을 실행한다. 기존 API에서 추출을 분리하는 첫 배포에서는 새 API가 시작된 뒤 Compose가 워커를 시작한다. 이전 Compose로 되돌릴 때는 먼저 `docker compose stop extraction`으로 새 워커를 중지한다. DB 마이그레이션이 있는 버전을 되돌릴 때는 구버전과 호환되는 DB·원본 백업 시점을 맞춘다.
+기존 추출 기능을 별도 워커로 처음 분리하는 유지보수 작업에 한해 서버의 Compose에 `extraction` 서비스와 `CIBO_INLINE_EXTRACTION=false` 설정을 반영하고 기존 `.env`의 이미지 태그를 바꾼다. 기존 운영 설정의 저장소·백업·TLS 항목을 보존한 뒤 4단계의 기동·검증 명령을 실행한다. 기존 API에서 추출을 분리하는 첫 배포에서는 새 API가 시작된 뒤 Compose가 워커를 시작한다. 이전 Compose로 되돌릴 때는 먼저 `docker compose stop extraction`으로 새 워커를 중지한다. DB 마이그레이션이 있는 버전을 되돌릴 때는 구버전과 호환되는 DB·원본 백업 시점을 맞춘다.
 
 
 ### 문서 추출 워커 운영
@@ -253,4 +255,49 @@ sudo python3 web-release.py --origin "$origin" --rollback
 
 ```sh
 CIBO_TEST_WEB_IMAGE=cibo-web:pr247-f37419c node --env-file=.env --import tsx --test apps/api/src/web-release.integration.test.ts
+```
+
+### API 무중단 교체와 직전 이미지 복구
+
+**개발 PC 또는 CI에서만 빌드한다.** 로컬 Docker 엔진을 사용한다. 운영 서버를 가리키는 원격 Docker 컨텍스트를 사용하지 않는다. Git HEAD에 커밋된 파일만 포함하며 Linux 메모리 또는 cgroup 한도가 2 GiB 미만이면 빌드를 거부한다.
+
+```sh
+# 개발 PC 또는 CI에서 실행. 서버 CPU에 맞춰 linux/arm64 또는 linux/amd64 선택
+deploy/build-api.sh linux/amd64 /tmp/cibo-api.tar
+# 배포가 승인된 경우에만 전송한다. 이미지 전송과 설정 검사, 배포를 동시에 실행하지 않는다.
+scp /tmp/cibo-api.tar ubuntu@APP_HOST:~/cibo/cibo-api.tar
+```
+
+운영 서버에는 소스 저장소나 빌더가 필요 없다. 배포 도구와 Caddyfile을 같은 디렉터리에 둔다.
+처음에는 compose.yml과 추가 설정 파일의 api-green 서비스가 api와 동일한 DB, 인증서, 백업 설정, 저장소 및 메모리 제한을 쓰는지 격리 환경에서 확인한다. 운영 설정을 저장소 기본 파일로 덮어쓰지 않는다.
+앱 시작 시 마이그레이션과 백그라운드 작업이 실행되므로 기존 API와 호환되는 스키마 변경만 허용한다. 복구는 DB나 외부 쓰기를 되돌리지 않는다.
+
+```sh
+# 운영 Compose 디렉터리. 신뢰하는 빌드 기록의 SHA-256과 sha256: 형식 이미지 ID를 각각 사용한다.
+# 운영 추가 설정까지 적용한 양쪽 서비스의 구성이 같은지 검사한다.
+python3 deploy/api-release.py --origin https://example.org --preflight
+python3 deploy/api-release.py --origin https://example.org --archive cibo-api.tar \
+  --sha256 "$ARCHIVE_SHA256" --image-id "$IMAGE_ID" --bootstrap
+# 다음 배포는 --bootstrap을 뺀다. --check ./smoke 추가 시 origin을 인자로 받아 실패 시 0 이외의 값으로 종료한다.
+# 이전 이미지로 복귀할 때는 배포 파일과 네트워크 다운로드가 필요 없다.
+python3 deploy/api-release.py --origin https://example.org --rollback
+```
+
+- 최초 Docker 호출 전과 이미지 반입 전후, 후보 실행 전에 가용량 328 MiB 이상을 요구한다. 후보 상한 232 MiB와 예비 96 MiB의 합이다. 가용량이 310 MiB라면 배포와 수동 복구 모두 보류한다. 정상 서비스는 계속 유지한다.
+- Linux 메모리 대기 지표 full avg10이 5% 이상이면 가용량과 관계없이 중단한다. 이미지 반입 시 0.25초 간격으로, 후보 준비·전환·이전 API 종료 대기 중에는 단계별로 96 MiB를 확인한다. 반입 취소 후 Docker 데몬 내부 작업이 잠시 계속될 수 있다. 메모리 안정화 전 재시도하지 않는다.
+- 파일 해시와 태그 없는 단일 이미지의 구성 해시를 검증한다. Docker 저장 방식에 따라 같은 구성에 연결된 OCI 매니페스트 ID도 검증한다. 확인된 이미지 ID로 실행하고 Compose의 빌드·자동 다운로드를 금지한다. 전환 후 검사나 메모리 확인 실패 시 기존 경로를 먼저 복원하고 후보를 정지한다.
+- 웹 릴리스와 동일한 잠금을 사용한다. 현재 웹 컨테이너의 설정과 인증서 마운트를 검토한 뒤 최초에만 Caddyfile을 설치한다.
+- Caddy에서 후보의 /healthz와 /api/config에 직접 접속하고 라우팅을 변경한다. 외부 설정 응답이나 추가 검사 실패 시 기존 경로를 복원한다. 쓰기 요청을 재전송하지 않는다.
+- 기본 15초 대기 후 이전 컨테이너에 종료 신호를 보내고 최대 90초 대기한다. 최초 전환의 구버전은 종료 처리가 없으므로 장시간 업로드가 있으면 --drain 초를 늘린다. 새 버전도 제한을 넘긴 연결은 끊길 수 있다.
+- 활성 슬롯과 복구용 이미지 ID는 웹의 /config/cibo/upstream/live.caddy에 남는다. 정지 슬롯을 재사용하거나 검증된 ID로 재생성한다. 복구 이미지 태그와 /config 볼륨을 보존한다.
+- API 전환은 위 명령만 사용한다. 전체 compose up, down, --remove-orphans 또는 이전 웹 이미지 재생성은 활성 슬롯을 중단할 수 있다. 웹·추출 서비스 관리 시 --no-deps로 API 자동 시작을 피한다. API_IMAGE는 추출 서비스에도 쓰이므로 별도 관리한다.
+- 호스트 중단 등으로 잠금이나 두 슬롯이 남으면 웹의 설정 파일과 실제 라우팅, 양쪽 상태를 먼저 대조한다. 기존 프로세스가 종료됐는지 확인한 뒤 비활성 슬롯만 정지하고 잠금을 해제한다.
+
+격리 시험은 CIBO_TEST_WEB에 Caddy Alpine 기반 웹 이미지, CIBO_TEST_NODE에 Node 이미지의 로컬 태그를 지정하고
+`python3 deploy/tests/api-release.py`를 실행한다. 임의의 로컬 포트와 전용 Compose 프로젝트를 사용한다.
+
+실제 1 GiB 메모리 제한으로 빌드 거부 및 배포 차단을 검증하려면 개발 PC에서 다음을 실행한다. Docker 소켓과 운영 자격증명은 연결하지 않는다.
+
+```sh
+docker run --rm --network none --memory 1g --memory-swap 1g -v "$PWD/deploy:/test:ro" --entrypoint python3 "$CIBO_TEST_NODE" /test/tests/memory.py
 ```

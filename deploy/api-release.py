@@ -1,0 +1,292 @@
+"""Switch between two Compose API slots. Run beside production compose.yml."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+import signal
+import subprocess
+import tarfile
+import time
+import urllib.request
+
+ROOT = '/config/cibo'
+CONF = '/etc/caddy/Caddyfile'
+SLOTS = ('api', 'api-green')
+LIMIT = 232
+RESERVE = 96
+ADMISSION = LIMIT + RESERVE
+
+
+def run(*args, env=None, timeout=180):
+    return subprocess.check_output(args, env=env, text=True, timeout=timeout).strip()
+
+
+def compose(*args, **kw):
+    return run('docker', 'compose', '--profile', 'rollout', *args, **kw)
+
+
+def container(service):
+    return compose('ps', '-aq', service)
+
+
+def inspect(cid, key):
+    return run('docker', 'inspect', '--format', '{{.' + key + '}}', cid)
+
+
+def available():
+    # A high MemAvailable estimate can coexist with heavy page reclaim.
+    pressure = Path('/proc/pressure/memory')
+    if pressure.exists():
+        for line in pressure.read_text().splitlines():
+            if line.startswith('full ') and float(line.split()[1].split('=')[1]) >= 5:
+                return 0
+    for line in Path('/proc/meminfo').read_text().splitlines():
+        if line.startswith('MemAvailable:'):
+            free = int(line.split()[1]) // 1024
+            limit = Path('/sys/fs/cgroup/memory.max')
+            if limit.exists() and (value := limit.read_text().strip()) != 'max':
+                current = int(limit.with_name('memory.current').read_text())
+                free = min(free, (int(value) - current) // 1024**2)
+            return free
+    raise RuntimeError('Missing Linux MemAvailable')
+
+
+def guard(required):
+    free = available()
+    print(f'Available {free} MiB, required {required} MiB', flush=True)
+    if free < required:
+        raise RuntimeError('Insufficient memory; defer release')
+
+
+def check_slots():
+    # Compare the effective configuration including private host overrides.
+    # Do not print the rendered environment or write it to disk.
+    services = json.loads(compose('config', '--format', 'json'))['services']
+    blue, green = (services[name] for name in SLOTS)
+    green.pop('profiles', None)
+    if blue != green or int(blue.get('mem_limit', 0)) != LIMIT * 1024**2:
+        raise RuntimeError('API slot settings or memory limits differ')
+
+
+def archive_ids(archive):
+    manifest = json.load(archive.extractfile('manifest.json'))
+    if len(manifest) != 1 or manifest[0].get('RepoTags'):
+        raise ValueError('Expected a single untagged Docker image')
+    config = archive.extractfile(manifest[0]['Config']).read()
+    ids = ['sha256:' + hashlib.sha256(config).hexdigest()]
+    # The classic Docker store uses the config digest. The containerd store
+    # uses the OCI descriptor. Accept only a manifest bound to that config.
+    if 'index.json' in archive.getnames():
+        entries = json.load(archive.extractfile('index.json'))['manifests']
+        if len(entries) != 1:
+            raise ValueError('Expected a single platform')
+        digest = entries[0]['digest']
+        if not re.fullmatch('sha256:[0-9a-f]{64}', digest):
+            raise ValueError('Invalid OCI digest')
+        blob = archive.extractfile('blobs/sha256/' + digest[7:]).read()
+        if ('sha256:' + hashlib.sha256(blob).hexdigest() != digest or
+                json.loads(blob).get('config', {}).get('digest') != ids[0]):
+            raise ValueError('OCI manifest does not match image config')
+        ids.append(digest)
+    return ids
+
+
+def import_image(args):
+    """Consume only a trusted, externally built archive with out-of-band IDs."""
+    if not re.fullmatch('sha256:[0-9a-f]{64}', args.image_id or ''):
+        raise ValueError('Expected immutable image ID')
+    if not re.fullmatch('[0-9a-f]{64}', args.sha256 or ''):
+        raise ValueError('Expected archive SHA-256')
+    guard(ADMISSION)
+    with open(args.archive, 'rb') as source:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: source.read(1024 * 1024), b''):
+            digest.update(chunk)
+        if digest.hexdigest() != args.sha256:
+            raise ValueError('Archive checksum mismatch')
+        source.seek(0)
+        with tarfile.open(fileobj=source, mode='r:') as archive:
+            ids = archive_ids(archive)
+            if args.image_id not in ids:
+                raise ValueError('Archive image ID mismatch')
+        source.seek(0)
+        guard(ADMISSION)
+        # Avoid buffering the archive in RAM. Cancel the CLI on pressure and
+        # never start a candidate until the daemon has finished loading.
+        with subprocess.Popen(['docker', 'image', 'load', '--quiet'], stdin=source,
+                              stdout=subprocess.DEVNULL) as loader:
+            try:
+                deadline = time.monotonic() + 600
+                while loader.poll() is None:
+                    if available() < RESERVE or time.monotonic() >= deadline:
+                        raise RuntimeError('Image load aborted: memory pressure or timeout')
+                    time.sleep(.25)
+                if loader.returncode:
+                    raise RuntimeError('Image load failed')
+            finally:
+                if loader.poll() is None:
+                    loader.kill()
+    guard(ADMISSION)
+    for digest in ids:
+        result = subprocess.run(['docker','image','inspect','--format','{{.Id}}',digest],
+                                capture_output=True, text=True, timeout=30)
+        if result.returncode == 0 and result.stdout.strip() in ids:
+            return result.stdout.strip()
+    raise RuntimeError('Loaded image not found by verified digest')
+
+
+def deploy(args):
+    # No Docker CLI or Compose processes before this check. Serialize imports
+    # even before entering the lock shared with web releases.
+    guard(ADMISSION)
+    with open('.api-release.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deploy_locked(args)
+
+
+def deploy_locked(args):
+    check_slots()
+    web = container('web')
+
+    def execute(*cmd):
+        return run('docker', 'exec', web, *cmd)
+
+    def shell(script, *params):
+        return execute('sh', '-ec', 'cd /config/cibo; ' + script, 'api-release', *params)
+
+    def load(path):
+        execute('wget', '-Y', 'off', '-qO-', '-T', '15', '--header',
+                'Content-Type: text/caddyfile', '--post-file', path,
+                'http://127.0.0.1:2019/load')
+
+    def switch(slot, rollback):
+        shell('printf "# %s\\nreverse_proxy %s:4000\\n" "$2" "$1" >next && mv next upstream/live.caddy', slot, rollback)
+        load(CONF)
+
+    def ready(slot, cid):
+        deadline = time.monotonic() + args.wait
+        while time.monotonic() < deadline:
+            guard(RESERVE)
+            if inspect(cid, 'State.Running') != 'true' or inspect(cid, 'State.OOMKilled') == 'true':
+                raise RuntimeError('API stopped during startup')
+            try:
+                for path in ('healthz', 'api/config'):
+                    execute('wget', '-Y', 'off', '-T', '3', '-qO-', f'http://{slot}:4000/{path}')
+                return
+            except subprocess.CalledProcessError:
+                time.sleep(1)
+        raise RuntimeError('API did not become ready')
+
+    def probe():
+        with urllib.request.urlopen(args.origin.rstrip('/') + '/api/config', timeout=10) as response:
+            if response.status != 200 or 'clientId' not in json.load(response):
+                raise RuntimeError('Public API verification failed')
+
+    def retire(cid):
+        # Keep the stopped container including its exact image for rollback.
+        run('docker', 'stop', '-t', '90', cid)
+
+    execute('mkdir', '-p', ROOT + '/upstream')
+    shell('mkdir lock')
+    try:
+        config = Path(__file__).with_name('Caddyfile')
+        if execute('cat', CONF) != config.read_text().strip():
+            if not args.bootstrap:
+                raise RuntimeError('Install reviewed Caddyfile with --bootstrap')
+            run('docker', 'cp', str(config), web + ':' + CONF + '.next')
+            load(CONF + '.next')
+            execute('mv', CONF + '.next', CONF)
+        active = shell('if test -f upstream/live.caddy; then cat upstream/live.caddy; else echo reverse_proxy api:4000; fi')
+        lines = active.splitlines()
+        old = {f'reverse_proxy {s}:4000': s for s in SLOTS}[lines[-1]]
+        saved = lines[0].removeprefix('# ') if len(lines) == 2 else '-'
+        new = next(s for s in SLOTS if s != old)
+        current, previous = container(old), container(new)
+        ready(old, current)
+        probe()
+        if previous and inspect(previous, 'State.Running') == 'true':
+            raise RuntimeError('Both slots running; inspect before proceeding')
+        guard(ADMISSION)
+        old_image = inspect(current, 'Image')
+        if args.rollback and not saved.startswith('sha256:'):
+            raise RuntimeError('No verified previous API')
+        image = saved if args.rollback else import_image(args)
+        target = run('docker', 'image', 'inspect', '--format', '{{.Id}}', image)
+        if target == old_image:
+            raise RuntimeError('Image already active')
+        # Keep a reference even if a later failed release recreates the idle slot.
+        project = run('docker', 'inspect', '--format',
+                      '{{index .Config.Labels "com.docker.compose.project"}}', web)
+        run('docker', 'tag', old_image, project + '-release:' + old)
+        if saved.startswith('sha256:'):
+            run('docker', 'tag', saved, project + '-release:' + new)
+        guard(ADMISSION)
+        candidate = None
+        switched = False
+        try:
+            if args.rollback and previous and inspect(previous, 'Image') == target:
+                run('docker', 'start', previous)
+            else:
+                compose('up', '-d', '--no-deps', '--pull', 'never', '--no-build', new,
+                        env=dict(os.environ, API_IMAGE=target))
+            candidate = container(new)
+            if inspect(candidate, 'Image') != target:
+                raise RuntimeError('Candidate image mismatch')
+            if int(inspect(candidate, 'HostConfig.Memory')) != LIMIT * 1024**2:
+                raise RuntimeError('Unexpected candidate memory limit')
+            ready(new, candidate)
+            guard(RESERVE)
+            switched = True
+            switch(new, old_image)
+            guard(RESERVE)
+            probe()
+            if args.check:
+                run(args.check, args.origin, timeout=30)
+            for _ in range(args.drain):
+                guard(RESERVE)
+                time.sleep(1)
+            guard(RESERVE)
+            ready(new, candidate)
+            probe()
+            guard(RESERVE)
+        except BaseException:
+            if switched:
+                switch(old, saved)
+            failed = candidate or container(new)
+            if failed:
+                retire(failed)
+            probe()
+            raise
+        retire(current)
+        print(f'Serving {new}, rollback {old}')
+    finally:
+        shell('rmdir lock')
+
+
+if __name__ == '__main__':
+    cli = argparse.ArgumentParser(description=__doc__)
+    action = cli.add_mutually_exclusive_group(required=True)
+    action.add_argument('--archive', type=Path)
+    cli.add_argument('--sha256')
+    cli.add_argument('--image-id')
+    action.add_argument('--rollback', action='store_true')
+    action.add_argument('--preflight', action='store_true')
+    cli.add_argument('--origin', required=True)
+    cli.add_argument('--bootstrap', action='store_true')
+    cli.add_argument('--check')
+    cli.add_argument('--wait', type=int, default=120)
+    cli.add_argument('--drain', type=int, default=15)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    args = cli.parse_args()
+    if args.rollback and (args.sha256 or args.image_id):
+        cli.error('Rollback uses the previous local image only')
+    if args.preflight:
+        guard(ADMISSION)
+        check_slots()
+        guard(ADMISSION)
+        print('API slot settings match')
+    else:
+        deploy(args)

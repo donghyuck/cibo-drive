@@ -558,8 +558,9 @@ test(
     await gettingStarted.waitFor();
     await gettingStarted.getByRole('button',{name:'AI Agent 연결 안내'}).click();
     await editor.getByText('다른 AI 앱 또는 직접 MCP 연결 설정',{exact:true}).click();
-    await editor.getByLabel('연결할 앱').selectOption('cibo-knowledge');
-    await editor.getByText(origin+'/api/knowledge-mcp',{exact:true}).waitFor();
+    assert.equal(await editor.getByLabel('연결할 앱').locator('option[value="cibo-knowledge"]').count(),0);
+    await editor.getByLabel('연결할 앱').selectOption('cibo-chatgpt');
+    await editor.locator('.connection-field-list').getByText(origin+'/api/mcp',{exact:true}).waitFor();
     await editor.getByRole('button',{name:'작업 공간으로 돌아가기'}).click();
     await gettingStarted.getByRole('button',{name:'다음부터 보지 않기'}).click();
     await gettingStarted.waitFor({state:'hidden'});assert.equal(await minimized.count(),0);
