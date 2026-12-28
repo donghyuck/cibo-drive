@@ -902,6 +902,12 @@ test(
     await editor.getByRole('button',{name:'첫 질문',exact:true}).click();
     await guide.getByText('문서 처리가 실패했습니다. 관리자에게 재처리를 요청하세요.').waitFor();
     await owner.getByText('Embedding HTTP 429', { exact: true }).waitFor();
+    await db.query("UPDATE doc_artcl_txt SET idx_fail_rsn='Embedding HTTP 401' WHERE idx_fail_rsn='Embedding HTTP 429'");
+    await button(owner,'새로고침').click();
+    await owner.getByText('임베딩 API 인증 실패 (401)',{exact:true}).waitFor();
+    await owner.getByRole('button',{name:'AI 모델 설정 열기'}).click();
+    await owner.getByText('임베딩 모델',{exact:true}).first().waitFor();
+    await owner.getByRole('navigation',{name:'설정 메뉴'}).getByRole('button',{name:'RAG 색인'}).click();
     await button(owner, existing + ' 재시도').click();
     await owner.getByText(/재시도를 대기열에 등록했습니다/).waitFor();
     await owner.getByText(/임베딩 대기 또는 처리 중/).waitFor();

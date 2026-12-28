@@ -92,6 +92,3 @@ def build(output, mode=None):
 
 
 build(args.output, args.standalone)
-if args.website:
-    for mode in ('read', 'edit'):
-        build(args.output.with_name(f'cibo-drive-standalone-{mode}-{version}.zip'), mode)

@@ -21,7 +21,7 @@
   "public.searchDescription": "Ask ChatGPT to find relevant documents within your permissions, then compare evidence and original pages or chapters. Team documents are managed with classification, keywords and search indexes.",
   "public.pluginTitle": "Plugin installation file",
   "public.standalone": "Standalone ZIP · Desktop preview",
-  "public.zip": "Existing app ZIP",
+  "public.zip": "Download Cibo Drive ZIP",
   "public.pluginDescription": "In ChatGPT, choose Plugins → Add → Upload plugin archive and select the ZIP. For an existing card, use Upload new version.",
   "public.teamTitle": "Using a team workspace",
   "public.teamDescription": "After administrator approval of your Google sign-in, personal features become available. Use workspace memberships and per-drive read, create, edit and delete permissions to manage documents in linked Object Storage providers such as OCI and NAVER.",
