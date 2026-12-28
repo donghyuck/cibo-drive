@@ -1,7 +1,8 @@
 'use client';
 import {usePage,DetailNavigation,DetailSurface} from './list-controls';
-import {SearchInput,IconButton,Dropdown, Button, ButtonGroup} from './ui-controls';
+import {SearchInput,IconButton,Dropdown, Button} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, LanguageSelector, LanguageSettings, useDriveLocale } from './drive-language';
+import {OAuthConsent} from './oauth-consent';
 import {ModelSettings} from './model-settings';
 
 import {MailApprovalLink} from './mail-approval';
@@ -494,14 +495,6 @@ export default function Drive() {
     string,
     string
   > | null>(null);
-  const knowledgeConnection = oauthRequest?.client_id === 'cibo-knowledge';
-  const wantsWrite = oauthRequest?.scope?.split(' ').includes('documents:write') ?? false;
-  const wantsTrash = oauthRequest?.scope?.split(' ').includes('documents:trash') ?? false;
-  const [approveTrash,setApproveTrash] = useState(false);
-  const wantsEdit = oauthRequest?.scope?.split(' ').includes('documents:edit') ?? false;
-  const [approveEdit,setApproveEdit] = useState(false);
-  const [approveOriginals,setApproveOriginals] = useState(false);
-  const [approveWrite,setApproveWrite] = useState(false);
   const [approving, setApproving] = useState(false);
   useEffect(() => {
     const params = new URLSearchParams(location.hash.slice(1));
@@ -598,6 +591,7 @@ export default function Drive() {
     if (signingIn && !user) signInDialog.current?.showModal();
     if (user) setSigningIn(false);
   }, [signingIn, user]);
+  const consent = !!(sessionChecked && user && user.status!=='pending' && oauthRequest && !readingQuery);
   const approvalPending = sessionChecked && user?.status === 'pending';
   async function logout() {
     await post('logout', {});
@@ -611,12 +605,12 @@ export default function Drive() {
     <OperationNoticeContext.Provider value={setPreviewNotice}>
     <DriveTheme.Provider value={theme}>
     <CatalogTypes.Provider value={canSearch || canManage ? catalogTypes : []}>
-    <div data-appearance={theme.appearance} style={theme.style} className={(!sessionChecked || (user && readingQuery && !approvalPending) ? 'shell reading-shell' : approvalPending ? 'shell approval-shell' : user ? 'shell drive-shell' : 'shell landing-shell') + ' design-preview-shell'}>
-      {sessionChecked && (!user || readingQuery || approvalPending) && <header className="drive-masthead">
+    <div data-appearance={theme.appearance} style={theme.style} className={(!sessionChecked || (user && readingQuery && !approvalPending) ? 'shell reading-shell' : consent ? 'shell landing-shell oauth-shell' : approvalPending ? 'shell approval-shell' : user ? 'shell drive-shell' : 'shell landing-shell') + ' design-preview-shell'}>
+      {sessionChecked && (!user || readingQuery || approvalPending || consent) && <header className="drive-masthead">
         <span className="product-wordmark"><LoadingImage src="/icon.png" alt="" width="24" height="24"/>Cibo <b>Drive</b></span>
-        {sessionChecked && (!user || approvalPending || readingQuery) && <div className="approval-masthead-actions">{(!user||approvalPending)&&<LanguageSelector/>}<ThemeSwitch />{approvalPending&&<button type="button" onClick={()=>void act(logout)}>{label('로그아웃','Sign out')}</button>}</div>}
+        {sessionChecked && (!user || approvalPending || readingQuery || consent) && <div className="approval-masthead-actions">{(!user||approvalPending||consent)&&<LanguageSelector/>}<ThemeSwitch />{approvalPending&&<button type="button" onClick={()=>void act(logout)}>{label('로그아웃','Sign out')}</button>}</div>}
       </header>}
-      {sessionChecked && user && !readingQuery && !approvalPending && <Sidebar user={user} view={settingsPanel==='plugins' ? 'plugins' : settingsPanel ? 'settings' : workspace}
+      {sessionChecked && user && !readingQuery && !approvalPending && !consent && <Sidebar user={user} view={settingsPanel==='plugins' ? 'plugins' : settingsPanel ? 'settings' : workspace}
         canUsePersonal={user.status === 'active'} canSearch={canSearch} canTrash={canTrash || (!designPreview && personalHomeRoots.length > 0)} roots={canSearch ? roots : []}
         currentRoot={workspace==='personal' ? openPersonalRoot?.id : driveHome ? undefined : browsedRoot} personalRoots={personalHomeRoots} onRoot={openHomeLocation}
         switchingTeam={switchingTeam} onTeam={id=>void switchTeam(id)}
@@ -636,7 +630,7 @@ export default function Drive() {
       {user?.space_id&&<ReviewLink/>}
       {user?.status==='active'&&!designPreview&&<MailApprovalLink key={user.id+':'+user.space_id}/>}
       {user?.status==='active'&&!designPreview&&<GoogleApprovalLink key={user.id}/>}
-        {sessionChecked && !readingQuery && user?.status==='active'&&!designPreview&&
+        {sessionChecked && !readingQuery && !consent && user?.status==='active'&&!designPreview&&
           <NotificationCenter key={user.id} accountId={user.id} pendingCount={pendingMemberCount} canManage={canManage} visible={!settingsPanel}
             onOpenDrive={id=>{setPersonalSettings({id,request:Date.now()});setOpenPersonalRoot(undefined);setWorkspace('plugins');setSettings(null);}}
             onOpenBackup={()=>setSettings('backup')}
@@ -644,7 +638,7 @@ export default function Drive() {
 
         {sessionChecked && process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true' &&
           <p role="note" style={{margin:'8px 16px'}}><LocalizedUiText id="ui.design-preview-sample-workspace"/></p>}
-        {message && <p role="alert"><UiMessage text={message}/></p>}
+        {message && !consent && <p role="alert"><UiMessage text={message}/></p>}
         {!sessionChecked && <section className="session-landing" aria-label={localizedUi("ui.starting-cibo-drive")}>
           <LoadingStatus>{readingQuery ? label('전용 뷰어를 여는 중…','Opening document reader…') : label('세션을 확인하는 중…','Checking session…')}</LoadingStatus>
         </section>}
@@ -682,44 +676,16 @@ export default function Drive() {
           user.status === 'active' && user.space_id ? <ReadingRoom query={readingQuery} accountId={user.id}/> :
             <p role="alert"><LocalizedUiText id="ui.document-workspace-access-is-required"/></p>
         ) : user && oauthRequest ? (
-          <section className="welcome">
-            <h1>{({'cibo-chatgpt':'ChatGPT','cibo-knowledge':'Cibo Knowledge','cibo-claude':'Claude','cibo-gemini':'Gemini CLI','cibo-codex':'Codex'} as Record<string,string>)[oauthRequest.client_id] || localizedUi("ui.mcp-app")} {wantsWrite ? localizedUi("ui.read-and-write") : localizedUi("ui.read-2")} <LocalizedUiText id="ui.access-approval"/></h1>
-            <p>
-              {user.space_id ? <>{user.email} <LocalizedUiText id="ui.account-s"/> {user.teams?.find(team=>team.id===user.space_id)?.name ?? localizedUi("ui.team-document-workspace")} <LocalizedUiText id="ui.search-and-read-access-will-be"/></> : <>{user.email} · {label('개인 GitLab 프로젝트 읽기 권한을 승인합니다. 플러그인에서 에이전트 접근을 허용한 프로젝트만 조회할 수 있습니다.','Approve read access to your personal GitLab projects. Only projects enabled for agent access in Plugins can be read.')}</>}</p>
-            <p><LocalizedUiText id="ui.after-approval-you-will-return-to"/> <code>{oauthRequest.redirect_uri}</code><LocalizedUiText id="ui.disconnect-in-mcp-connection-settings"/></p>
-             {knowledgeConnection ? <p><LocalizedUiText id="ui.cibo-knowledge-only-uses-filename-search"/></p> : user.space_id && <label><input type="checkbox" checked={approveOriginals} onChange={e => setApproveOriginals(e.target.checked)} /><LocalizedUiText id="ui.allow-downloading-original-team-files-all"/></label>}
-             {wantsTrash && <label><input type="checkbox" checked={approveTrash} onChange={e => setApproveTrash(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-moving-files-and-folders-to"/></label>}
-             {wantsEdit && <label><input type="checkbox" checked={approveEdit} onChange={e => setApproveEdit(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-renaming-and-moving-existing-files"/></label>}
-             {wantsWrite && <label><input type="checkbox" checked={approveWrite} onChange={e => setApproveWrite(e.target.checked)} disabled={user.role === 'viewer'} /><LocalizedUiText id="ui.allow-this-app-to-create-folders"/></label>}
-            <ButtonGroup className="space-tools" label={localizedUi("ui.access-approval")}>
-              {[true, false].map((approve) => (
-                <Button
-                  key={String(approve)}
-                  className={approve ? 'primary' : undefined}
-                  disabled={
-                    approving ||
-                    (approve && (user.status !== 'active' || (!user.space_id && (knowledgeConnection || wantsWrite || wantsEdit || wantsTrash)) || (wantsTrash && !approveTrash) || (wantsEdit && !approveEdit) || (wantsWrite && (!approveWrite || user.role === 'viewer'))))
-                  }
-                  onClick={() =>
-                    void act(async () => {
-                      setApproving(true);
-                      try {
-                        const { redirect } = await post('oauth/approve', {
-                          ...oauthRequest,
-                          approve, approveOriginals: !!user.space_id && !knowledgeConnection && approveOriginals, approveWrite, approveEdit, approveTrash, spaceId:user.space_id,
-                        });
-                        location.replace(redirect);
-                      } finally {
-                        setApproving(false);
-                      }
-                    })
-                  }
-                >
-                  {approve ? (wantsWrite ? localizedUi("ui.approve-read-and-write") : localizedUi("ui.approve-read-access")) : localizedUi("ui.deny")}
-                </Button>
-              ))}
-            </ButtonGroup>
-          </section>
+          <OAuthConsent key={user.id+':'+user.space_id+':'+user.role} request={oauthRequest}
+            email={user.email} active={user.status==='active'} viewer={user.role==='viewer'}
+            team={user.space_id ? user.teams?.find(team=>team.id===user.space_id)?.name ?? localizedUi("ui.team-document-workspace") : undefined}
+            busy={approving} error={message || ''} decide={decision=>void act(async()=>{
+              setApproving(true);
+              try {
+                const {redirect}=await post('oauth/approve',{...oauthRequest,...decision,spaceId:user.space_id});
+                location.replace(redirect);
+              } finally {setApproving(false);}
+            })}/>
         ) : user && <>
           {settingsPanel === 'plugins' && <StoragePlugins onOpen={id=>void act(()=>selectRoot(id))} onChange={refreshRoots}/>}
           {settingsPanel && settingsPanel !== 'plugins' && <WorkspaceSettings panel={settingsPanel} available={canOpenSetting} pendingCount={pendingMemberCount}
