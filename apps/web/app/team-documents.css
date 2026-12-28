@@ -1357,3 +1357,10 @@ dialog.folder-repository-status.svn-folder-link {width:min(760px,calc(100vw - 32
 .repo-files .repo-search-row nav {flex:1 1 240px;min-width:0}
 .repo-files .repo-search-row input {flex:0 1 280px;min-width:0;width:100%;border-radius:20px;height:36px;border:1px solid var(--control-line);padding:0 14px;background:var(--field);color:var(--ink)}
 @media(max-width:600px){.repo-files .repo-search-row input {flex:1 1 100%}dialog.folder-repository-status.repo-files {padding:14px;gap:9px}}
+
+.svn-update-confirm {display:grid;gap:12px;min-width:0;overflow-wrap:anywhere;text-align:start}
+.svn-update-confirm small {color:var(--muted)}
+.svn-update-confirm p {margin:0;line-height:1.6}
+.svn-update-confirm [role=alert] {color:var(--danger)}
+.svn-update-confirm footer {display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:6px}
+.svn-update-confirm footer button {width:auto;min-height:36px;padding-inline:14px}

@@ -789,6 +789,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           <Trash2 size={16} aria-hidden />{label(`선택한 ${checked.size}개 삭제`,`Delete ${checked.size} selected`)}
         </button>
         </>}
+        {!busy&&!loading&&selected.length===1&&svn.updateButton(selected[0],false)}
         {!!commitIds.length && <>
           {selected.length>commitIds.length&&<small><LocalizedUiText id="ui.exclude-from-commit"/> {selected.length-commitIds.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></small>}
           {commitIds.length>100&&<small><LocalizedUiText id="ui.select-up-to-100-items"/></small>}
@@ -850,7 +851,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
             rowProps={item=>({'data-inspected':detailsOpen&&selectedFile===item.id||undefined,'data-catalog-selected':checked.has(item.id)||undefined} as React.HTMLAttributes<HTMLElement>)}
             selection={item=>checkbox(item)} selectAll={<input type="checkbox" aria-label={localizedUi("ui.select-all")} checked={!!selectable.length && pageSelection===selectable.length}
               ref={el=>{if(el)el.indeterminate=pageSelection>0&&pageSelection<selectable.length}} onChange={e=>selectPage(e.target.checked)}/>}
-            open={(item,body)=>{const commitButton=!loading&&svn.commitButton(item);return <><button disabled={loading||item.available===false} aria-label={item.name} aria-description={item.svnLinked?label('SVN 연결됨','Connected to SVN'):undefined} title={item.svnLinked?item.name+' · SVN':item.name} onClick={e=>clickEntry(item,e.currentTarget)}>{body}</button>{commitButton||(!loading&&svn.target?.binding&&svn.badge(item))}</>}}
+            open={(item,body)=>{const commitButton=!loading&&(svn.updateButton(item)||svn.commitButton(item));return <><button disabled={loading||item.available===false} aria-label={item.name} aria-description={item.svnLinked?label('SVN 연결됨','Connected to SVN'):undefined} title={item.svnLinked?item.name+' · SVN':item.name} onClick={e=>clickEntry(item,e.currentTarget)}>{body}</button>{commitButton||(!loading&&svn.target?.binding&&svn.badge(item))}</>}}
             actions={itemMenu}/>
           : !selecting && selectedId && layout==='grid' ? <ul className="items grid">
             {listing.items.map(entry => <li key={entry.id} className="file-grid-card" data-inspected={detailsOpen&&entry.id===selectedFile||undefined} data-picked={checked.has(entry.id) || undefined}>
@@ -867,7 +868,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
               </button>
               <footer className="file-grid-footer">
                 <span>{entry.createdAt ? label('등록 ','Added ')+new Date(entry.createdAt).toLocaleDateString(label('ko-KR','en-US')) : '—'}</span>
-                {!loading&&svn.target?.binding&&(svn.commitButton(entry)||svn.badge(entry))}
+                {!loading&&svn.target?.binding&&(svn.updateButton(entry)||svn.commitButton(entry)||svn.badge(entry))}
                 {itemMenu(entry)}
               </footer>
             </li>)}

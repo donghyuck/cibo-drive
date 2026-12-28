@@ -117,6 +117,37 @@ test('folder sync policy is scoped to the team folder and the owner of the regis
   assert.equal((await apply((await preview()).token)).status,200);
   assert.equal((await db.query('SELECT cn_ver_no FROM doc_artcl WHERE artcl_idntfr=$1',[file])).rows[0].cn_ver_no,initialRevision+1);
   assert.equal((await db.query('SELECT 1 FROM doc_artcl_ver WHERE artcl_idntfr=$1 AND cn_ver_no=$2',[file,initialRevision])).rowCount,1);
+  // An explicit overwrite is isolated from batch pulls, even after both sides changed.
+  const single=(mode:string,extra:object={})=>fetch(origin+'/sync/'+child+'/'+mode,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({overwriteId:file,...extra})});
+  const other={path:'sub/else.md',folder:false,etag:'4',size:4};
+  content=Buffer.from('incoming version');
+  remote[1]={...remote[1],etag:'3',size:content.length};remote.push(other);
+  const localHash=(await db.query('SELECT file_sha256 FROM doc_artcl WHERE artcl_idntfr=$1',[file])).rows[0].file_sha256;
+  await db.query("UPDATE svn_folder_policy SET sync_baseline=jsonb_set(sync_baseline,'{1,hash}',to_jsonb(repeat('1',64))) WHERE folder_id=$1",[child]);
+  assert.ok((await preview()).changes.find((c:any)=>c.path==='sub/test.md').reason);
+  const one=await (await single('preview')).json();
+  assert.deepEqual(one.batch,['sub/test.md']);
+  assert.equal(one.changes.length,1);
+  const approve={token:one.token,selection:[one.changes[0].choice],overwriteConfirmed:true};
+  assert.equal((await single('apply',{...approve,overwriteConfirmed:false})).status,400);
+  assert.equal((await single('apply',{...approve,selection:[...approve.selection,'0'.repeat(24)]})).status,400);
+  assert.equal((await single('apply',{...approve,selection:['0'.repeat(24)]})).status,409);
+  assert.equal((await single('preview',{overwriteId:child})).status,409);
+  remote[1].etag='newer';
+  assert.equal((await single('apply',approve)).status,409);
+  remote[1].etag='3';
+  await db.query("UPDATE svn_folder_policy SET allow_update=false WHERE folder_id=$1",[child]);
+  assert.equal((await single('apply',approve)).status,409);
+  await db.query("UPDATE svn_folder_policy SET allow_update=true WHERE folder_id=$1",[child]);
+  const saved=await single('apply',approve);
+  assert.equal(saved.status,200);
+  assert.deepEqual(await saved.json(),{applied:1,next:null});
+  assert.equal((await db.query('SELECT cn_ver_no FROM doc_artcl WHERE artcl_idntfr=$1',[file])).rows[0].cn_ver_no,initialRevision+2);
+  assert.equal((await db.query('SELECT file_sha256 FROM doc_artcl_ver WHERE artcl_idntfr=$1 AND cn_ver_no=$2',[file,initialRevision+1])).rows[0].file_sha256,localHash);
+  assert.equal((await db.query("SELECT 1 FROM doc_artcl WHERE artcl_nm='else.md'")).rowCount,0);
+  assert.equal((await single('apply',approve)).status,409);
+  assert.deepEqual((await preview()).batch,['sub/else.md']);
   remote=remote.slice(0,1);assert.equal((await preview()).batch.length,0); // delete is not granted
   await db.query('UPDATE svn_folder_policy SET allow_delete=true WHERE folder_id=$1',[child]);
   plan=await preview();await db.query("UPDATE doc_artcl SET file_sha256=repeat('1',64) WHERE artcl_idntfr=$1",[file]);

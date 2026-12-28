@@ -1,3 +1,4 @@
+import {SvnFileUpdate} from './svn-file-update';
 import {Dropdown} from './ui-controls';
 import { useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from './drive-language';
 import { SyncMeter } from './svn-progress';
@@ -348,6 +349,12 @@ function useReview(scope: Scope, revision: number, updated: () => void) {
     browse,
     open,
     openFiles,
+    updateFile(change:Change){
+      if(!change.id||busy||loading||inFlight.current||!status?.canPull)return;
+      notify('');
+      sync.start({folderId:scope.id,overwriteId:change.id,range:null,rows:[change],
+        includeHidden:false,includeSubfolders:children,deleteConfirmed:false,label});
+    },
     fileIds,
     close,
     switchTab,
@@ -458,7 +465,12 @@ export function SvnFileCommit({
   const {t:localizedUi}=useUiLocale();
 
   const m = useContext(scopeContext);
-  if (!m?.status?.canPush || m.loading || m.busy) return null;
+  if (!m?.status || m.loading || m.busy) return null;
+  const single=items.length===1&&!items[0].folder ? items[0] : undefined;
+  const update=single&&m.status.canPull&&m.status.fileUpdates?.find(c=>c.id===single.id);
+  if(single&&update)return <SvnFileUpdate name={single.name} path={update.path} row={row}
+    snapshot={update.choice} conflict={update.conflict} onApprove={()=>m.updateFile(update)}/>;
+  if (!m.status.canPush) return null;
   const ids = new Set(items.filter((i) => !i.folder).map((i) => i.id));
   const files = m.lists.send.filter(
     (c) =>
