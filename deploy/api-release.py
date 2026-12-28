@@ -1,10 +1,14 @@
 """Switch between two Compose API slots. Run beside production compose.yml."""
 import argparse
+import fcntl
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
+import tarfile
 import time
 import urllib.request
 
@@ -12,7 +16,8 @@ ROOT = '/config/cibo'
 CONF = '/etc/caddy/Caddyfile'
 SLOTS = ('api', 'api-green')
 LIMIT = 232
-RESERVE = 64
+RESERVE = 96
+ADMISSION = LIMIT + RESERVE
 
 
 def run(*args, env=None, timeout=180):
@@ -32,9 +37,20 @@ def inspect(cid, key):
 
 
 def available():
+    # A high MemAvailable estimate can coexist with heavy page reclaim.
+    pressure = Path('/proc/pressure/memory')
+    if pressure.exists():
+        for line in pressure.read_text().splitlines():
+            if line.startswith('full ') and float(line.split()[1].split('=')[1]) >= 5:
+                return 0
     for line in Path('/proc/meminfo').read_text().splitlines():
         if line.startswith('MemAvailable:'):
-            return int(line.split()[1]) // 1024
+            free = int(line.split()[1]) // 1024
+            limit = Path('/sys/fs/cgroup/memory.max')
+            if limit.exists() and (value := limit.read_text().strip()) != 'max':
+                current = int(limit.with_name('memory.current').read_text())
+                free = min(free, (int(value) - current) // 1024**2)
+            return free
     raise RuntimeError('Missing Linux MemAvailable')
 
 
@@ -45,7 +61,58 @@ def guard(required):
         raise RuntimeError('Insufficient memory; defer release')
 
 
+def import_image(args):
+    """Consume only a trusted, externally built archive with out-of-band IDs."""
+    if not re.fullmatch('sha256:[0-9a-f]{64}', args.image_id or ''):
+        raise ValueError('Expected immutable image ID')
+    if not re.fullmatch('[0-9a-f]{64}', args.sha256 or ''):
+        raise ValueError('Expected archive SHA-256')
+    guard(ADMISSION)
+    with open(args.archive, 'rb') as source:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: source.read(1024 * 1024), b''):
+            digest.update(chunk)
+        if digest.hexdigest() != args.sha256:
+            raise ValueError('Archive checksum mismatch')
+        source.seek(0)
+        with tarfile.open(fileobj=source, mode='r:') as archive:
+            manifest = json.load(archive.extractfile('manifest.json'))
+            if len(manifest) != 1 or manifest[0].get('RepoTags'):
+                raise ValueError('Expected a single untagged Docker image')
+            config = archive.extractfile(manifest[0]['Config']).read()
+            if 'sha256:' + hashlib.sha256(config).hexdigest() != args.image_id:
+                raise ValueError('Archive image ID mismatch')
+        source.seek(0)
+        guard(ADMISSION)
+        # Avoid buffering the archive in RAM. Cancel the CLI on pressure and
+        # never start a candidate until the daemon has finished loading.
+        with subprocess.Popen(['docker', 'image', 'load', '--quiet'], stdin=source,
+                              stdout=subprocess.DEVNULL) as loader:
+            try:
+                deadline = time.monotonic() + 600
+                while loader.poll() is None:
+                    if available() < RESERVE or time.monotonic() >= deadline:
+                        raise RuntimeError('Image load aborted: memory pressure or timeout')
+                    time.sleep(.25)
+                if loader.returncode:
+                    raise RuntimeError('Image load failed')
+            finally:
+                if loader.poll() is None:
+                    loader.kill()
+    guard(ADMISSION)
+    return args.image_id
+
+
 def deploy(args):
+    # No Docker CLI or Compose processes before this check. Serialize imports
+    # even before entering the lock shared with web releases.
+    guard(ADMISSION)
+    with open('.api-release.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deploy_locked(args)
+
+
+def deploy_locked(args):
     web = container('web')
 
     def execute(*cmd):
@@ -84,12 +151,13 @@ def deploy(args):
 
     def retire(cid):
         # Keep the stopped container including its exact image for rollback.
-        time.sleep(args.drain)
         run('docker', 'stop', '-t', '90', cid)
 
     execute('mkdir', '-p', ROOT + '/upstream')
     shell('mkdir lock')
     try:
+        if not args.rollback:
+            image = import_image(args)
         config = Path(__file__).with_name('Caddyfile')
         if execute('cat', CONF) != config.read_text().strip():
             if not args.bootstrap:
@@ -107,11 +175,12 @@ def deploy(args):
         probe()
         if previous and inspect(previous, 'State.Running') == 'true':
             raise RuntimeError('Both slots running; inspect before proceeding')
-        guard(LIMIT + RESERVE)
+        guard(ADMISSION)
         old_image = inspect(current, 'Image')
         if args.rollback and not saved.startswith('sha256:'):
             raise RuntimeError('No verified previous API')
-        image = saved if args.rollback else args.image
+        if args.rollback:
+            image = saved
         target = run('docker', 'image', 'inspect', '--format', '{{.Id}}', image)
         if target == old_image:
             raise RuntimeError('Image already active')
@@ -121,33 +190,42 @@ def deploy(args):
         run('docker', 'tag', old_image, project + '-release:' + old)
         if saved.startswith('sha256:'):
             run('docker', 'tag', saved, project + '-release:' + new)
+        guard(ADMISSION)
+        candidate = None
         switched = False
         try:
             if args.rollback and previous and inspect(previous, 'Image') == target:
                 run('docker', 'start', previous)
             else:
                 compose('up', '-d', '--no-deps', '--pull', 'never', '--no-build', new,
-                        env=dict(os.environ, API_IMAGE=image))
+                        env=dict(os.environ, API_IMAGE=target))
             candidate = container(new)
             if inspect(candidate, 'Image') != target:
                 raise RuntimeError('Candidate image mismatch')
             if int(inspect(candidate, 'HostConfig.Memory')) != LIMIT * 1024**2:
                 raise RuntimeError('Unexpected candidate memory limit')
             ready(new, candidate)
+            guard(RESERVE)
             switched = True
             switch(new, old_image)
+            guard(RESERVE)
             probe()
             if args.check:
                 run(args.check, args.origin, timeout=30)
+            for _ in range(args.drain):
+                guard(RESERVE)
+                time.sleep(1)
             guard(RESERVE)
+            ready(new, candidate)
             probe()
+            guard(RESERVE)
         except BaseException:
             if switched:
                 switch(old, saved)
-                probe()
-            failed = container(new)
+            failed = candidate or container(new)
             if failed:
                 retire(failed)
+            probe()
             raise
         retire(current)
         print(f'Serving {new}, rollback {old}')
@@ -158,7 +236,9 @@ def deploy(args):
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     action = cli.add_mutually_exclusive_group(required=True)
-    action.add_argument('--image')
+    action.add_argument('--archive', type=Path)
+    cli.add_argument('--sha256')
+    cli.add_argument('--image-id')
     action.add_argument('--rollback', action='store_true')
     cli.add_argument('--origin', required=True)
     cli.add_argument('--bootstrap', action='store_true')
@@ -166,4 +246,7 @@ if __name__ == '__main__':
     cli.add_argument('--wait', type=int, default=120)
     cli.add_argument('--drain', type=int, default=15)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
-    deploy(cli.parse_args())
+    args = cli.parse_args()
+    if args.rollback and (args.sha256 or args.image_id):
+        cli.error('Rollback uses the previous local image only')
+    deploy(args)

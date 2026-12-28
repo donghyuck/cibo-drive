@@ -1,6 +1,7 @@
 """Run with CIBO_TEST_WEB and CIBO_TEST_NODE pointing to local images."""
 import concurrent.futures
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -38,10 +39,12 @@ services:
 volumes:
   config:
 ''')
+Path('.dockerignore').write_text('*.tar\n')
 Path('slot.cjs').write_bytes((here / 'slot.cjs').read_bytes())
 Path('Dockerfile').write_text('FROM ${BASE}\nCOPY slot.cjs version /\nENTRYPOINT ["node","/slot.cjs"]\n'.replace('${BASE}',os.environ['CIBO_TEST_NODE']))
 arch = r.run('docker','image','inspect','--format','{{.Architecture}}',os.environ['CIBO_TEST_NODE'])
 versions = ('old','new','bad')
+artifacts = {}
 samples = []
 running = True
 
@@ -69,15 +72,22 @@ class Options:
     wait = 6
 
 
-def change(version, expected, fail=False, check=None, memory=310):
+def change(version, expected, fail=False, check=None, memory=400, corrupt=False):
     o = Options()
     o.origin, o.rollback, o.check = origin, version is None, check
-    o.image = project + ':' + str(version)
-    r.available = lambda: memory
+    if version:
+        o.archive, o.image_id, o.sha256 = artifacts[version]
+        if corrupt == 'id':
+            o.image_id = 'sha256:' + '0' * 64
+        elif corrupt:
+            o.sha256 = '0' * 64
+    r.available = memory if callable(memory) else lambda: memory
     try:
         r.deploy(o)
-    except (RuntimeError,subprocess.CalledProcessError) as exc:
+    except (ValueError,RuntimeError,subprocess.CalledProcessError) as exc:
         print('Caught',exc)
+        if isinstance(fail,str):
+            assert fail in str(exc), exc
         if not fail:
             raise
     else:
@@ -90,6 +100,15 @@ try:
     for v in versions:
         Path('version').write_text(v)
         r.run('docker','build','--platform=linux/'+arch,'--network=none','-q','-t',project+':'+v,'.')
+        if v != 'old':
+            tag = project + ':' + v
+            image = r.run('docker','image','inspect','--format','{{.Id}}',tag)
+            archive = v + '.tar'
+            r.run('docker','image','save','-o',archive,image)
+            with open(archive,'rb') as f:
+                digest = hashlib.file_digest(f,'sha256').hexdigest()
+            artifacts[v] = archive, image, digest
+            r.run('docker','image','rm',tag)
     r.compose('up','-d','web','api')
     origin = 'http://' + r.compose('port','web','80')
     for i in range(45):
@@ -102,14 +121,24 @@ try:
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         watcher = pool.submit(monitor)
         try:
-            change('new','old',True,memory=295)
-            change('bad','old',True)
+            change('new','old','Insufficient memory',memory=r.ADMISSION-1)
+            change('new','old','checksum mismatch',corrupt=True)
+            change('new','old','image ID mismatch',corrupt='id')
+            assert not r.container('api-green')
+            change('bad','old','did not become ready')
             change('new','old',True,check='/usr/bin/false')
             assert 'new' in samples
+            # A memory drop once traffic actually reaches the new version
+            # must restore the old route before stopping the new container.
+            def after_switch():
+                return r.RESERVE-1 if get() == 'new' else 400
+            change('new','old','Insufficient memory',memory=after_switch)
             slow = pool.submit(get,'/api/slow')
             change('new','new')
             assert slow.result() == 'old'
             change('bad','new',True)
+            for archive, _, _ in artifacts.values():
+                os.remove(archive)
             change(None,'old')
         finally:
             running = False
@@ -118,5 +147,5 @@ try:
     assert set(samples) == {'old','new'}
 finally:
     r.compose('down','-v')
-    subprocess.run(['docker','image','rm',project+'-release:api',project+'-release:api-green',*[project+':'+v for v in versions]])
+    subprocess.run(['docker','image','rm',project+'-release:api',project+'-release:api-green',project+':old'])
     tmp.cleanup()
