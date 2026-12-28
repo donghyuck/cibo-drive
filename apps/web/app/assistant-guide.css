@@ -71,3 +71,16 @@
 @container(max-width:350px){
   .shell .assistant-guide .guide-sources[role]>button {font-size:12px;padding:6px 3px}
 }
+
+.shell .web-mcp-help {margin:16px 0;border-block:1px solid var(--line);padding-block:4px;min-width:0;line-height:1.6;overflow-wrap:anywhere}
+.shell .web-mcp-help summary {cursor:pointer;padding:12px 4px;font-weight:600;color:var(--link-color)}
+.shell .web-mcp-help ol {padding-inline-start:1.5em;margin:12px 0}
+.shell .web-mcp-help li {margin:8px 0}
+.shell .web-mcp-help dl {margin:12px 0;padding:4px 14px;background:var(--field);border-radius:var(--radius-card)}
+.shell .web-mcp-help dl>div {padding:10px 0}
+.shell .web-mcp-help dl>div+div {border-top:1px solid var(--line)}
+.shell .web-mcp-help dt {font-size:13px;color:var(--muted)}
+.shell .web-mcp-help dd {margin:0;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.shell .web-mcp-help code {min-width:0;white-space:normal;word-break:break-all;color:var(--ink)}
+.shell .web-mcp-help dd button {display:inline-flex;align-items:center;gap:5px;flex:none;border:1px solid var(--control-line);color:var(--ink);background:var(--surface);border-radius:var(--radius-pill);padding:6px 12px;min-height:36px;cursor:pointer}
+.shell .web-mcp-help dd button:hover {background:var(--hover)}
