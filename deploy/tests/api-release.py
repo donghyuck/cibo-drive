@@ -40,8 +40,10 @@ volumes:
   config:
 ''')
 Path('.dockerignore').write_text('*.tar\n')
+Path('background-start.mjs').write_bytes(
+    (here.parents[1] / 'apps/api/dist/background-start.js').read_bytes())
 Path('slot.cjs').write_bytes((here / 'slot.cjs').read_bytes())
-Path('Dockerfile').write_text('FROM ${BASE}\nCOPY slot.cjs version /\nENTRYPOINT ["node","/slot.cjs"]\n'.replace('${BASE}',os.environ['CIBO_TEST_NODE']))
+Path('Dockerfile').write_text('FROM ${BASE}\nCOPY slot.cjs background-start.mjs version /\nENTRYPOINT ["node","/slot.cjs"]\n'.replace('${BASE}',os.environ['CIBO_TEST_NODE']))
 arch = r.run('docker','image','inspect','--format','{{.Architecture}}',os.environ['CIBO_TEST_NODE'])
 versions = ('old','new','bad')
 artifacts = {}
@@ -49,12 +51,12 @@ samples = []
 running = True
 
 
-def get(path='/api/config'):
+def get(path='/api/config', *, details=False):
     req = urllib.request.Request(origin + path, headers={'Cookie':'sid=unchanged'})
     with urllib.request.urlopen(req,timeout=7) as response:
         body = json.load(response)
         assert body['session'] == 'sid=unchanged'
-        return body['version']
+        return body if details else body['version']
 
 
 def monitor():
@@ -93,6 +95,11 @@ def change(version, expected, fail=False, check=None, memory=400, corrupt=False)
     else:
         assert not fail
     assert get() == expected
+    for _ in range(30):
+        if get(details=True)['started'] == 1:
+            break
+        time.sleep(.1)
+    assert get(details=True)['started'] == 1
     assert sum(bool(r.compose('ps','-q',slot)) for slot in r.SLOTS) == 1
 
 
@@ -137,7 +144,11 @@ try:
             # A memory drop once traffic actually reaches the new version
             # must restore the old route before stopping the new container.
             def after_switch():
-                return r.RESERVE-1 if get() == 'new' else 400
+                response = get(details=True)
+                if response['version'] == 'new':
+                    assert response['started'] == 0
+                    return r.RESERVE-1
+                return 400
             change('new','old','Insufficient memory',memory=after_switch)
             slow = pool.submit(get,'/api/slow')
             change('new','new')
@@ -145,7 +156,17 @@ try:
             change('bad','new',True)
             for archive, _, _ in artifacts.values():
                 os.remove(archive)
-            change(None,'old')
+            # Recreating a previous image and starting a retained container
+            # must both wait for retirement of the serving process.
+            def overlap(target):
+                def check():
+                    response = get(details=True)
+                    if response['version'] == target:
+                        assert response['started'] == 0
+                    return 400
+                return check
+            change(None,'old',memory=overlap('old'))
+            change(None,'new',memory=overlap('new'))
         finally:
             running = False
             watcher.result()
