@@ -799,10 +799,56 @@ test(
     assert.equal((await sendPersonal(confirmed)).structuredContent?.state,'accepted');
     await sendPersonal(confirmed);
     assert.equal(deliveries.length,beforePersonal+2);
+    const stale=(await preparePersonal()).structuredContent!;
+    const until=Date.parse(String(stale.expiresAt));
+    assert.equal(stale.validMinutes,30);
+    assert.match(String(stale.expiresAtKst),/ KST$/);
+    const realNow=Date.now;
+    assert.ok(Math.abs(until-realNow()-1800000)<5000);
+    const statusOf=(id:unknown)=>runPersonal('get_mail_draft_status',{id});
+    const replace=(id:unknown,body=newMail.body)=>runPersonal('prepare_mail_draft',{
+      ...newMail,connectionId:personalAccount,fileIds:[],body,replacesExpiredId:id,
+    });
+    try {
+      Date.now=()=>until-1;
+      assert.equal((await statusOf(stale.id)).structuredContent?.state,'pending');
+      Date.now=()=>until;
+      const expired=(await statusOf(stale.id)).structuredContent!;
+      assert.equal(expired.state,'expired');
+      assert.equal(expired.canReplace,true);
+      assert.equal(expired.body,undefined);
+      const blocked=await sendPersonal(stale);
+      assert.equal(blocked.isError,true);
+      assert.equal((blocked.structuredContent?.error as any).code,'MAIL_DRAFT_EXPIRED');
+      assert.match(String(expired.reason),/30분/);
+      assert.equal(expired.expiresAtKst,stale.expiresAtKst);
+      const foreignStatus=await client.callTool({name:'get_mail_draft_status',arguments:{id:stale.id}});
+      assert.equal(foreignStatus.isError,true);
+      assert.equal((foreignStatus.structuredContent?.error as any).code,'MAIL_STATUS_UNAVAILABLE');
+      assert.equal((await statusOf(confirmed.id)).structuredContent?.state,'accepted');
+      assert.equal((await replace(confirmed.id)).isError,true);
+      assert.equal((await replace(stale.id,'Different body')).isError,true);
+      const attempts=await Promise.all([replace(stale.id),replace(stale.id)]);
+      assert.equal(attempts.filter(r=>!r.isError).length,1);
+      const fresh=attempts.find(r=>!r.isError)!.structuredContent!;
+      assert.notEqual(fresh.id,stale.id);
+      assert.notEqual(fresh.chatApprovalId,stale.chatApprovalId);
+      assert.equal((await statusOf(stale.id)).structuredContent?.replacementId,fresh.id);
+      assert.equal((await sendPersonal({...fresh,chatApprovalId:stale.chatApprovalId})).isError,true);
+      assert.equal(deliveries.length,beforePersonal+2);
+      assert.equal((await sendPersonal(fresh)).structuredContent?.state,'accepted');
+      await sendPersonal(fresh);
+      assert.equal(deliveries.length,beforePersonal+3);
+      Date.now=()=>until+1800000;
+      assert.equal((await statusOf(stale.id)).isError,true);
+      assert.equal((await replace(stale.id)).isError,true);
+    } finally {
+      Date.now=realNow;
+    }
     const revokedPersonal=(await preparePersonal()).structuredContent!;
     await setPersonal('/send',{enabled:false});
     assert.equal((await sendPersonal(revokedPersonal)).isError,true);
-    assert.equal(deliveries.length,beforePersonal+2);
+    assert.equal(deliveries.length,beforePersonal+3);
     assert.ok(!(await readPersonal()).isError);
     // The same account also connects while in a team, then loses membership.
     await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,'viewer' FROM user_acnt WHERE oidc_subject='personal-mail-only'");

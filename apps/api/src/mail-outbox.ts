@@ -21,6 +21,7 @@ const title = z
 export const draftInput = z
   .object({
     connectionId: z.uuid(),
+    replacesExpiredId: z.uuid().optional(),
     fromAddress: z.email().max(254).optional(),
     fromProvider: z.enum(['naver','bizbee']).optional(),
     mode: z.enum(['new', 'reply', 'replyAll', 'forward']),
@@ -99,9 +100,48 @@ type Draft = {
     | 'failed';
   rejected?: string[];
 };
+const validMinutes = 30;
+const validity = validMinutes * 60_000;
+const kst = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'medium',
+});
+function deadline(expires: number) {
+  return {
+    expiresAt: new Date(expires).toISOString(),
+    expiresAtKst: kst.format(expires) + ' KST',
+    validMinutes,
+  };
+}
+type Receipt = Pick<Draft, 'owner'|'connection'|'expires'|'state'|'edited'> & {
+  teamFiles: boolean;
+  fingerprint: string;
+  replacementId?: string;
+};
+function fingerprint(d: Draft) {
+  return createHash('sha256').update(JSON.stringify([
+    d.connection, d.provider, d.mode, d.mail, d.files,
+  ])).digest('hex');
+}
+type ReceiptState = Pick<Receipt, 'expires'|'state'|'edited'|'replacementId'>;
+function receiptStatus(id: string, r: ReceiptState) {
+  const expired = r.state === 'pending';
+  return {
+    id, ...deadline(r.expires), state: expired ? 'expired' : r.state,
+    canReplace: expired && !r.edited && !r.replacementId,
+    replacementId: r.replacementId,
+    reason: r.replacementId ? '이미 새 초안이 있습니다. 새 초안의 상태를 확인하세요.'
+      : expired ? '30분 안에 승인이 완료되지 않아 발송 전에 만료되었습니다.'
+      : '발송 처리 기록이 있습니다. 다시 발송하지 마세요.',
+  };
+}
+export class MailStatusError extends HttpError {
+  constructor(readonly detail: Record<string,unknown>, message: string) {
+    super(detail.code === 'MAIL_STATUS_UNAVAILABLE' ? 404 : 410, message);
+  }
+}
 const maxBytes = 16 * 1024 * 1024;
 const unavailable = () =>
-  new HttpError(404, '발송 요청을 찾을 수 없거나 만료되었습니다.');
+  new MailStatusError({code:'MAIL_STATUS_UNAVAILABLE',canReplace:false}, '현재 연결에서 발송 기록을 확인할 수 없습니다. 발송 여부를 확인하기 전에는 새 초안을 만들거나 재발송하지 마세요.');
 const changed = () =>
   new HttpError(
     409,
@@ -180,11 +220,44 @@ export const deliver: Transport = async (
 function makeOutbox(settings: Settings) {
   const { db, serverEnv: env = process.env } = settings;
   const drafts = new Map<string, Draft>();
+  const receipts = new Map<string, Receipt>();
   const inbox = personalMail(settings);
   let sending = false;
   function expire() {
-    for (const [id, d] of drafts)
-      if (d.expires <= Date.now() && d.state !== 'sending') drafts.delete(id);
+    const now = Date.now();
+    for (const [id, r] of receipts)
+      if (r.expires + validity <= now) receipts.delete(id);
+    for (const [id, d] of drafts) {
+      if (d.expires > now || d.state === 'sending') continue;
+      drafts.delete(id);
+      if (d.expires + validity > now) {
+        receipts.set(id, {
+          owner: d.owner, connection: d.connection, expires: d.expires,
+          state: d.state, edited: d.edited, teamFiles: !!d.files.length,
+          fingerprint: fingerprint(d),
+        });
+      }
+    }
+  }
+  function receipt(actor: Actor, id: string) {
+    const r = receipts.get(id);
+    if (!r || actor.id !== r.owner.id || (actor.token && actor.token !== r.owner.token)
+        || (r.teamFiles && actor.space_id !== r.owner.space_id)) return;
+    return r;
+  }
+  function closed(id: string, r: ReceiptState) {
+    const status = receiptStatus(id,r);
+    return new MailStatusError({
+      ...status, code: status.state === 'expired' ? 'MAIL_DRAFT_EXPIRED' : 'MAIL_DRAFT_CLOSED',
+    }, status.expiresAtKst + ' · ' + status.reason);
+  }
+  function ensureTime(d: Draft) {
+    if (d.expires > Date.now()) return;
+    throw closed(d.id, {expires:d.expires, edited:d.edited, state:'pending'});
+  }
+  function scheduleCleanup() {
+    for (const delay of [validity, 2 * validity])
+      setTimeout(expire, delay + 100).unref();
   }
   async function account(actor: Actor, id: string, files: boolean) {
     if (files && actor.space_id === null) throw unavailable();
@@ -333,7 +406,7 @@ function makeOutbox(settings: Settings) {
     )
       throw new HttpError(429, '대기 중인 초안을 먼저 정리하세요.');
     const id = randomUUID(),
-      expires = Date.now() + 15 * 60000;
+      expires = Date.now() + validity;
     const d: Draft = {
       id,
       nonce: randomUUID(),
@@ -360,13 +433,24 @@ function makeOutbox(settings: Settings) {
         ...(inReplyTo && { inReplyTo, references: inReplyTo }),
       },
     };
+    // No await between consuming a receipt and publishing its only replacement.
+    expire();
+    if (input.replacesExpiredId) {
+      const prior = receipt(actor,input.replacesExpiredId);
+      if (!prior || actor.token !== prior.owner.token) throw unavailable();
+      if (!receiptStatus(input.replacesExpiredId,prior).canReplace)
+        throw closed(input.replacesExpiredId,prior);
+      if (fingerprint(d) !== prior.fingerprint)
+        throw new HttpError(409, '기존 초안과 발신 계정, 내용 또는 첨부가 다릅니다. 변경 사항을 확인하세요.');
+      prior.replacementId = id;
+    }
     drafts.set(id, d);
-    setTimeout(expire, 15 * 60000 + 100).unref();
+    scheduleCleanup();
     return {
       id,
       state: d.state,
       approvalUrl: new URL('/?mailReview=' + id, settings.origin).href,
-      expiresAt: new Date(expires).toISOString(),
+      ...deadline(expires),
       to,
       cc,
       bcc,
@@ -386,6 +470,8 @@ function makeOutbox(settings: Settings) {
   }
   function find(actor: Actor, id: string) {
     expire();
+    const prior = receipt(actor,id);
+    if (prior) throw closed(id,prior);
     const d = drafts.get(id);
     if (
       !d ||
@@ -420,8 +506,8 @@ function makeOutbox(settings: Settings) {
       d.owner,
       d.files.map((f) => f.id),
     );
+    ensureTime(d);
     if (
-      d.expires <= Date.now() ||
       owner.send_version !== d.version ||
       (d.owner.token &&
         d.files.length &&
@@ -551,6 +637,7 @@ function makeOutbox(settings: Settings) {
         attachments.push({ filename: f.name, content });
       }
       const row = await checkDraft(d, chat);
+      ensureTime(d);
       const config = smtpEndpoint(row.provider, env)!;
       const pass = z
         .string()
@@ -583,10 +670,11 @@ function makeOutbox(settings: Settings) {
       }
       return state(d);
     } catch (e) {
-      d.state = 'failed';
+      d.state = e instanceof MailStatusError ? 'pending' : 'failed';
       throw e;
     } finally {
       sending = false;
+      expire();
     }
   }
   return {
@@ -600,14 +688,27 @@ function makeOutbox(settings: Settings) {
       if (d.state !== 'pending') return state(d);
       // The settings opt-in and exact draft approval are independent of web approval.
       // Recheck after any await before acquiring the shared send lock.
-      if (d.edited || confirmation !== approvalId(d) || d.expires <= Date.now())
+      ensureTime(d);
+      if (d.edited || confirmation !== approvalId(d))
         throw changed();
       return sendDraft(d, true);
     },
     status: async (actor: Actor, id: string) => {
+      expire();
+      const prior = receipt(actor,id);
+      if (prior) {
+        await account(actor,prior.connection,false);
+        return receiptStatus(id,prior);
+      }
       const d = find(actor, id);
       await account(actor, d.connection, false);
-      return { id: d.id, state: d.state, edited: !!d.edited };
+      if (d.expires <= Date.now() && d.state !== 'sending') {
+        expire();
+        const result = receipt(actor,id);
+        if (!result) throw unavailable();
+        return receiptStatus(id,result);
+      }
+      return { id: d.id, ...deadline(d.expires), state: d.state, edited: !!d.edited };
     },
   };
 }
