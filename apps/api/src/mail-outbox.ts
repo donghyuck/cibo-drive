@@ -55,7 +55,10 @@ const editInput = z
     fileIds: z.array(z.uuid()).max(10),
   })
   .strict();
-type Actor = { id: string; space_id: number | null; token?: string };
+type Actor = { id: string; space_id: number | null; token?: string; grantId?: string };
+function sameGrant(a: Actor, b: Actor) {
+  return a.grantId && b.grantId ? a.grantId === b.grantId : a.token === b.token;
+}
 type FileRef = {
   id: string;
   name: string;
@@ -241,7 +244,7 @@ function makeOutbox(settings: Settings) {
   }
   function receipt(actor: Actor, id: string) {
     const r = receipts.get(id);
-    if (!r || actor.id !== r.owner.id || (actor.token && actor.token !== r.owner.token)
+    if (!r || actor.id !== r.owner.id || (actor.token && !sameGrant(actor,r.owner))
         || (r.teamFiles && actor.space_id !== r.owner.space_id)) return;
     return r;
   }
@@ -437,7 +440,7 @@ function makeOutbox(settings: Settings) {
     expire();
     if (input.replacesExpiredId) {
       const prior = receipt(actor,input.replacesExpiredId);
-      if (!prior || actor.token !== prior.owner.token) throw unavailable();
+      if (!prior || !sameGrant(actor,prior.owner)) throw unavailable();
       if (!receiptStatus(input.replacesExpiredId,prior).canReplace)
         throw closed(input.replacesExpiredId,prior);
       if (fingerprint(d) !== prior.fingerprint)
@@ -477,7 +480,7 @@ function makeOutbox(settings: Settings) {
       !d ||
       actor.id !== d.owner.id ||
       (d.files.length > 0 && actor.space_id !== d.owner.space_id) ||
-      (actor.token && actor.token !== d.owner.token)
+      (actor.token && !sameGrant(actor,d.owner))
     )
       throw unavailable();
     return d;
@@ -691,6 +694,7 @@ function makeOutbox(settings: Settings) {
       ensureTime(d);
       if (d.edited || confirmation !== approvalId(d))
         throw changed();
+      d.owner.token = actor.token;
       return sendDraft(d, true);
     },
     status: async (actor: Actor, id: string) => {

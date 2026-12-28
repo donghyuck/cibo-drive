@@ -716,12 +716,12 @@ test(
       code:new URL((await consent.json()).redirect).searchParams.get('code')!,code_verifier:verifier,
     }});
     assert.equal(exchange.status(),200);
-    const {access_token:personalToken,scope:granted}=await exchange.json();
+    const {access_token:personalToken,refresh_token:refreshToken29,scope:granted}=await exchange.json();
     assert.equal(granted,'documents:read');
     const available=await (await noTeam.request.get(api+'personal-mail/chat-send-connections')).json();
     assert.equal(available.length,1);
 
-    const personalClient=new Client({name:'personal-mail',version:'1'});
+    let personalClient=new Client({name:'personal-mail',version:'1'});
     await personalClient.connect(new StreamableHTTPClientTransport(new URL(api+'mcp'),{
       requestInit:{headers:{Authorization:'Bearer '+personalToken}},
     }));
@@ -800,6 +800,15 @@ test(
     await sendPersonal(confirmed);
     assert.equal(deliveries.length,beforePersonal+2);
     const stale=(await preparePersonal()).structuredContent!;
+    const rotated=await noTeam.request.post(api+'oauth/token',{form:{
+      client_id:'cibo-chatgpt',grant_type:'refresh_token',refresh_token:refreshToken29,
+    }});
+    assert.equal(rotated.status(),200);
+    await personalClient.close();
+    personalClient=new Client({name:'personal-mail',version:'1'});
+    await personalClient.connect(new StreamableHTTPClientTransport(new URL(api+'mcp'),{
+      requestInit:{headers:{Authorization:'Bearer '+(await rotated.json()).access_token}},
+    }));
     const until=Date.parse(String(stale.expiresAt));
     assert.equal(stale.validMinutes,30);
     assert.match(String(stale.expiresAtKst),/ KST$/);
