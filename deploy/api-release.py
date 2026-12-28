@@ -10,9 +10,11 @@ import signal
 import subprocess
 import tarfile
 import time
+import tempfile
 import urllib.request
 
 ROOT = '/config/cibo'
+HOLD = '/app/.cibo-background-hold'
 CONF = '/etc/caddy/Caddyfile'
 SLOTS = ('api', 'api-green')
 LIMIT = 232
@@ -228,15 +230,23 @@ def deploy_locked(args):
         switched = False
         try:
             if args.rollback and previous and inspect(previous, 'Image') == target:
-                run('docker', 'start', previous)
+                candidate = previous
             else:
-                compose('up', '-d', '--no-deps', '--pull', 'never', '--no-build', new,
+                compose('up', '--no-start', '--force-recreate', '--no-deps',
+                        '--pull', 'never', '--no-build', new,
                         env=dict(os.environ, API_IMAGE=target))
-            candidate = container(new)
+                candidate = container(new)
             if inspect(candidate, 'Image') != target:
                 raise RuntimeError('Candidate image mismatch')
             if int(inspect(candidate, 'HostConfig.Memory')) != LIMIT * 1024**2:
                 raise RuntimeError('Unexpected candidate memory limit')
+            # Also gate a stopped rollback slot. Never set a marker on a live API.
+            if inspect(candidate, 'State.Running') != 'false':
+                raise RuntimeError('Expected a stopped API candidate')
+            with tempfile.NamedTemporaryFile() as marker:
+                run('docker', 'cp', marker.name, candidate + ':' + HOLD)
+            guard(ADMISSION)
+            run('docker', 'start', candidate)
             ready(new, candidate)
             guard(RESERVE)
             switched = True
@@ -261,6 +271,9 @@ def deploy_locked(args):
             probe()
             raise
         retire(current)
+        # The previous worker is now stopped. Do not reverse the proxy to a
+        # stopped API if activation itself fails. The marker removal is idempotent.
+        run('docker', 'exec', '-u', '0', candidate, 'rm', '-f', HOLD)
         print(f'Serving {new}, rollback {old}')
     finally:
         shell('rmdir lock')

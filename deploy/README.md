@@ -301,3 +301,21 @@ python3 deploy/api-release.py --origin https://example.org --rollback
 ```sh
 docker run --rm --network none --memory 1g --memory-swap 1g -v "$PWD/deploy:/test:ro" --entrypoint python3 "$CIBO_TEST_NODE" /test/tests/memory.py
 ```
+
+### API 전환 중 색인 시작 시점
+
+배포 도구는 후보 컨테이너를 정지 상태로 준비한 뒤 `/app/.cibo-background-hold` 파일을 넣고 시작한다. 이전 API가 요청을 처리하는 동안 모델 설정과 검색 API는 준비하되 후보의 색인 대기열 조회, 파일 크기 보정, API 내부 추출은 대기한다. 별도 추출 워커에는 영향을 주지 않는다. 후보가 기동에 실패하거나 경로를 되돌리면 대기 상태에서 후보를 정지한다.
+
+전환 점검과 연결 종료 대기를 마치고 이전 API의 종료가 확인되면 대기 파일을 삭제한다. 후보는 다음 확인 주기(1초)부터 작업을 한 번 시작한다. 대기 중 재시작해도 파일이 유지된다. 대기 파일을 지원하는 버전은 수동 복구할 때도 같은 절차를 따른다. 이전 배포 도구나 이 기능이 없는 구버전 바이너리에서는 지연을 보장하지 않는다.
+
+이전 API 종료 후 배포 도구가 중단되면 웹 요청은 정상이어도 색인이 대기할 수 있다. Caddy가 가리키는 API만 실행 중이고 그 API의 준비 상태와 메모리 기준이 정상임을 먼저 확인한다. 그 컨테이너에 대기 파일이 남아 있으면 `docker exec -u 0 "$ACTIVE_ID" rm -f /app/.cibo-background-hold`로 대기를 해제하고 로그의 `Background tasks activated`를 확인한다. 두 API가 함께 실행 중이면 먼저 경로와 종료 상태를 확인한다.
+
+개발 PC에서 다음 두 시험을 실행한다. CIBO_TEST_NODE는 이전 Cibo API 이미지, CIBO_TEST_WEB은 동일 CPU용 Caddy 기반 웹 이미지로 지정한다. 임시 PostgreSQL은 별도 내부 네트워크에서만 실행한다.
+
+```sh
+npm run build -w @cibo/api
+python3 deploy/tests/api-release.py
+deploy/tests/shared-memory.sh
+```
+
+첫 시험은 실제 Compose 배포 도구와 시험 API로 전환, 대기, 자동 복귀, 재사용 및 재생성 복구를 확인한다. 두 번째는 직전 이미지와 새로 컴파일한 API, Caddy, 요청 측정기를 1 GiB 한도에서 함께 실행한다. 서버별 클라이언트 ID로 응답을 구분하고 PostgreSQL의 색인 조회 시점을 검증한다. 마지막에는 해당 그룹에만 메모리 부하를 가해 기존 중단 기준을 확인한다. 호스트 Docker 데몬과 DB는 이 한도에 포함되지 않는다.

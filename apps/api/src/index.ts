@@ -1,6 +1,7 @@
 import {configuredEmbeddings} from './model-settings.js';
 
 import { oauthDiscovery } from './mcp-oauth.js';
+import { startWhenActive } from './background-start.js';
 import { startIndexing } from './embeddings.js';
 import { fillMissingFileSizes } from './file-sizes.js';
 import pg from 'pg';
@@ -27,9 +28,6 @@ if (process.env.DATABASE_URL) {
   }
   const env = process.env;
   const storage = objectStorage(env, db);
-  void fillMissingFileSizes(db, storage).catch(() =>
-    console.warn('File size backfill unavailable'),
-  );
   const origin = env.CIBO_WEB_ORIGIN ?? 'http://127.0.0.1:3000';
   app.use('/.well-known', oauthDiscovery(origin));
   const settings:Settings={
@@ -38,9 +36,14 @@ if (process.env.DATABASE_URL) {
   };
   try{settings.embeddings=await configuredEmbeddings(db,env)}
   catch{console.error('Embedding configuration is invalid. Indexing paused.')}
-  startIndexing(db,()=>settings.embeddings);
-  if (env.CIBO_INLINE_EXTRACTION !== 'false')
-    void runExtraction(db, storage, { ref: false });
+  void startWhenActive(() => {
+    startIndexing(db, () => settings.embeddings);
+    void fillMissingFileSizes(db, storage).catch(() =>
+      console.warn('File size backfill unavailable'),
+    );
+    if (env.CIBO_INLINE_EXTRACTION !== 'false')
+      void runExtraction(db, storage, { ref: false });
+  });
   app.use('/api',driveRouter(settings));
 } else {
   app.use('/api', (_req, res) =>
