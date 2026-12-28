@@ -81,6 +81,10 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
     if (url.origin === 'https://login.microsoftonline.com') {
       attempts++;
       const body = init?.body as URLSearchParams;
+      if(body.get('code')==='read-code'){
+        assert.match(body.get('scope')!,/Files\.Read$/);
+        return Response.json({access_token:'fixture-access',refresh_token:'fixture-refresh',expires_in:3600,scope:'Files.Read'});
+      }
       assert.equal(body.get('code'), 'fixture-code');
       assert.ok(body.get('code_verifier'));
       return Response.json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', expires_in: 3600, scope:'Files.ReadWrite' });
@@ -432,6 +436,9 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   const connectOneDrive = oneDriveDialog.getByRole('button',{name:'연결',exact:true});
   assert.ok(await connectOneDrive.evaluate(button=>button.getBoundingClientRect().top-button.previousElementSibling!.getBoundingClientRect().bottom>=12));
   await oneDriveDialog.getByRole('link',{name:/OneDrive 계정 열기/}).waitFor();
+  const writeChoice=oneDriveDialog.getByRole('checkbox',{name:/쓰기 권한 요청/});
+  assert.equal(await writeChoice.isChecked(),false);
+  await writeChoice.check();
   await connectOneDrive.click();
   await page.getByText('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.').waitFor();
   await page.getByRole('button',{name:/^OneDrive .* 설정$/}).click();
@@ -900,11 +907,28 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   const wrongScope=await owner.request.get(readAuth.searchParams.get('redirect_uri')+'?code=fixture-code&state='+readAuth.searchParams.get('state'),{maxRedirects:0});
   assert.match(wrongScope.headers().location,/personalDrive=failed/);
   assert.equal((await db.query('SELECT credential_revision FROM personal_drive_connection WHERE id=$1',[id])).rows[0].credential_revision,stored.credential_revision);
-  await db.query('UPDATE personal_drive_connection SET sealed_token=$2 WHERE id=$1',[id,stored.sealed_token]);
+  const deniedReadUpload=await owner.request.post(origin+'/api/personal-drives/'+id+'/upload?root=chosen&folder=chosen&name=test.txt',{
+    headers:{Origin:origin,'Content-Type':'application/octet-stream'},data:Buffer.from('blocked'),
+  });
+  assert.equal(deniedReadUpload.status(),403);
+  const begin=async (data:object)=>new URL((await (await owner.request.post(origin+'/api/personal-drives/start',{
+    headers:{Origin:origin},data:{provider:'onedrive',...data},
+  })).json()).url);
+  const finish=async (auth:URL,code:string)=>owner.request.get(auth.searchParams.get('redirect_uri')+'?code='+code+'&state='+auth.searchParams.get('state'),{maxRedirects:0});
+  const write=await begin({upgradeDrive:id});
+  assert.match(write.searchParams.get('scope')!,/Files\.ReadWrite$/);
+  assert.match((await finish(write,'fixture-code')).headers().location,/personalDrive=connected-write/);
+  assert.deepEqual((await db.query('SELECT root_id,additional_roots,credential_revision FROM personal_drive_connection WHERE id=$1',[id])).rows[0],{...prior,credential_revision:stored.credential_revision+1});
 
   await settingsButton('계정 연결 해제').click();
   await settingsButton('계정 해제 확인').click();
   await page.getByText('연결된 OneDrive 계정이 없습니다.',{exact:true}).waitFor();
   await nav.getByRole('button',{name:'OneDrive · 문서',exact:true}).waitFor({state:'hidden'});
   assert.equal((await owner.request.get(origin + '/api/personal-drives/' + id + '/folder')).status(), 404);
+  const initial=await begin({});
+  assert.match(initial.searchParams.get('scope')!,/Files\.Read$/);
+  assert.match((await finish(initial,'read-code')).headers().location,/personalDrive=connected/);
+  const current=(await (await owner.request.get(origin+'/api/personal-drives')).json()).connections;
+  assert.equal(current.find((c:{provider:string})=>c.provider==='onedrive').writeAccess,false);
+
 });
