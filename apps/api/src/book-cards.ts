@@ -31,7 +31,7 @@ export function bookCardsHtml(origin: string) {
       border-radius: 12px;
       padding: 14px;
       display: grid;
-      grid-template-columns: 54px 1fr;
+      grid-template-columns: 54px minmax(0, 1fr);
       gap: 12px;
       align-items: start;
     }
@@ -62,6 +62,15 @@ export function bookCardsHtml(origin: string) {
     }
     a {
       color: inherit;
+      text-underline-offset: 3px;
+    }
+    a:focus-visible, summary:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 3px;
+      border-radius: 4px;
+    }
+    a:hover, summary:hover {
+      text-decoration: underline;
     }
     details {
       margin-top: 8px;
@@ -75,15 +84,23 @@ export function bookCardsHtml(origin: string) {
     }
     details summary {
       cursor: pointer;
+      line-height: 1.5;
+      padding: 11px 0;
     }
     small {
-      opacity: 0.8;
+      font-size: 13px;
+      line-height: 1.5;
     }
   </style>
   <main id="books" aria-live="polite"></main>
   <script>
     const shelf = document.querySelector('main'),
       driveOrigin = ${driveOrigin};
+    const language = (ko, en) => document.documentElement.lang === 'ko' ? ko : en;
+    function setLocale(locale) {
+      document.documentElement.lang = /^ko/i.test(locale || navigator.language) ? 'ko' : 'en';
+    }
+    setLocale();
     function add(parent, tag, text) {
       const el = document.createElement(tag);
       el.textContent = text;
@@ -110,12 +127,12 @@ export function bookCardsHtml(origin: string) {
         Object.hasOwn(covers, b.fileId),
       );
       if (!books.length) {
-        add(shelf, 'p', '표시할 도서가 없습니다.');
+        add(shelf, 'p', language('표시할 도서가 없습니다.', 'No books to display.'));
         return;
       }
       for (const book of books) {
         const card = add(shelf, 'article', ''),
-          type = book.format || /\.(epub|pdf)$/i.exec(book.name || '')?.[1]?.toUpperCase() || '도서';
+          type = book.format || /\.(epub|pdf)$/i.exec(book.name || '')?.[1]?.toUpperCase() || language('도서', 'Book');
         const cover = add(card, 'div', type);
         cover.className = 'cover';
         const jpeg = covers[book.fileId];
@@ -127,10 +144,8 @@ export function bookCardsHtml(origin: string) {
         }
         const info = add(card, 'div', '');
         link(add(info, 'h2', ''), book.title, book.previewUrl);
-        const coverLink = link(card, '', book.previewUrl);
-        coverLink.setAttribute('aria-label', book.title + ' 읽기');
-        coverLink.append(cover);
-        card.prepend(coverLink);
+        cover.setAttribute('aria-hidden','true');
+        card.prepend(cover);
         if (book.author) add(info, 'small', book.author);
         const first = book.evidence[0];
         if (first) {
@@ -138,21 +153,21 @@ export function bookCardsHtml(origin: string) {
           add(info, 'p', excerpt.slice(0, 120).join('') + (excerpt.length > 120 ? '…' : ''));
         }
         add(info, 'small', book.evidence.length
-          ? book.evidence.length + '개 근거 · 전체 본문 조각 ' + book.totalSegments + '개'
-          : '확인된 근거가 없습니다.');
+          ? language(book.evidence.length + '개 근거 · 전체 본문 조각 ' + book.totalSegments + '개', 'Evidence: ' + book.evidence.length + ' · Text segments: ' + book.totalSegments)
+          : language('확인된 근거가 없습니다.', 'No evidence found.'));
         if (book.toc?.length) {
           const toc = add(info, 'details', '');
-          add(toc, 'summary', '목차 보기');
+          add(toc, 'summary', language('목차 보기', 'Table of contents'));
           const list = add(toc, 'ul', '');
           for (const entry of book.toc)
             link(add(list, 'li', ''), entry.label, entry.previewUrl);
         }
         if (book.evidence.length) {
           const evidence = add(info, 'details', '');
-          add(evidence, 'summary', '근거 보기');
+          add(evidence, 'summary', language('근거 보기', 'View evidence'));
           for (const hit of book.evidence) {
             add(evidence, 'p', hit.text);
-            link(add(evidence, 'p', ''), hit.location + ' 원문 열기', hit.previewUrl);
+            link(add(evidence, 'p', ''), hit.location + language(' 원문 열기', ' · Open source'), hit.previewUrl);
           }
         }
       }
@@ -169,7 +184,7 @@ export function bookCardsHtml(origin: string) {
         render(latest || {}, {});
         return;
       }
-      shelf.textContent = '자료 접근 권한을 확인하고 있습니다.';
+      shelf.textContent = language('자료 접근 권한을 확인하고 있습니다.', 'Checking access…');
       coverRequest = ++seq;
       send({
         id: coverRequest,
@@ -191,6 +206,7 @@ export function bookCardsHtml(origin: string) {
     addEventListener('message', (e) => {
       if (e.source !== parent || e.data?.jsonrpc !== '2.0') return;
       if (e.data.id === 1 && e.data.result) {
+        setLocale(e.data.result.hostContext?.locale);
         hostOpen = !!e.data.result.hostCapabilities?.openLinks;
         send({ method: 'ui/notifications/initialized', params: {} });
       }
@@ -198,7 +214,7 @@ export function bookCardsHtml(origin: string) {
         coverRequest = 0;
         if (e.data.error || e.data.result?.isError)
           shelf.textContent =
-            '카드를 열 수 없습니다. 연결 권한을 확인한 후 비교를 다시 요청하세요.';
+            language('카드를 열 수 없습니다. 연결 권한을 확인한 후 비교를 다시 요청하세요.', 'Check your access and request the comparison again.');
         else render(latest, e.data.result?._meta?.covers || {});
       }
       if (e.data.method === 'ui/notifications/tool-result') {

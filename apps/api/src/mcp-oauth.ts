@@ -280,6 +280,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
     const write = !readOnly && !!request.scope?.split(' ').includes(writeScope);
     const edit = !readOnly && !!request.scope?.split(' ').includes(editScope);
     const trash = !readOnly && !!request.scope?.split(' ').includes(trashScope);
+    if (request.client_id === 'cibo-chatgpt' && !write && req.body.approveOriginals === true)
+      throw new HttpError(403,'읽기 전용 연결에는 원본 다운로드 권한을 추가할 수 없습니다.');
     if (!user.space_id && (write || edit || trash || req.body.approveOriginals === true))
       throw new HttpError(403,'팀 파일 작업에는 팀 공간이 필요합니다.');
     if (trash && req.body.approveTrash !== true) throw new HttpError(403,'휴지통 관리 승인이 필요합니다.');

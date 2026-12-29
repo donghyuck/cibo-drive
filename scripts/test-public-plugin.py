@@ -30,14 +30,14 @@ class PackageTest(unittest.TestCase):
         self.assertNotIn(b'asdk_app_', b''.join(live.values()))
         info = json.loads(live['plugin.json'])
         self.assertEqual(info['name'],'cibo-drive')
-        self.assertEqual(info['version'],'0.2.1')
+        self.assertEqual(info['version'],'0.2.2')
         self.assertEqual(info['extensions']['com.openai']['interface']['displayName'],'Cibo Drive')
         self.assertNotIn('review',info['extensions']['com.openai'])
         for path in set(live) - {'plugin.json'}:
             self.assertEqual(public[path],live[path],path)
         self.assertEqual(sum(path.endswith('/SKILL.md') for path in public), 11)
         manifest = json.loads(public['plugin.json'])
-        self.assertEqual(manifest['version'], '0.2.1')
+        self.assertEqual(manifest['version'], '0.2.2')
         ext = manifest['extensions']['com.openai']
         for key in ['apps', 'hooks']:
             self.assertNotIn(key, manifest)
@@ -53,7 +53,7 @@ class PackageTest(unittest.TestCase):
         auth = server['extensions']['com.openai']['auth']
         self.assertEqual(auth['client'], dict(mode='provided', clientId='cibo-chatgpt',
                                              tokenEndpointAuthMethod='none'))
-        self.assertEqual(auth['baseScopes'], ['documents:read','mail:read','mail:draft','mail:send','repository:read','repository:write','storage:read'])
+        self.assertEqual(auth['baseScopes'], ['documents:read'])
 
 
 if __name__ == '__main__':

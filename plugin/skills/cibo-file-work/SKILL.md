@@ -3,6 +3,8 @@ name: cibo-file-work
 description: ChatGPT 및 Dot에서 시보드라이브 원본 읽기, 개선본·새 버전 저장, Google Drive와 SVN의 변경 검토, 동기화 방향 추천, 회의록에 따른 WBS 수정, 파일 생성·교체, 작업별 이력 검토, 충돌 해결과 Google Drive 작업 파일의 SVN 커밋 검토·승인 요청·결과 확인을 요청할 때 사용한다. ChatGPT 및 Codex에 연결한 Cibo Drive 도구를 이용한다.
 ---
 
+사용자가 요청한 작업에 권한이 부족하고 해당 승인 도구가 보일 때만 하나를 선택한다. 개인 저장소 조회는 request_storage_read_access, MYBOX 새 파일 생성은 request_storage_create_access를 사용한다. 거절하면 중단한다. 권한 승인은 작업 승인이 아니다. 재연결 후 계정과 권한을 다시 확인하고 쓰기나 발송을 자동으로 재시도하지 않는다.
+
 한 문서에서 여러 조건을 물으면 search_passages의 question에 원문 언어로 핵심 개념과 각 조건을 넣고, fields에는 조건별 label과 원문 표현 aliases를 각각 지정한다. 파일명·답변 형식 지시는 검색어에서 뺀다. 문서 비교에서도 같은 방식으로 fields를 구분한다.
 
 답변 전에 같은 문서와 판본 안에서 각 조건을 원문과 대조한다. documents[].conditionEvidence의 candidate는 확인 후보이다. quote와 results[resultIndex].text에서 방향·수치·단위·예외까지 확인하고 조건 옆에 해당 결과의 citations[].markdown을 그대로 붙인다. 비교에서는 targetIndex도 일치시킨다. 같은 장·쪽이어도 링크가 다를 수 있다. 하나의 구간이 여러 조건을 직접 뒷받침할 때만 링크를 공유한다. unconfirmed이거나 충돌하는 조건은 다른 반환 본문도 확인하고, 근거가 끝내 부족하면 해당 조건만 ‘미확인’으로 남긴다. 제목이나 용어 일치만으로 단정하지 않는다. 충분한 조건은 재조회하지 않는다.

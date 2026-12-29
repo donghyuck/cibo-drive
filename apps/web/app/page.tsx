@@ -679,7 +679,7 @@ export default function Drive() {
           user.status === 'active' && user.space_id ? <ReadingRoom query={readingQuery} accountId={user.id}/> :
             <p role="alert"><LocalizedUiText id="ui.document-workspace-access-is-required"/></p>
         ) : user && oauthRequest ? (
-          <OAuthConsent key={user.id+':'+user.space_id+':'+user.role} request={oauthRequest}
+          <OAuthConsent key={user.id+':'+user.space_id+':'+user.role+':'+oauthRequest.state} request={oauthRequest}
             email={user.email} active={user.status==='active'} viewer={user.role==='viewer'}
             team={user.space_id ? user.teams?.find(team=>team.id===user.space_id)?.name ?? localizedUi("ui.team-document-workspace") : undefined}
             busy={approving} error={message || ''} decide={decision=>void act(async()=>{

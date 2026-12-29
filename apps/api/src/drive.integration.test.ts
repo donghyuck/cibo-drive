@@ -1764,7 +1764,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
       await cards.locator('article img').nth(5).waitFor();
       assert.equal(await cards.locator('article').count(), 7);
       assert.equal(await cards.locator('article img').count(), 6);
-      assert.equal(await cards.getByRole('link').count(), 14);
+      assert.equal(await cards.getByRole('link').count(), 7);
+      assert.equal(await cards.locator('article h2 a').count(),7);
+      assert.ok(await cards.locator('summary').first().evaluate(el=>el.getBoundingClientRect().height>=44));
       await cards.getByText('목차 보기',{exact:true}).first().click();
       const firstToc = cards.locator('details[open] a').first();
       assert.equal(new URL((await firstToc.getAttribute('href'))!).searchParams.get('read'),'1');
