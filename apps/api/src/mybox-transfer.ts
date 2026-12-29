@@ -47,6 +47,8 @@ export function transfers(settings: Settings) {
       row?.status !== 'active' ||
       row.member !== owner.id ||
       row.space !== owner.space_id ||
+      (row.service_scopes!==null && (!row.service_scopes.includes('storage:read') ||
+        (write && !row.service_scopes.includes('storage:write')))) ||
       (write && !row.writable)
     )
       throw denied();

@@ -623,7 +623,7 @@ test(
           },
         });
         assert.ok(!ticket.isError, JSON.stringify(ticket.content));
-        return ticket.structuredContent!;
+        return {...ticket.structuredContent,...ticket._meta};
       }
       const send = (ticket: Record<string, unknown>, text: string) =>
         page.request.put(String(ticket.uploadUrl), {
@@ -697,7 +697,7 @@ test(
           },
         });
         assert.ok(!ticket.isError, JSON.stringify(ticket.content));
-        return ticket.structuredContent!;
+        return {...ticket.structuredContent,...ticket._meta};
       };
       const pendingEdit = await reserveReplacement(
         naverId,

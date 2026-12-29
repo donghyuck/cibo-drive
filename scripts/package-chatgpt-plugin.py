@@ -66,6 +66,8 @@ def build(output, mode=None):
                                                    (['AI 작업 폴더 파일 편집'] if mode == 'edit' else []),
                                    'logo': './' + asset, 'composerIcon': './' + icon}
     scopes = ['documents:read']
+    if not mode:
+        scopes.extend(['mail:read','mail:draft','mail:send','repository:read','repository:write','storage:read'])
     if mode == 'edit':
         scopes.extend(['documents:write', 'documents:edit'])
     origin = 'https://cibo-drive.duckdns.org/api'

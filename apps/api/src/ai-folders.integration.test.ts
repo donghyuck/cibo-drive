@@ -120,7 +120,7 @@ async function fixture(t: TestContext) {
       !result.isError,
       name + ' ' + JSON.stringify(result.structuredContent?.error),
     );
-    return result.structuredContent as Record<string, any>;
+    return {...result.structuredContent,...result._meta} as Record<string, any>;
   }
   const denied = async (name: string, args: object) =>
     assert.ok((await call(name, args)).isError, name);

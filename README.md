@@ -333,7 +333,7 @@ CIBO_EMBED_API_KEY=
 OAuth 승인 화면 또는 수동 토큰 발급 화면에서 **팀 문서의 원본 파일 다운로드 허용**을 선택합니다. 기존 연결에는 자동으로 부여되지 않습니다. 원본을 받을 연결을 새로 승인하면 내 연결에 허용 여부가 표시됩니다. 수동 토큰은 원본 다운로드를 허용해도 파일 쓰기는 불가능합니다.
 
 1. `get_file_metadata`에서 파일 ID와 현재 `revision`을 확인하고 `prepare_file_download`에 `fileId`와 `revision`을 전달합니다.
-2. 같은 Cibo Drive 서버가 반환한 `/api/mcp-downloads` 주소로 120초 안에 GET 요청을 한 번 보냅니다. `Authorization: Bearer <downloadToken>` 헤더만 사용하고 웹 쿠키, 링크 쿼리, 리디렉션을 사용하지 않습니다. 토큰을 대화나 로그에 출력하지 않습니다.
+2. 2.1부터 신뢰된 클라이언트가 결과의 `_meta.downloadToken`을 읽어 같은 Cibo Drive 서버가 반환한 `/api/mcp-downloads` 주소로 120초 안에 GET 요청을 한 번 보냅니다. `Authorization: Bearer <downloadToken>` 헤더만 사용하고 웹 쿠키, 링크 쿼리, 리디렉션을 사용하지 않습니다. 토큰을 대화나 로그에 출력하지 않습니다.
 3. 반환된 크기와 SHA-256이 있으면 내려받은 원본과 대조합니다. 권한이 회수되거나 파일 버전이 바뀌면 전송되지 않습니다. 연결이 끊기면 최신 버전을 확인하고 새 토큰을 요청합니다.
 
 메타데이터의 기존 `downloadUrl`은 웹 로그인용입니다. 바이너리를 주고받으려면 클라이언트가 별도 HTTPS GET과 PUT을 수행할 수 있어야 합니다.
@@ -349,7 +349,7 @@ codex mcp login cibo-write --scopes documents:read,documents:write
 
 MCP에서는 확장자 없는 바이너리를 포함한 모든 형식의 파일을 생성·교체할 수 있습니다. 팀 업로드 용량 제한, 경로·중복 검사와 기존 쓰기·편집 권한이 적용됩니다. 본문 추출 대상은 PDF, DOCX, PPTX, TXT, MD, EPUB입니다. 그 외 형식은 원본으로 저장되며, 편집 도구가 서식을 보존하지 못할 때는 다른 이름으로 수정본을 생성하세요.
 
-쓰기 연결에서 `create_folder`로 대상 폴더 ID를 구합니다. 원본 바이트의 크기와 SHA-256을 계산해 `prepare_file_upload`에 파일명, 크기, 해시와 parentId를 보냅니다. 반환된 운영 URL에만 일시 업로드 토큰을 Bearer 헤더로 전달하고 원본 바이트를 PUT합니다. 동일 경로·동일 해시는 기존 파일 ID를 반환합니다. 업로드 토큰은 10분 후 만료되고 공간 권한과 연결 상태를 전송 시점에 다시 확인합니다. 클라이언트에서 원본 바이트를 읽고 HTTPS로 전송할 수 있어야 합니다.
+쓰기 연결에서 `create_folder`로 대상 폴더 ID를 구합니다. 원본 바이트의 크기와 SHA-256을 계산해 `prepare_file_upload`에 파일명, 크기, 해시와 parentId를 보냅니다. 신뢰된 클라이언트가 반환된 운영 URL에만 `_meta.uploadToken`을 Bearer 헤더로 전달하고 원본 바이트를 PUT합니다. 동일 경로·동일 해시는 기존 파일 ID를 반환합니다. 업로드 토큰은 10분 후 만료되고 공간 권한과 연결 상태를 전송 시점에 다시 확인합니다. 클라이언트에서 원본 바이트를 읽고 HTTPS로 전송할 수 있어야 합니다.
 
 ### 기존 파일·폴더 편집
 

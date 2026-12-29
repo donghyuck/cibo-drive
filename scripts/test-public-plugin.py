@@ -29,15 +29,15 @@ class PackageTest(unittest.TestCase):
         self.assertNotIn('.app.json',live)
         self.assertNotIn(b'asdk_app_', b''.join(live.values()))
         info = json.loads(live['plugin.json'])
-        self.assertEqual(info['name'],'cibo-drive-v2')
-        self.assertEqual(info['version'],'2.0.0')
+        self.assertEqual(info['name'],'cibo-drive')
+        self.assertEqual(info['version'],'0.2.1')
         self.assertEqual(info['extensions']['com.openai']['interface']['displayName'],'Cibo Drive')
         self.assertNotIn('review',info['extensions']['com.openai'])
         for path in set(live) - {'plugin.json'}:
             self.assertEqual(public[path],live[path],path)
         self.assertEqual(sum(path.endswith('/SKILL.md') for path in public), 11)
         manifest = json.loads(public['plugin.json'])
-        self.assertEqual(manifest['version'], '2.0.0')
+        self.assertEqual(manifest['version'], '0.2.1')
         ext = manifest['extensions']['com.openai']
         for key in ['apps', 'hooks']:
             self.assertNotIn(key, manifest)
@@ -45,15 +45,15 @@ class PackageTest(unittest.TestCase):
         for key, count in [('positive', 5), ('negative', 3)]:
             self.assertEqual(len(ext['review']['test_cases'][key]), count)
         servers = json.loads(public['mcp.json'])['mcpServers']
-        self.assertEqual(list(servers), ['cibo-drive-v2'])
-        server = servers['cibo-drive-v2']
+        self.assertEqual(list(servers), ['cibo-drive'])
+        server = servers['cibo-drive']
         self.assertEqual(server['type'], 'streamable-http')
         self.assertEqual(server['url'], 'https://cibo-drive.duckdns.org/api/mcp')
         self.assertNotIn('headers', server)
         auth = server['extensions']['com.openai']['auth']
         self.assertEqual(auth['client'], dict(mode='provided', clientId='cibo-chatgpt',
                                              tokenEndpointAuthMethod='none'))
-        self.assertEqual(auth['baseScopes'], ['documents:read'])
+        self.assertEqual(auth['baseScopes'], ['documents:read','mail:read','mail:draft','mail:send','repository:read','repository:write','storage:read'])
 
 
 if __name__ == '__main__':

@@ -706,7 +706,7 @@ test(
     const callback='https://chatgpt.com/connector_platform_oauth_redirect';
     const consent=await personalPost('oauth/approve',{
       client_id:'cibo-chatgpt',response_type:'code',redirect_uri:callback,state:randomUUID(),
-      scope:'documents:read documents:write documents:edit',resource:origin+'/api/mcp',
+      scope:'documents:read documents:write documents:edit mail:read mail:draft mail:send',serviceScopes:['mail:read','mail:draft','mail:send'],resource:origin+'/api/mcp',
       code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',
       approve:true,approvePersonalMail:true,readOnlyTeam:true,spaceId:null,
     });
@@ -717,7 +717,7 @@ test(
     }});
     assert.equal(exchange.status(),200);
     const {access_token:personalToken,refresh_token:refreshToken29,scope:granted}=await exchange.json();
-    assert.equal(granted,'documents:read');
+    assert.equal(granted,'documents:read mail:read mail:draft mail:send');
     const available=await (await noTeam.request.get(api+'personal-mail/chat-send-connections')).json();
     assert.equal(available.length,1);
 
@@ -731,7 +731,9 @@ test(
     assert.equal(personalStatus.context,'personal');
     assert.equal(personalStatus.searchStatus,'not_applicable');
     assert.equal(personalStatus.mailTools,true);
-    assert.ok(!('files' in personalStatus));
+    assert.equal(personalStatus.files,null);
+    assert.equal(personalStatus.readyFiles,null);
+    assert.equal(personalStatus.gitlabTools,false);
     const readPersonal=(account=personalAccount)=>runPersonal('read_mail',{connectionId:account,...source});
     const preparePersonal=(fileIds:string[]=[])=>runPersonal('prepare_mail_draft',{...newMail,connectionId:personalAccount,fileIds});
     assert.equal((await readPersonal()).isError,true);
@@ -859,6 +861,28 @@ test(
     } finally {
       Date.now=realNow;
     }
+    // Re-read the live grant on the same bearer and check both discovery and calls.
+    const restrict = async (scopes:string[])=>{
+      const result=await db.query('UPDATE mcp_acs_tkn SET service_scopes=$2 WHERE tkn_idntfr=$1',[available[0].id,scopes]);
+      assert.equal(result.rowCount,1);
+    };
+    const beforeNarrowing=(await preparePersonal()).structuredContent!;
+    await restrict(['mail:read']);
+    assert.ok(!(await readPersonal()).isError);
+    assert.equal((await preparePersonal()).isError,true);
+    assert.equal((await sendPersonal(beforeNarrowing)).isError,true);
+    assert.equal((await personalClient.listTools()).tools.some(t=>t.name==='send_approved_mail'),false);
+    assert.equal((await (await noTeam.request.get(api+'personal-mail/chat-send-connections')).json()).length,0);
+    await restrict(['mail:read','mail:draft']);
+    const draftOnly=(await preparePersonal()).structuredContent!;
+    assert.ok(draftOnly.approvalUrl);
+    assert.equal(draftOnly.chatApprovalId,undefined);
+    assert.equal((await sendPersonal(beforeNarrowing)).isError,true);
+    await restrict([]);
+    assert.equal((await readPersonal()).isError,true);
+    assert.equal((await runPersonal('connection_status')).structuredContent?.mailTools,false);
+    assert.equal(deliveries.length,beforePersonal+3);
+    await restrict(['mail:read','mail:draft','mail:send']);
     const revokedPersonal=(await preparePersonal()).structuredContent!;
     await setPersonal('/send',{enabled:false});
     assert.equal((await sendPersonal(revokedPersonal)).isError,true);
@@ -871,7 +895,21 @@ test(
     const mixed=new Client({name:'mixed',version:'1'});
     await mixed.connect(new StreamableHTTPClientTransport(new URL(api+'mcp'),{requestInit:{headers:{Authorization:'Bearer '+teamToken}}}));
     t.after(()=>mixed.close());
-    assert.ok((await mixed.listTools()).tools.some(tool=>tool.name==='search_files'));
+    const teamTools=(await mixed.listTools()).tools;
+    assert.ok(teamTools.some(tool=>tool.name==='search_files'));
+    const personalTools=(await personalClient.listTools()).tools;
+    const statusSchema=(tools:typeof teamTools)=>tools.find(tool=>tool.name==='connection_status')?.outputSchema;
+    assert.ok(statusSchema(teamTools));
+    assert.deepEqual(statusSchema(teamTools),statusSchema(personalTools));
+    for(const tool of [...teamTools,...personalTools]){
+      for(const hint of ['readOnlyHint','destructiveHint','openWorldHint'] as const)
+        assert.equal(typeof tool.annotations?.[hint],'boolean',tool.name+' '+hint);
+      if(tool.annotations?.readOnlyHint)assert.equal(tool.annotations.destructiveHint,false);
+      if(tool.name==='send_approved_mail'){
+        assert.equal(tool.annotations?.openWorldHint,true);
+        assert.equal(tool.annotations?.destructiveHint,true);
+      }
+    }
     assert.equal((await mixed.callTool({name:'connection_status',arguments:{}})).structuredContent?.context,'team');
     await db.query("DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr IN (SELECT acnt_idntfr FROM user_acnt WHERE oidc_subject='personal-mail-only')");
     const retained=(await mixed.listTools()).tools.map(t=>t.name);

@@ -35,6 +35,6 @@ export function ChatGPTWebGuide() {
     </div>)}</dl>
     {notice && <p role="status">{notice}</p>}
     <p>{label('서버 주소와 요청 권한을 확인하고 ‘플러그인으로 생성’을 누르세요. Cibo Drive에 가입한 Google 계정으로 로그인한 뒤 읽기를 승인하세요.', 'Check the URL and permissions, then choose Create as a plugin. Sign in with the Google account you use for Cibo Drive and approve read access.')}</p>
-    <p>{label('연결 확인 예시 — “Cibo Drive에서 내가 볼 수 있는 폴더를 알려줘.” 팀 공간이 없으면 개인 GitLab 프로젝트 목록을 요청하세요.', 'Try “List the folders I can access in Cibo Drive.” Without a team workspace, ask for your personal GitLab projects instead.')}</p>
+    <p>{label('연결 확인 예시 — “Cibo Drive에서 내가 볼 수 있는 폴더를 알려줘.” 팀 공간이 없다면 연결 상태를 확인하세요. 개인 GitLab 조회에는 repository:read, 메일 조회에는 mail:read 범위를 추가하고 승인하세요.', 'Try “List the folders I can access in Cibo Drive.” Without a team workspace, check your connection status. Add and approve repository:read for GitLab or mail:read for email.')}</p>
   </details>;
 }

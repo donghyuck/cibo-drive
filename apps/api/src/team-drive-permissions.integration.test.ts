@@ -316,7 +316,7 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   assert.match(JSON.stringify(before),/OCI 근거/);assert.match(JSON.stringify(before),/NAVER 근거/);
   const download=await mcp.callTool({name:'prepare_file_download',arguments:{fileId:fileA.id}});
   assert.notEqual(download.isError,true);
-  const ticket=download.structuredContent as {downloadUrl:string;downloadToken:string};
+  const ticket= {...download.structuredContent,...download._meta} as {downloadUrl:string;downloadToken:string};
   const shared=await request('files/'+fileA.id+'/shares',member,'POST',{expiresAt:new Date(Date.now()+60000).toISOString(),allowDownload:true});
   // Read-only on OCI must not permit the creation of a share, even when the other root is editable.
   assert.equal(shared.status,403);
@@ -424,7 +424,7 @@ test('drive-specific approval preserves existing access and enforces CRUD plus w
   const body=Buffer.from('pending fixture bytes');
   const pending=await mcp.callTool({name:'prepare_file_upload',arguments:{parentId:rootB,name:'예약 업로드.txt',size:body.length,sha256:createHash('sha256').update(body).digest('hex')}});
   assert.notEqual(pending.isError,true,pending.isError ? JSON.stringify(pending.content) : undefined);
-  const upload=pending.structuredContent as {uploadUrl:string;uploadToken:string;contentType:string};
+  const upload= {...pending.structuredContent,...pending._meta} as {uploadUrl:string;uploadToken:string;contentType:string};
   await grant([config(false),{storageId:2,read:true,create:false,update:true,delete:false}]);
   assert.equal((await fetch(upload.uploadUrl,{method:'PUT',headers:{Authorization:'Bearer '+upload.uploadToken,'Content-Type':upload.contentType},body})).status,403);
   assert.equal((await request('entries/'+folderB+'/rename',member,'POST',{name:'수정만 허용'})).status,204);

@@ -1361,7 +1361,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
         body: 'x',
         headers: {
           'content-type': 'application/octet-stream',
-          authorization: 'Bearer ' + largeTicket.structuredContent!.uploadToken,
+          authorization: 'Bearer ' + largeTicket._meta!.uploadToken,
         },
       })
     ).status,
@@ -1370,7 +1370,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal((await updateLimit(35)).status, 200);
   const ticket=await uploader.callTool({name:'prepare_file_upload',arguments:{name:'hello.txt',parentId:created.structuredContent!.id,size:payload.length,sha256:fileHash}});
   assert.ok(!ticket.isError,JSON.stringify(ticket.content));
-  const put=(data:string)=>request('mcp-uploads','',{method:'PUT',body:data,headers:{'content-type':'application/octet-stream',authorization:'Bearer '+ticket.structuredContent!.uploadToken}});
+  assert.ok(ticket._meta?.uploadToken);
+  assert.ok(!JSON.stringify([ticket.content,ticket.structuredContent]).includes(String(ticket._meta.uploadToken)));
+  const put=(data:string)=>request('mcp-uploads','',{method:'PUT',body:data,headers:{'content-type':'application/octet-stream',authorization:'Bearer '+ticket._meta!.uploadToken}});
   assert.equal((await put('x')).status,400);
   const written=await put(payload);
   assert.equal(written.status,200,await written.clone().text());
@@ -1384,7 +1386,9 @@ test('team approval, space access and original file lifecycle', async (t) => {
     const result = await uploader.callTool({name:'prepare_file_download',arguments:downloadArgs});
     assert.ok(!result.isError);
     assert.equal(result.structuredContent?.sha256,fileHash);
-    return {authorization:'Bearer '+result.structuredContent!.downloadToken};
+    assert.ok(result._meta?.downloadToken);
+    assert.ok(!JSON.stringify([result.content,result.structuredContent]).includes(String(result._meta.downloadToken)));
+    return {authorization:'Bearer '+result._meta!.downloadToken};
   }
   const originalGrant = await originalHeaders();
   assert.equal((await request('mcp-downloads','',{headers:{...originalGrant,origin:'https://other.invalid'}})).status,403);
@@ -1396,7 +1400,7 @@ test('team approval, space access and original file lifecycle', async (t) => {
   assert.equal((await upload('다른 이름.txt',payload)).status,409);
   const second=await uploader.callTool({name:'prepare_file_upload',arguments:{name:'second.txt',parentId:root,size:payload.length,sha256:fileHash}});
   const duplicatePut=await request('mcp-uploads','',{method:'PUT',body:payload,headers:{
-    'content-type':'application/octet-stream',authorization:'Bearer '+second.structuredContent!.uploadToken}});
+    'content-type':'application/octet-stream',authorization:'Bearer '+second._meta!.uploadToken}});
   assert.equal(duplicatePut.status,409);
   assert.match((await duplicatePut.json()).error,/hello\.txt/);
   await db.query('UPDATE doc_artcl SET file_sha256=NULL,file_sz=NULL WHERE artcl_idntfr=$1',[stored.id]);
