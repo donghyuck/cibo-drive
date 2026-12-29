@@ -1,4 +1,4 @@
-"""Build the existing app ZIP and independent OAuth packages."""
+"""Build the Cibo Drive remote OAuth package."""
 import argparse
 import json
 import re
@@ -39,7 +39,7 @@ else:
 if not re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", version, re.ASCII):
     parser.error("expected a release version such as v1.0.3 or 1.1.0-rc.1")
 args.output.parent.mkdir(parents=True, exist_ok=True)
-name, app_id = meta.pop("packageName"), meta.pop("appId")
+name = meta.pop("packageName")
 asset = "assets/logo.png"
 icon = "assets/icon.png"
 manifest = {
@@ -48,7 +48,6 @@ manifest = {
     "description": meta["shortDescription"],
     "homepage": meta["websiteURL"],
     "author": {"name": meta["developerName"]},
-    "apps": "./.app.json",
     "skills": "./skills/",
     "interface": {**meta, "capabilities": ["문서 검색", "출처 확인", "AI 작업 폴더 파일 편집", "Google Drive와 SVN 변경 검토", "GitLab 프로젝트 조회", "개인 메일 첨부 읽기", "메일 발송 초안"],
                   "logo": "./" + asset, "composerIcon": "./" + icon,
@@ -58,9 +57,7 @@ manifest = {
 
 def build(output, mode=None):
     descriptor = manifest.copy()
-    connection = (".app.json", {"apps": {name: {"id": app_id}}})
     if mode:
-        descriptor.pop('apps')
         descriptor['name'] = 'cibo-drive-standalone-' + mode
         descriptor['mcpServers'] = './.mcp.json'
         title = 'Cibo Drive Standalone' + (' Edit' if mode == 'edit' else '')
@@ -68,31 +65,30 @@ def build(output, mode=None):
                                    'capabilities': ['문서 검색', '출처 확인', 'GitLab 프로젝트 조회'] +
                                                    (['AI 작업 폴더 파일 편집'] if mode == 'edit' else []),
                                    'logo': './' + asset, 'composerIcon': './' + icon}
-    if mode or args.public_preview:
-        scopes = ['documents:read']
-        if mode == 'edit':
-            scopes.extend(['documents:write', 'documents:edit'])
-        origin = 'https://cibo-drive.duckdns.org/api'
-        auth = {
-            'type': 'oauth',
-            'authorizationUrl': origin + '/oauth/authorize',
-            'tokenUrl': origin + '/oauth/token',
-            'client': {'mode': 'provided', 'clientId': 'cibo-chatgpt',
-                       'tokenEndpointAuthMethod': 'none'},
-            'baseScopes': scopes,
-        }
-        server = {'url': origin + '/mcp', 'extensions': {'com.openai': {'auth': auth}}}
+    scopes = ['documents:read']
+    if mode == 'edit':
+        scopes.extend(['documents:write', 'documents:edit'])
+    origin = 'https://cibo-drive.duckdns.org/api'
+    auth = {
+        'type': 'oauth',
+        'authorizationUrl': origin + '/oauth/authorize',
+        'tokenUrl': origin + '/oauth/token',
+        'client': {'mode': 'provided', 'clientId': 'cibo-chatgpt',
+                   'tokenEndpointAuthMethod': 'none'},
+        'baseScopes': scopes,
+    }
+    server = {'url': origin + '/mcp', 'extensions': {'com.openai': {'auth': auth}}}
     if mode:
         connection = ('.mcp.json', {'mcpServers': {'cibo-drive': server}})
     manifest_path = '.codex-plugin/plugin.json'
-    if args.public_preview:
+    if not mode:
         manifest_path = 'plugin.json'
         schema = 'https://agent-plugins.org/schemas/1.0.0/'
         listing = json.loads((root / 'plugin/public-preview.json').read_text(encoding='utf-8'))
         interface = {**manifest['interface'], **listing['interface']}
         descriptor = {
             '$schema': schema + 'plugin.schema.json',
-            'name': name, 'version': listing['version'],
+            'name': name, 'version': version,
             'description': interface['shortDescription'],
             'homepage': interface['websiteURL'], 'author': manifest['author'],
             'extensions': {'com.openai': {
@@ -100,6 +96,9 @@ def build(output, mode=None):
                 'publication': listing['publication'],
             }},
         }
+        if not args.public_preview:
+            # Reviewer examples reference fictional fixtures, not user data.
+            descriptor['extensions']['com.openai'] = {'interface': manifest['interface']}
         connection = ('mcp.json', {
             '$schema': schema + 'mcp.schema.json',
             'mcpServers': {name: {'type': 'streamable-http', **server}},

@@ -3,7 +3,7 @@ import { LoadingStatus } from './loading-status';
 import { useEffect, useId, useRef, useState } from 'react';
 import { CloseButton } from './workspace-buttons';
 import { ChevronDown } from 'lucide-react';
-import plugin from './chatgpt-plugin.json';
+
 import { api } from './drive-api';
 
 type Status = {
@@ -133,7 +133,7 @@ export function FirstQuestion({
           onClick={() => {
             if (doc?.state === 'ready') void copyQuestion();
           }}
-          href={'https://chatgpt.com/plugins/plugin_' + plugin.appId}
+          href="https://chatgpt.com/plugins"
           target="_blank"
           rel="noopener noreferrer"
         >
