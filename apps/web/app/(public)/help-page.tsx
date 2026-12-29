@@ -150,8 +150,8 @@ export function HelpPage({ support = false }: { support?: boolean }) {
       'install',
       'ChatGPT에 설치하기',
       'Install in ChatGPT',
-      'ChatGPT 웹에서 플러그인 → 추가(+) → ZIP 파일 추가를 선택하고 아래 파일을 압축을 풀지 않고 올리세요. 버전 2.1.0을 확인하세요. MCP 주소와 OAuth 설정이 포함되어 있습니다.',
-      'On ChatGPT web, open Plugins → Add (+) → Add ZIP file. Upload the file below without unzipping it. Check for version 2.1.0. It includes the MCP URL and OAuth settings.',
+      'ChatGPT 웹에서 플러그인 → 추가(+) → ZIP 파일 추가를 선택하고 아래 파일을 압축을 풀지 않고 올리세요. 버전 0.2.1을 확인하세요. MCP 주소와 OAuth 설정이 포함되어 있습니다.',
+      'On ChatGPT web, open Plugins → Add (+) → Add ZIP file. Upload the file below without unzipping it. Check for version 0.2.1. It includes the MCP URL and OAuth settings.',
     ],
     [
       'connect',
