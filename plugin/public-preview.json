@@ -1,6 +1,7 @@
 {
   "version": "2.0.0",
   "interface": {
+    "supportURL": "https://cibo-drive.duckdns.org/support",
     "shortDescription": "Find and compare work files",
     "longDescription": "Search authorized team documents, compare revisions with citations and review project evidence across connected services. Personal services require separate consent. Review recipients and approve each email before sending.",
     "defaultPrompt": [

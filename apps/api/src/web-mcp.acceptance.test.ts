@@ -198,7 +198,7 @@ test(
     await landing.locator('#desktop-sidebar .account-help > summary').click();
     const help = landing.locator('#desktop-sidebar').getByRole('navigation', { name: '서비스 안내' });
     for (const [title, href] of [
-      ['서비스 소개', '/about'], ['서비스 이용약관', '/terms'], ['개인정보 처리방침', '/privacy'],
+      ['서비스 소개', '/about'], ['사용 가이드','/guide'], ['고객지원','/support'], ['서비스 이용약관', '/terms'], ['개인정보 처리방침', '/privacy'],
     ]) {
       const link = help.getByRole('link', { name: title, exact: true });
       assert.equal(await link.getAttribute('href'), href);
@@ -654,7 +654,7 @@ test(
       await publicAbout.waitForFunction(before=>getComputedStyle(document.querySelector('.archive-navigation a[href="/terms"]')!).backgroundColor!==before,beforeHover.background);
 
     }
-    for(const path of ['/about.html','/terms.html','/privacy.html']){
+    for(const path of ['/about.html','/guide.html','/support.html','/terms.html','/privacy.html']){
       await publicAbout.setViewportSize({width:1400,height:850});await publicAbout.goto(origin+path);
       const header=publicAbout.locator('.archive-rail');await header.waitFor();
       assert.deepEqual(await header.locator('.language-selector').evaluate(languagePickerStyle),approvalLanguageStyle);

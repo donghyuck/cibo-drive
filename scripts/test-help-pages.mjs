@@ -1,0 +1,111 @@
+import { chromium } from 'playwright-core';
+import express from 'express';
+import { once } from 'node:events';
+import assert from 'node:assert/strict';
+
+const server = express()
+  .use(
+    express.static('apps/web/out', { extensions: ['html'], redirect: false }),
+  )
+  .listen(0, '127.0.0.1');
+await once(server, 'listening');
+const origin = 'http://127.0.0.1:' + server.address().port;
+const browser = await chromium.launch({ channel: 'chrome' });
+try {
+  for (const locale of ['ko-KR', 'en-US'])
+    for (const theme of ['day', 'night'])
+      for (const width of [390, 1400]) {
+        const page = await browser.newPage({
+          locale,
+          viewport: { width, height: 850 },
+          permissions: ['clipboard-read', 'clipboard-write'],
+        });
+        page.setDefaultTimeout(5000);
+        await page.addInitScript(
+          (t) => localStorage.setItem('cibo.appearance', t),
+          theme,
+        );
+        const errors = [];
+        page.on('pageerror', (e) => errors.push(e.message));
+        const ko = locale === 'ko-KR';
+        for (const path of ['guide', 'support']) {
+          await page.goto(origin + '/' + path + '.html');
+          await page
+            .locator('.public-site[data-appearance="' + theme + '"]')
+            .waitFor();
+          await page
+            .getByRole('heading', {
+              level: 1,
+              name:
+                path === 'guide'
+                  ? ko
+                    ? '사용 가이드'
+                    : 'User guide'
+                  : ko
+                    ? '고객지원'
+                    : 'Support',
+            })
+            .waitFor();
+          assert.equal(await page.locator('.archive-navigation a').count(), 5);
+          assert.equal(
+            await page
+              .locator('.archive-navigation [aria-current]')
+              .getAttribute('href'),
+            '/' + path,
+          );
+          if (path === 'guide') {
+            assert.equal(
+              await page.locator('.policy-sections section').count(),
+              8,
+            );
+            const file = await page.locator('a[download]').getAttribute('href');
+            assert.ok((await page.request.get(origin + file)).ok());
+          } else {
+            for (const q of await page.locator('summary').all())
+              await q.click();
+            await page.locator('#contact button').click();
+            await page
+              .locator('#contact [role=status]')
+              .getByText(ko ? /복사했습니다/ : /Copied/)
+              .waitFor();
+            assert.match(
+              await page.locator('#contact .help-links a').getAttribute('href'),
+              /^https:\/\/docs.google.com\/forms\/d\/e\/.+\/viewform$/,
+            );
+          }
+          if (process.env.HELP_SHOTS)
+            await page.screenshot({
+              path:
+                process.env.HELP_SHOTS +
+                '/' +
+                path +
+                locale +
+                theme +
+                width +
+                '.png',
+              fullPage: true,
+            });
+          assert.ok(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+            path + locale + theme + width,
+          );
+          await page
+            .locator('.language-selector:is(select),.language-selector select')
+            .selectOption(ko ? 'en' : 'ko');
+          await page
+            .locator('html[lang="' + (ko ? 'en' : 'ko') + '"]')
+            .waitFor();
+          await page
+            .locator('.language-selector:is(select),.language-selector select')
+            .selectOption('auto');
+        }
+        assert.deepEqual(errors, []);
+        console.log(locale, theme, width, 'OK');
+        await page.close();
+      }
+} finally {
+  await browser.close();
+  server.close();
+}

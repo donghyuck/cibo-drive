@@ -13,7 +13,7 @@
 		}
 	}
 	handle {
-		@publicPages path /about /terms /privacy /notes
+		@publicPages path /about /guide /support /terms /privacy /notes
 		@live file {
 			root /config/cibo/live/site
 			try_files /index.html

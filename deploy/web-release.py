@@ -35,7 +35,7 @@ def validate(site):
             raise ValueError('Unexpected hidden file or control character in export')
         if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
             raise ValueError(f'Unexpected entry: {entry.name}')
-    for page in ('index', 'about', 'privacy', 'terms', 'notes'):
+    for page in ('index', 'about', 'guide', 'support', 'privacy', 'terms', 'notes'):
         parser = Assets()
         parser.feed((site / (page + '.html')).read_text())
         if not any(p.endswith('.js') for p in parser.paths):

@@ -14,7 +14,7 @@ export default function About() {
         <p><UiText id="public.intro"/></p>
         <div className="archive-actions">
           <a className="archive-button archive-primary" href="/"><UiText id="public.openDrive"/></a>
-          <a className="archive-button" href="#using-files"><UiText id="public.how"/></a>
+          <a className="archive-button" href="/guide"><UiText id="public.guide"/></a>
         </div>
       </div>
     </header>

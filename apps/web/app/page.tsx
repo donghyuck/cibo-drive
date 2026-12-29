@@ -831,7 +831,7 @@ export default function Drive() {
             }}/></div>}
         </>)}
         {sessionChecked && !user && <nav className="service-links" aria-label={label('서비스 안내','Service information')}>
-          <a href="/about" target="_blank" rel="noopener">{label('서비스 소개','About Cibo Drive')}</a><a href="/terms" target="_blank" rel="noopener">{label('서비스 이용약관','Terms of service')}</a><a href="/privacy" target="_blank" rel="noopener">{label('개인정보 처리방침','Privacy policy')}</a>
+          <a href="/about" target="_blank" rel="noopener">{label('서비스 소개','About Cibo Drive')}</a><a href="/guide" target="_blank" rel="noopener">{label('사용 가이드','User guide')}</a><a href="/support" target="_blank" rel="noopener">{label('고객지원','Support')}</a><a href="/terms" target="_blank" rel="noopener">{label('서비스 이용약관','Terms of service')}</a><a href="/privacy" target="_blank" rel="noopener">{label('개인정보 처리방침','Privacy policy')}</a>
         </nav>}
       </main>
       <OperationToast notice={previewNotice} onDismiss={dismissPreviewNotice}/>
