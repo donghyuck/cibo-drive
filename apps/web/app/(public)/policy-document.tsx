@@ -2,7 +2,8 @@
 import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../drive-language';
 import type { ReactNode } from 'react';
 
-export function PolicyDocument({ title, introduction, sections }: {
+export function PolicyDocument({ title, introduction, sections, showDate=true }: {
+  showDate?: boolean;
   title: ReactNode;
   introduction: ReactNode;
   sections: { id: string; title: ReactNode; body: ReactNode }[];
@@ -12,7 +13,7 @@ export function PolicyDocument({ title, introduction, sections }: {
   return <article className="archive-policy">
     <header className="policy-heading">
       <h1>{title}</h1>
-      <p className="policy-date"><LocalizedUiText id="policy.updated"/> <time dateTime="2026-12-22"><LocalizedUiText id="policy.date"/></time></p>
+      {showDate && <p className="policy-date"><LocalizedUiText id="policy.updated"/> <time dateTime="2026-12-22"><LocalizedUiText id="policy.date"/></time></p>}
       <p>{introduction}</p>
     </header>
     <div className="policy-layout">

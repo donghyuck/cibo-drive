@@ -23,6 +23,7 @@ const sections = [
     <p><LocalizedUiText id="ui.manual-mcp-tokens-are-valid-for"/></p>
   </> },
   { id: "requests", title: "열람·정정·삭제 및 처리정지 요청", body: <>
+    <p><LocalizedUiText id="public.supportData"/> <a href="/support#contact"><LocalizedUiText id="public.support"/></a></p>
     <p><LocalizedUiText id="ui.contact-the-team-administrator-who-invited"/></p>
   </> },
 ];

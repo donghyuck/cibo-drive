@@ -121,6 +121,8 @@ function AccountMenu({ user, onSettings, onLogout }: {
           <nav className="account-help-links" aria-label={label('서비스 안내','Service information')}>
             {([
               { href: '/about', title: label('서비스 소개','About Cibo Drive'), Icon: BookOpen },
+              { href: '/guide', title: label('사용 가이드','User guide'), Icon: BookOpen },
+              { href: '/support', title: label('고객지원','Support'), Icon: HelpCircle },
               { href: '/terms', title: label('서비스 이용약관','Terms of Service'), Icon: FileText },
               { href: '/privacy', title: label('개인정보 처리방침','Privacy Policy'), Icon: ShieldCheck },
             ]).map(({ href, title, Icon }) => (

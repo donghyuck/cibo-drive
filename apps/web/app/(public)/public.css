@@ -213,3 +213,21 @@ html[lang="en"] .archive-about .archive-intro h1 {letter-spacing:-.04em;font-siz
   .public-site .archive-rail,.public-site:has(.archive-about) .archive-rail {padding:10px 12px}
   .public-site .public-brand,.public-site:has(.archive-about) .public-brand {font-size:17px;padding-inline:4px}
 }
+
+.help-document .policy-heading p {margin-top:16px}
+.help-document .policy-sections {min-width:0}
+.help-document details {margin:12px 0;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.help-document summary {padding:16px;cursor:pointer;font-weight:600;border-radius:13px;line-height:1.5}
+.help-document summary:hover {background:var(--hover)}
+.help-document details > :not(summary) {margin:0 16px 16px;overflow-wrap:anywhere}
+.help-document .policy-sections section > a {display:inline-block;margin-top:16px}
+.help-document .help-links {display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}
+.help-document .help-links :is(a,button) {display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:10px 16px;border-radius:24px;background:var(--surface);border:1px solid var(--line);color:var(--ink);font-weight:600;text-decoration:none;cursor:pointer}
+.help-document .help-links :is(a,button):hover {background:var(--hover)}
+.help-document pre {white-space:pre-wrap}
+@media(max-width:1150px){
+  .public-site .archive-navigation,.public-site:has(.archive-about) .archive-navigation {order:3;width:100%}
+}
+.help-document .help-links a[target="_blank"]:first-child {background:var(--accent);color:var(--on-accent)}
+.help-document .help-links a[target="_blank"]:first-child:hover {background:var(--accent-hover)}
+.help-document .help-links svg {flex-shrink:0}
