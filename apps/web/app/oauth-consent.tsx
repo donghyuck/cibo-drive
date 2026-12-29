@@ -24,20 +24,24 @@ type Props = {
 type Mail = {provider:'bizbee'|'naver';address:string;mcpEnabled:boolean;sendEnabled:boolean;attachmentEnabled:boolean};
 type PersonalAccess = {mail:Mail[]; gitlab:boolean; sending: Record<string,boolean>};
 
-function usePersonalAccess(team:boolean, legacy:boolean, companyMail:boolean, active:boolean) {
+function usePersonalAccess(team:boolean, legacy:boolean, companyMail:boolean, active:boolean, mailRequested:boolean, gitRequested:boolean) {
   const [access,setAccess]=useState<PersonalAccess>();
   const [failed,setFailed]=useState(false);
   const [attempt,retry]=useState(0);
   useEffect(()=>{
     if(legacy || !active) return;
+    if(!mailRequested&&!gitRequested){
+      setAccess({mail:[],gitlab:false,sending:{}});
+      return;
+    }
     const controller=new AbortController();
     const opts={signal:controller.signal};
     setFailed(false);
-    const withMail=team||companyMail;
+    const withMail=mailRequested&&(team||companyMail);
     Promise.all([
       withMail?api('personal-mail',opts):{connections:[]},
       withMail?api('personal-mail/sending',opts):{},
-      api('gitlab',opts),
+      gitRequested?api('gitlab',opts):{projects:[]},
     ]).then(([catalog,sending,git])=>{
       if(controller.signal.aborted)return;
       setAccess({
@@ -46,7 +50,7 @@ function usePersonalAccess(team:boolean, legacy:boolean, companyMail:boolean, ac
       });
     }).catch(()=>{if(!controller.signal.aborted)setFailed(true)});
     return ()=>controller.abort();
-  },[team,legacy,companyMail,active,attempt]);
+  },[team,legacy,companyMail,active,attempt,mailRequested,gitRequested]);
   return {access,failed,reload:()=>retry(n=>n+1)};
 }
 
@@ -76,7 +80,8 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
     for(const [id,,parent] of serviceOptions)if(parent&&!next.has(parent))next.delete(id);
     setServices([...next]);
   }
-  const {access,failed,reload}=usePersonalAccess(!!team,legacy,companyMail,active);
+  const {access,failed,reload}=usePersonalAccess(!!team,legacy,companyMail,active,scope.has('mail:read'),scope.has('repository:read'));
+  const minimal=app==='ChatGPT' && !serviceOptions.length && !scope.has('documents:write');
   const loading=active&&!legacy&&!access;
   const readOnlyTeam=companyMail && (!team || viewer) && scope.has('documents:write');
   const write=!readOnlyTeam && scope.has('documents:write');
@@ -90,7 +95,7 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
   const reason=!active ? t('ui.account-suspended')
     : !team && (legacy || requested.length) ? label('이 요청에는 팀 공간이 필요합니다. 개인 GitLab만 사용하려면 읽기 전용으로 연결하세요.','This request requires a team workspace. Use read-only access for personal GitLab.')
     : viewer && requested.length ? label('조회자는 쓰기 권한을 승인할 수 없습니다. 읽기 전용으로 다시 연결하세요.','Viewers cannot approve write access. Reconnect with read-only access.') : '';
-  const optional=!!team&&!legacy;
+  const optional=!!team&&!legacy&&(app!=='ChatGPT'||write);
   const hint=reason || (remaining ? label('필수 권한 '+remaining+'개를 선택하면 승인할 수 있습니다.', 'Select '+remaining+' remaining required permission'+(remaining===1?'':'s')+' to continue.') : '');
   const respond=(approve:boolean)=>decide({
     approve,serviceScopes:approve?services:[],approvePersonalMail:approve && companyMail && services.includes('mail:read'),readOnlyTeam,approveOriginals:approve && optional && choices.approveOriginals,
@@ -106,6 +111,7 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
     <p className="oauth-account">{email}<br/><strong>{team || label('개인 계정','Personal account')}</strong></p>
     {app==='ChatGPT' && <p className="oauth-alias">{label('ChatGPT에서 입력한 별칭은 연결을 구분하는 이름입니다. 위 로그인 계정의 권한으로 연결됩니다.', 'A ChatGPT nickname labels this connection. Access comes from the account shown above.')}</p>}
     {readOnlyTeam && team && <p className="oauth-reduced">{label('조회자 계정으로 연결합니다. 팀 파일 생성·수정·삭제는 허용되지 않습니다.','Connecting as a viewer. Team files cannot be created, edited or deleted.')}</p>}
+    {minimal&&<p className="oauth-reduced">{team?label('지금은 팀 문서 검색과 본문 읽기만 허용합니다.','Start with team document search and reading only.'):label('지금은 개인 계정의 연결 상태만 확인할 수 있습니다.','Start by checking your personal connection status only.')} {label('메일, 개인 저장소, 버전 관리는 사용할 때 따로 요청합니다.','Mail, storage and repository access are requested when needed.')}</p>}
     <div className="oauth-permissions">
       {team && <div><BookOpen size={19} aria-hidden/><span><strong>{label('팀 문서 검색과 본문 읽기','Search and read team documents')}</strong>
         <small>{legacy?t('ui.cibo-knowledge-only-uses-filename-search'):label('이 팀에서 볼 수 있는 문서와 에이전트 사용을 허용한 자료만 이용합니다.','Only documents you can view and sources enabled for agent access are available.')}</small></span>
@@ -125,15 +131,15 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
           {mail.attachmentEnabled && <small>{label('첨부파일 읽기 허용','Attachment reading enabled')}</small>}
         </span><span className="oauth-state">{send?label('승인 후 발송','Approval required'):label('읽기','Read')}</span></div>
       })}
-      {access&&!team&&!access.gitlab&&!access.mail.length&&<p>{label('현재 사용을 허용한 개인 서비스가 없습니다. 연결 후 플러그인 → 내 연결에서 허용할 수 있습니다.','No personal services enabled yet. Enable them in Plugins → My connections.')}</p>}
-      {access&&<p className="oauth-scope-note">{label('내 연결에서 허용한 서비스만 사용합니다. 나중에 허용하거나 해제한 내용도 반영됩니다.','Only enabled connections are used. Changes in My connections apply after approval too.')}</p>}
+      {!minimal&&access&&!team&&!access.gitlab&&!access.mail.length&&<p>{label('현재 사용을 허용한 개인 서비스가 없습니다. 연결 후 플러그인 → 내 연결에서 허용할 수 있습니다.','No personal services enabled yet. Enable them in Plugins → My connections.')}</p>}
+      {!minimal&&access&&<p className="oauth-scope-note">{label('내 연결에서 허용한 서비스만 사용합니다. 나중에 허용하거나 해제한 내용도 반영됩니다.','Only enabled connections are used. Changes in My connections apply after approval too.')}</p>}
       {options.map(({key,title,help,icon:Icon})=><label key={key}>
         <Icon size={19} aria-hidden/><span><strong>{title}</strong><small>{help}</small></span>
         <span className="oauth-state">{key==='approveOriginals'?label('선택','Optional'):label('필수','Required')}
           <input type="checkbox" checked={choices[key]} disabled={busy||!!reason} onChange={e=>setChoices({...choices,[key]:e.target.checked})}/>
         </span>
       </label>)}
-      {serviceOptions.length>0 && <p className="oauth-scope-note">{label('이 연결에서 사용할 기능만 선택하세요. 체크하지 않은 서비스에는 접근할 수 없습니다. 메일 발송은 열람과 초안 작성을 먼저 선택하세요.','Select only the services this connection may use. Unchecked services stay off. To send email, first select reading and drafting.')}</p>}
+      {serviceOptions.length>0 && <p className="oauth-step-note">{label('요청한 작업에 필요한 항목만 선택하세요. 승인해도 메일 발송이나 파일 변경이 바로 실행되지 않습니다.','Select only what this task needs. Granting access will not send mail or change files.')}</p>}
       {serviceOptions.map(([key,title,parent])=><label key={key}>
         <ShieldCheck size={19} aria-hidden/><span><strong>{title}</strong><small>{key}</small></span>
         <span className="oauth-state">{label('선택','Optional')}

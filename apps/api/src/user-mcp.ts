@@ -1,3 +1,4 @@
+import { registerServiceConsent } from './service-consent.js';
 import {weeklyDelivery} from './weekly-review.js';
 import {citationLocation,citeAt} from './citation-location.js';
 import {preferDatedTargets} from './comparison-date.js';
@@ -341,7 +342,9 @@ function personalServer(settings:Settings, account:string, tokenHash:string, com
     authenticated:true, context:'personal', searchStatus:'not_applicable',
     services:serviceCapabilities(scopes,mailTools,false),
     mailTools, gitlabTools, files:null, readyFiles:null,
-    nextAction:mailTools
+    nextAction:!mailTools&&!gitlabTools&&!mailOnly
+      ? 'When requested, use request_mail_read_access or request_repository_read_access. No external data was read.'
+      : mailTools
       ? 'Use list_mail_accounts to check enabled mailboxes. Team files are unavailable.'
       : 'Check personal services in My connections. Team files are unavailable.',
   })));
@@ -1211,7 +1214,7 @@ export function mcpEndpoint(settings: Settings, review: Review, knowledge = fals
       : null;
     if (!knowledge && tokenHash && row && (row.space===null || !row.member)) {
       const personal=(await settings.db.query(
-        `SELECT a.acnt_stts_cd AS status,a.acnt_idntfr AS member,NULL::integer AS space,
+        `SELECT t.oauth_clnt_id='cibo-chatgpt' AS chat_client,a.acnt_stts_cd AS status,a.acnt_idntfr AS member,NULL::integer AS space,
           t.service_scopes,t.personal_mail_yn AS company_mail,t.doc_space_idntfr IS NOT NULL AS mail_only
           FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr)
           WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL
@@ -1227,6 +1230,7 @@ export function mcpEndpoint(settings: Settings, review: Review, knowledge = fals
     res.locals.mcpFirstRead = row.first_chat_read;
     res.locals.mcpOriginals = row.originals;
     res.locals.chatClient = row.chat_client;
+    res.locals.incremental = row.chat_client === true;
     res.locals.mcpSpace = row.space;
     res.locals.mcpMember = row.member;
     res.locals.serviceScopes = row.service_scopes;
@@ -1263,6 +1267,10 @@ export function mcpEndpoint(settings: Settings, review: Review, knowledge = fals
       res.locals.mcpMember,
       res.locals.serviceScopes,
     );
+    if (!knowledge && res.locals.incremental) {
+      registerServiceConsent(server, settings.origin, res.locals.serviceScopes,
+        res.locals.mcpSpace !== null, !!res.locals.mailOnly, !!res.locals.mcpWritable);
+    }
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

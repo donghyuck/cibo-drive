@@ -49,6 +49,76 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
     const team=role!=='personal';
     await db.query("INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd) VALUES('https://accounts.google.com',$1,$2,'active','viewer')",[role,role+'@example.invalid']);
     if(team) await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) SELECT acnt_idntfr,1,$2 FROM user_acnt WHERE oidc_subject=$1",[role,role]);
+    // Exercise an initial grant, a declined challenge and a separate narrowly scoped grant.
+    {
+      const page=await browser.newPage({locale:'ko-KR',viewport:{width:390,height:844}});
+      page.setDefaultTimeout(6000);
+      const accesses:string[]=[];
+      page.on('request', r=>{if(/\/api\/(personal-mail|gitlab)/.test(r.url()))accesses.push(r.url())});
+      const headers={Origin:origin};
+      await page.request.post(origin+'/api/login',{headers,data:{credential:role}});
+      await page.route(portal+'?*',route=>route.fulfill({body:'fixture'}));
+      const grant=async(scope:string,approve:boolean)=>{
+        const verifier=randomBytes(32).toString('base64url');
+        const state=randomUUID();
+        const params=new URLSearchParams({client_id,redirect_uri:portal,response_type:'code',state,scope,
+          code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')});
+        await page.goto(origin+'/api/oauth/authorize?'+params);
+        const card=page.locator('.oauth-card');
+        await card.waitFor();
+        const services=scope.split(' ').slice(1);
+        if(!services.length){
+          assert.equal(await card.locator('input').count(),0);
+          assert.deepEqual(accesses,[]);
+        }
+        if(approve)for(const k of services)await card.locator('input[value="'+k+'"]').check();
+        await card.locator('.oauth-actions button').nth(approve?1:0).click();
+        await page.waitForURL(u=>u.searchParams.get('state')===state&&u.origin==='https://chatgpt.com');
+        const query=new URL(page.url()).searchParams;
+        if(!approve){assert.equal(query.get('error'),'access_denied');assert.equal(query.has('code'),false);return;}
+        const response=await page.request.post(origin+'/api/oauth/token',{form:{client_id,redirect_uri:portal,
+          code:query.get('code')!,code_verifier:verifier,grant_type:'authorization_code'}});
+        assert.equal(response.status(),200);
+        const token=await response.json();
+        assert.equal(token.scope,scope);
+        const client=new Client({name:'scope-test',version:'1'});
+        await client.connect(new StreamableHTTPClientTransport(new URL(origin+'/api/mcp'),{
+          requestInit:{headers:{Authorization:'Bearer '+token.access_token}}}));
+        return client;
+      };
+      const minimal=(await grant('documents:read',true))!;
+      const names=(await minimal.listTools()).tools.map(t=>t.name);
+      for(const name of ['search_mail','send_approved_mail','prepare_mail_draft','list_gitlab_projects','get_label_context','list_mybox_folders'])
+        assert.ok(!names.includes(name));
+      const requests:Record<string,string>={
+        mail_read:'mail:read', mail_draft:'mail:read mail:draft',mail_send:'mail:read mail:draft mail:send',
+        repository_read:'repository:read',
+      };
+      if(team)Object.assign(requests,{
+        storage_create:'documents:write storage:read storage:write',storage_read:'storage:read',project_read:'repository:read storage:read',
+        project_mail:'repository:read storage:read mail:read',
+        svn_proposal:'repository:read storage:read repository:write',
+      });
+      for(const [feature,extra] of Object.entries(requests)){
+        const challenge=await minimal.callTool({name:'request_'+feature+'_access',arguments:{}});
+        assert.equal(challenge.isError,true);
+        const auth=challenge._meta?.['mcp/www_authenticate'] as string[];
+        assert.ok(auth[0].includes('error="insufficient_scope"'));
+        assert.ok(auth[0].endsWith('scope="documents:read '+extra+'"'));
+      }
+      await grant('documents:read mail:read',false);
+      assert.ok(!(await minimal.callTool({name:'connection_status',arguments:{}})).isError);
+      assert.ok((await minimal.callTool({name:'list_mail_accounts',arguments:{}})).isError);
+      const mail=(await grant('documents:read mail:read',true))!;
+      assert.ok(!(await mail.callTool({name:'list_mail_accounts',arguments:{}})).isError);
+      assert.ok(!(await mail.listTools()).tools.some(t=>t.name==='send_approved_mail'));
+      assert.ok((await minimal.callTool({name:'list_mail_accounts',arguments:{}})).isError);
+      await minimal.close();await mail.close();
+      const tokens=await (await page.request.get(origin+'/api/mcp-tokens')).json();
+      assert.equal(tokens.length,2);
+      for(const t of tokens)assert.equal((await page.request.delete(origin+'/api/mcp-tokens/'+t.id,{headers})).status(),204);
+      await page.close();
+    }
     for(const locale of ['ko-KR','en-US']) for(const appearance of ['day','night'])
     for(const width of [390,1280]) for (const edit of [true,false]) {
       const page=await browser.newPage({locale,viewport:{width,height:844}});
@@ -92,7 +162,7 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
       const narrowed=edit&&role!=='editor';
       assert.equal(await approve.isDisabled(),edit&&!narrowed);
       assert.equal(await card.locator('input:checked').count(),0);
-      assert.equal(await card.locator('input').count(),(edit&&!narrowed?2:0)+(team?3:0)+4);
+      assert.equal(await card.locator('input').count(),(edit&&!narrowed?2:0)+(team?2:0)+(edit&&!narrowed?1:0)+4);
       if(process.env.CIBO_CONSENT_PREVIEW) await page.screenshot({path:process.env.CIBO_CONSENT_PREVIEW+'/'+[role,edit,locale,appearance,width].join('-')+'.png',fullPage:true});
       if(edit&&!narrowed){
         await card.locator('input').nth(0).check();
