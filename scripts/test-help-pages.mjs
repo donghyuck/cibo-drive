@@ -101,6 +101,40 @@ try {
             .locator('.language-selector:is(select),.language-selector select')
             .selectOption('auto');
         }
+        for (const path of ['privacy', 'terms']) {
+          await page.goto(origin + '/' + path + '.html');
+          await page
+            .locator('html[lang="' + (ko ? 'ko' : 'en') + '"]')
+            .waitFor();
+          await page
+            .locator('.public-site[data-appearance="' + theme + '"]')
+            .waitFor();
+          const support = page.locator('#support');
+          assert.match(
+            await support.innerText(),
+            ko ? /30일 이내.*수동/ : /Within 30 days.*manually/,
+          );
+          assert.equal(
+            await page.locator('a[href="/support#contact"]').count(),
+            1,
+          );
+          assert.equal(
+            await page.locator('time').getAttribute('datetime'),
+            '2026-12-29',
+          );
+          if (!ko)
+            assert.doesNotMatch(
+              await page.locator('article').innerText(),
+              /[가-힣]/,
+            );
+          assert.ok(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          );
+          await page.locator('.policy-contents a[href="#support"]').click();
+          assert.ok(page.url().endsWith('#support'));
+        }
         assert.deepEqual(errors, []);
         console.log(locale, theme, width, 'OK');
         await page.close();

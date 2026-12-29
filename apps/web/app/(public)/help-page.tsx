@@ -28,12 +28,8 @@ export function HelpPage({ support = false }: { support?: boolean }) {
           'Never include passwords, login codes, API keys, email contents or work documents.',
         )}
       </p>
-      <p>
-        {l(
-          '문의 내용과 선택 입력한 회신 이메일은 문제 해결을 위해 Google 설문지와 비공개 응답 시트에 저장됩니다. 답변을 원하면 이메일을 입력하세요.',
-          'Your report and optional email are stored in Google Forms and a private response sheet for troubleshooting. Enter an email if you need a reply.',
-        )}
-      </p>
+      <p>{t('public.supportData')}</p>
+      <p>{t('policy.supportRetention')}</p>
       <a href="/privacy#requests">{t('public.privacy')}</a>
       <div className="help-links">
         <a
