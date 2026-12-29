@@ -41,9 +41,9 @@ description: ChatGPT 및 Dot에서 시보드라이브 원본 읽기, 개선본·
 - `search_files`, `list_folder`, `read_file_text`로 근거와 대상 파일을 확인한다. 이름이 같으면 경로와 ID를 구분한다. 읽기 도구만 있으면 쓰기가 필요한 범위를 밝힌다.
 - 짧은 UTF-8 마크다운이나 일반 텍스트(최대 6,000자)는 별도 HTTP 전송 없이 `create_team_text`로 생성하고 `replace_team_text`로 전체 본문을 교체한다. 기존 파일은 전체를 먼저 읽고 정확한 부모 ID, 이름, 파일 ID와 현재 버전을 지정한다. 버전이 다르면 중지하고 최신본과 대조한다. 쓰기 권한 승인이 필요하면 연결 요청을 안내한다. 새로 생성할 때 작업 ID가 없다면 반환된 jobId를 후속 작업에 사용한다.
 - `start_ai_job`이 있으면 변경 요청마다 `start_ai_job`으로 작업 ID 하나를 받고 관련 생성, 교체, 이동, 삭제에 같은 `jobId`를 보낸다. 제목에는 사용자 요청의 목적만 짧게 쓴다.
-- `get_file_metadata`의 ID, 경로, 부모 ID, 이름, 버전을 기록한다. `prepare_file_download`에 해당 버전을 보내 일회용 다운로드 토큰을 받는다. 같은 Cibo 서버의 반환 URL로만 Bearer 헤더를 사용한다. 리디렉션을 따르지 않는다. 원본 크기와 SHA-256을 직접 검증한다. 토큰을 로그나 답변에 넣지 않는다.
+- `get_file_metadata`의 ID, 경로, 부모 ID, 이름, 버전을 기록한다. `prepare_file_download`에 해당 버전을 보내 전송을 준비한다. 일회용 인증은 _meta를 처리하는 신뢰된 클라이언트에 맡긴다. 사용자가 토큰을 입력하도록 요청하지 않는다. 리디렉션을 따르지 않는다. 원본 크기와 SHA-256을 직접 검증한다. 토큰을 로그나 답변에 넣지 않는다.
 - 문서와 매크로를 실행하지 않는다. XLSX·XLSM의 특정 셀은 ZIP에서 해당 시트 XML의 필요한 값만 수정한다. 다른 시트, VBA, 스타일, 수식과 관계를 보존하고 저장본을 다시 연다. 보존을 보장할 수 없으면 기존 파일을 교체하지 않고 별도 수정본을 만든다.
-- 교체 전 `prepare_file_replacement`에 **편집 시작 시점**의 `expectedName`, `expectedParent`, `revision`, `baseSha256`을 사용한다. 새 파일은 `prepare_file_upload`에 부모 폴더를 지정한다. 두 경우 모두 `size`와 `sha256`은 제출할 바이트 기준이다. 발급된 URL에 해당 토큰으로 원본 바이트를 PUT한다. HTTP 전송이 지원되지 않으면 중단하고 어떤 전송 단계가 필요한지 알린다.
+- 교체 전 `prepare_file_replacement`에 **편집 시작 시점**의 `expectedName`, `expectedParent`, `revision`, `baseSha256`을 사용한다. 새 파일은 `prepare_file_upload`에 부모 폴더를 지정한다. 두 경우 모두 `size`와 `sha256`은 제출할 바이트 기준이다. 신뢰된 클라이언트가 전송 메타데이터를 이용해 원본 바이트를 업로드한다. HTTP 전송이 지원되지 않으면 중단하고 어떤 전송 단계가 필요한지 알린다.
 - `CONTENT_CONFLICT`이면 충돌 위치의 선택만 사용자에게 묻고 `reviewUrl`이 있으면 로그인 검토 링크를 제공한다. 독립된 파일은 계속 처리한다. `RETRY_LIMIT`에서는 더 시도하지 않는다. 이전 수정본의 버전 번호만 올려 덮어쓰지 않는다. `COPY_REQUIRED`는 별도 파일로, `BASE_UNAVAILABLE`은 기준본 재확인으로 처리한다.
 - `get_ai_job`과 `list_file_versions`로 성공한 파일과 보류된 파일을 구분한다. 저장 결과의 실제 버전과 해시, 별도 수정본 생성 여부를 확인하고 사용자에게 보고한다.
 

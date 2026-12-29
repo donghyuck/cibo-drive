@@ -9,7 +9,7 @@ const clients: Record<string,string> = {
   'cibo-claude':'Claude', 'cibo-gemini':'Gemini CLI', 'cibo-codex':'Codex',
 };
 type Choice = 'approveWrite' | 'approveEdit' | 'approveTrash' | 'approveOriginals';
-type Decision = Record<Choice, boolean> & {approve:boolean; approvePersonalMail:boolean; readOnlyTeam:boolean};
+type Decision = Record<Choice, boolean> & {serviceScopes:string[];approve:boolean; approvePersonalMail:boolean; readOnlyTeam:boolean};
 type Props = {
   request: Record<string,string>;
   email: string;
@@ -58,7 +58,24 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
   const app=Object.hasOwn(clients,request.client_id) ? clients[request.client_id] : t('ui.mcp-app');
   const legacy=request.client_id==='cibo-knowledge';
   const scope=new Set(request.scope?.split(' '));
+  const [services,setServices]=useState<string[]>([]);
   const companyMail=['cibo-chatgpt','cibo-codex'].includes(request.client_id);
+  const serviceOptions=[
+    ['mail:read',label('메일 및 허용된 첨부 읽기','Read mail and permitted attachments'),''],
+    ['mail:draft',label('메일 초안 작성 및 웹 승인 요청','Prepare drafts for web approval'),'mail:read'],
+    ['mail:send',label('채팅 승인 후 메일 발송','Send mail after chat approval'),'mail:draft'],
+    ['repository:read',team?label('GitLab 및 SVN 조회 (SVN은 저장소 읽기도 필요)','Read GitLab and SVN (SVN also needs storage access)'):label('개인 GitLab 조회','Read personal GitLab projects'),''],
+    ['repository:write',label('SVN 커밋 승인 요청 (저장소 읽기 필요)','Request SVN commit approval (requires storage access)'),'repository:read'],
+    ['storage:read',label('허용된 개인 저장소 자료 조회','Read authorized personal storage'),''],
+    ['storage:write',label('허용된 MYBOX 폴더에 파일 생성','Create files in permitted MYBOX folders'),'storage:read'],
+  ].filter(([key])=>scope.has(key) && (team || key==='repository:read' || (companyMail && key.startsWith('mail:'))));
+  function toggleService(key:string,on:boolean){
+    const next=new Set(services);
+    if(on)next.add(key);else next.delete(key);
+    if(!next.has('storage:read'))next.delete('repository:write');
+    for(const [id,,parent] of serviceOptions)if(parent&&!next.has(parent))next.delete(id);
+    setServices([...next]);
+  }
   const {access,failed,reload}=usePersonalAccess(!!team,legacy,companyMail,active);
   const loading=active&&!legacy&&!access;
   const readOnlyTeam=companyMail && (!team || viewer) && scope.has('documents:write');
@@ -76,7 +93,7 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
   const optional=!!team&&!legacy;
   const hint=reason || (remaining ? label('필수 권한 '+remaining+'개를 선택하면 승인할 수 있습니다.', 'Select '+remaining+' remaining required permission'+(remaining===1?'':'s')+' to continue.') : '');
   const respond=(approve:boolean)=>decide({
-    approve,approvePersonalMail:approve && companyMail,readOnlyTeam,approveOriginals:approve && optional && choices.approveOriginals,
+    approve,serviceScopes:approve?services:[],approvePersonalMail:approve && companyMail && services.includes('mail:read'),readOnlyTeam,approveOriginals:approve && optional && choices.approveOriginals,
     approveWrite:approve && write && choices.approveWrite,
     approveEdit:approve && scope.has('documents:edit') && choices.approveEdit,
     approveTrash:approve && scope.has('documents:trash') && choices.approveTrash,
@@ -96,15 +113,15 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
       </div>}
       {loading && !failed && <p role="status">{label('연결 권한 확인 중…','Checking connections…')}</p>}
       {failed && <p role="alert">{label('연결 권한을 확인하지 못했습니다.','Could not check your connections.')} <button type="button" onClick={reload}>{label('다시 확인','Retry')}</button></p>}
-      {access?.gitlab && <div><BookOpen size={19} aria-hidden/><span><strong>{label('GitLab 프로젝트 조회','Read GitLab projects')}</strong>
+      {scope.has('repository:read')&&access?.gitlab && <div><BookOpen size={19} aria-hidden/><span><strong>{label('GitLab 프로젝트 조회','Read GitLab projects')}</strong>
         <small>{label('에이전트 접근을 허용한 프로젝트만 조회합니다.','Only projects enabled for agents.')}</small></span></div>}
-      {access?.mail.map(mail=>{
-        const send=mail.sendEnabled&&access.sending[mail.provider];
+      {scope.has('mail:read')&&access?.mail.map(mail=>{
+        const send=scope.has('mail:draft')&&mail.sendEnabled&&access.sending[mail.provider];
         return <div key={mail.provider+mail.address}><ShieldCheck size={19} aria-hidden/><span>
           <strong>{mail.provider==='bizbee'?label('내 회사 메일','My company email'):label('네이버 메일','NAVER Mail')}</strong>
           <small>{mail.address}</small>
           <small>{send ? label('메일 검색, 본문 읽기, 초안 작성이 가능합니다. 발송 전 수신자와 내용을 확인하고 매번 승인해야 합니다.', 'Search, read and draft mail. Review the recipients and content and approve each send.') : label('메일 검색과 본문 읽기만 가능합니다. 초안 작성과 발송은 꺼져 있습니다.', 'Search and read only. Drafting and sending are unavailable.')}</small>
-          {send && <small>{label('새 연결은 웹에서 발송을 승인합니다. 채팅에서 승인하려면 연결 후 메일 설정에서 이 연결을 선택하세요.', 'New connections require web approval. To approve in chat, select this connection in mail settings after connecting.')}</small>}
+          {send && scope.has('mail:send') && <small>{label('새 연결은 웹에서 발송을 승인합니다. 채팅에서 승인하려면 연결 후 메일 설정에서 이 연결을 선택하세요.', 'New connections require web approval. To approve in chat, select this connection in mail settings after connecting.')}</small>}
           {mail.attachmentEnabled && <small>{label('첨부파일 읽기 허용','Attachment reading enabled')}</small>}
         </span><span className="oauth-state">{send?label('승인 후 발송','Approval required'):label('읽기','Read')}</span></div>
       })}
@@ -114,6 +131,15 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
         <Icon size={19} aria-hidden/><span><strong>{title}</strong><small>{help}</small></span>
         <span className="oauth-state">{key==='approveOriginals'?label('선택','Optional'):label('필수','Required')}
           <input type="checkbox" checked={choices[key]} disabled={busy||!!reason} onChange={e=>setChoices({...choices,[key]:e.target.checked})}/>
+        </span>
+      </label>)}
+      {serviceOptions.length>0 && <p className="oauth-scope-note">{label('이 연결에서 사용할 기능만 선택하세요. 체크하지 않은 서비스에는 접근할 수 없습니다. 메일 발송은 열람과 초안 작성을 먼저 선택하세요.','Select only the services this connection may use. Unchecked services stay off. To send email, first select reading and drafting.')}</p>}
+      {serviceOptions.map(([key,title,parent])=><label key={key}>
+        <ShieldCheck size={19} aria-hidden/><span><strong>{title}</strong><small>{key}</small></span>
+        <span className="oauth-state">{label('선택','Optional')}
+          <input type="checkbox" value={key} checked={services.includes(key)}
+            disabled={busy||!!reason||!!parent&&!services.includes(parent)||key==='repository:write'&&!services.includes('storage:read')}
+            onChange={e=>toggleService(key,e.target.checked)}/>
         </span>
       </label>)}
     </div>

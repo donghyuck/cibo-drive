@@ -16,12 +16,20 @@ const scope = 'documents:read';
 const writeScope = 'documents:write';
 const editScope = 'documents:edit';
 const trashScope = 'documents:trash';
-const scopes = [scope, writeScope, editScope, trashScope];
-function grantedScopes(row:{wrt_aprv_yn:boolean;edit_aprv_yn:boolean;trash_aprv_yn:boolean}) {
-  return scopes.filter(s=>s===scope || (s===writeScope ? row.wrt_aprv_yn : s === editScope ? row.edit_aprv_yn : row.trash_aprv_yn));
+const documentScopes = [scope, writeScope, editScope, trashScope];
+const services = ['mail:read','mail:draft','mail:send','repository:read','repository:write','storage:read','storage:write'] as const;
+const scopes = [...documentScopes,...services];
+function dependenciesMet(values:string[]) {
+  const has=(value:string)=>values.includes(value);
+  return (!has('mail:send') || has('mail:draft')) && (!has('mail:draft') || has('mail:read'))
+    && (!has('repository:write') || (has('repository:read') && has('storage:read')))
+    && (!has('storage:write') || has('storage:read'));
+}
+function grantedScopes(row:{wrt_aprv_yn:boolean;edit_aprv_yn:boolean;trash_aprv_yn:boolean;service_scopes?:string[]|null}) {
+  return documentScopes.filter(s=>s===scope || (s===writeScope ? row.wrt_aprv_yn : s === editScope ? row.edit_aprv_yn : row.trash_aprv_yn)).concat(row.service_scopes??[]);
 }
 function validScopes(value: unknown) {
-  return typeof value === 'string' && value.split(' ').includes(scope) && (!value.split(' ').some(s => s === editScope || s === trashScope) || value.split(' ').includes(writeScope)) && value.split(' ').every(item => scopes.includes(item));
+  return typeof value === 'string' && dependenciesMet(value.split(' ')) && value.split(' ').includes(scope) && (!value.split(' ').some(s => s === editScope || s === trashScope) || value.split(' ').includes(writeScope)) && value.split(' ').every(item => scopes.includes(item));
 }
 const secret = () => randomBytes(32).toString('base64url');
 const sha256 = (value: string) =>
@@ -177,7 +185,7 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
           WHERE a.acnt_idntfr=t.acnt_idntfr AND a.acnt_stts_cd='active' AND (
           t.personal_mail_yn OR (t.doc_space_idntfr IS NULL AND t.oauth_clnt_id IS DISTINCT FROM 'cibo-knowledge') OR
           EXISTS (SELECT 1 FROM doc_space_acs_authrt m WHERE m.acnt_idntfr=a.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr)))
-        RETURNING t.tkn_idntfr,t.wrt_aprv_yn,t.edit_aprv_yn,t.trash_aprv_yn`,
+        RETURNING t.service_scopes,t.tkn_idntfr,t.wrt_aprv_yn,t.edit_aprv_yn,t.trash_aprv_yn`,
           [
             proofHash,
             resourceUrl(origin, knowledge),
@@ -251,10 +259,20 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
       throw new HttpError(403, '선택한 팀이 변경되었습니다.');
     if (req.body.approve !== true)
       throw new HttpError(400, '읽기 권한 승인 여부를 확인하세요.');
-    const personalMail = req.body.approvePersonalMail === true &&
+    const requested = request.scope?.split(' ') ?? [];
+    const selected = z.array(z.enum(services)).safeParse(req.body.serviceScopes ?? []);
+    if (!selected.success || !dependenciesMet(selected.data) || selected.data.some(s=>!requested.includes(s)))
+      throw new HttpError(400,'요청된 서비스 권한을 확인하세요.');
+    const granted = services.filter(s=>selected.data.includes(s));
+    if (!user.space_id && granted.some(s=>s.startsWith('storage:') || s==='repository:write'))
+      throw new HttpError(403,'이 작업에는 연결된 팀 공간이 필요합니다.');
+    if (!user.space_id && granted.includes('mail:read') &&
+        (req.body.approvePersonalMail!==true || !['cibo-chatgpt','cibo-codex'].includes(request.client_id)))
+      throw new HttpError(403,'개인 메일 권한 동의가 필요합니다.');
+    const personalMail = granted.includes('mail:read') && req.body.approvePersonalMail === true &&
       (request.client_id === 'cibo-chatgpt' || request.client_id === 'cibo-codex');
     // Consent may narrow requested team scopes, never add them.
-    const readOnly = personalMail && req.body.readOnlyTeam === true;
+    const readOnly = req.body.readOnlyTeam === true;
     const write = !readOnly && !!request.scope?.split(' ').includes(writeScope);
     const edit = !readOnly && !!request.scope?.split(' ').includes(editScope);
     const trash = !readOnly && !!request.scope?.split(' ').includes(trashScope);
@@ -287,8 +305,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
       if (result.total >= 10)
         throw new HttpError(409, '기존 연결을 해제한 뒤 다시 승인하세요.');
       await client.query(
-        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn,edit_aprv_yn,trash_aprv_yn,original_read_yn,personal_mail_yn)
-         VALUES ($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9,$10,$11,$12,$13)`,
+        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn,edit_aprv_yn,trash_aprv_yn,original_read_yn,personal_mail_yn,service_scopes)
+         VALUES ($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9,$10,$11,$12,$13,$14)`,
         [
           user.id,
           user.space_id,
@@ -298,7 +316,7 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
           request.code_challenge,
           request.client_id,
           clients[request.client_id] + (trash ? ' · 휴지통 관리' : edit ? ' · 파일 편집' : write ? ' · 읽기 및 쓰기' : ' · 브라우저 로그인'),
-          write, edit, trash, request.client_id !== 'cibo-knowledge' && req.body.approveOriginals === true, personalMail,
+          write, edit, trash, request.client_id !== 'cibo-knowledge' && req.body.approveOriginals === true, personalMail, granted,
         ],
       );
     });

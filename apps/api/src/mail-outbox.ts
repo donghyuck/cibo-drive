@@ -301,7 +301,7 @@ function makeOutbox(settings: Settings) {
     const { rowCount } = await db.query(
       `SELECT 1 FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2
        AND (doc_space_idntfr=$3 OR personal_mail_yn) AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex')
-       AND oauth_rsrc_url=$4 AND tkn_idntfr=$5 AND expry_dt>now() AND pkce_challenge IS NULL`,
+       AND (service_scopes IS NULL OR 'mail:send'=ANY(service_scopes)) AND oauth_rsrc_url=$4 AND tkn_idntfr=$5 AND expry_dt>now() AND pkce_challenge IS NULL`,
       [actor.token, actor.id, actor.space_id, new URL('/api/mcp', settings.origin).href, tokenId],
     );
     return rowCount === 1;

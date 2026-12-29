@@ -668,7 +668,7 @@ export function personalMail(settings: Settings) {
       `SELECT tkn_idntfr AS id,tkn_nm AS name,reg_dt AS issued_at,
          (doc_space_idntfr IS NULL OR doc_space_idntfr IS DISTINCT FROM $2) AS "companyOnly"
        FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND (doc_space_idntfr=$2 OR personal_mail_yn)
-       AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND oauth_rsrc_url=$3
+       AND (service_scopes IS NULL OR 'mail:send'=ANY(service_scopes)) AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND oauth_rsrc_url=$3
        AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now()
        ORDER BY reg_dt DESC`,
       [owner(res), res.locals.user.space_id, new URL('/api/mcp',settings.origin).href],
@@ -684,7 +684,7 @@ export function personalMail(settings: Settings) {
        WHERE id=$1 AND account_id=$2
        AND ($3::uuid IS NULL OR (mcp_enabled AND send_enabled AND EXISTS (
          SELECT 1 FROM mcp_acs_tkn WHERE tkn_idntfr=$3 AND acnt_idntfr=$2
-         AND (doc_space_idntfr=$4 OR (personal_mail_yn AND personal_mail_connection.provider='bizbee')) AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex')
+         AND (doc_space_idntfr=$4 OR (personal_mail_yn AND personal_mail_connection.provider='bizbee')) AND (service_scopes IS NULL OR 'mail:send'=ANY(service_scopes)) AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex')
          AND oauth_rsrc_url=$5 AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now()
        ))) RETURNING ` + publicFields,
       [id, owner(res), tokenId, res.locals.user.space_id, new URL('/api/mcp',settings.origin).href],

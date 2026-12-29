@@ -415,8 +415,10 @@ test(
     const ticket = async (name: string, data: object) => {
       const reply = await call(name, { drive, root, ...data });
       assert.ok(!reply.isError, JSON.stringify(reply.content));
+      assert.ok(reply._meta?.transferToken);
+      assert.ok(!JSON.stringify([reply.structuredContent,reply.content]).includes(String(reply._meta.transferToken)));
       return {
-        Authorization: 'Bearer ' + reply.structuredContent!.transferToken,
+        Authorization: 'Bearer ' + reply._meta!.transferToken,
       };
     };
     const transfer = api + 'mybox-transfer';

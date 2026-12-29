@@ -92,6 +92,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
         <summary><LocalizedUiText id="ui.other-ai-apps-or-direct-mcp"/></summary>
         <p><LocalizedUiText id="ui.use-these-values-for-chatgpt-add"/></p>
         {spaceId && <p>{label('Cibo Drive 하나로 팀 문서의 파일명과 본문을 검색하고 원문을 읽을 수 있어요. 검색만 필요하면 읽기 권한만 승인하세요.', 'Use Cibo Drive to search team files by name or content and read the source text. For search only, grant read access only.')}</p>}
+        <p>{label('필요한 항목만 기본 범위 뒤에 공백으로 구분해 추가한 뒤 승인하세요. GitLab 조회는 repository:read, 개인 저장소는 storage:read, 메일 조회는 mail:read입니다. 초안은 mail:draft를, 채팅 승인 발송은 mail:send를 순서대로 추가하세요.','Append only the scopes you need, separated by spaces, then approve them. For GitLab add repository:read, for personal storage add storage:read, and for mail add mail:read. Add mail:draft for drafts, then mail:send for chat-approved sending.')}</p>
         <label className="connection-client"><LocalizedUiText id="ui.app-to-connect"/><Dropdown value={client} onChange={event=>setClient(event.target.value)}>
             <option value="cibo-chatgpt"><LocalizedUiText id="ui.chatgpt-direct-mcp-setup"/></option>
             <option value="cibo-claude">Claude</option>
@@ -105,7 +106,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
             [localizedUi("ui.connection-type"),'Streamable HTTP',localizedUi("ui.remote-http-connection")],
             [localizedUi("ui.authentication-method"),'OAuth',localizedUi("ui.browser-sign-in-and-permission-approval")],
             [localizedUi("ui.client-id"),client,localizedUi("ui.public-app-id-no-separate-issue")],
-            [localizedUi("ui.scope"),'documents:read',spaceId ? localizedUi("ui.read-only-scope-for-team-documents") : label('개인 GitLab 및 승인한 회사 메일','Personal GitLab and authorized company email')],
+            [localizedUi("ui.scope"),'documents:read',spaceId ? localizedUi("ui.read-only-scope-for-team-documents") : label('기본 연결 상태 확인','Basic connection status')],
           ].map(([title,value,description])=><div key={title}><dt>{localize(title)}<small>{localize(description)}</small></dt><dd><code>{value||localizedUi("ui.checking-2")}</code><button type="button" disabled={!value||busy} aria-label={label(title+' 복사','Copy '+title)} onClick={()=>void copy(value,label(title+'를 복사했습니다.','Copied '+title+'.'))}><Copy size={15}/><LocalizedUiText id="ui.copy"/></button></dd></div>)}
           <div><dt><LocalizedUiText id="ui.client-secret"/></dt><dd><LocalizedUiText id="ui.leave-blank-this-is-a-public"/></dd></div>
         </dl>
