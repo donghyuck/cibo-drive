@@ -727,6 +727,11 @@ test(
     }));
     t.after(()=>personalClient.close());
     const runPersonal=(name:string,args:Record<string,unknown>={})=>personalClient.callTool({name,arguments:args});
+    const personalStatus=(await runPersonal('connection_status')).structuredContent!;
+    assert.equal(personalStatus.context,'personal');
+    assert.equal(personalStatus.searchStatus,'not_applicable');
+    assert.equal(personalStatus.mailTools,true);
+    assert.ok(!('files' in personalStatus));
     const readPersonal=(account=personalAccount)=>runPersonal('read_mail',{connectionId:account,...source});
     const preparePersonal=(fileIds:string[]=[])=>runPersonal('prepare_mail_draft',{...newMail,connectionId:personalAccount,fileIds});
     assert.equal((await readPersonal()).isError,true);
@@ -867,10 +872,15 @@ test(
     await mixed.connect(new StreamableHTTPClientTransport(new URL(api+'mcp'),{requestInit:{headers:{Authorization:'Bearer '+teamToken}}}));
     t.after(()=>mixed.close());
     assert.ok((await mixed.listTools()).tools.some(tool=>tool.name==='search_files'));
+    assert.equal((await mixed.callTool({name:'connection_status',arguments:{}})).structuredContent?.context,'team');
     await db.query("DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr IN (SELECT acnt_idntfr FROM user_acnt WHERE oidc_subject='personal-mail-only')");
     const retained=(await mixed.listTools()).tools.map(t=>t.name);
     assert.ok(!retained.includes('search_files') && !retained.includes('list_gitlab_projects'));
     assert.ok(retained.includes('read_mail'));
+    const fallback=(await mixed.callTool({name:'connection_status',arguments:{}})).structuredContent!;
+    assert.equal(fallback.context,'personal');
+    assert.equal(fallback.gitlabTools,false);
+    assert.equal(fallback.mailTools,true);
     const mixedRead=()=>mixed.callTool({name:'read_mail',arguments:{connectionId:personalAccount,...source}});
     assert.match(String((await mixedRead()).structuredContent?.text),/Original text/);
     await setPersonal('',{enabled:false});

@@ -13,7 +13,11 @@ parser.add_argument("output", type=Path, nargs="?")
 parser.add_argument("--website", action="store_true", help="generate the current web download")
 parser.add_argument("--output", type=Path, dest="release_output", help="package the configured plugin version at this path")
 parser.add_argument('--standalone', choices=['read', 'edit'], help='build independent MCP ZIP with --output')
+parser.add_argument('--public-preview', action='store_true',
+                    help='build the separate directory review candidate using --output')
 args = parser.parse_args()
+if args.public_preview and (not args.release_output or args.standalone or args.website):
+    parser.error('--public-preview requires its own --output')
 if args.standalone and not args.release_output:
     parser.error('--standalone requires --output')
 meta = json.loads((web / "chatgpt-plugin.json").read_text(encoding="utf-8"))
@@ -64,6 +68,7 @@ def build(output, mode=None):
                                    'capabilities': ['문서 검색', '출처 확인', 'GitLab 프로젝트 조회'] +
                                                    (['AI 작업 폴더 파일 편집'] if mode == 'edit' else []),
                                    'logo': './' + asset, 'composerIcon': './' + icon}
+    if mode or args.public_preview:
         scopes = ['documents:read']
         if mode == 'edit':
             scopes.extend(['documents:write', 'documents:edit'])
@@ -77,9 +82,30 @@ def build(output, mode=None):
             'baseScopes': scopes,
         }
         server = {'url': origin + '/mcp', 'extensions': {'com.openai': {'auth': auth}}}
+    if mode:
         connection = ('.mcp.json', {'mcpServers': {'cibo-drive': server}})
+    manifest_path = '.codex-plugin/plugin.json'
+    if args.public_preview:
+        manifest_path = 'plugin.json'
+        schema = 'https://agent-plugins.org/schemas/1.0.0/'
+        listing = json.loads((root / 'plugin/public-preview.json').read_text(encoding='utf-8'))
+        interface = {**manifest['interface'], **listing['interface']}
+        descriptor = {
+            '$schema': schema + 'plugin.schema.json',
+            'name': name, 'version': listing['version'],
+            'description': interface['shortDescription'],
+            'homepage': interface['websiteURL'], 'author': manifest['author'],
+            'extensions': {'com.openai': {
+                'interface': interface, 'review': listing['review'],
+                'publication': listing['publication'],
+            }},
+        }
+        connection = ('mcp.json', {
+            '$schema': schema + 'mcp.schema.json',
+            'mcpServers': {name: {'type': 'streamable-http', **server}},
+        })
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
-        for path, config in [(".codex-plugin/plugin.json", descriptor), connection]:
+        for path, config in [(manifest_path, descriptor), connection]:
             archive.writestr(path, json.dumps(config, ensure_ascii=False, indent=2) + "\n")
         archive.write(root / "plugin" / asset, asset)
         archive.write(web / "icon.png", icon)
