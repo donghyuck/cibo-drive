@@ -23,6 +23,7 @@ jobs:
       - run: apps/api/extraction/.venv/bin/python apps/api/extraction/test_extract.py
       - run: apps/api/extraction/.venv/bin/python apps/api/extraction/test_rework.py
       - run: python3 scripts/package-chatgpt-plugin.py --output "$RUNNER_TEMP/plugin.zip" && unzip -t "$RUNNER_TEMP/plugin.zip"
+      - run: python3 scripts/test-public-plugin.py
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

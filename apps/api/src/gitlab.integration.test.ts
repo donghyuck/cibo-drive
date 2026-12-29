@@ -249,7 +249,7 @@ assert.equal((await owner.request.post(url+'/read',{headers,data:{bindingId:pers
 const personalBearer=await (await personal.request.post(origin+'/api/mcp-tokens',{headers,data:{name:'personal-gitlab'}})).json();
 const invoke=async(bearer:string,method:string,params:object={})=>(await personal.request.post(origin+'/api/mcp',{headers:{Authorization:'Bearer '+bearer,Accept:'application/json, text/event-stream'},data:{jsonrpc:'2.0',id:1,method,params}})).json();
 const list=(await invoke(personalBearer.token,'tools/list')).result.tools;
-assert.deepEqual(list.map((tool:{name:string})=>tool.name).sort(),['inspect_gitlab_ci','list_gitlab_projects','read_gitlab_project']);
+assert.deepEqual(list.map((tool:{name:string})=>tool.name).sort(),['connection_status','inspect_gitlab_ci','list_gitlab_projects','read_gitlab_project']);
 const personalCi=async()=> (await invoke(personalBearer.token,'tools/call',{name:'inspect_gitlab_ci',arguments:ciArgs})).result;
 assert.ok((await personalCi()).isError);
 const personalFile={bindingId:personalId,kind:'file',path:'README.md'};
