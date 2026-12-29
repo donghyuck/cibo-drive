@@ -1,5 +1,5 @@
 {
-  "version": "0.2.2",
+  "version": "0.2.3",
   "interface": {
     "supportURL": "https://cibo-drive.duckdns.org/support",
     "shortDescription": "Find and compare work files",
@@ -61,6 +61,6 @@
     }
   },
   "publication": {
-    "release_notes": "Connect directly to the Cibo Drive MCP server with OAuth and check access for personal and team accounts."
+    "release_notes": "Start with document read access. Request additional service permissions separately for the task at hand."
   }
 }

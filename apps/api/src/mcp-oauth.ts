@@ -116,6 +116,19 @@ function validCallback(id: keyof typeof clients, redirectUri: string, origin: st
   return pathname === '/callback' || pathname === '/callback/' + callbackId;
 }
 
+// Older connections may replay the full pre-0.2.2 grant at reconnect.
+// No supported single service action requests this combination. Narrow it
+// both before showing consent and when validating the approval body.
+const legacyBundle = new Set([
+  scope, 'mail:read', 'mail:draft', 'mail:send',
+  'repository:read', 'repository:write', 'storage:read',
+]);
+function isLegacyBundle(client: string, requested: string) {
+  if (client !== 'cibo-chatgpt') return false;
+  const values = new Set(requested.split(' '));
+  return values.size === legacyBundle.size && [...values].every(value => legacyBundle.has(value));
+}
+
 function authorization(input: unknown, origin: string) {
   const request = authorizeRequest.safeParse(input);
   if (
@@ -127,6 +140,8 @@ function authorization(input: unknown, origin: string) {
     (request.data.client_id === 'cibo-knowledge' && (request.data.scope ?? scope) !== scope)
   )
     throw new HttpError(400, 'Codex의 OAuth 요청 주소와 설정을 확인하세요.');
+  if (isLegacyBundle(request.data.client_id, request.data.scope ?? ''))
+    return { ...request.data, scope };
   return request.data;
 }
 
@@ -208,7 +223,12 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
         );
         if (result.rowCount && body.scope !== undefined) {
           const granted = grantedScopes(result.rows[0]);
-          if (body.scope.split(' ').some((item: string) => !granted.includes(item)) ||
+          // An authorization-code exchange may echo the initial request.
+          // Only a read-only grant can use this compatibility path.
+          const exchangeScope = !refresh && granted.length === 1 &&
+            granted[0] === scope && isLegacyBundle(body.client_id, body.scope)
+            ? scope : body.scope;
+          if (exchangeScope.split(' ').some((item: string) => !granted.includes(item)) ||
               (refresh && granted.some(item=>!body.scope.split(' ').includes(item))))
             throw new HttpError(400, '승인된 연결의 권한 범위를 확인하세요.');
         }

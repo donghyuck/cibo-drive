@@ -1009,7 +1009,7 @@ test(
     await setting(editor,'AI Agent 연결');
     const connectLink = editor.getByRole('link', { name: 'ChatGPT에서 연결' });
     const pluginZip=editor.getByRole('link',{name:/플러그인 ZIP 다운로드/});
-    assert.equal(await pluginZip.getAttribute('href'),'/downloads/cibo-drive-0.2.2.zip');
+    assert.equal(await pluginZip.getAttribute('href'),'/downloads/cibo-drive-0.2.3.zip');
     await editor.getByText('플러그인 → 추가 → 플러그인 압축 파일 업로드',{exact:true}).waitFor();
     assert.equal(await button(editor,'등록 명령 복사').isVisible(),false);
     await editor.getByText('Codex CLI 연결 (선택)',{exact:true}).click();

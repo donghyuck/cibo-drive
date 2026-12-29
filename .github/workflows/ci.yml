@@ -25,6 +25,8 @@ jobs:
       - run: python3 scripts/package-chatgpt-plugin.py --output "$RUNNER_TEMP/plugin.zip" && unzip -t "$RUNNER_TEMP/plugin.zip"
       - run: python3 scripts/test-public-plugin.py
       - run: npm ci
+      - run: node --import tsx --test apps/api/src/oauth-bundle.test.ts
+      - run: node --import tsx scripts/check-oauth-local.mjs "$RUNNER_TEMP/plugin.zip"
       - run: npm run typecheck
       - run: npm test
       - run: node --test scripts/recovery/*.test.mjs

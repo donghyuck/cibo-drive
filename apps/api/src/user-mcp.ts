@@ -229,6 +229,10 @@ function serviceCapabilities(scopes: ServiceScopes, mail: boolean, team: boolean
 }
 const statusDescription = 'Check authentication, granted tool groups and team index status. Tool availability does not guarantee external provider access. File counts are null without a team.';
 const statusSchema = {
+  originalDownloadGranted: z.boolean(),
+  grantedServiceScopes: z.array(z.string()).nullable().describe(
+    'Service grants on this token, excluding document scopes. Empty means no extra grants; null means legacy policy. Provider access is checked separately.',
+  ),
   services: z.object({
     mailDraft:z.boolean(), mailSend:z.boolean(), storageRead:z.boolean(),
     svnReview:z.boolean(), svnProposal:z.boolean(),
@@ -340,6 +344,8 @@ function personalServer(settings:Settings, account:string, tokenHash:string, com
     outputSchema:statusSchema,
   },()=>tool(async()=>({
     authenticated:true, context:'personal', searchStatus:'not_applicable',
+    originalDownloadGranted:false,
+    grantedServiceScopes:scopes,
     services:serviceCapabilities(scopes,mailTools,false),
     mailTools, gitlabTools, files:null, readyFiles:null,
     nextAction:!mailTools&&!gitlabTools&&!mailOnly
@@ -675,6 +681,8 @@ function userServer(
         return {
           authenticated: true,
           context: 'team',
+          originalDownloadGranted:!!originals,
+          grantedServiceScopes:knowledge ? [] : scopes,
           services: serviceCapabilities(scopes,!knowledge && !!mailOwner && allows(scopes,'mail:read'),!knowledge && !!mailOwner),
           mailTools: !knowledge && !!mailOwner && allows(scopes,'mail:read'),
           gitlabTools: !knowledge && !!mailOwner && allows(scopes,'repository:read'),

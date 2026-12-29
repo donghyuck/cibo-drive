@@ -30,14 +30,14 @@ class PackageTest(unittest.TestCase):
         self.assertNotIn(b'asdk_app_', b''.join(live.values()))
         info = json.loads(live['plugin.json'])
         self.assertEqual(info['name'],'cibo-drive')
-        self.assertEqual(info['version'],'0.2.2')
+        self.assertEqual(info['version'],'0.2.3')
         self.assertEqual(info['extensions']['com.openai']['interface']['displayName'],'Cibo Drive')
         self.assertNotIn('review',info['extensions']['com.openai'])
         for path in set(live) - {'plugin.json'}:
             self.assertEqual(public[path],live[path],path)
         self.assertEqual(sum(path.endswith('/SKILL.md') for path in public), 11)
         manifest = json.loads(public['plugin.json'])
-        self.assertEqual(manifest['version'], '0.2.2')
+        self.assertEqual(manifest['version'], '0.2.3')
         ext = manifest['extensions']['com.openai']
         for key in ['apps', 'hooks']:
             self.assertNotIn(key, manifest)
@@ -45,6 +45,8 @@ class PackageTest(unittest.TestCase):
         for key, count in [('positive', 5), ('negative', 3)]:
             self.assertEqual(len(ext['review']['test_cases'][key]), count)
         servers = json.loads(public['mcp.json'])['mcpServers']
+        self.assertEqual(json.loads(live['mcp.json'])['mcpServers'], servers)
+        self.assertEqual(manifest['name'], 'cibo-drive')
         self.assertEqual(list(servers), ['cibo-drive'])
         server = servers['cibo-drive']
         self.assertEqual(server['type'], 'streamable-http')
