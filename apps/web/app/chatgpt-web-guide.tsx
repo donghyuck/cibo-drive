@@ -19,7 +19,7 @@ export function ChatGPTWebGuide() {
   }
   return <details className="web-mcp-help">
     <summary>{label('ChatGPT 웹에서 로그인 창이 열리지 않나요?', 'No sign-in window in ChatGPT web?')}</summary>
-    <p>{label('먼저 브라우저에 뜬 앱 열기 알림을 닫고 팝업 차단 여부를 확인하세요. 기존 앱을 쓸 수 없다면 웹에서 한 번만 직접 연결하세요. 독립형 ZIP은 웹에서 실행되지 않습니다.', 'Dismiss any desktop launch prompt and check for blocked pop-ups. If the existing app is unavailable, set up a custom connection once. The standalone ZIP does not run on the web.')}</p>
+    <p>{label('먼저 브라우저에 뜬 앱 열기 알림을 닫고 팝업 차단 여부를 확인하세요. 데스크톱 전용으로 표시되면 웹에서 실행할 수 없습니다. 연결 버튼이 없을 때만 아래 수동 연결 방법을 확인하세요.', 'Dismiss any desktop launch prompt and check for blocked pop-ups. Desktop-only plugins cannot run on the web. Use the manual setup below only if Connect is missing.')}</p>
     <ol>
       <li><a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">{label('ChatGPT 플러그인','ChatGPT Plugins')} <ExternalLink size={14}/></a>{label('에서 추가(+) → 사용자 지정 MCP 서버 추가를 선택하세요. 이 메뉴가 없다면 해당 계정에서는 이 방법을 사용할 수 없습니다.', ' → Add (+) → Add custom MCP server. This method requires that menu on your account.')}</li>
       <li>{label('이름에 Cibo Drive를 입력하세요. 아래 서버 URL을 붙여 넣고 인증은 OAuth를 선택하세요.', 'Name it Cibo Drive. Paste the server URL below and select OAuth.')}</li>

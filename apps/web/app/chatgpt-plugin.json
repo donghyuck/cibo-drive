@@ -1,6 +1,5 @@
 {
-  "appId": "asdk_app_6b0be06845d081919a26ac6841781a6c",
-  "packageName": "cibo-drive",
+  "packageName": "cibo-drive-v2",
   "displayName": "Cibo Drive",
   "developerName": "donghyuck son",
   "websiteURL": "https://cibo-drive.duckdns.org/about",
@@ -16,5 +15,6 @@
   ],
   "termsOfServiceURL": "https://cibo-drive.duckdns.org/terms",
   "privacyPolicyURL": "https://cibo-drive.duckdns.org/privacy",
-  "packageVersion": "1.9.30"
+  "packageVersion": "2.0.0",
+  "supportURL": "https://cibo-drive.duckdns.org/support"
 }

@@ -120,7 +120,13 @@ function authorization(input: unknown, origin: string) {
 
 export function oauthProtocolRoutes({ db, origin }: Settings) {
   const router = express.Router();
-  router.use((_, res, next) => {
+  router.use((req, res, next) => {
+    if (req.path === '/authorize' || req.path === '/token') {
+      const stage = req.path === '/authorize' ? 'authorize' : 'token';
+      res.once('finish', () => console.info(JSON.stringify({
+        event: 'mcp_oauth', stage, status: res.statusCode,
+      })));
+    }
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
     next();
   });

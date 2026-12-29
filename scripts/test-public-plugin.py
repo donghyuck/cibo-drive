@@ -23,14 +23,18 @@ def package(*flags):
 
 class PackageTest(unittest.TestCase):
     def test_public_preview(self):
-        old = package()
+        live = package()
         public = package('--public-preview')
-        app = json.loads(old['.app.json'])['apps']['cibo-drive']['id']
-        self.assertNotIn(app.encode(), b''.join(public.values()))
-        self.assertEqual(set(public) - set(old), {'plugin.json', 'mcp.json'})
-        self.assertEqual(set(old) - set(public), {'.app.json', '.codex-plugin/plugin.json'})
-        for path in set(public) & set(old):
-            self.assertEqual(public[path], old[path], path)
+        self.assertEqual(set(live), set(public))
+        self.assertNotIn('.app.json',live)
+        self.assertNotIn(b'asdk_app_', b''.join(live.values()))
+        info = json.loads(live['plugin.json'])
+        self.assertEqual(info['name'],'cibo-drive-v2')
+        self.assertEqual(info['version'],'2.0.0')
+        self.assertEqual(info['extensions']['com.openai']['interface']['displayName'],'Cibo Drive')
+        self.assertNotIn('review',info['extensions']['com.openai'])
+        for path in set(live) - {'plugin.json'}:
+            self.assertEqual(public[path],live[path],path)
         self.assertEqual(sum(path.endswith('/SKILL.md') for path in public), 11)
         manifest = json.loads(public['plugin.json'])
         self.assertEqual(manifest['version'], '2.0.0')
@@ -41,8 +45,8 @@ class PackageTest(unittest.TestCase):
         for key, count in [('positive', 5), ('negative', 3)]:
             self.assertEqual(len(ext['review']['test_cases'][key]), count)
         servers = json.loads(public['mcp.json'])['mcpServers']
-        self.assertEqual(list(servers), ['cibo-drive'])
-        server = servers['cibo-drive']
+        self.assertEqual(list(servers), ['cibo-drive-v2'])
+        server = servers['cibo-drive-v2']
         self.assertEqual(server['type'], 'streamable-http')
         self.assertEqual(server['url'], 'https://cibo-drive.duckdns.org/api/mcp')
         self.assertNotIn('headers', server)

@@ -928,7 +928,7 @@ test(
     await guide.getByText('질문 가능',{exact:true}).waitFor();
     assert.match((await guide.innerText()),/파일 ID .*핵심 세 가지/);
     const ask = guide.getByRole('link',{name:'질문 복사하고 ChatGPT 열기'});
-    const pluginPage = 'https://chatgpt.com/plugins/plugin_asdk_app_6b0be06845d081919a26ac6841781a6c';
+    const pluginPage = 'https://chatgpt.com/plugins';
     assert.equal(await ask.getAttribute('href'),pluginPage);
     const ctx=editor.context();
     await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin});
@@ -1009,15 +1009,14 @@ test(
     await setting(editor,'AI Agent 연결');
     const connectLink = editor.getByRole('link', { name: 'ChatGPT에서 연결' });
     const pluginZip=editor.getByRole('link',{name:/플러그인 ZIP 다운로드/});
-    assert.match((await pluginZip.getAttribute('href'))!,/^\/downloads\/cibo-drive-[0-9.]+\.zip$/);
-    assert.equal(await editor.getByRole('link',{name:'ChatGPT 플러그인 열기'}).getAttribute('href'),'https://chatgpt.com/plugins');
+    assert.equal(await pluginZip.getAttribute('href'),'/downloads/cibo-drive-2.0.0.zip');
     await editor.getByText('플러그인 → 추가 → 플러그인 압축 파일 업로드',{exact:true}).waitFor();
     assert.equal(await button(editor,'등록 명령 복사').isVisible(),false);
     await editor.getByText('Codex CLI 연결 (선택)',{exact:true}).click();
 
     assert.equal(
       await connectLink.getAttribute('href'),
-      'https://chatgpt.com/plugins/plugin_asdk_app_6b0be06845d081919a26ac6841781a6c',
+      'https://chatgpt.com/plugins',
     );
     assert.equal(await connectLink.getAttribute('target'), '_blank');
 

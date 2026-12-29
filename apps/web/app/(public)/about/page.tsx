@@ -27,13 +27,10 @@ export default function About() {
         <p><UiText id="public.connectSteps"/></p>
         <div className="guide-links">
           <a href={`/downloads/cibo-drive-${plugin.packageVersion}.zip`} download><Download size={16}/> <UiText id="public.zip"/></a>
-          <a href={`https://chatgpt.com/plugins/plugin_${plugin.appId}`} target="_blank" rel="noopener noreferrer"><UiText id="public.connectChatGPT"/> <ExternalLink size={16}/></a>
+          <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer"><UiText id="public.connectChatGPT"/> <ExternalLink size={16}/></a>
         </div>
         <ChatGPTWebGuide/>
-        <div className="guide-links">
-          <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer"><UiText id="ui.open-chatgpt-plugins"/> <ExternalLink size={16}/></a>
-        </div>
-      </section>
+        </section>
       <details><summary><UiText id="public.backupTitle"/></summary><p><UiText id="public.backupDescription"/></p></details>
       <details><summary><UiText id="public.operationTitle"/></summary><p><UiText id="public.operationDescription"/></p></details>
     </div>
