@@ -87,11 +87,13 @@ export function oauthDiscovery(origin: string) {
   return router;
 }
 
+// Exact callback assigned to the Cibo Drive submission in the OpenAI portal.
+const portalCallback = 'https://chatgpt.com/connector/oauth/PlsfTqf2suSu';
 const authorizeRequest = z.object({
   client_id: clientId,
   response_type: z.literal('code'),
   redirect_uri: z.string().max(2048).refine(value => URL.canParse(value)),
-  state: z.string().min(1).max(512),
+  state: z.string().min(1).max(1024),
   code_challenge: z.string().regex(/^[\w-]{43}$/),
   code_challenge_method: z.literal('S256'),
   resource: z.string().optional(),
@@ -99,6 +101,7 @@ const authorizeRequest = z.object({
 });
 
 function validCallback(id: keyof typeof clients, redirectUri: string, origin: string) {
+  if (id === 'cibo-chatgpt' && redirectUri === portalCallback) return true;
   if (id === 'cibo-chatgpt' || id === 'cibo-knowledge') return redirectUri === 'https://chatgpt.com/connector_platform_oauth_redirect';
   if (id === 'cibo-claude') return redirectUri === 'https://claude.ai/api/mcp/auth_callback';
   if (id === 'cibo-gemini') return /^http:\/\/localhost:[1-9]\d{0,4}\/oauth\/callback$/.test(redirectUri);
@@ -117,6 +120,7 @@ function authorization(input: unknown, origin: string) {
   const request = authorizeRequest.safeParse(input);
   if (
     !request.success ||
+    (request.data.state.length > 512 && request.data.redirect_uri !== portalCallback) ||
     !validCallback(request.data.client_id, request.data.redirect_uri, origin) ||
     (request.data.resource !== undefined &&
       request.data.resource !== resourceUrl(origin, request.data.client_id === 'cibo-knowledge')) ||

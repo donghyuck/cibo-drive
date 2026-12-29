@@ -32,8 +32,19 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
   app.use(express.static(fileURLToPath(new URL('../../web/out/',import.meta.url))));
   const browser=await chromium.launch({channel:'chrome',headless:true});
   t.after(()=>browser.close());
-  const redirect_uri='https://chatgpt.com/connector_platform_oauth_redirect';
+  const stable='https://chatgpt.com/connector_platform_oauth_redirect';
   const client_id='cibo-chatgpt';
+  const portal='https://chatgpt.com/connector/oauth/PlsfTqf2suSu';
+  for(const [uri,len,client,status] of [
+    [portal,1024,client_id,303],[portal,1025,client_id,400],
+    [stable,512,client_id,303],[stable,513,client_id,400],
+    [portal+'x',32,client_id,400],[portal,32,'cibo-knowledge',400],
+  ] as const){
+    const params=new URLSearchParams({client_id:client,redirect_uri:uri,state:'s'.repeat(len),
+      response_type:'code',scope:'documents:read',code_challenge:'a'.repeat(43),code_challenge_method:'S256'});
+    const response=await fetch(origin+'/api/oauth/authorize?'+params,{redirect:'manual'});
+    assert.equal(response.status,status);
+  }
   for (const role of ['editor','viewer','personal']) {
     const team=role!=='personal';
     await db.query("INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd) VALUES('https://accounts.google.com',$1,$2,'active','viewer')",[role,role+'@example.invalid']);
@@ -43,10 +54,12 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
       const page=await browser.newPage({locale,viewport:{width,height:844}});
       page.setDefaultTimeout(6000);
       await page.addInitScript(theme=>localStorage.setItem('cibo.appearance',theme),appearance);
-      await page.route(redirect_uri+'?*',route=>route.fulfill({body:'fixture'}));
+
       assert.equal((await page.request.post(origin+'/api/login',{headers:{Origin:origin},data:{credential:role}})).status(),204);
       const verifier=randomBytes(32).toString('base64url');
-      const state=randomUUID();
+      const redirect_uri=width===390?portal:stable;
+      const state=width===390?'s'.repeat(757):randomUUID();
+      await page.route(redirect_uri+'?*',route=>route.fulfill({body:'fixture'}));
       const params=new URLSearchParams({client_id,redirect_uri,state,response_type:'code',code_challenge_method:'S256',
         code_challenge:createHash('sha256').update(verifier).digest('base64url'),
         scope:(edit?'documents:read documents:write documents:edit':'documents:read')+' mail:read mail:draft mail:send repository:read repository:write storage:read'});
