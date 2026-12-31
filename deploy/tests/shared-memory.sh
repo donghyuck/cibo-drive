@@ -18,7 +18,10 @@ docker run -d --name "$base-db" --network "$base" --network-alias db \
 docker create --name "$base-web" "$CIBO_TEST_WEB" >/dev/null
 docker cp "$base-web:/usr/bin/caddy" "$dir/caddy"
 docker run --name "$base-app" --user 0 --network "$base" --memory 1g --memory-swap 1g \
-  -v "$dir/caddy:/usr/local/bin/caddy:ro" -v "$PWD/apps/api/dist:/app/apps/api/candidate:ro" \
+  -v "$dir/caddy:/usr/local/bin/caddy:ro" \
+  -v "$PWD/apps/api/package.json:/app/apps/candidate/package.json:ro" \
+  -v "$PWD/apps/api/dist:/app/apps/candidate/dist:ro" \
+  -v "$PWD/apps/api/migrations:/app/apps/candidate/migrations:ro" \
   -v "$PWD/deploy/api-release.py:/release.py:ro" -v "$PWD/deploy/tests:/tests:ro" --entrypoint python3 "$CIBO_TEST_NODE" \
   -u /tests/shared-memory.py >"$dir/result" || { cat "$dir/result"; exit 1; }
 cat "$dir/result"

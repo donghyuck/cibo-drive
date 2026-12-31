@@ -5,6 +5,7 @@ import { Download, ExternalLink, Copy } from 'lucide-react';
 import { PolicyDocument } from './policy-document';
 import { useDriveLocale } from '../drive-language';
 import { ChatGPTWebGuide } from '../chatgpt-web-guide';
+import {Manual} from './showcase';
 import plugin from '../chatgpt-plugin.json';
 
 export function HelpPage({ support = false }: { support?: boolean }) {
@@ -18,7 +19,7 @@ export function HelpPage({ support = false }: { support?: boolean }) {
     <>
       <p>
         {l(
-          '팀 가입 승인이나 드라이브 접근은 초대한 팀 관리자에게 요청하세요. 서비스 오류는 아래 양식으로 알려 주세요.',
+          '팀 초대나 드라이브 읽기 권한은 팀 관리자에게 요청하세요. 서비스 오류는 아래 양식으로 알려 주세요.',
           'For membership or drive access, contact your team administrator. Report service problems using the form below.',
         )}
       </p>
@@ -82,14 +83,20 @@ export function HelpPage({ support = false }: { support?: boolean }) {
         [
           '연결 버튼이 없거나 로그인 전에 멈춰요',
           'Connect is missing or sign-in never starts',
-          '데스크톱 전용으로 표시되면 웹에서 실행할 수 없습니다. ZIP을 가져와도 포함된 앱에 대한 접근 권한이 필요합니다. 팝업 차단과 ChatGPT 계정의 앱 사용 권한을 확인하세요.',
-          'Desktop-only plugins cannot run on the web. Importing a ZIP still requires access to the included app. Check pop-up blocking and app access for your ChatGPT account.',
+          '데스크톱 전용으로 보이는 ZIP은 웹에서 열리지 않습니다. 아래의 ‘ChatGPT 웹에서 MCP 등록하기’를 따라 하세요. 이미 웹으로 연결했다면 그 항목을 다시 사용하세요.',
+          'A desktop-only ZIP cannot run on the web. Use the MCP guide below or reuse your existing web connection.',
         ],
         [
-          '관리자 승인 대기가 계속돼요',
-          'Approval is still pending',
-          '가입한 Google 계정을 확인하고 승인 상태 확인을 누르세요. 대기 중이면 초대한 관리자에게 가입 주소를 알려 주세요.',
-          'Check your Google account and select Check approval status. If still pending, tell your administrator which address you used.',
+          '탈퇴한 계정을 복구할 수 있나요?',
+          'Can I restore a closed account?',
+          '설정 → 계정에서 회원 탈퇴를 선택하세요. 30일 안에 같은 Google 계정으로 로그인하면 개인 설정과 연결 정보를 복구할 수 있어요. 팀은 재초대, AI는 재승인이 필요합니다. 관리자가 즉시 삭제한 계정은 복구할 수 없습니다.',
+          'Choose Settings → Account → Close account. Sign in with the same Google account within 30 days to restore personal settings and connections. Team invitations and AI access must be renewed. Immediate administrator deletion is permanent.',
+        ],
+        [
+          '팀이 보이지 않아요',
+      'Why can’t I see a team?',
+      '관리자에게 가입 이메일을 알려 주세요. 관리자가 멤버 관리에서 팀을 선택해 초대하면 홈에서 수락하세요. 팀 파일은 드라이브 권한을 받은 후에 보입니다.',
+      'Give your sign-in email to an administrator. They can invite you from Members. Accept on the home screen. Drive access is granted separately.',
         ],
       ],
     ],
@@ -143,22 +150,22 @@ export function HelpPage({ support = false }: { support?: boolean }) {
       'start',
       'Google로 로그인하기',
       'Sign in with Google',
-      'Cibo Drive를 열고 초대받은 Google 계정으로 로그인하세요. 승인 대기 화면이 나오면 관리자가 승인한 후 승인 상태 확인을 누르세요.',
-      'Open Cibo Drive and sign in with the Google account you were invited with. If approval is pending, select Check approval status after your administrator approves you.',
+      'Google 계정으로 로그인하면 별도 승인 없이 개인 공간이 열립니다. 개인 드라이브나 메일을 직접 연결하세요. 팀 참여는 관리자 초대가 필요합니다.',
+      'Sign in with Google to start immediately in your personal space. Connect your own drives or mail. Joining a team requires an administrator invitation.',
     ],
     [
       'install',
-      'ChatGPT에 설치하기',
-      'Install in ChatGPT',
-      'ChatGPT 웹에서 플러그인 → 추가(+) → ZIP 파일 추가를 선택하고 아래 파일을 압축을 풀지 않고 올리세요. 버전이 0.2.3인지 확인하세요. MCP 주소와 OAuth 설정이 포함되어 있습니다.',
-      'On ChatGPT web, open Plugins → Add (+) → Add ZIP file. Upload the file below without unzipping it. Check for version 0.2.3. It includes the MCP URL and OAuth settings.',
+      'ChatGPT 웹에 연결하기',
+      'Connect on ChatGPT web',
+      'ChatGPT 플러그인에서 Cibo Drive를 찾아 연결하세요. 목록에 없으면 아래 등록 안내를 펼치세요. 웹에서는 ZIP이 필요 없어요.',
+      'Connect Cibo Drive from ChatGPT Plugins. If it is missing, expand the setup instructions below. You do not need a ZIP on the web.',
     ],
     [
       'connect',
       '계정 연결하기',
       'Connect your account',
-      'Cibo Drive 카드에서 연결을 누르세요. Google 로그인 화면이 나오면 1단계와 같은 계정을 선택하세요. 처음에는 문서 읽기만 요청합니다. 메일, 개인 저장소, 버전 관리 작업을 요청하면 필요한 권한을 추가로 확인하세요. 추가 승인 창이 열리지 않으면 해당 범위로 다시 연결하세요.',
-      'Select Connect on the Cibo Drive card. If prompted, use the Google account from step one. Start with document reading only. Review additional permissions when using mail, personal storage or version control. If no prompt appears, reconnect with the requested scopes.',
+      'Cibo Drive 카드에서 연결을 누르세요. Google 로그인 화면이 나오면 1단계와 같은 계정을 선택하세요. 승인 화면에서 필요한 권한만 선택하세요. 문서 검색에는 메일 발송이나 파일 수정 권한이 필요하지 않습니다. 승인 후에도 같은 요청이 반복되면 중단하고 선택한 계정과 승인 범위를 확인하세요.',
+      'Select Connect on the Cibo Drive card. If prompted, use the Google account from step one. Approve only the permissions you need. Document search does not require sending mail or editing files. If the same prompt repeats after approval, stop and check the selected account and granted scopes.',
     ],
     [
       'storage',
@@ -185,8 +192,8 @@ export function HelpPage({ support = false }: { support?: boolean }) {
       'try',
       '첫 질문 하기',
       'Ask your first question',
-      'ChatGPT에서 Cibo Drive를 선택하고 “내가 볼 수 있는 팀 문서에서 이번 주 마감 일정을 찾아 출처와 함께 알려줘”라고 물어보세요. 팀 공간이 없다면 내 연결에서 비즈비 메일 열람을 허용한 뒤 “오늘 받은 업무 메일 제목만 보여줘”라고 해 보세요.',
-      'Select Cibo Drive in ChatGPT and ask “Find deadlines this week in my team documents and cite the sources.” Without a team space, enable Bizbee mail reading in My connections and ask “List the subjects of today’s work emails.”',
+      '드라이브 홈에서 사용할 자료를 선택하고 ‘질문 복사’를 누르세요. ChatGPT에서 Cibo Drive와 같은 계정을 선택해 붙여 넣으세요. 팀 문서는 초대 수락 후 별도 읽기 권한이 있어야 보여요.',
+      'Choose a source on Drive home and copy the question. Select Cibo Drive and the same account in ChatGPT, then paste it. Team documents require separate read access after joining.',
     ],
     [
       'renew',
@@ -200,7 +207,7 @@ export function HelpPage({ support = false }: { support?: boolean }) {
     id,
     title: (
       <>
-        {i + 1}. {l(ko, en)}
+        {id === 'renew' ? 10 : i + 1}. {l(ko, en)}
       </>
     ),
     body: (
@@ -212,14 +219,9 @@ export function HelpPage({ support = false }: { support?: boolean }) {
           </div>
         )}
         {id === 'install' && (
+          <>
+          <ChatGPTWebGuide />
           <div className="help-links">
-            <a
-              href={`/downloads/cibo-drive-${plugin.packageVersion}.zip`}
-              download
-            >
-              <Download size={16} />
-              Cibo Drive {plugin.packageVersion}
-            </a>
             <a
               href="https://chatgpt.com/plugins"
               target="_blank"
@@ -228,6 +230,16 @@ export function HelpPage({ support = false }: { support?: boolean }) {
               ChatGPT {t('ui.plugins')} <ExternalLink size={15} />
             </a>
           </div>
+          <details className="web-mcp-help"><summary>{l('데스크톱 시험용 다운로드','Desktop test download')}</summary>
+            <a
+              href={`/downloads/cibo-drive-${plugin.packageVersion}.zip`}
+              download
+            >
+              <Download size={16} />
+              {l('데스크톱 시험용 ZIP','Desktop test ZIP')} · {plugin.packageVersion}
+            </a>
+          </details>
+          </>
         )}
         {id === 'connect' && (
           <a href="/support#install">
@@ -269,6 +281,7 @@ export function HelpPage({ support = false }: { support?: boolean }) {
       </>
     ),
   }));
+  if (!support) return <Manual steps={guide} faq={faq}/>;
   return (
     <div className="help-document">
       <PolicyDocument

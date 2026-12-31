@@ -31,7 +31,7 @@ function MailProviderLogo({ provider }: { provider: Connection['provider'] }) {
 }
 
 export function PersonalMail({
-  tab,
+  tab, initialProvider,
   onConnected,
   onBrowse,
   providers,
@@ -39,8 +39,9 @@ export function PersonalMail({
   settingsId,
   onSettingsBack,
 }: {
+  initialProvider?:Connection['provider'];
   tab: 'browse' | 'connected';
-  onConnected: () => void;
+  onConnected: (provider:Connection['provider'],id:string) => void;
   onBrowse: () => void;
   providers: readonly Connection['provider'][];
   onManage: (provider: Connection['provider'], id?: string) => void;
@@ -66,7 +67,12 @@ export function PersonalMail({
     const controller = new AbortController();
     api(base+'/sending',{signal:controller.signal}).then(setSending).catch(()=>{});
     api(base, { signal: controller.signal })
-      .then(setCatalog)
+      .then(data=>{
+        if(controller.signal.aborted)return;
+        setCatalog(data);
+        if(initialProvider && data.configured && !data.connections.some((c:Connection)=>c.provider===initialProvider))
+          chooseProvider(initialProvider);
+      })
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
       });
@@ -158,11 +164,12 @@ export function PersonalMail({
               );
               setProvider(undefined);
               notify({ message: label(names[connection.provider]+'에 연결했습니다.', 'Connected to '+names[connection.provider]+'.') });
-              onConnected();
+              onConnected(connection.provider,connection.id);
             });
           }}
         >
           {error && <p role="alert"><UiMessage text={error}/></p>}
+          {initialProvider && <p>{label('계정 확인 후 메일 읽기와 발송 권한을 따로 선택합니다. 비밀번호는 ChatGPT에 전달되지 않습니다.','Choose read and send permissions separately after signing in. Your password stays out of ChatGPT.')}</p>}
           {provider === 'naver' && (
             <div className="connection-howto"><ol><li><LocalizedUiText id="ui.enable-imap-smtp-in-naver-mail"/></li><li><LocalizedUiText id="ui.enable-two-step-verification-under-naver"/></li><li><LocalizedUiText id="ui.enter-your-email-address-and-generated"/></li></ol><p><a href="https://mail.naver.com/" target="_blank" rel="noopener noreferrer"><LocalizedUiText id="ui.open-naver-mail"/></a> · <a href="https://help.naver.com/service/30029/contents/21344" target="_blank" rel="noopener noreferrer"><LocalizedUiText id="ui.imap-setup-guide"/></a> · <a href="https://help.naver.com/service/5640/contents/8584" target="_blank" rel="noopener noreferrer"><LocalizedUiText id="ui.issue-an-app-password"/></a></p></div>
           )}

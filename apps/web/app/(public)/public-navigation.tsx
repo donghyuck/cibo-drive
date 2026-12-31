@@ -1,9 +1,47 @@
 'use client';
+import { useLayoutEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { LanguageSelector, useDriveLocale } from '../drive-language';
 import { ThemeSwitch } from '../drive-theme';
-const pages = [['/about','public.about'],['/guide','public.guide'],['/support','public.support'],['/terms','public.terms'],['/privacy','public.privacy']] as const;
+
 export function PublicNavigation() {
-  const path=usePathname().replace(/\.html$/,'');const {t}=useDriveLocale();
-  return <><nav className="archive-navigation" aria-label={t('public.navigation')}>{pages.map(([href,key])=><a key={href} href={href} aria-current={href===path?'page':undefined}>{t(key)}</a>)}</nav><div className="public-header-actions"><LanguageSelector/><ThemeSwitch/></div></>;
+  const path = usePathname().replace(/\.html$/, '');
+  const { t } = useDriveLocale();
+  const menu = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const nav = menu.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !active) return;
+    const edges = () => {
+      nav.toggleAttribute('data-left', nav.scrollLeft > 1);
+      nav.toggleAttribute('data-right', nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1);
+    };
+    const reveal = () => {
+      const item = active.getBoundingClientRect();
+      const frame = nav.getBoundingClientRect();
+      nav.scrollLeft += item.left - frame.left + (item.width - frame.width) / 2;
+      edges();
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(nav);
+    observer.observe(active);
+    reveal();
+    nav.addEventListener('scroll', edges, {passive:true});
+    return () => { observer.disconnect(); nav.removeEventListener('scroll', edges); };
+  }, [path, t]);
+  const pages = [
+    ['/about', t('public.about')],
+    ['/guide', t('public.guide')],
+    ['/support', t('public.support')],
+    ['/terms', t('public.terms')],
+    ['/privacy', t('public.privacy')],
+  ];
+  return <>
+    <nav ref={menu} className="archive-navigation" aria-label={t('public.navigation')}>
+      {pages.map(([href, name]) =>
+        <a key={href} href={href} aria-current={href === path ? 'page' : undefined}>{name}</a>
+      )}
+    </nav>
+    <div className="public-header-actions"><LanguageSelector/><ThemeSwitch/></div>
+  </>;
 }

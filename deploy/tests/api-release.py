@@ -43,7 +43,9 @@ Path('.dockerignore').write_text('*.tar\n')
 Path('background-start.mjs').write_bytes(
     (here.parents[1] / 'apps/api/dist/background-start.js').read_bytes())
 Path('slot.cjs').write_bytes((here / 'slot.cjs').read_bytes())
-Path('Dockerfile').write_text('FROM ${BASE}\nCOPY slot.cjs background-start.mjs version /\nENTRYPOINT ["node","/slot.cjs"]\n'.replace('${BASE}',os.environ['CIBO_TEST_NODE']))
+# The runner uses umask 077. The base image runs as node, while Docker
+# copies these non-secret test files as root.
+Path('Dockerfile').write_text('FROM ${BASE}\nCOPY --chmod=0444 slot.cjs background-start.mjs version /\nENTRYPOINT ["node","/slot.cjs"]\n'.replace('${BASE}',os.environ['CIBO_TEST_NODE']))
 arch = r.run('docker','image','inspect','--format','{{.Architecture}}',os.environ['CIBO_TEST_NODE'])
 versions = ('old','new','bad')
 artifacts = {}
@@ -83,7 +85,9 @@ def change(version, expected, fail=False, check=None, memory=400, corrupt=False)
             o.image_id = 'sha256:' + '0' * 64
         elif corrupt:
             o.sha256 = '0' * 64
-    r.available = memory if callable(memory) else lambda: memory
+    # Exercise the real guard and import checks with the same memory source.
+    r.free_memory = memory if callable(memory) else lambda: memory
+    r.memory_pressure = lambda: False
     try:
         r.deploy(o)
     except (ValueError,RuntimeError,subprocess.CalledProcessError) as exc:
@@ -124,6 +128,9 @@ try:
                 break
         except Exception:
             time.sleep(.4)
+    else:
+        print(r.compose('logs','--tail','30','web','api'))
+        raise RuntimeError('Initial API slot did not become ready')
     assert get() == 'old'
     original = Path('compose.yml').read_text()
     try:

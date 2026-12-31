@@ -21,7 +21,12 @@
 .oauth-card details[open] summary::after {transform:rotate(180deg)}
 .oauth-card details code {white-space:normal;word-break:break-all}
 .oauth-card #consent-hint {font-size:13px;text-align:center;margin:2px 0 12px;color:var(--muted)}
-.oauth-card [role=alert] {color:var(--error);font-size:14px}
+.oauth-card [role=alert] {
+  color:var(--danger);
+  background:var(--surface-tint-error);
+  border-inline-start:3px solid currentColor;
+  font-size:14px;
+}
 .oauth-actions {display:grid;gap:12px;grid-template-columns:1fr 2fr}
 .shell .oauth-actions button {min-height:44px;border-radius:999px;padding:9px 12px}
 .shell .oauth-actions button.primary:disabled {background:var(--field);color:var(--muted);opacity:1;border:1px solid var(--line)}

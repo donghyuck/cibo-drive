@@ -272,6 +272,13 @@ export function oneDrive(
       if (!result.success || !result.data.folder) throw new HttpError(502, 'OneDrive 폴더 생성 결과를 확인할 수 없습니다.');
       return item(result.data);
     },
+    async replaceContent(token:string,id:string,version:string,bytes:Buffer,signal:AbortSignal){
+      const result=itemShape.safeParse(await request(nodePath(id)+'/content',token,signal,{
+        method:'PUT',headers:{'Content-Type':'application/octet-stream','If-Match':version},body:new Uint8Array(bytes)
+      }));
+      if(!result.success||result.data.id!==id)throw new HttpError(502,'OneDrive 변경 결과를 확인하세요.');
+      return item(result.data);
+    },
     async upload(token: string, parent: string, filename: unknown, bytes: Buffer, signal: AbortSignal) {
       const name = nameOf(filename);
       if (/["*:<>?|]/.test(name) || name.endsWith('.'))

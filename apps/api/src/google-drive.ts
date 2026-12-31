@@ -5,15 +5,17 @@ import { z } from 'zod';
 import { HttpError } from './drive-db.js';
 
 export const writeScope = 'https://www.googleapis.com/auth/drive';
+export const appScope='https://www.googleapis.com/auth/drive.file';
 const scope = 'https://www.googleapis.com/auth/drive.readonly';
 const folder = 'application/vnd.google-apps.folder';
 const shortcut = 'application/vnd.google-apps.shortcut';
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,256}$/);
 const fields =
-  'id,name,mimeType,parents,trashed,createdTime,modifiedTime,size,version,sha256Checksum,capabilities(canListChildren,canDownload,canEdit,canAddChildren,canRename,canTrash)';
+  'id,name,appProperties,mimeType,parents,trashed,createdTime,modifiedTime,size,version,sha256Checksum,capabilities(canListChildren,canDownload,canEdit,canAddChildren,canRename,canTrash)';
 const item = z.object({
   id,
   name: z.string().min(1),
+  appProperties: z.object({cibo:z.string().optional()}).optional(),
   mimeType: z.string(),
   parents: z.array(id).optional(),
   trashed: z.literal(false),
@@ -68,7 +70,7 @@ export const googleToken = z.object({
   refresh: z.string().min(1),
   expiresAt: z.number(),
   refreshExpiresAt: z.number().optional(),
-  scope: z.enum([scope, writeScope]),
+  scope: z.enum([scope, writeScope, appScope]), appRoot:id.optional(),
 });
 const reconnect = () =>
   new HttpError(
@@ -113,6 +115,7 @@ function publicItem(f: File) {
     trashVersion: !isFolder && f.version ? '"'+f.version+'"' : null,
     canRename: !isFolder && f.capabilities?.canRename === true,
     canTrash: !isFolder && f.capabilities?.canTrash === true,
+    appOwner:f.appProperties?.cibo,
     editableAtSource: f.capabilities?.canEdit === true,
   };
 }
@@ -177,6 +180,7 @@ export function googleDrive(
       data,
     );
     const granted = result.scope ?? (values.refresh_token ? requested : '');
+    if(requested===appScope && granted.trim()!==appScope)throw denied();
     if (!granted.split(/\s+/).includes(requested)) throw denied();
     return parse(googleToken, {
       access: result.access_token,
@@ -313,6 +317,12 @@ export function googleDrive(
       throw invalid();
     }
     return {
+      async copySource(root:string,id:string){
+        const chain=await within(root,id);
+        const f=chain.at(-1)!;
+        if(chain.length<2||!f.capabilities?.canDownload||!f.version||f.mimeType.startsWith('application/vnd.google-apps.')||chain.some(v=>v.trashed))throw denied();
+        return {size:Number(f.size),version:f.version,name:f.name};
+      },
       async labelTrail(root:string,fileId:string){
         const chain=await within(root,fileId);
         if(chain.some(f=>f.mimeType===folder&&!f.capabilities?.canListChildren))throw denied();
@@ -323,7 +333,7 @@ export function googleDrive(
         const item=chain.at(-1)!;
         if(chain.length<2 || item.mimeType===folder || !item.version ||
            !(trash?item.capabilities?.canTrash:item.capabilities?.canRename)) throw denied();
-        return {parent:chain.at(-2)!.id,version:item.version};
+        return {parent:chain.at(-2)!.id,version:item.version,appOwner:item.appProperties?.cibo,rootOwner:chain[0].appProperties?.cibo};
       },
       async requireWritableFolder(root: string, fileId: string) {
         const target = (await within(root, fileId)).at(-1)!;
@@ -540,14 +550,14 @@ export function googleDrive(
   }
   return {
     browser,
-    authorize(state: string, challenge: string, write = false) {
+    authorize(state: string, challenge: string, write:boolean|'app' = false) {
       return (
         'https://accounts.google.com/o/oauth2/v2/auth?' +
         new URLSearchParams({
           client_id: clientId,
           redirect_uri: redirectUri,
           response_type: 'code',
-          scope: write ? writeScope : scope,
+          scope: write==='app'?appScope:write ? writeScope : scope,
           state,
           code_challenge_method: 'S256',
           code_challenge: challenge,
@@ -556,7 +566,7 @@ export function googleDrive(
         })
       );
     },
-    exchange: (code: string, verifier: string, write = false) =>
+    exchange: (code: string, verifier: string, write:boolean|'app' = false) =>
       token(
         {
           grant_type: 'authorization_code',
@@ -564,7 +574,7 @@ export function googleDrive(
           code_verifier: verifier,
           redirect_uri: redirectUri,
         },
-        write ? writeScope : scope,
+        write==='app'?appScope:write ? writeScope : scope,
       ),
     refresh: (refresh_token: string, requested = scope) =>
       token({ grant_type: 'refresh_token', refresh_token }, requested),

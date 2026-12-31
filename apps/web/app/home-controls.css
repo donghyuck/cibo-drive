@@ -65,3 +65,30 @@
 .shell .home-services .home-access[open] > summary {border-color:var(--highlight);background:var(--hover)}
 .home-access > summary > span {display:flex;align-items:center;gap:12px}
 .home-access > summary svg {color:var(--highlight);flex:none}
+
+.shell .start-panel {background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card);padding:0 clamp(14px,2vw,26px);overflow-wrap:anywhere}
+.shell .start-panel button {display:flex;align-items:center;justify-content:center;gap:7px;min-height:44px;white-space:normal;color:var(--ink);background:transparent;border:0;padding:8px 13px}
+.shell .start-panel button:hover {background:var(--hover)}
+.shell .start-panel .start-toggle {width:100%;justify-content:space-between;text-align:left;font-weight:650;font-size:19px;letter-spacing:-.025em;padding:17px 0;border-radius:0;background:transparent}
+.start-toggle[aria-expanded=true] svg {transform:rotate(180deg)}
+.shell .start-panel .start-note {margin:0 0 16px}
+.start-tabs,.start-links {display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.shell .start-tabs button {border:1px solid var(--line);font-size:14px}
+.shell .start-tabs button[aria-pressed=true] {background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.shell .start-steps {padding:0;margin:16px 0 0;list-style:none;counter-reset:step}
+.start-steps li {display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:12px;padding:17px 0;border-top:1px solid var(--line)}
+.start-steps li:before {counter-increment:step;content:counter(step);align-self:start;display:grid;place-items:center;height:28px;border-radius:50%;color:var(--link-color);font-weight:600;background:color-mix(in srgb,var(--accent) 11%,transparent)}
+.shell .start-steps p {margin-top:4px}
+.shell .start-steps button {background:var(--hover);font-size:14px;border:1px solid var(--line)}
+.shell .start-steps button:hover {border-color:var(--accent)}
+.shell .start-steps .start-question {user-select:text;color:var(--ink)}
+.shell .start-links {gap:16px;border-top:1px solid var(--line);padding-block:4px}
+.shell .start-links :is(a,button) {display:flex;align-items:center;min-height:44px;color:var(--link-color);font-size:14px;text-decoration:none;padding:0}
+.shell .start-links :is(a,button):hover {text-decoration:underline;background:transparent}
+@media(max-width:760px){
+  .start-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .shell .start-tabs button {padding-inline:4px;gap:4px}
+  .start-steps li {grid-template-columns:28px minmax(0,1fr);gap:9px}
+  .start-steps button {grid-column:2;justify-self:start}
+  .shell .start-links {gap:0 12px}
+}

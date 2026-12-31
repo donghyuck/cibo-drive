@@ -1621,3 +1621,34 @@ dialog.preview::backdrop {
 .onboarding-footer button {border:0;background:transparent;color:var(--muted);font-size:.85rem;min-height:32px;text-decoration:underline;text-underline-offset:3px}
 .shell:has(.notification-center) .operation-toast {inset-inline-end:68px;}
 .shell:has(.notification-center) .operation-toast[data-visible] {max-width:min(25rem,calc(100vw - 84px));}
+
+.shell .login-dialog:has(.restore-panel){
+  width:min(440px,92vw);max-height:90dvh;overflow:auto;
+  padding:clamp(20px,4vw,32px);border-radius:22px;
+}
+.restore-panel{line-height:1.55;word-break:keep-all;overflow-wrap:anywhere}
+.restore-panel h2{font-size:23px;margin:14px 0 0}
+.restore-panel h3{font-size:16px;margin:20px 0 0}
+.restore-panel p{margin:6px 0 0;color:var(--muted)}
+.restore-deadline{margin-top:18px;padding:14px 16px;border-radius:14px;font-size:13px;background:color-mix(in srgb,#24acaa 13%,transparent)}
+.restore-deadline time{display:block;font-size:16px;font-weight:650}
+.restore-panel footer{display:flex;justify-content:flex-end;gap:10px;margin-top:24px;flex-wrap:wrap}
+.restore-panel footer button{min-height:44px;padding:0 18px;border-radius:24px}
+
+@media (max-width: 540px), (max-height: 650px) {
+  .shell .login-dialog:has(.restore-panel) {
+    width:min(440px,calc(100vw - 24px));max-height:calc(100dvh - 24px);
+    padding:16px;scroll-padding-bottom:70px;
+  }
+  .login-dialog .restore-panel img{width:30px;height:30px}
+  .login-dialog .restore-panel h2{font-size:20px;margin:6px 0 0}
+  .login-dialog .restore-panel h3{font-size:15px;margin-top:12px}
+  .login-dialog .restore-panel p{margin:4px 0 0;line-height:1.48}
+  .restore-panel .restore-deadline{margin-top:12px;padding:8px}
+  .restore-panel .restore-deadline time{font-size:14px}
+  .restore-panel footer{
+    position:sticky;bottom:-16px;background:var(--surface);
+    padding:10px 0 16px;margin:4px 0 -16px;justify-content:center;gap:8px;
+  }
+  .restore-panel footer button{padding:0 10px;flex:1 1 auto}
+}

@@ -15,7 +15,15 @@ parser.add_argument("--output", type=Path, dest="release_output", help="package 
 parser.add_argument('--standalone', choices=['read', 'edit'], help='build independent MCP ZIP with --output')
 parser.add_argument('--public-preview', action='store_true',
                     help='build the separate directory review candidate using --output')
+parser.add_argument('--marketplace', action='store_true',
+                    help='build the portable desktop marketplace package using server discovery')
+parser.add_argument('--desktop-local', action='store_true',
+                    help='use Codex loopback OAuth for this same plugin in a local test archive')
 args = parser.parse_args()
+if args.marketplace and (not args.release_output or args.standalone or args.website or args.public_preview or args.desktop_local):
+    parser.error('--marketplace requires its own --output')
+if args.desktop_local and (not args.release_output or args.standalone or args.website or args.public_preview):
+    parser.error('--desktop-local requires its own --output')
 if args.public_preview and (not args.release_output or args.standalone or args.website):
     parser.error('--public-preview requires its own --output')
 if args.standalone and not args.release_output:
@@ -77,6 +85,8 @@ def build(output, mode=None):
                    'tokenEndpointAuthMethod': 'none'},
         'baseScopes': scopes,
     }
+    if not mode:
+        auth.update(resource=origin + '/mcp', authorizationServerBase=origin.removesuffix('/api'), defaultScopes=['documents:read'])
     server = {'url': origin + '/mcp', 'extensions': {'com.openai': {'auth': auth}}}
     if mode:
         connection = ('.mcp.json', {'mcpServers': {'cibo-drive': server}})
@@ -96,13 +106,27 @@ def build(output, mode=None):
                 'publication': listing['publication'],
             }},
         }
-        if not args.public_preview:
+        if not (args.public_preview or args.website or args.marketplace):
             # Reviewer examples reference fictional fixtures, not user data.
             descriptor['extensions']['com.openai'] = {'interface': manifest['interface']}
+        # The local desktop parser drops servers with an extensions key.
+        # Use native OAuth discovery there. Let anonymous initialization return
+        # the standard 401 instead of disguising the server as connected.
+        portable = {'type': 'streamable-http', 'url': server['url']}
+        if not args.marketplace:
+            portable.update(extensions=server['extensions'])
         connection = ('mcp.json', {
             '$schema': schema + 'mcp.schema.json',
-            'mcpServers': {name: {'type': 'streamable-http', **server}},
+            'mcpServers': {name: portable},
         })
+    if args.desktop_local:
+        # Keep the public submission and its registered HTTPS callbacks untouched.
+        manifest_path = '.codex-plugin/plugin.json'
+        descriptor = {**manifest, 'interface': interface, 'mcpServers': './.mcp.json'}
+        connection = ('.mcp.json', {'mcpServers': {name: {
+            'type': 'http', 'url': server['url'], 'scopes': scopes,
+            'oauth': {'clientId': 'cibo-codex'},
+        }}})
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         for path, config in [(manifest_path, descriptor), connection]:
             archive.writestr(path, json.dumps(config, ensure_ascii=False, indent=2) + "\n")

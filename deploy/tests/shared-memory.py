@@ -43,8 +43,8 @@ def launch(name):
     port = ports[name]
     env = dict(os.environ, GOOGLE_CLIENT_ID=name, CIBO_API_PORT=str(port),
                DATABASE_URL='postgres://postgres@db/postgres?application_name='+name)
-    dist = 'candidate' if candidate else 'dist'
-    proc = subprocess.Popen(['node',f'apps/api/{dist}/index.js'],env=env)
+    package = 'candidate' if candidate else 'api'
+    proc = subprocess.Popen(['node',f'apps/{package}/dist/index.js'],env=env)
     for _ in range(180):
         assert proc.poll() is None, name
         try:

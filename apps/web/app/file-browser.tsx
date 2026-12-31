@@ -1,6 +1,7 @@
 import {DetailNavigation, PagedRows} from './list-controls';
 import {Dropdown} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
+import {DriveCopy} from './drive-copy';
 import {RepositoryFileImport} from './repository-file-import';
 import {DriveLabelScope,LabelButton,LabelMarks,CurrentLabels} from './drive-labels';
 import {SvnFileCommit,SvnListing,SvnOnlyLabel,SvnRemoteEntry,SvnItemPull,SvnScope,SvnBar,SvnMark} from './svn-commit';
@@ -141,6 +142,7 @@ export function FileBrowser({
     if (uploadLimit !== undefined) setFolder(previous=>({...previous,uploadLimitMiB:uploadLimit}));
   },[uploadLimit]);
   const [questionFile,setQuestionFile] = useState('');
+  const [copyParent,setCopyParent]=useState('');
   const [fileImport,setFileImport]=useState<string|null>(null);
   const [importParent,setImportParent]=useState<string|null>(null);
   const [questionReveal,setQuestionReveal] = useState(0);
@@ -872,6 +874,7 @@ export function FileBrowser({
                 <button type="button" ref={moreActions.trigger} popoverTarget={moreActions.id} aria-expanded={moreActions.open} aria-controls={moreActions.id} aria-label={localizedUi("ui.more-actions")} title={localizedUi("ui.more-actions")} className="td-more-trigger"><Ellipsis size={18}/></button>
                 <div ref={moreActions.panel} id={moreActions.id} popover="auto" role="group" aria-label={localizedUi("ui.more-actions-menu")} className="td-more-menu" onToggle={e=>moreActions.setOpen(e.newState==='open')}>
                   <LabelButton menu close={moreActions.close}/>
+                  {writable&&!linked&&!folderLoading&&!recent&&!designPreview&&!searchQuery&&<button type="button" disabled={busy} onClick={()=>{moreActions.close();setCopyParent(current.id)}}><FolderInput size={16}/>{label('드라이브 간 복사','Copy between drives')}</button>}
                   {writable && !linked && !folderLoading && !recent && !searchQuery && <button type="button" disabled={busy} onClick={()=>{moreActions.close();setImportParent(current.id)}}><Link2 size={16}/>{label('SVN 동기화 폴더 연결','Connect SVN sync folder')}</button>}
                   {canClassify&&<button type="button" disabled={requesting || requested.length>0} onClick={()=>{moreActions.close();setShowBatch(true)}}><LocalizedUiText id="ui.reprocess-bibliography-by-format"/></button>}
                 </div></>}
@@ -993,6 +996,10 @@ export function FileBrowser({
         {!keywordView && <UploadFeedback step={uploadStep} failure={failedUpload} progress={uploadPercent} busy={uploadState==='pending'}
           retry={()=>{if(failedUpload) upload(failedUpload.issues.map(issue=>issue.file), failedUpload.parent, failedUpload.target);}}
           dismiss={()=>{setFailedUpload(null);setUploadState('idle');}}/>}
+        {active&&teamFolder&&writable&&!linked&&copyParent===current.id&&<DriveCopy parent={current.id} title={trail.map(i=>i.name).join(' / ')||current.name} files={folder.entries} canImport={uploadAllowed} close={()=>setCopyParent('')} done={name=>{
+          setCopyParent('');notify({message:label('복사 완료 · ','Copied · ')+name});setRevision(n=>n+1);
+          void read(current.id).then(next=>setFolder(old=>old.current.id===current.id?next:old)).catch(e=>setError(e.message));
+        }}/>}
         {active && teamFolder && uploadAllowed && !linked && fileImport===current.id && <RepositoryFileImport parent={current.id}
           destination={trail.map(part=>part.name).join(' / ')||current.name}
           close={()=>setFileImport(null)} updated={count=>{

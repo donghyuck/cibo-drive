@@ -1,6 +1,7 @@
 'use client';
 import {Dropdown} from './ui-controls';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import {packageVersion} from './chatgpt-plugin.json';
 import ko from './locales/ko.json';
 import en from './locales/en.json';
 
@@ -59,6 +60,6 @@ export function LanguageSettings() {
 
   </section>;
 }
-export function UiText({id,englishLeadingSpace=false}:{id:MessageKey;englishLeadingSpace?:boolean}) {const {t,language}=useDriveLocale();return <>{englishLeadingSpace&&language==='en'?' ':null}{t(id)}</>;}
+export function UiText({id,englishLeadingSpace=false}:{id:MessageKey;englishLeadingSpace?:boolean}) {const {t,language}=useDriveLocale();return <>{englishLeadingSpace&&language==='en'?' ':null}{t(id).replace('{pluginVersion}', packageVersion)}</>;}
 
 export function UiMessage({text}:{text:string|undefined|null}) {const {text:localize}=useDriveLocale();return <>{text==null?null:localize(text)}</>;}

@@ -2,6 +2,7 @@ import {createSvnHistory} from './svn-history.js';
 import {personalSvnCredentials} from './personal-svn.js';
 import {directoryUrl} from './svn-directories.js';
 import {readWbsRows} from './document-text.js';
+import {receiveFile} from './dot-files.js';
 import {mybox} from './mybox.js';
 import {authError,authStatus,credentialIdentity,type PersonalAuth} from './personal-auth.js';
 import {attachLabelIds} from './drive-labels.js';
@@ -22,17 +23,18 @@ import type { Settings } from './drive.js';
 import { HttpError, nameOf, transaction } from './drive-db.js';
 import { searchFiles } from './drive-reads.js';
 import { oneDrive, oneDrivePreviewLimit, oneDrivePreviewType, oneDriveToken, outsideOneDriveFolder, providerId, safeOneDriveUrl, type OneDriveItem } from './onedrive.js';
-import {googleDrive,googleId,googleToken,writeScope} from './google-drive.js';
+import {googleDrive,googleId,googleToken,appScope,writeScope} from './google-drive.js';
 import { foldedName, recentPersonalUploadMatches, rememberPersonalUpload, rememberVerifiedUploadParents } from './personal-upload-search.js';
 import { openSecret, sealSecret } from '../../../scripts/recovery/storage.mjs';
 
+import * as copy from './drive-copy.js';
 const callbackPath = '/api/personal-drives/callback';
 const stateCookie = 'cibo_personal_drive_state';
 const uploadLimit = 16 * 1024 ** 2;
 const connectionLimit = 8;
 const folderLimit = 8;
 const nonce = () => randomBytes(32).toString('base64url');
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+const sha256 = (value: string|Buffer) => createHash('sha256').update(value).digest('hex');
 const stateValue = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const connectionId = z.uuid();
 
@@ -83,6 +85,65 @@ function limitProviderReads(max: number) {
   return { run, available: () => active < max - 1 };
 }
 
+const binaryLimit=8*1024**2;
+const formats=new Map([
+  ['xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+  ['docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ['pptx','application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+  ['hwpx','application/hwp+zip'],['zip','application/zip'],['pdf','application/pdf'],
+  ['png','image/png'],['jpg','image/jpeg'],['jpeg','image/jpeg'],['gif','image/gif'],['webp','image/webp'],
+]);
+export type AppFileRequest={
+  drive?:string;root?:string;file?:string;name?:string;text?:string;
+  attachment?:Parameters<typeof receiveFile>[0];expectedSha256?:string;
+};
+const duplicateFile=()=>new HttpError(409,'같은 이름의 파일이 있습니다. 덮어쓰지 않았습니다.');
+const uncertain=()=>new HttpError(409,'저장 결과를 확인할 수 없습니다. 재시도하지 말고 목록에서 먼저 확인하세요.');
+function digestResult(id:string,name:string,data:Buffer,expected?:string){
+  const digest=sha256(data);
+  return {id,name,size:data.length,sha256:digest,verified:expected?digest===expected.toLowerCase():undefined};
+}
+async function receiveAttachment(settings:Settings,input:AppFileRequest){
+  const name=nameOf(input.name);
+  const ext=name.slice(name.lastIndexOf('.')+1).toLowerCase();
+  const type=formats.get(ext);
+  if(!type||!name.includes('.')||!input.attachment)throw new HttpError(400,'지원하는 첨부 파일을 선택하세요.');
+  const data=await receiveFile(input.attachment,settings.personalDriveFetch);
+  const magic=data.subarray(0,12).toString('hex');
+  const signature:Record<string,string>={pdf:'255044462d',png:'89504e470d0a1a0a',jpg:'ffd8ff',jpeg:'ffd8ff',gif:'47494638',webp:'52494646'};
+  const member:Record<string,string>={xlsx:'xl/workbook.xml',docx:'word/document.xml',pptx:'ppt/presentation.xml',hwpx:'Contents/content.hpf'};
+  if(!magic.startsWith(signature[ext]??'504b0304')||(ext==='webp'&&!magic.endsWith('57454250'))||
+      (member[ext]&&!data.includes(member[ext])))throw new HttpError(400,'파일 확장자와 원본 형식을 확인하세요.');
+  if(input.expectedSha256&&sha256(data)!==input.expectedSha256.toLowerCase())throw new HttpError(400,'원본 SHA-256 불일치로 저장하지 않았습니다.');
+  return {name,type,data};
+}
+async function boundedOriginal(response:globalThis.Response,size:number){
+  if(!response.body||!Number.isSafeInteger(size)||size<1||size>binaryLimit)throw uncertain();
+  const parts:Uint8Array[]=[];
+  let length=0;
+  const reader=response.body.getReader();
+  try{
+    for(;;){
+      const part=await reader.read();
+      if(part.done)break;
+      length+=part.value.length;
+      if(length>size)throw uncertain();
+      parts.push(part.value);
+    }
+  }finally{await reader.cancel().catch(()=>{});}
+  if(length!==size)throw uncertain();
+  return Buffer.concat(parts,length);
+}
+export const appFiles=new WeakMap<Settings,(owner:string,hash:string,input:AppFileRequest)=>Promise<Record<string,unknown>>>();
+const folderType='application/vnd.google-apps.folder';
+async function appCall(settings:Settings,access:string,path:string,body?:BodyInit){
+  const response=await (settings.personalDriveFetch??fetch)('https://www.googleapis.com/'+path,{
+    headers:{Authorization:'Bearer '+access,...(typeof body==='string'?{'Content-Type':'application/json'}:{})},
+    method:body?'POST':'GET',body,redirect:'error',signal:AbortSignal.timeout(15000)
+  });
+  if(!response.ok)throw new HttpError(409,'Google Drive 요청을 확인하세요. 저장 요청은 재시도 전에 목록을 확인하세요.');
+  return response;
+}
 export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Request) => string) {
   const { db, origin } = settings;
   const svn=googleSvn(settings);
@@ -192,7 +253,8 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         if(!locked||locked.provider!==entry.provider)throw new HttpError(404,'개인 드라이브 연결을 찾을 수 없습니다.');
         const current=accessToken(locked);
         if (!expiresSoon(current.expiresAt)) return current;
-        const fresh=entry.provider==='google'?await google.refresh(current.refresh,current.scope===writeScope?writeScope:undefined):await graph.refresh(current.refresh,hasWriteScope(current));
+        const fresh=entry.provider==='google'?await google.refresh(current.refresh,current.scope):await graph.refresh(current.refresh,hasWriteScope(current));
+        if(current.scope===appScope)Object.assign(fresh,{appRoot:googleToken.parse(current).appRoot});
         if(entry.provider==='onedrive'&&hasWriteScope(current)!==hasWriteScope(fresh))throw new HttpError(403,'기존 OneDrive 권한을 확인하세요.');
         const expiry='refreshExpiresAt' in fresh&&typeof fresh.refreshExpiresAt==='number'?new Date(fresh.refreshExpiresAt):null;
         await tx.query('UPDATE personal_drive_connection SET sealed_token=$2,credential_expires_at=coalesce($3,credential_expires_at),reauth_required=false WHERE id=$1',[locked.id,sealSecret(env,tokenContext(locked),JSON.stringify(fresh)),expiry]);
@@ -298,7 +360,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     try {
       const target=pending.upgrade_drive;
       const renew=pending.renewal_drive;
-      const token = provider==='google'?await google.exchange(code.data,pending.verifier,!!target||pending.request_write):await graph.exchange(code.data,pending.verifier,pending.request_write);
+      const token = provider==='google'?await google.exchange(code.data,pending.verifier,state.data.startsWith('app031_')?'app':!!target||pending.request_write):await graph.exchange(code.data,pending.verifier,pending.request_write);
       if(provider==='onedrive'&&hasWriteScope(token)!==pending.request_write)return back('failed');
       const identity=await providerIdentity(provider,token.access);
       const expiry='refreshExpiresAt' in token&&typeof token.refreshExpiresAt==='number'?new Date(token.refreshExpiresAt):null;
@@ -319,6 +381,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         if (!current.rowCount) throw new HttpError(403, '연결을 다시 시작하세요.');
         if(renew){
           const locked=await connection({id:pending.account_id},renew,tx,provider);
+          if(token.scope===appScope)Object.assign(token,{appRoot:googleToken.parse(accessToken(locked)).appRoot});
           if(locked.credential_revision!==pending.renewal_revision)throw new HttpError(409,'연결 설정이 변경되었습니다. 다시 열어 주세요.');
           if(locked.provider_identity_hash&&locked.provider_identity_hash!==identity)throw new HttpError(403,'기존과 같은 개인 계정으로 인증하세요.');
           // Legacy connections did not record the provider identity. A successful proof of every previously linked folder inside the new personal drive is required.
@@ -340,11 +403,17 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
           [entry.account_id],
         );
         if (row.count >= connectionLimit) throw new HttpError(409, '연결 가능한 저장소 수를 초과했습니다.');
+        if(token.scope===appScope){
+          const result=await appCall(settings,token.access,'drive/v3/files?fields=id',JSON.stringify({name:'Cibo Drive · ChatGPT',mimeType:folderType,appProperties:{cibo:entry.id}}));
+          Object.assign(token,{appRoot:googleId((await result.json()).id)});
+        }
         await tx.query(
           "INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,provider_identity_hash,credential_expires_at,auth_checked_at) VALUES($1,$2,$4,$3,$5,$6,now())",
           [entry.id, entry.account_id, sealSecret(env, tokenContext(entry), JSON.stringify(token)),provider,identity,expiry],
         );
+        if(token.scope===appScope)await tx.query("UPDATE personal_drive_connection SET root_id=$2,root_name='Cibo Drive · ChatGPT' WHERE id=$1",[entry.id,googleToken.parse(token).appRoot]);
       });
+      if(token.scope===appScope&&!renew)return res.redirect(303,origin+'/?personalDrive=connected&driveProvider=google&appFiles=1');
       return back(renew?'renewed':target?'connected-write':'connected');
     } catch {
       return back('failed');
@@ -358,12 +427,289 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     next();
   });
 
+  router.post('/copy-access',async(req,res)=>{
+    const u=actor(res);
+    if(!u.space_id||u.status!=='active')copy.deny();
+    const p=copy.endpoint.parse(req.body);
+    if(p.provider==='mybox')copy.deny();
+    const root=selectedRoot(await connection(u,p.drive,undefined,p.provider),p.root);
+    const owner={id:u.id,space_id:u.space_id};
+    res.json(req.body.enable===undefined?{active:copy.active(owner,p)}:copy.grant(owner,p,root.name,z.boolean().parse(req.body.enable)));
+  });
+  copy.registerCopy(settings,async(u,p,item)=>{
+    if(p.provider==='mybox')copy.deny();
+    const provider=p.provider;
+    const current=async()=>{
+      const entry=await connection(u,p.drive,undefined,provider);
+      selectedRoot(entry,p.root);
+      return entry;
+    };
+    const entry=await current(),token=await validDriveToken(entry);
+    const recheck=async()=>{if((await current()).provider_identity_hash!==entry.provider_identity_hash)copy.stale()};
+    const signal=AbortSignal.timeout(60000);
+    const access=token.access;
+    if(provider==='google'){
+      const browser=google.browser(access,signal),store=googleSyncStore(access,signal,settings.personalDriveFetch);
+      const id=googleId(item);
+      return {
+        async mkdir(name,check){
+          if(token.scope!==writeScope)copy.deny();
+          await browser.requireWritableFolder(p.root,id);
+          if(await store.find(id,name))copy.stale();
+          await recheck();await check();return (await store.create(id,name)).id;
+        },
+        async list(folder,cursor){
+          const page=await browser.folder(p.root,googleId(folder),false,cursor);
+          await recheck();
+          return {entries:page.entries,cursor:page.cursor};
+        },
+        async read(){
+          const meta=await browser.copySource(p.root,id);
+          copy.size(meta.size);
+          const data=await store.readForCommit(id);
+          const after=await browser.copySource(p.root,id);
+          await recheck();
+          if(after.version!==meta.version||data.length!==meta.size)copy.stale();
+          return {data,name:meta.name};
+        },
+        async save(name,data,check,replace,overwrite){
+          if(token.scope!==writeScope)copy.deny();
+          await browser.requireWritableFolder(p.root,id);
+          const prior=await store.find(id,name);
+          if(prior){
+            const file=await store.get(prior);
+            if(file.name!==name||file.parents?.[0]!==id||!file.capabilities?.canEdit||file.mimeType.startsWith('application/vnd.google-apps.'))copy.deny();
+            if(!replace(file.id,file.version))return null;
+            await browser.requireWritableFolder(p.root,id);await recheck();await check();
+            return store.update(file,{bytes:data,mime:file.mimeType});
+          }
+          if(overwrite)copy.stale();
+          await browser.requireWritableFolder(p.root,id);await recheck();await check();
+          return store.create(id,name,data);
+        }
+      };
+    }
+    const id=itemId(item),verify=()=>scope(access,signal)(p.root,id);
+    return {
+      async mkdir(name,check){
+        if(!hasWriteScope(token)||!(await verify()).folder)copy.deny();
+        await recheck();await check();return (await graph.createFolder(access,id,name,signal)).id;
+      },
+      async list(folder,cursor){
+        if(!(await verify()).folder)copy.deny();
+        const page=await graph.list(access,id,cursor,signal);
+        await verify();await recheck();
+        return {entries:page.entries.filter(f=>usable(f)&&f.parentId===id).map(publicItem),cursor:page.cursor};
+      },
+      async read(){
+        const f=await verify();
+        if(!f.file||!f.version)copy.deny();
+        copy.size(f.size);
+        const response=await graph.content(access,id,signal);
+        const reader=response.body!.getReader(),chunks:Uint8Array[]=[];
+        let length=0;
+        try{
+          for(;;){const part=await reader.read();if(part.done)break;
+            length+=part.value.length;copy.size(length);chunks.push(part.value)}
+        }finally{await reader.cancel().catch(()=>{})}
+        if((await verify()).version!==f.version||length!==f.size)copy.stale();
+        await recheck();return {data:Buffer.concat(chunks),name:f.name};
+      },
+      async save(name,data,check,replace,overwrite){
+        if(!hasWriteScope(token)||!(await verify()).folder)copy.deny();
+        let cursor:string|undefined;
+        do{
+          const page=await graph.list(access,id,cursor,signal);
+          const found=page.entries.find(f=>f.name===name);
+          if(found){
+            if(!found.file||!found.version||!usable(found)||found.parentId!==id)copy.deny();
+            if(!replace(found.id,found.version))return null;
+            const live=await scope(access,signal)(p.root,found.id);
+            if(live.parentId!==id||live.version!==found.version)copy.stale();
+            await recheck();await check();
+            return graph.replaceContent(access,found.id,found.version,data,signal);
+          }
+          cursor=page.cursor??undefined;
+        }while(cursor);
+        if(overwrite)copy.stale();
+        await verify();await recheck();await check();
+        return graph.upload(access,id,name,data,signal);
+      }
+    };
+  });
   const box=mybox(settings);
   router.use('/mybox',box.router);
   const connections = async (user: Actor, tx?: PoolClient) => (await (tx ?? db).query<Connection>(
     `SELECT ${connectionFields} FROM personal_drive_connection p JOIN user_acnt a ON a.acnt_idntfr=p.account_id WHERE p.account_id=$1 AND a.acnt_stts_cd=$2 AND p.provider<>'mybox' ORDER BY p.created_at,p.id`,
     [user.id, 'active'],
   )).rows;
+  const processFile=async(owner:string,hash:string,input:AppFileRequest):Promise<Record<string,unknown>>=>{
+    if((input.name!==undefined||input.attachment)&&(!input.drive||!input.name||(!input.attachment&&!input.text)))copy.deny();
+    const check=async(tx?:PoolClient)=>{
+      const {rows:[token]}=await (tx??db).query("SELECT t.service_scopes FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr) WHERE t.tkn_sha256=$1 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr IS NULL AND t.oauth_clnt_id='cibo-chatgpt' AND t.pkce_challenge IS NULL AND t.expry_dt>now() AND a.acnt_stts_cd='active'",[hash,owner]);
+      if(!token?.service_scopes?.includes('storage:read')||(input.name&&!token.service_scopes.includes('storage:write')))copy.deny();
+    };
+    await check();
+    const entries=await connections({id:owner,status:'active',space_id:null});
+    const drives=entries.filter(e=>e.provider==='google'&&e.root_id&& !e.reauth_required && accessToken(e).scope===appScope);
+    const personal={id:owner,space_id:null};
+    if(!input.drive){
+      const folders=[...drives.map(e=>({provider:'google',drive:e.id,name:e.root_name})),
+        ...(await box.list(personal)).map(({labels,...folder})=>({provider:'mybox',...folder}))];
+      return {folders,next:folders.length?'Use drive and, only for MYBOX, root.':'Connect a Google app folder or grant personal MYBOX access.'};
+    }
+    if(input.root){
+      const {drive,root}=input;
+      const grant=(await box.list(personal)).find(g=>g.drive===drive&&g.root===root);
+      if(!grant)throw new HttpError(403,'MYBOX 개인 폴더 조회를 허용하세요.');
+      const page=(cursor?:string)=>box.browse(personal,{drive,root,cursor});
+      const find=async(name:string)=>{
+        let cursor:string|undefined;
+        for(let i=0;i<10;i++){
+          const result=await page(cursor);
+          const match=result.entries.find(e=>e.name.normalize('NFC')===name.normalize('NFC'));
+          if(match||!result.cursor)return match;
+          cursor=result.cursor;
+        }
+        throw new HttpError(409,'항목이 많습니다. 더 작은 시험 폴더를 선택하세요.');
+      };
+      const read=async(item:string,expected?:string)=>{
+        await check();
+        const ticket=await box.pin(personal,{drive,root,item});
+        const {data,file}=await box.bytes(personal,drive,root,item,true,ticket);
+        await check();
+        if(data.length>binaryLimit)throw new HttpError(413,'8 MiB 이하의 파일만 검증할 수 있습니다.');
+        return digestResult(item,file.name,data,expected);
+      };
+      if(input.name){
+        if(!grant.create||!grant.readOriginal)throw new HttpError(403,'MYBOX 원본 읽기와 새 파일 생성을 모두 허용하세요.');
+        const name=nameOf(input.name);
+        const ticket=await box.pin(personal,{drive,root,parent:root,name});
+        if(await find(name))throw duplicateFile();
+        const {data}=await receiveAttachment(settings,input);
+        await check();
+        await box.create(personal,drive,root,root,name,data,check,ticket.version);
+        const sourceSha256=sha256(data);
+        try{
+          const item=await find(name);
+          if(item&&!item.folder)return {created:true,sourceSha256,...await read(item.id,sourceSha256)};
+        }catch{ /* The write already succeeded. Never repeat it. */ }
+        return {created:true,name,sourceSha256,verified:false,next:'List and verify by ID. Do not create again.'};
+      }
+      if(input.file)return read(input.file,input.expectedSha256);
+      const result=await page();
+      await check();
+      return {files:result.entries.filter(e=>!e.folder).map(({id,name,size})=>({id,name,size})),more:!!result.cursor};
+    }
+    const entry=drives.find(e=>e.id===input.drive);
+    if(!entry)throw new HttpError(403,'전용 폴더를 연결하세요.');
+    const t=googleToken.parse(await validDriveToken(entry));
+    const root=googleId(entry.root_id);
+    if(t.scope!==appScope||t.appRoot!==root)copy.deny();
+    const verify=async(tx?:PoolClient)=>{
+      await check(tx);
+      const live=await connection({id:owner},entry.id,tx,'google');
+      if(live.root_id!==root||live.credential_revision!==entry.credential_revision||live.reauth_required)copy.deny();
+    };
+    const call=(path:string,body?:BodyInit)=>appCall(settings,t.access,path,body);
+    const base='drive/v3/files/';
+    const meta=await (await call(base+root+'?fields=trashed,mimeType,appProperties')).json();
+    if(meta.trashed!==false||meta.mimeType!==folderType||meta.appProperties?.cibo!==entry.id)copy.deny();
+    const inFolder="'"+root+"' in parents and trashed=false";
+    const requireUnusedName=async(name:string)=>{
+      // Search the whole folder, including files outside the first listing page.
+      const variants=new Set([name,name.normalize('NFC'),name.normalize('NFD')]);
+      const names=[...variants].map(n=>"name='"+n.replaceAll("'","\\'")+"'").join(' or ');
+      const params=new URLSearchParams({
+        q:inFolder+' and ('+names+')',fields:'files(id),nextPageToken,incompleteSearch',pageSize:'1',
+      });
+      const existing=await (await call('drive/v3/files?'+params)).json().catch(()=>null);
+      if(!Array.isArray(existing?.files)||existing.incompleteSearch||(existing.nextPageToken && !existing.files.length))
+        throw new HttpError(409,'같은 이름의 파일이 있는지 확인하지 못해 저장하지 않았습니다.');
+      if(existing.files.length)throw duplicateFile();
+    };
+    if(input.attachment){
+      const {data,type,name}=await receiveAttachment(settings,input);
+      await requireUnusedName(name);
+      await verify();
+      const start=await call('upload/drive/v3/files?uploadType=resumable&fields=id,name,size,sha256Checksum',
+        JSON.stringify({name,parents:[root],mimeType:type,appProperties:{cibo:entry.id}}));
+      const location=new URL(start.headers.get('location')??'about:blank');
+      if(location.origin!=='https://www.googleapis.com'||location.username||location.password||
+         location.pathname!=='/upload/drive/v3/files'||!location.searchParams.has('upload_id'))throw uncertain();
+      await verify();
+      const uploaded=await (settings.personalDriveFetch??fetch)(location,{
+        method:'PUT',body:new Uint8Array(data),headers:{'Content-Type':type,Authorization:'Bearer '+t.access},
+        redirect:'error',signal:AbortSignal.timeout(45000)
+      }).catch(()=>{throw uncertain();});
+      if(!uploaded.ok)throw uncertain();
+      const saved=await uploaded.json().catch(()=>{throw uncertain();});
+      const id=googleId(saved.id);
+      const sourceSha256=sha256(data);
+      await verify();
+      return {created:true,id,name,size:data.length,sourceSha256,sha256:saved.sha256Checksum,
+        verified:saved.name===name&&Number(saved.size)===data.length&&saved.sha256Checksum===sourceSha256};
+    }
+    if(input.name){
+      const name=nameOf(input.name).normalize('NFC');
+      const text=input.text!;
+      // Drive allows duplicate names. Serialize the check and create across API workers.
+      return transaction(db,async tx=>{
+        const {rows:[lock]}=await tx.query(
+          'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 857130)) AS acquired',
+          [JSON.stringify([root,name])],
+        );
+        if(!lock?.acquired)throw new HttpError(409,'같은 이름의 파일을 저장 중입니다. 목록에서 결과를 확인하세요.');
+        await requireUnusedName(name);
+        await verify(tx);
+        const form=new FormData();
+        form.append('metadata',new Blob([JSON.stringify({name,parents:[root],mimeType:'text/plain',appProperties:{cibo:entry.id}})],{type:'application/json'}));
+        form.append('file',new Blob([text],{type:'text/plain'}),name);
+        const encoded=new Response(form);
+        const type=encoded.headers.get('content-type')!.replace('multipart/form-data','multipart/related');
+        const result=await call('upload/drive/v3/files?uploadType=multipart&fields=id,name,size,sha256Checksum',new Blob([await encoded.arrayBuffer()],{type})).catch(()=>{throw uncertain();});
+        const saved=await result.json().catch(()=>null);
+        if(!saved?.id)throw uncertain();
+        return {id:googleId(saved.id),name:saved.name,verified:saved.name===name&&Number(saved.size)===Buffer.byteLength(text)&&saved.sha256Checksum===sha256(text)};
+      });
+    }
+    if(input.file){
+      const path=base+googleId(input.file);
+      const file=await (await call(path+'?fields=name,size,parents,mimeType,trashed,appProperties,sha256Checksum')).json();
+      if(file.trashed!==false||!file.parents?.includes(root)||file.appProperties?.cibo!==entry.id||!(Number(file.size)<=binaryLimit))copy.deny();
+      if(file.mimeType==='text/plain'&&Number(file.size)<=65536){
+        const content=await (await call(path+'?alt=media')).text();
+        await verify();
+        if(sha256(content)!==file.sha256Checksum)copy.stale();
+        return {name:file.name,content};
+      }
+      const bytes=await boundedOriginal(await call(path+'?alt=media'),Number(file.size));
+      await verify();
+      if(sha256(bytes)!==file.sha256Checksum)copy.stale();
+      return digestResult(input.file,file.name,bytes,input.expectedSha256);
+    }
+    const q=inFolder+" and appProperties has { key='cibo' and value='"+entry.id+"' }";
+    const page=await (await call('drive/v3/files?'+new URLSearchParams({q,fields:'files(id,name,size)',orderBy:'createdTime desc',pageSize:'50'}))).json();
+    await verify();
+    return {files:page.files};
+  };
+  // Limit concurrent binary transfers on the single small API instance.
+  let transferring=false;
+  appFiles.set(settings,async(owner,hash,input)=>{
+    if(!input.attachment&&!input.file)return processFile(owner,hash,input);
+    if(transferring)throw new HttpError(429,'파일 전송 중입니다. 한 번에 한 파일씩 처리하세요.');
+    transferring=true;
+    const provider=input.root?'mybox':'google';
+    const action=input.attachment?'save':'read';
+    try{
+      const result=await processFile(owner,hash,input);
+      console.info('personal_file',provider,action,result.verified??'checked');
+      return result;
+    }catch(error){
+      console.warn('personal_file',provider,action,error instanceof HttpError?error.status:'failed');
+      throw error;
+    }finally{transferring=false;}
+  });
   router.get('/', async (_req, res) => {
     const user=actor(res);
     const boxes=box.enabled?(await db.query("SELECT * FROM personal_drive_connection WHERE account_id=$1 AND provider='mybox' ORDER BY created_at,id",[user.id])).rows.map(row=>box.present(row,user)):[];
@@ -429,7 +775,8 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     }
     if (!renew&&!upgrade&&(await connections(user)).length >= connectionLimit)
       throw new HttpError(409, '개인 드라이브 연결은 최대 8개까지 추가할 수 있습니다.');
-    const state = nonce(), verifier = nonce();
+    const appMode=provider==='google'&&!upgrade&&(prior?accessToken(prior).scope===appScope:req.body.appFiles===true);
+    const state = (appMode?'app031_':'regular')+nonce().slice(7), verifier = nonce();
     await transaction(db, async (tx) => {
       await tx.query('DELETE FROM personal_drive_oauth WHERE expires_at<=now() OR session_hash=$1', [sessionDigest(req)]);
       await tx.query(
@@ -439,7 +786,7 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     });
     res.cookie(stateCookie, state, { ...cookieOptions, maxAge: 600000 });
     const challenge=createHash('sha256').update(verifier).digest('base64url');
-    res.json({ url: provider==='google'?google.authorize(state,challenge,requestWrite):graph.authorize(state,challenge,requestWrite) });
+    res.json({ url: provider==='google'?google.authorize(state,challenge,appMode?'app':requestWrite):graph.authorize(state,challenge,requestWrite) });
   });
 
   // Validate the provider target before acquiring the account lock. Never
@@ -497,10 +844,12 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
     (req,res)=>createGoogleItem(req,res,true));
   async function changeGoogleFile(req:Request,res:Response,trash:boolean){
     const {entry,browser,token,recheck}=await googleSession(req,res);
-    if(token.scope!==writeScope)throw new HttpError(403,'Google Drive 쓰기 권한이 필요합니다.');
+    if(token.scope!==writeScope&&token.scope!==appScope)throw new HttpError(403,'Google Drive 쓰기 권한이 필요합니다.');
     const root=selectedRoot(entry,req.query.root).id;
     const id=googleId(req.query.item);
     const target=await browser.requireFileChange(root,id,trash);
+    if(token.scope===appScope&&(root!==googleToken.parse(token).appRoot||target.parent!==root||
+       target.appOwner!==entry.id||target.rootOwner!==entry.id))copy.deny();
     const store=googleSyncStore(token.access,AbortSignal.timeout(20000),settings.personalDriveFetch);
     const file=await store.get(id);
     if(req.get('If-Match')!=='"'+target.version+'"' || file.version!==target.version ||
@@ -565,9 +914,13 @@ export function personalDriveRoutes(settings: Settings, sessionDigest: (req: Req
         [entry.id,entry.account_id,root,folderIds]);
       for(const row of rows)linked.add(row.folder_id);
     }
-    const entries=result.entries.map(item=>item.folder&&linked.has(item.id)?{...item,svnLinked:true}:item);
+    const appFileEdit=!selecting&&token.scope===appScope&&root===googleToken.parse(token).appRoot&&folder===root;
+    const entries=result.entries.map(({appOwner,...item})=>{
+      if(token.scope===appScope&&(!appFileEdit||appOwner!==entry.id))return {...item,canRename:false,canTrash:false};
+      return item.folder&&linked.has(item.id)?{...item,svnLinked:true}:item;
+    });
     if(!selecting)await attachLabelIds(db,actor(res).space_id,entries.filter(i=>i.available!==false),entry.id);
-    return {...result,entries,selecting,svnBlocked,syncWritable:token.scope===writeScope,parentId:result.trail.at(-2)?.id??null,svn:binding?{...binding,task:tasks.get(taskScope(req,entry,root,binding.id)),folderName:result.trail.find(f=>f.id===binding.folderId)?.name}:null};
+    return {...result,entries,selecting,svnBlocked,appFileEdit,syncWritable:token.scope===writeScope,parentId:result.trail.at(-2)?.id??null,svn:binding?{...binding,task:tasks.get(taskScope(req,entry,root,binding.id)),folderName:result.trail.find(f=>f.id===binding.folderId)?.name}:null};
     });
   });
   router.post('/google/:id/svn',async(req,res)=>{

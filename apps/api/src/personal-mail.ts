@@ -506,6 +506,7 @@ export function personalMail(settings: Settings) {
   async function attachment(
     owner: string,
     args: z.infer<typeof mailAttachment>,
+    capture?:(name:string,data:Buffer)=>void,
   ) {
     if (attachmentBusy)
       throw new HttpError(
@@ -596,13 +597,14 @@ export function personalMail(settings: Settings) {
             messageRef(check.envelope) !== messageRef(row.envelope)
           )
             throw new HttpError(409, '메일이 변경됐습니다. 다시 검색하세요.');
+          if(capture)capture(file.name,bytes);
           return {
             ...file,
             attachmentId: args.attachmentId,
             uid: args.uid,
             folder: args.folder,
             bytes: bytes.length,
-            ...(await attachmentContent(
+            ...(capture?{}:await attachmentContent(
               file.name,
               file.type,
               bytes,
@@ -666,7 +668,7 @@ export function personalMail(settings: Settings) {
   router.get('/chat-send-connections', async (_req, res) => {
     const {rows} = await db.query(
       `SELECT tkn_idntfr AS id,tkn_nm AS name,reg_dt AS issued_at,
-         (doc_space_idntfr IS NULL OR doc_space_idntfr IS DISTINCT FROM $2) AS "companyOnly"
+         ((doc_space_idntfr IS NULL OR doc_space_idntfr IS DISTINCT FROM $2) AND NOT personal_naver_yn) AS "companyOnly"
        FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND (doc_space_idntfr=$2 OR personal_mail_yn)
        AND (service_scopes IS NULL OR 'mail:send'=ANY(service_scopes)) AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND oauth_rsrc_url=$3
        AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now()
@@ -684,7 +686,7 @@ export function personalMail(settings: Settings) {
        WHERE id=$1 AND account_id=$2
        AND ($3::uuid IS NULL OR (mcp_enabled AND send_enabled AND EXISTS (
          SELECT 1 FROM mcp_acs_tkn WHERE tkn_idntfr=$3 AND acnt_idntfr=$2
-         AND (doc_space_idntfr=$4 OR (personal_mail_yn AND personal_mail_connection.provider='bizbee')) AND (service_scopes IS NULL OR 'mail:send'=ANY(service_scopes)) AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex')
+         AND (doc_space_idntfr=$4 OR (personal_mail_yn AND (personal_mail_connection.provider='bizbee' OR (personal_naver_yn AND doc_space_idntfr IS NULL)))) AND (service_scopes IS NULL OR 'mail:send'=ANY(service_scopes)) AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex')
          AND oauth_rsrc_url=$5 AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now()
        ))) RETURNING ` + publicFields,
       [id, owner(res), tokenId, res.locals.user.space_id, new URL('/api/mcp',settings.origin).href],

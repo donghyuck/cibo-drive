@@ -46,6 +46,21 @@ npm run infra:check
 npm run typecheck && npm test && npm run build
 ```
 
+### 출시 전 자동 검증
+
+Node 24, Chrome, Subversion(저장소 생성 도구와 svnmucc 포함), Docker Compose를 준비합니다. 위 설치 단계에 이어 OCI 백업 테스트 의존성을 설치하고 로컬 시험용 PostgreSQL과 S3에만 연결합니다. 운영용 환경 변수나 실사용 계정을 사용하지 마세요.
+
+```sh
+npm ci --prefix scripts/recovery/oci
+npm run test:all
+```
+
+- `npm test`는 API 단위 테스트와 한국어·영어 OAuth 화면 렌더링 테스트를 실행합니다. 파일명에 `.integration`, `.acceptance`, `.fixture`가 붙은 API 파일은 별도로 분류합니다.
+- `npm run test:checks`는 타입, 단위 테스트, 문서 추출, 백업·복구, 배포 메모리 보호, 정적 빌드, 플러그인 ZIP, OAuth, 격리된 리뷰어 시나리오, Chrome 화면을 확인합니다. 실제 SMTP 자체 시험은 비활성화합니다.
+- `npm run test:integration`은 정적 빌드 후 로컬 DB·S3를 사용해 통합·인수 시험을 한 파일씩 실행합니다. `npm run test:all`은 위 두 단계를 순서대로 실행합니다.
+- 웹 전환과 롤백 시험에는 현재 빌드와 다른 이전 Docker 웹 이미지가 필요합니다. 해당 이미지가 준비된 환경에서는 `CIBO_TEST_WEB_IMAGE=이전이미지명 npm run test:web-release`를 추가로 실행합니다.
+- 개인 Google Drive의 TXT 생성은 같은 폴더·파일명에 대한 동시 요청, 기존 이름, 불완전한 조회를 거부합니다. 저장 응답이 끊기면 다시 생성하지 말고 해당 폴더를 먼저 확인하세요.
+
 ### 팀 문서 공간 실행
 위 Docker 서비스를 시작한 뒤 루트 `.env`에 다음 값을 설정하고 `npm run dev`를 실행합니다. API는 시작할 때 PostgreSQL 스키마와 기본 문서 공간을 초기화합니다. Docker 계정과 포트는 로컬 개발용입니다.
 

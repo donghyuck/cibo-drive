@@ -1,4 +1,5 @@
 'use client';
+import {createPortal} from 'react-dom';
 import {usePage,DetailNavigation,DetailSurface} from './list-controls';
 import {SearchInput,IconButton,Dropdown, Button} from './ui-controls';
 import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, LanguageSelector, LanguageSettings, useDriveLocale } from './drive-language';
@@ -10,7 +11,7 @@ import {MailApprovalLink} from './mail-approval';
 import {GoogleApprovalLink} from './google-commit-approval';
 import {ReviewLink} from './ai-history';
 import { SettingSwitch } from './setting-switch';
-import { MemberAutoApprovalSettings,type AutoApprovalDraft } from './member-auto-approval';
+import { TeamInvites } from './member-auto-approval';
 import { DrivePermissionTable,type DrivePermission } from './member-permissions';
 import { LoadingImage } from './loading-image';
 import { OperationNoticeContext, OperationToast, type OperationNotice } from './operation-toast';
@@ -28,7 +29,8 @@ import { UploadSettings } from './upload-settings';
 import { BackupSettings } from './backup-settings';
 import { IndexOperations, ModelUsage } from './index-operations';
 import { McpConnections } from './mcp-connections';
-import { ApprovalNotice, GettingStarted,onboardingKey } from './first-use';
+import {HomeServices} from './home-services';
+import { ApprovalNotice, onboardingKey } from './first-use';
 import { Sidebar, type WorkspaceView } from './sidebar';
 import { WorkspaceSettings, type SettingsPanel } from './workspace-settings';
 import { FileBrowser, type Folder, type FolderPath } from './file-browser';
@@ -63,6 +65,7 @@ type Account = {
   onboarding_pending?:boolean;
   space_id: number | null;
   master?: boolean;
+  withdrawUntil?:string|null;
   purge?: boolean;
   rootAclEnabled?: boolean;
   drivePermissions?: DrivePermission[];
@@ -87,6 +90,44 @@ declare global {
 
 const accountRoles = { viewer: '조회자', editor: '편집자', admin: '관리자' };
 const accountStatuses = { pending: '승인 대기', active: '활성', suspended: '정지' };
+
+function CloseAccount({account,admin=false,before}:{account:Account;admin?:boolean;before?:()=>void}){
+  const {label}=useDriveLocale();
+  const modal=useRef<HTMLDialogElement>(null);
+  const [email,setEmail]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const title=admin?label('계정 즉시 삭제','Delete account now'):label('회원 탈퇴','Close account');
+  const protectedAccount=account.master||(account.service_role??account.role)==='admin'||account.teamRole==='admin';
+  if(designPreview||protectedAccount)return null;
+  return <>
+    <button type="button" style={{color:'var(--danger, #d74646)'}} onClick={()=>{before?.();setEmail('');setError('');modal.current?.showModal()}}>{title}</button>
+    {typeof document!=='undefined'&&createPortal(<dialog ref={modal} className="ux-dialog operation-editor" aria-label={title} onCancel={e=>{if(busy)e.preventDefault()}}>
+      <form style={{display:'grid',gap:16,padding:22,maxWidth:'min(440px,80vw)',whiteSpace:'normal',textAlign:'left'}} onSubmit={async e=>{
+        e.preventDefault();
+        if(busy||email!==account.email)return;
+        setBusy(true);
+        try{
+          await post(admin?'admin/accounts/'+account.id+'/delete':'me/withdraw',{email,id:account.id,action:admin?'delete':'withdraw'});
+          window.location.replace('/');
+        }catch(err){setError((err as Error).message);setBusy(false)}
+      }}>
+        <h2>{title}</h2>
+        <strong style={{overflowWrap:'anywhere'}}>{account.email}</strong>
+        <p>{admin?label('개인 설정과 연결 정보가 즉시 삭제됩니다. 30일 복구 기간이 적용되지 않으며 되돌릴 수 없습니다.','Personal settings and connections are permanently removed now. There is no recovery period.'):label('30일 안에 같은 Google 계정으로 로그인하면 개인 설정과 연결 정보를 복구할 수 있습니다. 이후에는 영구 삭제됩니다.','Sign in with the same Google account within 30 days to restore personal settings and connections. They are permanently removed after that.')}</p>
+        <p>{label('모든 세션과 AI 접근 권한이 종료됩니다. 팀에 다시 참여하려면 초대가 필요합니다. 외부 원본 파일과 팀 자료·작업 이력은 유지됩니다.','Sessions and AI access end. A new invitation is required to rejoin a team. External files, team data and work history remain.')}</p>
+        <label>{label('확인을 위해 위 이메일을 입력하세요.','Type the email above to confirm.')}
+          <input type="email" required autoComplete="off" value={email} onChange={e=>setEmail(e.target.value)} style={{width:'100%',marginTop:8,padding:10}}/>
+        </label>
+        {error&&<p role="alert">{error}</p>}
+        <footer style={{display:'flex',justifyContent:'flex-end',gap:12}}>
+          <button type="button" disabled={busy} onClick={()=>modal.current?.close()}>{label('취소','Cancel')}</button>
+          <button type="submit" className="primary" disabled={busy||email!==account.email}>{title}</button>
+        </footer>
+      </form>
+    </dialog>,document.body)}
+  </>;
+}
 
 function AccountForm({
   account, checked, toggle, inspect, current,
@@ -134,17 +175,18 @@ function AccountForm({
         <span aria-hidden="true">{account.email.slice(0,1).toUpperCase()}</span>{account.email}
       </button></th>
       <td>{account.space_id?localize(accountRoles[account.teamRole??account.role]):account.status==='active'?label('개인 사용자','Personal user'):localizedUi("ui.unapproved")}{account.role==='admin'&&<small className="account-role-detail"><LocalizedUiText id="ui.service-operator"/></small>}{account.rootAclEnabled&&<small className="account-role-detail"><LocalizedUiText id="ui.drive-specific-permissions-applied"/></small>}</td>
-      <td><span className="account-status" data-status={account.status}>{localize(accountStatuses[account.status])}</span></td>
+      <td><span className="account-status" data-status={account.status}>{account.withdrawUntil?label('탈퇴 처리 중','Closing')+' · '+new Date(account.withdrawUntil).toLocaleDateString():localize(accountStatuses[account.status])}</span></td>
       <td>{account.space_id ? <><LocalizedUiText id="ui.allowed"/><small className="account-role-detail">{(account.drivePermissions?.filter(root=>root.read).length??0)+localizedUi("ui.drives-accessible")}</small></> : localizedUi("ui.not-allowed")}</td>
       <td>
         <div className="member-actions">
-          {account.status==='pending'
+          {account.withdrawUntil?null:account.status==='pending'
             ? <Button className="primary" aria-label={account.email+localizedUi("ui.edit-permissions")} onClick={editAccount}><LocalizedUiText id="ui.review-approval"/></Button>
             : <EditButton label={account.email+localizedUi("ui.edit-permissions")} onClick={editAccount}/>}
           <IconButton label={account.email+' '+label('더보기','More')} ref={menu.trigger} aria-expanded={menu.open} popoverTarget={menu.id}><Ellipsis/></IconButton>
           <div id={menu.id} ref={menu.panel} popover="auto" className="choice-menu member-menu" onToggle={e=>menu.setOpen(e.newState==='open')}>
             <button type="button" onClick={()=>{menu.close();inspect()}}>{label('멤버 정보','Member details')}</button>
-            <button type="button" onClick={editAccount}>{label('권한 설정','Permissions')}</button>
+            {!account.withdrawUntil&&<button type="button" onClick={editAccount}>{label('권한 설정','Permissions')}</button>}
+            <CloseAccount account={account} admin before={()=>menu.close()}/>
           </div>
         </div>
         <dialog className="ux-dialog operation-editor member-editor" ref={dialog} aria-labelledby={titleId}
@@ -199,10 +241,10 @@ function AccountForm({
       </label>
       <TeamRoleHelp id={titleId+'-team'} role={a.teamRole??a.role} access={!!a.space_id}/>
       <SettingSwitch label={localizedUi("ui.team-workspace-access")} description={localizedUi("ui.approve-use-of-the-workspace-select")}
-          checked={!!a.space_id}
+          disabled={!account.space_id} checked={!!a.space_id}
           onChange={(e) => set({ ...a, space_id: e.target.checked ? 1 : null })}
       />
-      {!!a.drivePermissions?.length && <section className="account-drive-permissions">
+      {!!account.space_id && !!a.drivePermissions?.length && <section className="account-drive-permissions">
         <h4><LocalizedUiText id="ui.access-and-permissions-by-team-drive"/></h4>
         <p><LocalizedUiText id="ui.allowing-access-enables-browsing-searching-and"/></p>
         <DrivePermissionTable roots={a.drivePermissions} active={!!a.space_id} onChange={setDrivePermission}/>
@@ -215,7 +257,7 @@ function AccountForm({
         <h4><LocalizedUiText id="ui.other-team-workspace-permissions"/></h4>
         {a.otherSpaces.map(space=><div className="member-policy-space" key={space.spaceId}>
           <SettingSwitch label={space.name+localizedUi("ui.workspace-access")} description={localizedUi("ui.configure-membership-and-access-in-this")}
-            checked={space.access} onChange={e=>{const enabled=e.target.checked;updateOtherSpace(space.spaceId,current=>({...current,access:enabled}));}}/>
+            disabled={!account.otherSpaces?.find(s=>s.spaceId===space.spaceId)?.access} checked={space.access} onChange={e=>{const enabled=e.target.checked;updateOtherSpace(space.spaceId,current=>({...current,access:enabled}));}}/>
           {space.access&&<div className="member-policy-details">
             <label>{space.name} <LocalizedUiText id="ui.role"/> <Dropdown className="form-select" aria-label={space.name+localizedUi("ui.role-2")} aria-describedby={titleId+'-extra-'+space.spaceId} value={space.role}
               onChange={e=>{const role=e.target.value as Role;updateOtherSpace(space.spaceId,current=>({...current,role,purge:role==='admin'||(role==='editor'&&current.purge),rootAclEnabled:true,
@@ -247,13 +289,13 @@ export default function Drive() {
   const {t:localizedUi}=useUiLocale();
 
   const [user, setUser] = useState<Account | null>(null);
-  const [personalHome,setPersonalHome]=useState<{ownerId:string; roots:PersonalHomeRoot[]}>();
+  const [personalHome,setPersonalHome]=useState<{ownerId:string; connections:Connection[] | null; roots:PersonalHomeRoot[]}>();
   const personalHomeRoots = personalHome?.ownerId === user?.id ? personalHome?.roots ?? [] : [];
   const [openPersonalRoot,setOpenPersonalRoot]=useState<PersonalHomeRoot>();
   const [previewNotice,setPreviewNotice]=useState<OperationNotice|null>(null);
   const dismissPreviewNotice=useCallback(()=>setPreviewNotice(null),[]);
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const memberApprovalDraft=useRef<AutoApprovalDraft|undefined>(undefined);
+
   const [pendingMemberCount,setPendingMemberCount]=useState(0);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [roots, setRoots] = useState<StorageRoot[]>([]);
@@ -317,6 +359,9 @@ export default function Drive() {
   const locale = useDriveLocale();
   const {label} = locale;
   const [signingIn, setSigningIn] = useState(false);
+  const [restore,setRestore]=useState<{credential:string;id:string;until:string}|null>(null);
+  const [restoring,setRestoring]=useState(false);
+  const [restoreFailed,setRestoreFailed]=useState(false);
   const signInDialog = useRef<HTMLDialogElement>(null);
   const [clientId, setClientId] = useState('');
   const [loginError, setLoginError] = useState(false);
@@ -325,11 +370,11 @@ export default function Drive() {
   const [workspace, setWorkspace] = useState<WorkspaceView>('files');
   const [googleNotice,setGoogleNotice]=useState(false);
   const [connectionNotice, setConnectionNotice] = useState<'connected' | 'connected-write' | 'renewed' | 'denied' | 'failed' | null>(null);
-  const [personalSettings,setPersonalSettings]=useState<{id?:string;category?:import('./plugin-directory').PluginCategory;request:number}>();
-  function browseServices(category:import('./plugin-directory').PluginCategory) {
+  const [personalSettings,setPersonalSettings]=useState<{handoff?:import("./personal-drives").Handoff;id?:string;category?:import('./plugin-directory').PluginCategory;connected?:boolean;request:number}>();
+  function browseServices(category:import('./plugin-directory').PluginCategory,connected=false) {
     setConnectionNotice(null);
     setGoogleNotice(false);
-    setPersonalSettings({category,request:Date.now()});
+    setPersonalSettings({category,connected,request:Date.now()});
     setOpenPersonalRoot(undefined);
     setWorkspace('plugins');
     setSettings(null);
@@ -344,6 +389,9 @@ export default function Drive() {
       history.replaceState(null, '', url);
     }
     const outcome = url.searchParams.get('personalDrive');
+    if(url.searchParams.get('appFiles')==='1'&&outcome==='connected'){
+      setFinishedApp(true);url.searchParams.delete('appFiles');
+    }
     if (outcome === 'connected' || outcome === 'connected-write' || outcome === 'renewed' || outcome === 'denied' || outcome === 'failed') {
       setGoogleNotice(url.searchParams.get('driveProvider')==='google');
       url.searchParams.delete('driveProvider');
@@ -363,7 +411,7 @@ export default function Drive() {
   const personalOwner = user?.id;
   const updatePersonalRoots = useCallback((connections: Connection[]) => {
     if (!personalOwner) return;
-    setPersonalHome({ownerId:personalOwner, roots:connections.flatMap(connection => connection.roots.map(root => ({
+    setPersonalHome({ownerId:personalOwner, connections, roots:connections.flatMap(connection => connection.roots.map(root => ({
       id:connection.id + ':' + root.id, connectionId:connection.id, folderId:root.id, provider:connection.provider, name:(connection.provider==='mybox'?'MYBOX · ':connection.provider==='google'?'Google Drive · ':'OneDrive · ') + root.name,
     })))});
   }, [personalOwner]);
@@ -373,7 +421,7 @@ export default function Drive() {
     const signal = controller.signal;
     void api('personal-drives',{signal}).then((catalog:{connections:Connection[]}) => {
       if (!signal.aborted) updatePersonalRoots(catalog.connections);
-    }).catch(() => { if (!signal.aborted) updatePersonalRoots([]); });
+    }).catch(() => { if (!signal.aborted) setPersonalHome({ownerId:personalOwner,connections:null,roots:[]}); });
     return () => controller.abort();
   }, [personalOwner,user?.status,workspace,updatePersonalRoots]);
   function openHomeLocation(id:string, path?:FolderPath) {
@@ -580,7 +628,14 @@ export default function Drive() {
       client_id: clientId,
       callback: ({ credential }) =>
         void act(async () => {
-          await post('login', { credential });
+          const result=await post('login', { credential });
+          if(result?.restoreId){
+            if(signInDialog.current?.open){
+              setRestoreFailed(false);
+              setRestore({credential,id:result.restoreId,until:result.until});
+            }
+            return;
+          }
           await refresh();
         }),
     });
@@ -595,14 +650,65 @@ export default function Drive() {
     if (user) setSigningIn(false);
   }, [signingIn, user]);
   const consent = !!(sessionChecked && user && user.status!=='pending' && oauthRequest && !readingQuery);
+  const [finishedApp,setFinishedApp]=useState(false);
+  const [openingApp,setOpeningApp]=useState(false);
+  const [appError,setAppError]=useState('');
+  const [linkVersion,setLinkVersion]=useState(0);
+  useEffect(()=>{
+    const changed=()=>{if(location.hash.startsWith('#connect=')){setFinishedApp(false);setPersonalSettings(undefined);setLinkVersion(v=>v+1)}};
+    window.addEventListener('hashchange',changed);
+    return ()=>window.removeEventListener('hashchange',changed);
+  },[]);
+  const pendingLink=useRef('');
+  useEffect(()=>{
+    if(!sessionChecked || user?.status!=='active'||readingQuery||oauthRequest)return;
+    const key=/^#connect=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1];
+    if(!key || pendingLink.current===key)return;
+    pendingLink.current=key;
+    history.replaceState(null,'',location.pathname);
+    const account=user.id;
+    void post('mcp-tokens/handoff',{key}).then(intent=>{
+      setConnectionNotice(null);setSettings(null);setOpenPersonalRoot(undefined);
+      setPersonalSettings({handoff:{...intent,account},request:Date.now()});
+      setWorkspace('plugins');
+    }).catch(()=>setMessage(label('연결 링크가 만료되었거나 계정이 다릅니다. ChatGPT에서 새 링크를 요청하세요.','Link expired or account mismatch. Ask ChatGPT for a new link.')));
+  },[sessionChecked,user?.id,user?.status,readingQuery,oauthRequest,linkVersion]);
   const approvalPending = sessionChecked && user?.status === 'pending';
   async function logout() {
     await post('logout', {});
-    if(user)try{sessionStorage.removeItem(onboardingKey(user.id))}catch{}
+    if(user)try{sessionStorage.removeItem(onboardingKey(user.id));sessionStorage.removeItem(onboardingKey(user.id)+":source")}catch{}
     navigationRequest.current++;setRootLoading(false);setRoots([]);setBrowsedRoot(undefined);setUser(null);
-    setFolder(null);setAccounts([]);memberApprovalDraft.current=undefined;setUploadLimit(undefined);
+    setFolder(null);setAccounts([]);setUploadLimit(undefined);
     setWorkspace('files');setSettings(null);setConnectionNotice(null);setPersonalHome(undefined);
     setOpenPersonalRoot(undefined);setPreviewNotice(null);setPersonalSettings(undefined);
+  }
+  const hand=personalSettings?.handoff;
+  if(user?.status==='active'&&!consent&&!readingQuery&&(finishedApp||
+    (!user.space_id&&hand?.account===user.id&&hand?.provider==='google'&&hand.action==='connect'))){
+    return <div data-appearance={theme.appearance} style={theme.style} className="shell landing-shell oauth-shell design-preview-shell">
+      <main style={{width:'min(480px,92vw)',margin:'auto',padding:'clamp(20px,5vw,36px)',background:'#1d2025',color:'#fafafa',borderRadius:24,position:'relative',zIndex:3,lineHeight:1.65,overflowY:'auto',maxHeight:'94dvh'}}>
+        <div style={{display:'flex',alignItems:'center',gap:12}}><LoadingImage src="/icon.png" width="32" height="32" alt=""/>Cibo Drive → Google Drive</div>
+        <h1 style={{fontSize:26,margin:'24px 0 10px',letterSpacing:'-.04em'}}>{finishedApp?label('전용 폴더를 만들었습니다','Folder created'):label('ChatGPT에서 파일 사용하기','Files for ChatGPT')}</h1>
+        <small>{user.email}</small>
+        <p style={{margin:'20px 0',color:'#d0d5db'}}>{finishedApp?label('ChatGPT 대화로 돌아가 “전용 폴더에 메모를 저장해 줘”라고 요청하세요. 처음 사용할 때 읽기와 저장 권한을 승인하세요.','Return to your chat and ask to save a note. Approve read and create permissions when prompted.'):label('Google Drive에 새 폴더를 만듭니다. ChatGPT는 이 폴더에서 직접 만든 텍스트 파일만 읽고 새로 저장할 수 있습니다. 기존 파일은 변경하지 않습니다.','Create a folder for reading and saving app-created text files only. Existing files remain unchanged.')}</p>
+        <div style={{padding:16,borderRadius:12,background:'#30343a',marginBottom:20}}>Cibo Drive · ChatGPT<br/><small>Google Drive · drive.file</small></div>
+        {appError&&<p role="alert">{appError}</p>}
+        {!finishedApp&&<button disabled={openingApp} style={{background:'#53d0c1',color:'#101719',borderRadius:24,width:'100%',padding:12,fontWeight:700}} onClick={async()=>{
+          setOpeningApp(true);try{const r=await post('personal-drives/start',{provider:'google',appFiles:true});location.assign(r.url)}
+          catch(e){setOpeningApp(false);setAppError((e as Error).message)}
+        }}>{openingApp?'…':label('Google로 계속하기','Continue with Google')}</button>}
+        <a href="/" style={{display:'block',textAlign:'center',color:'#ccc',marginTop:18}}>{finishedApp?label('드라이브 열기','Open Drive'):label('취소','Cancel')}</a>
+      </main></div>
+  }
+  if(user?.status==='active'&&!consent&&!readingQuery&&hand&&hand.account===user.id&&workspace==='plugins'){
+    return <OperationNoticeContext.Provider value={setPreviewNotice}><DriveTheme.Provider value={theme}>
+      <div data-appearance={theme.appearance} style={theme.style} className="shell design-preview-shell">
+        <main style={{margin:'auto',width:'min(780px,94vw)',maxHeight:'96dvh',padding:20,overflow:'auto'}}>
+          <a href="/" style={{display:'inline-block',marginBottom:20}}>Cibo Drive · {label('드라이브 열기','Open Drive')}</a>
+          <PersonalDriveWorkspace key={personalSettings?.request} mode="plugins" active accountId={user.id} onMode={setWorkspace} notice={connectionNotice} googleNotice={googleNotice} onConnections={updatePersonalRoots} handoff={hand}/>
+        </main>
+      </div>
+    </DriveTheme.Provider></OperationNoticeContext.Provider>
   }
   return (
     <OperationNoticeContext.Provider value={setPreviewNotice}>
@@ -631,6 +737,7 @@ export default function Drive() {
         onLogout={() => void act(logout)} />}
       <main className="design-preview-main">
       {user?.space_id&&<ReviewLink/>}
+      {sessionChecked&&!readingQuery&&!consent&&!settingsPanel&&user?.status==='active'&&!designPreview&&<TeamInvites key={user.id} userId={user.id}/>}
       {user?.status==='active'&&!designPreview&&<MailApprovalLink key={user.id+':'+user.space_id}/>}
       {user?.status==='active'&&!designPreview&&<GoogleApprovalLink key={user.id}/>}
         {sessionChecked && !readingQuery && !consent && user?.status==='active'&&!designPreview&&
@@ -649,7 +756,7 @@ export default function Drive() {
           <section className="drive-landing">
             <LoadingImage src="/icon.png" alt="" className="landing-logo" width="100" height="100"/>
             <h1>Cibo Drive</h1>
-            <p>{label('팀 문서를 한곳에 보관하고,','Store team documents in one place and')}<br/>{label('질문으로 원문의 페이지까지 찾아보세요.','find the original pages by asking a question.')}</p>
+            <p>{label('Google로 로그인하면 개인 공간이 바로 열립니다.','Sign in with Google to start using your personal space.')}<br/>{label('팀은 관리자 초대를 수락하면 참여할 수 있습니다.','Join a team by accepting an administrator’s invitation.')}</p>
             <button className="landing-login" onClick={() => setSigningIn(true)}>{label('로그인','Sign in')}</button>
             <a href="/about">{label('Cibo Drive에 대해 알아보기','About Cibo Drive')} <ArrowUpRight size={16}/></a>
             {signingIn && <Script
@@ -658,11 +765,37 @@ export default function Drive() {
               onError={() => setLoginError(true)}
             />}
             {signingIn && <dialog className="login-dialog" ref={signInDialog} aria-labelledby="login-title"
-              onClose={() => setSigningIn(false)}>
+              onCancel={e=>{if(restoring)e.preventDefault()}}
+              onClose={() => {setRestore(null);setSigningIn(false)}}>
+              {restore ? <section className="restore-panel">
+                <img src="/icon.png" width="40" height="40" alt="Cibo Drive"/>
+                <h2 id="login-title">{label('이전 계정을 복구할까요?','Restore your account?')}</h2>
+                <p>{label('탈퇴한 계정입니다. 아래 기한이 지나면 보관된 정보가 영구 삭제됩니다.','You closed this account. Saved information will be permanently deleted after the deadline below.')}</p>
+                <div className="restore-deadline">{label('복구 기한','Restore by')}
+                  <time dateTime={restore.until}>{new Date(restore.until).toLocaleString(label('ko-KR','en-US'),{dateStyle:'long',timeStyle:'short',timeZone:'Asia/Seoul'})} KST</time>
+                </div>
+                <h3>{label('복구되는 항목','What returns')}</h3>
+                <p>{label('개인 설정과 저장소·메일 등 기존 서비스 연결 정보가 복구됩니다.','Personal settings and connection details for storage, email and other services.')}</p>
+                <h3>{label('다시 필요한 권한','Access to renew')}</h3>
+                <p>{label('팀에 참여하려면 관리자의 새 초대를 수락하세요. AI 접근 권한도 다시 승인해야 합니다.','Accept a new invitation from your team administrator to rejoin. You must also authorize AI access again.')}</p>
+                {restoreFailed&&<p role="alert">{label('복구하지 못했습니다. 닫고 다시 로그인해 주세요.','Could not restore. Close this window and sign in again.')}</p>}
+                <footer>
+                  <button disabled={restoring} onClick={()=>signInDialog.current?.close()}>{label('나중에','Not now')}</button>
+                  <button className="primary" disabled={restoring||restoreFailed} onClick={async()=>{
+                    setRestoring(true);
+                    try{
+                      const response=await post('login',{credential:restore.credential,restoreId:restore.id});
+                      if(response?.restoreId){setRestoreFailed(true);return}
+                      await refresh();
+                      setRestore(null);
+                    }catch{setRestoreFailed(true)}finally{setRestoring(false)}
+                  }}>{restoring?label('복구 중…','Restoring…'):label('계정 복구','Restore account')}</button>
+                </footer>
+              </section> : <>
               <header><h2 id="login-title">{label('Cibo Drive 로그인','Sign in to Cibo Drive')}</h2>
                 <button aria-label={label('닫기','Close')} onClick={() => signInDialog.current?.close()}><X size={18}/></button></header>
               <p>{!clientId ? label('Google 로그인 설정을 확인해 주세요.','Check the Google sign-in configuration.') : loginError ? label('Google 로그인 화면을 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.','Could not load Google sign-in. Please try again.') : !ready ? label('Google 로그인을 불러오는 중…','Loading Google sign-in…') : label('Cibo Drive에서 사용할 Google 계정을 선택하세요.','Choose the Google account to use with Cibo Drive.')}</p>
-              <div ref={login} />
+              <div ref={login} /></>}
             </dialog>}
           </section>
         )}
@@ -699,6 +832,7 @@ export default function Drive() {
                 <dt>{label('역할','Role')}</dt><dd>{{admin:label('관리자','Administrator'),editor:label('편집자','Editor'),viewer:label('조회자','Viewer')}[user.role]}</dd>
                 <dt>{label('상태','Status')}</dt><dd>{{active:label('활성','Active'),pending:label('승인 대기','Pending approval'),suspended:label('정지','Suspended')}[user.status]}</dd>
                 <dt>{label('공간 접근','Workspace access')}</dt><dd>{user.space_id?label('허용','Granted'):label('권한 없음','Unavailable')}</dd></dl>
+              <CloseAccount account={user}/>
             </section>}
             {settingsPanel === 'theme' && <ThemeSettings />}
             {settingsPanel === 'language' && <LanguageSettings />}
@@ -713,7 +847,7 @@ export default function Drive() {
             {settingsPanel === 'document-types' && <DocumentTypeSettings onSaved={setCatalogTypes} />}
             {settingsPanel === 'accounts' && <section className="admin account-settings">
               <h2>{label('멤버 관리','Member management')}</h2>
-              <MemberAutoApprovalSettings accountId={user.id} draftRef={memberApprovalDraft}/>
+              <TeamInvites accounts={accounts} userId={user.id}/>
               <section className="operation-block">
                 <header><h3>{label('등록된 멤버','Registered members')} · {accounts.filter(a=>a.status==='pending').length}<LocalizedUiText id="ui.awaiting-approval-2" englishLeadingSpace/></h3><button type="button" onClick={()=>void act(()=>loadMembers())}><LocalizedUiText id="ui.refresh"/></button></header>
                 <div className="member-toolbar">
@@ -792,7 +926,12 @@ export default function Drive() {
             <ContentSkeleton layout={pendingStorage?.layout} label={label('저장소를 여는 중…','Opening storage…')}/>
           </section>}
           <div className="drive-view" hidden={!!settingsPanel || rootLoading}>
-            {showDriveHome && <DriveHome team={canSearch} openAgent={()=>setSettings('mcp')} openPlugins={browseServices} key={user.id+':'+user.space_id} writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else browseServices('storage');}} roots={roots} personalRoots={personalHomeRoots} guide={!designPreview && <GettingStarted key={user.id} accountId={user.id} eligible={user.onboarding_pending===true} hasTeam={canSearch} openTeam={canSearch&&roots.length?()=>openHomeLocation(roots[0].id):undefined} openAgent={()=>setSettings('mcp')} openPlugins={()=>browseServices('all')}/>} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}
+            {showDriveHome && <DriveHome team={canSearch} key={user.id+':'+user.space_id} writable={user.role!=='viewer'} manageTeam={canManageTeam?()=>setSettings('team-storage'):undefined} connectPersonal={()=>{if(designPreview)setSettings('plugins');else browseServices('storage');}} roots={roots} personalRoots={personalHomeRoots} guide={!designPreview && <HomeServices
+              accountId={user.id} eligible={user.onboarding_pending===true}
+              team={canSearch} teamDrives={canSearch?roots.length:0}
+              connections={personalHome?.ownerId===user.id?personalHome.connections:undefined}
+              openDrive={id=>{setPersonalSettings({id,request:Date.now()});setOpenPersonalRoot(undefined);setWorkspace('plugins');setSettings(null)}}
+              openAgent={()=>setSettings('mcp')} openPlugins={browseServices}/>} recentScope={user.id+':'+user.space_id} onRoot={openHomeLocation}
               onOpenRecent={(file,trigger)=>{
                 recordRecentDocument(user.id+':'+user.space_id,{id:file.id,name:file.name,path:file.location,
                   size:file.size,registered_at:file.registered_at,hasThumbnail:file.hasThumbnail});
@@ -800,7 +939,7 @@ export default function Drive() {
                 setRecentPreview(file);
               }}/>}
             {!designPreview && user.status === 'active' && (workspace === 'plugins' || workspace === 'personal' || workspace === 'storage-search')
-              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')+':'+(personalSettings?.request??'')} mode={workspace} active={!settingsPanel} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} googleNotice={googleNotice} onConnections={updatePersonalRoots} initialCategory={personalSettings?.category} initialSettingsId={personalSettings?.id} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
+              ? <PersonalDriveWorkspace key={user.id+':'+(openPersonalRoot?.id??'')+':'+(personalSettings?.request??'')} mode={workspace} active={!settingsPanel} accountId={user.id} onMode={setWorkspace} notice={connectionNotice} googleNotice={googleNotice} onConnections={updatePersonalRoots} handoff={personalSettings?.handoff?.account===user.id?personalSettings.handoff:undefined} initialConnected={personalSettings?.connected} initialCategory={personalSettings?.category} initialSettingsId={personalSettings?.id} initialConnection={openPersonalRoot?.connectionId} initialRoot={openPersonalRoot?.folderId} />
               : !designPreview && workspace === 'trash' && !canTrash && user.status === 'active' ?
                 <PersonalTrashPage onBack={() => {setDriveHome(true);setWorkspace('files');}} />
               : folder && canSearch ? <div className="drive-browser-view" hidden={showDriveHome}><DriveConnectionLayout

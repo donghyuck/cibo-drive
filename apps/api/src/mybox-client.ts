@@ -264,6 +264,7 @@ export function myboxClient(
     name: string,
     bytes: Buffer | undefined,
     check: () => Promise<void>,
+    isOverwrite=false,
   ) {
     const fileName = nameOf(name);
     if (!bytes) {
@@ -279,7 +280,7 @@ export function myboxClient(
     const { uploadUrl } = await api(
       'drive/files',
       z.object({ uploadUrl: z.string() }),
-      { parentId, fileName, fileSize: bytes.length, isOverwrite: false },
+      { parentId, fileName, fileSize: bytes.length, isOverwrite },
     );
     const data = new FormData();
     data.set('Filedata', new Blob([new Uint8Array(bytes)]), fileName);
@@ -294,6 +295,15 @@ export function myboxClient(
     search,
     download,
     create,
+    async rename(item:string,name:string){
+      await api('drive/resources/'+segment(item)+'/rename',z.object({}),{name:nameOf(name)});
+    },
+    async trash(item:string){
+      const response=await send('https://open-api.mybox.naver.com/v1/drive/resources/'+segment(item),{
+        method:'DELETE',headers:{Authorization:'Bearer '+token},
+      });
+      await response.body?.cancel();
+    },
     verify: () => api('drive/storage', z.object({ quotaBytes: z.number() })),
   };
 }

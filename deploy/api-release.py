@@ -38,13 +38,21 @@ def inspect(cid, key):
     return run('docker', 'inspect', '--format', '{{.' + key + '}}', cid)
 
 
-def available():
+def memory_pressure():
     # A high MemAvailable estimate can coexist with heavy page reclaim.
     pressure = Path('/proc/pressure/memory')
     if pressure.exists():
         for line in pressure.read_text().splitlines():
             if line.startswith('full ') and float(line.split()[1].split('=')[1]) >= 5:
-                return 0
+                return True
+    return False
+
+
+def available():
+    return 0 if memory_pressure() else free_memory()
+
+
+def free_memory():
     for line in Path('/proc/meminfo').read_text().splitlines():
         if line.startswith('MemAvailable:'):
             free = int(line.split()[1]) // 1024
@@ -57,10 +65,19 @@ def available():
 
 
 def guard(required):
-    free = available()
-    print(f'Available {free} MiB, required {required} MiB', flush=True)
-    if free < required:
-        raise RuntimeError('Insufficient memory; defer release')
+    # Never wait on an actual shortage. A transient PSI spike can outlast
+    # Docker startup, so wait for it to clear before advancing the release.
+    for attempt in range(16):
+        free = free_memory()
+        print(f'Available {free} MiB, required {required} MiB', flush=True)
+        if free < required:
+            raise RuntimeError('Insufficient memory; defer release')
+        if not memory_pressure():
+            return
+        if attempt == 15:
+            raise RuntimeError('Sustained memory pressure; defer release')
+        print('Memory pressure high; rechecking in 2s', flush=True)
+        time.sleep(2)
 
 
 def check_slots():

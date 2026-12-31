@@ -1,3 +1,4 @@
+import {joinTeam} from './team-invite.fixture.test.js';
 import { materializeComparisonPassages } from './comparison-passages.js';
 import { execFileSync } from 'node:child_process';
 import { recordUsage } from './embedding-usage.js';
@@ -33,7 +34,9 @@ import { extractNext, thumbnailNext } from './document-text.js';
 
 test(
   'existing web links and the same MCP client follow file changes and current permissions',
-  { timeout: 120000 },
+  // This single scenario keeps live clients across all browser, extraction and ACL transitions.
+  // Individual browser actions still time out after 8s.
+  { timeout: 240000 },
   async (t) => {
     const env = process.env;
     assert.ok(
@@ -158,14 +161,15 @@ test(
     await languagePage.getByRole('combobox',{name:'표시 언어'}).selectOption('en');
     await languagePage.getByRole('button',{name:'Sign in',exact:true}).waitFor();
     await languagePage.goto(origin+'/about.html');
-    await languagePage.getByRole('heading',{name:'Find a file even if you forget its name'}).waitFor();
-    const sources=languagePage.getByRole('group',{name:'Source'});
-    await sources.getByRole('button',{name:'Personal storage'}).click();
-    await languagePage.getByText('Google Drive · OneDrive',{exact:true}).waitFor();
-    await sources.getByRole('button',{name:'Version control'}).click();
-    await languagePage.getByText('Review open work in GitLab',{exact:true}).waitFor();
-    await sources.getByRole('button',{name:'Mail',exact:true}).click();
-    await languagePage.getByText('Reply to a quote request',{exact:true}).waitFor();
+    await languagePage.getByRole('heading',{level:1,name:'Bring your work together'}).waitFor();
+    for(const caption of ['Copy from MYBOX to a team folder','SVN · Review changes before syncing','Email · Review the recipient and draft']){
+      const shot=languagePage.getByRole('button',{name:'Enlarge · '+caption,exact:true}).first();
+      await shot.click();
+      const preview=languagePage.getByRole('dialog',{name:caption,exact:true});
+      await preview.getByRole('img').evaluate(el=>(el as HTMLImageElement).decode());
+      await preview.getByRole('button',{name:'Close'}).click();
+      await preview.waitFor({state:'hidden'});
+    }
     await languagePage.goto(origin+'/privacy.html');
     await languagePage.getByRole('heading',{name:'Privacy policy',exact:true}).waitFor();
     await languagePage.goto(origin+'/terms.html');
@@ -318,6 +322,10 @@ test(
       await p.goto(origin);
       return p;
     };
+    // Keep the approval screen covered with a legacy pending account.
+    // New sign-ins start active and without a team.
+    await db.query(`INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd)
+      VALUES('https://accounts.google.com','editor','editor@example.invalid','pending','viewer')`);
     const owner = await login('owner'),
       editor = await login('editor');
     const approval = editor.getByRole('region',{name:'관리자 승인 대기'});
@@ -495,22 +503,55 @@ test(
       return [...row.querySelectorAll('button')].every(b=>!b.offsetWidth||b.getBoundingClientRect().bottom<=bounds.bottom+1);
     }));
     if (originalViewport) await owner.setViewportSize(originalViewport);
-    const form = owner
-      .locator('form')
-      .filter({ hasText: 'editor@example.invalid' });
+    const form = owner.getByRole('dialog', {name:'사용자 권한 편집',exact:true})
+      .filter({hasText:'editor@example.invalid'}).locator('form');
     async function openAccessEditor() {
       const edit = button(owner,'editor@example.invalid 권한 편집');
       if (!await form.isVisible()) await edit.click();
+      await form.waitFor();
     }
+    const session=(page:Page)=>async(path:string,data?:object)=>{
+      const url=origin+'/api/'+path;
+      const response=data?await page.request.post(url,{headers:{Origin:origin},data}):await page.request.get(url);
+      return {status:response.status(),json:()=>response.json()};
+    };
     async function setAccess(status: string, access: boolean, role = 'editor') {
+      let account=await (await session(editor)('me')).json();
+      const joining=access&&account.status==='active'&&!account.space_id;
+      if(joining){
+        await joinTeam(session(owner),session(editor),account.id);
+        account=await (await session(editor)('me')).json();
+        assert.equal(account.space_id,1,'the accepted team is now active');
+        await Promise.all([
+          owner.waitForResponse(r=>r.url()===accountUrl&&r.request().method()==='GET'),
+          owner.locator('.account-settings').getByRole('button',{name:'새로고침',exact:true}).click(),
+        ]);
+        const joinedRow=owner.getByRole('row').filter({hasText:'editor@example.invalid'});
+        // Account list detail columns can be hidden. Wait for the refreshed
+        // membership, then check the actual controls in the open dialog.
+        await joinedRow.getByText('드라이브별 권한 적용',{exact:true}).waitFor({state:'attached'});
+      }
       await openAccessEditor();
+      const teamAccess=form.getByLabel('팀 공간 접근',{exact:true});
+      if(joining){
+        assert.ok(await teamAccess.isEnabled() && await teamAccess.isChecked());
+        const rights=form.locator('.permissions-matrix').getByRole('checkbox');
+        await rights.first().waitFor();
+        assert.deepEqual(await rights.evaluateAll(nodes=>nodes.filter(el=>(el as HTMLInputElement).checked)
+          .map(el=>el.getAttribute('aria-label'))),[]);
+      }
       await form.getByLabel('상태').selectOption(status);
       await form.getByLabel('계정 기본 역할').selectOption(role);
       await form.getByLabel('팀 공간 역할',{exact:true}).selectOption(role);
-      await form.getByLabel('팀 공간 접근',{exact:true}).setChecked(access);
+      if(!account.space_id) {
+        assert.ok(await teamAccess.isDisabled());
+        assert.equal(await teamAccess.isChecked(),false);
+        assert.equal(access,false);
+      } else await teamAccess.setChecked(access);
       if (access) {
         const permissions=form.locator('.account-drive-permissions');
         const roots=permissions.locator('tbody tr');
+        assert.ok(await roots.count()>0);
         for (const root of await roots.all()) {
           const controls=root.getByRole('checkbox');
           await controls.nth(0).check();
@@ -528,46 +569,46 @@ test(
       assert.equal(response.status(), 204);
       await form.waitFor({state:'hidden'});
     }
-    await setAccess('active', true);
+    await setAccess('active', false);
     await statusButton.click();
     await approval.waitFor({state:'hidden'});
-    const gettingStarted=editor.getByRole('region',{name:'처음 사용하기'});
-    await gettingStarted.getByRole('button',{name:'팀 드라이브 열기'}).waitFor();
+    const gettingStarted=editor.locator('.start-panel');
+    await gettingStarted.getByText('개인 공간에서 시작하기',{exact:true}).waitFor();
+    assert.equal((await (await session(editor)('me')).json()).space_id,null);
+    await setAccess('active', true);
+    await editor.reload();
+    await gettingStarted.getByText('팀과 개인 자료로 시작하기',{exact:true}).waitFor();
+    await gettingStarted.getByRole('button',{name:'팀 문서',exact:true}).click();
+    await gettingStarted.getByText(/볼 수 있는 팀 드라이브/).waitFor();
     assert.equal(await editor.locator('#desktop-sidebar .language-selector').count(),0);
     await setting(editor,'언어');
     await editor.locator('.language-settings').getByLabel('표시 언어').selectOption('en');
     await editor.getByRole('button',{name:'Back to workspace'}).click();
-    await editor.getByRole('region',{name:'Getting started'}).getByRole('button',{name:'Open team drive'}).waitFor();
+    await gettingStarted.getByText(/team drive\(s\) available below/).waitFor();
     await editor.getByRole('region',{name:'Team drives',exact:true}).waitFor();
-    await editor.getByRole('region',{name:'Getting started'}).getByRole('button',{name:'AI connection guide'}).click();
+    await gettingStarted.getByRole('button',{name:'How to connect'}).click();
     await editor.getByRole('heading',{name:'Install and connect the ChatGPT plugin'}).waitFor();
-    await editor.getByRole('link',{name:/Download plugin ZIP/}).waitFor();
+    await editor.getByText('Test a ZIP on desktop',{exact:true}).click();
+    await editor.getByRole('link',{name:/Desktop test ZIP/}).waitFor();
     await editor.getByRole('button',{name:'Back to workspace'}).click();
     await setting(editor,'Language');
     await editor.locator('.language-settings').getByLabel('Display language').selectOption('ko');
     await editor.getByRole('button',{name:'작업 공간으로 돌아가기'}).click();
-    await gettingStarted.getByRole('button',{name:'팀 드라이브 열기'}).waitFor();
-
-    await gettingStarted.getByRole('button',{name:'안내 닫기'}).click();
-    await gettingStarted.waitFor({state:'hidden'});
-    const minimized=editor.getByRole('button',{name:'처음 사용하기 다시 보기'});
-    await minimized.waitFor();
-    assert.ok((await minimized.boundingBox())!.height<=40);
+    const toggle=gettingStarted.locator('.start-toggle');
+    await toggle.click();
     await editor.reload();
-    await minimized.click();
-    await gettingStarted.waitFor();
-    await gettingStarted.getByRole('button',{name:'AI Agent 연결 안내'}).click();
+    await gettingStarted.locator('.start-toggle[aria-expanded=false]').waitFor();
+    await toggle.click();
+    await gettingStarted.getByRole('button',{name:'연결 방법 보기'}).click();
     await editor.getByText('다른 AI 앱 또는 직접 MCP 연결 설정',{exact:true}).click();
-    assert.equal(await editor.getByLabel('연결할 앱').locator('option[value="cibo-knowledge"]').count(),0);
     await editor.getByLabel('연결할 앱').selectOption('cibo-chatgpt');
+    assert.equal(await editor.getByLabel('연결할 앱').locator('option[value="cibo-knowledge"]').count(),0);
     await editor.locator('.connection-field-list').getByText(origin+'/api/mcp',{exact:true}).waitFor();
     await editor.getByRole('button',{name:'작업 공간으로 돌아가기'}).click();
-    await gettingStarted.getByRole('button',{name:'다음부터 보지 않기'}).click();
-    await gettingStarted.waitFor({state:'hidden'});assert.equal(await minimized.count(),0);
+    await toggle.click();
     await editor.reload();await editor.locator('.drive-overview').waitFor();
-    assert.equal(await gettingStarted.count(),0);assert.equal(await minimized.count(),0);
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
     assert.equal((await (await editor.request.get(origin+'/api/me')).json()).onboarding_pending,false);
-
 
     await setting(owner,'자료 유형');
     await button(owner,'자료 유형 추가').click();
@@ -642,10 +683,10 @@ test(
       await publicAbout.goto(origin+'/about.html');
       const aboutHero = publicAbout.locator('.archive-hero');
       await publicAbout.locator('.public-site:has(.archive-about)').waitFor();
-      const title = aboutHero.getByRole('heading',{name:/파일 이름이 생각나지 않아도/});
+      const title = aboutHero.getByRole('heading',{name:/흩어진 업무 자료를 하나로 연결하세요/});
       await title.waitFor({state: "visible"});
-      const background=await publicAbout.locator('.public-site').evaluate(el=>({image:getComputedStyle(el).backgroundImage,size:getComputedStyle(el).backgroundSize,height:el.getBoundingClientRect().height}));
-      assert.match(background.image,/workspace-net-connect/);assert.ok(background.size.includes('cover')&&background.height>=850);
+      const background=await publicAbout.locator('.tour.archive-about').evaluate(el=>({image:getComputedStyle(el,'::before').backgroundImage,size:getComputedStyle(el,'::before').backgroundSize,height:el.getBoundingClientRect().height}));
+      assert.match(background.image,/login-ink-city/);assert.ok(background.size.includes('cover')&&background.height>=850);
       assert.ok(await publicAbout.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       const aboutLink=publicAbout.getByRole('link',{name:'서비스 이용약관',exact:true});
       const beforeHover=await aboutLink.evaluate(el=>({background:getComputedStyle(el).backgroundColor,padding:parseFloat(getComputedStyle(el).paddingInlineStart),radius:parseFloat(getComputedStyle(el).borderRadius)}));
@@ -1008,9 +1049,24 @@ test(
     }
     await setting(editor,'AI Agent 연결');
     const connectLink = editor.getByRole('link', { name: 'ChatGPT에서 연결' });
-    const pluginZip=editor.getByRole('link',{name:/플러그인 ZIP 다운로드/});
-    assert.equal(await pluginZip.getAttribute('href'),'/downloads/cibo-drive-0.2.3.zip');
-    await editor.getByText('플러그인 → 추가 → 플러그인 압축 파일 업로드',{exact:true}).waitFor();
+    const { packageVersion } = JSON.parse(
+      await readFile(new URL('../../web/app/chatgpt-plugin.json', import.meta.url), 'utf8'),
+    );
+    const desktopGuide = editor.locator('.mcp-connections details').filter({
+      has: editor.locator('a[download][href$=".zip"]'),
+    });
+    const pluginZip = desktopGuide.locator('a[download][href$=".zip"]');
+    await desktopGuide.waitFor();
+    assert.equal(await pluginZip.count(), 1);
+    assert.equal(await pluginZip.isVisible(), false);
+    await desktopGuide.getByText('데스크톱에서 ZIP으로 시험하기', { exact: true }).click();
+    await desktopGuide.getByRole('link', { name: '데스크톱 시험용 ZIP · ' + packageVersion, exact: true }).waitFor();
+    const zipPath = '/downloads/cibo-drive-' + packageVersion + '.zip';
+    assert.equal(await pluginZip.getAttribute('href'), zipPath);
+    const download = await editor.request.get(origin + zipPath);
+    assert.equal(download.status(), 200);
+    assert.deepEqual(await download.body(), await readFile(new URL('../../web/public' + zipPath, import.meta.url)));
+    await desktopGuide.getByText('플러그인 → 추가 → 플러그인 압축 파일 업로드',{exact:true}).waitFor();
     assert.equal(await button(editor,'등록 명령 복사').isVisible(),false);
     await editor.getByText('Codex CLI 연결 (선택)',{exact:true}).click();
 

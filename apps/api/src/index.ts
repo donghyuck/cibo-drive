@@ -1,3 +1,7 @@
+import {reviewerLibrary} from './storage-admin.js';
+import { mailContext } from './personal-mail.js';
+import { openSecret } from '../../../scripts/recovery/storage.mjs';
+import { atlasStore, reviewer, reviewSender } from './reviewer.js';
 import {configuredEmbeddings} from './model-settings.js';
 
 import { oauthDiscovery } from './mcp-oauth.js';
@@ -44,6 +48,27 @@ if (process.env.DATABASE_URL) {
     if (env.CIBO_INLINE_EXTRACTION !== 'false')
       void runExtraction(db, storage, { ref: false });
   });
+  // Only this outbound adapter can access the designated sender. Never pass db to Atlas.
+  const sender=reviewSender(async()=>{
+    if(origin!=='https://cibo-drive.duckdns.org'||!settings.masterSubject)throw Error();
+    const user='dhson@podosw.com';
+    const {rows}=await db.query(
+      `SELECT m.id,m.account_id,m.address,m.provider,m.sealed_password
+       FROM personal_mail_connection m JOIN user_acnt a ON a.acnt_idntfr=m.account_id
+       WHERE a.oidc_subject=$1 AND m.address=$2 AND m.provider='bizbee'
+         AND m.send_enabled AND m.mcp_enabled LIMIT 2`,[settings.masterSubject,user]);
+    if(rows.length!==1)throw Error();
+    const pass=openSecret(env,mailContext(rows[0]),rows[0].sealed_password);
+    if(typeof pass!=='string'||!pass)throw Error();
+    return {user,pass};
+  });
+  // Resolve the existing NAVER connection only for the fixed Atlas adapter.
+  const samples=atlasStore(async()=>{
+    const result=await db.query("SELECT storage_id FROM object_storage WHERE provider='naver' AND region='kr-standard' AND storage_id=2 AND connection_state='active' AND NOT writes_paused");
+    if(result.rowCount!==1)throw Error('Atlas storage unavailable');
+    return storage.resolveStorage(result.rows[0].storage_id);
+  });
+  app.use('/api',reviewer(origin,sender,undefined,samples,reviewerLibrary(settings)));
   app.use('/api',driveRouter(settings));
 } else {
   app.use('/api', (_req, res) =>

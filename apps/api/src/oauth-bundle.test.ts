@@ -18,24 +18,32 @@ function route(router:Router,query:object,body?:object){
     router(req,res,err=>reject(err??Error('missing route')));
   });
 }
-for(const [scope,expected] of [
-  [bundle,'documents:read'],[bundle.split(' ').reverse().join(' '),'documents:read'],
-  [bundle+' mail:read','documents:read'],
+// Discovery preserves the requested scope. The separate approval step narrows it.
+for(const scope of [
+  bundle,bundle.split(' ').reverse().join(' '),bundle+' mail:read',
   ...['',' mail:read',' mail:read mail:draft mail:send',' repository:read storage:read repository:write',
       ' repository:read storage:read mail:read',' documents:write storage:read storage:write']
-      .map(extra=>['documents:read'+extra,'documents:read'+extra])
+      .map(extra=>'documents:read'+extra)
 ]){
   test('consent scope '+scope,async()=>{
     const url=new URL(await route(oauthProtocolRoutes(settings),{...base,scope}));
     const result=new URLSearchParams(url.hash.slice(1));
-    assert.equal(result.get('scope'),expected);
+    assert.equal(result.get('scope'),scope);
     assert.equal(result.get('state'),base.state);
     assert.equal(result.get('code_challenge'),base.code_challenge);
   });
 }
-test('reject extra permission in approval replay before database access',async()=>{
-  await assert.rejects(route(oauthConsentRoutes(settings),{},{...base,scope:bundle,approve:true,serviceScopes:['mail:read']}),{status:400});
-});
+for(const [scope,serviceScopes] of [
+  ['documents:read',['mail:read']],
+  [bundle,['storage:read','storage:write']],
+  [bundle,['mail:send']],
+  [bundle,['repository:read','repository:write']],
+  ['documents:read storage:read storage:write',['storage:write']],
+] as const){
+  test('reject unrequested or incomplete selection '+serviceScopes.join(' '),async()=>{
+    await assert.rejects(route(oauthConsentRoutes(settings),{},{...base,scope,approve:true,serviceScopes}),{status:400});
+  });
+}
 test('reject invalid scopes before narrowing',async()=>{
   await assert.rejects(route(oauthProtocolRoutes(settings),{...base,scope:bundle+' unknown'}),{status:400});
 });

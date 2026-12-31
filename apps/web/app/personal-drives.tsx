@@ -52,7 +52,7 @@ type Entry = {
   canRename?:boolean; canTrash?:boolean; svnLinked?:boolean; available?:boolean; trashVersion?: string | null;
   mimeType: string | null; createdAt: string | null; modifiedAt: string | null; preview: 'docx' | 'image' | 'pdf' | 'text' | null;
 };
-type FolderPage = { canAddChildren?:boolean; syncWritable?:boolean; svnBlocked?:boolean; svn?:GoogleBinding|null; current: Entry; parentId: string | null; entries: Entry[]; cursor: string | null };
+type FolderPage = { appFileEdit?:boolean; canAddChildren?:boolean; syncWritable?:boolean; svnBlocked?:boolean; svn?:GoogleBinding|null; current: Entry; parentId: string | null; entries: Entry[]; cursor: string | null };
 type SearchHit = { id: string; name: string; location: string[]; href: string; source: string };
 type SearchResult = {
   results: SearchHit[];
@@ -63,8 +63,9 @@ const providerName=(id:string)=>id==='mybox'?'NAVER MYBOX':id==='google'?'Google
 const providerIcon=(id:string)=>id==='mybox'?<MyboxIcon/>:id==='google'?<GoogleDriveLogo/>:<OneDriveLogo/>;
 const connectionName=(entry:Connection)=>(entry.provider==='mybox'?'MYBOX':entry.provider==='google'?'Google Drive':'OneDrive')+(entry.rootName?' · '+entry.rootName:'');
 
-export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountId, initialCategory, onMode, notice, googleNotice, initialConnection, initialRoot, initialSettingsId, onConnections }: {
-  initialCategory?:PluginCategory;
+export type Handoff={provider:typeof directoryProviders[number]['id'];action:'connect'|'manage'|'disconnect';account:string};
+export function PersonalDriveWorkspace({ handoff, mode, active: workspaceActive, accountId, initialConnected, initialCategory, onMode, notice, googleNotice, initialConnection, initialRoot, initialSettingsId, onConnections }: {
+  handoff?:Handoff;initialConnected?:boolean;initialCategory?:PluginCategory;
   mode: PersonalWorkspace;
   active: boolean;
   accountId:string;
@@ -81,7 +82,8 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pluginLayout=useListLayout('cibo.plugins.layout','grid');
-  const [pluginTab, setPluginTab] = useState<PluginView>(notice?.startsWith('connected') ? 'connected' : 'browse');
+  const [flow,setFlow]=useState(handoff);
+  const [pluginTab, setPluginTab] = useState<PluginView>(initialConnected||(handoff && handoff.action!=='connect')||notice?.startsWith('connected') ? 'connected' : 'browse');
   const [syncOnConnect,setSyncOnConnect]=useState(false);
   const [replacing,setReplacing]=useState<Connection>();
   const [legacyRenewal,setLegacyRenewal]=useState<Connection>();
@@ -89,7 +91,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   const [disconnect, setDisconnect] = useState<string>();
   const [pluginFilters, setPluginFilters] = useState<Record<PluginView, { query: string; category: PluginCategory }>>({
     browse: { query: '', category: initialCategory ?? 'all' },
-    connected: { query: '', category: 'all' },
+    connected: { query: '', category: initialConnected ? initialCategory ?? 'all' : 'all' },
   });
   const [settings, setSettings] = useState<{ category: Exclude<PluginCategory, 'all'>; id: string; name: string }>();
   const { query: pluginQuery, category: pluginCategory } = pluginFilters[pluginTab];
@@ -107,10 +109,10 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
     viewPlugins('browse');
   }
   function showNewConnection() {
-    setPluginFilters((current) => ({ ...current, connected: { query: '', category: 'all' } }));
+    setPluginFilters((current) => ({ ...current, connected: { query: '', category: initialConnected ? initialCategory ?? 'all' : 'all' } }));
     viewPlugins('connected');
   }
-  const matched = directoryProviders.filter((item) =>
+  const matched = directoryProviders.filter((item) => (!flow || flow.provider===item.id) &&
     (pluginCategory === 'all' || item.category === pluginCategory) &&
     pluginQuery.toLowerCase().trim().split(/\s+/).every((word) => item.terms.toLowerCase().includes(word)));
   const showStorage = settings ? settings.category === 'storage' : matched.some(item=>item.category==='storage');
@@ -136,7 +138,12 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   }
   useEffect(() => {
     const controller = new AbortController();
-    api(base, { signal: controller.signal }).then(setCatalog).catch((failure) => {
+    api(base, { signal: controller.signal }).then((data:Catalog)=>{
+      if(controller.signal.aborted)return;
+      setCatalog(data);
+      if(handoff?.action==='connect' && data.providers.some(p=>p.id===handoff.provider && p.configured) &&
+        !data.connections.some(c=>c.provider===handoff.provider))setDriveDialog(handoff.provider);
+    }).catch((failure) => {
       if (!controller.signal.aborted) setError(failure.message);
     });
     return () => controller.abort();
@@ -182,11 +189,19 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
   const active = catalog?.connections.find((item) => item.id === selected);
   if (mode === 'plugins') {
     const content = <>
-    {!settings && <p className="plugin-start-help">{label('연결할 서비스를 선택하세요. Google Drive와 OneDrive는 서비스 계정으로 로그인하고, MYBOX·GitLab 등은 해당 서비스에서 발급한 연결 정보를 입력합니다. 연결 후 사용할 폴더 또는 프로젝트와 AI 에이전트 접근 권한을 설정하세요.','Choose a service. Sign in for Google Drive and OneDrive; enter credentials issued by MYBOX, GitLab or other providers. After connecting, select folders or projects and configure AI access.')}</p>}
-    {!settings && <PluginDirectoryToolbar layoutSwitch={<FileLayoutSwitch {...pluginLayout} className="plugin-layout-switch"/>} view={pluginTab} category={pluginCategory} query={pluginQuery}
+    {flow && <section className="connection-steps" aria-live="polite">
+      <div><small>ChatGPT · Cibo Drive</small>
+      <h2>{{naver:label('네이버 메일','NAVER Mail'),bizbee:label('비즈비 메일','Bizbee Mail'),google:'Google Drive',onedrive:'OneDrive',mybox:'NAVER MYBOX',gitlab:'GitLab',svn:'SVN'}[flow.provider]} · {flow.action==='disconnect'?label('연결 해제','Disconnect'):pluginTab==='browse'?label('계정 연결','Connect'):label('권한 관리','Permissions')}</h2>
+      <p>{flow.action==='disconnect'?label('해제할 계정을 확인하고 설정에서 해제를 선택하세요. 마지막 확인 전까지 연결은 유지됩니다.','Choose the account and confirm disconnection in its settings.'):
+      pluginTab==='browse'?label('아래에서 연결을 시작하세요. 비밀번호와 인증 코드는 채팅에 입력하지 마세요.','Start below. Keep passwords and codes out of chat.'):
+      label('사용할 계정의 설정에서 필요한 권한만 허용하세요. 완료하면 ChatGPT로 돌아가 연결 상태를 물어보세요.','Enable only the permissions you need. Return to ChatGPT to check your connection.')}</p></div>
+      <button type="button" onClick={()=>{setFlow(undefined);closeSettings();browseConnections()}}>{label('모든 서비스','All services')}</button>
+    </section>}
+    {!flow && !settings && <p className="plugin-start-help">{label('연결할 서비스를 선택하세요. Google Drive와 OneDrive는 서비스 계정으로 로그인하고, MYBOX·GitLab 등은 해당 서비스에서 발급한 연결 정보를 입력합니다. 연결 후 사용할 폴더 또는 프로젝트와 AI 에이전트 접근 권한을 설정하세요.','Choose a service. Sign in for Google Drive and OneDrive; enter credentials issued by MYBOX, GitLab or other providers. After connecting, select folders or projects and configure AI access.')}</p>}
+    {!flow && !settings && <PluginDirectoryToolbar layoutSwitch={<FileLayoutSwitch {...pluginLayout} className="plugin-layout-switch"/>} view={pluginTab} category={pluginCategory} query={pluginQuery}
       onView={viewPlugins} onCategory={(category) => changeFilters({ category })} onQuery={(query) => changeFilters({ query })}/>}
     {(!settings||notice==='renewed'||notice==='failed'||notice==='denied') && notice && <p role={(notice.startsWith('connected')||notice==='renewed') ? 'status' : 'alert'}>
-      {initialSettingsId&&(notice==='failed'||notice==='denied')?label('인증 갱신이 완료되지 않았습니다. 기존 설정은 유지됩니다. 같은 서비스 계정으로 다시 인증해 주세요.','Authentication renewal was not completed. Existing settings were kept. Sign in again with the same provider account.'):notice==='renewed'?label('인증을 갱신했습니다. 기존 폴더와 권한 설정을 유지했습니다.','Authentication renewed. Existing folders and permissions were kept.'):notice==='connected-write'&&!googleNotice?label('OneDrive 쓰기 권한을 추가했습니다. 기존 폴더는 그대로 유지됩니다.','OneDrive write access added. Your linked folders are unchanged.'):notice==='connected-write'?label('Google Drive 쓰기 권한을 연결했습니다. 기존 폴더에서 다시 비교하고 작업을 선택하세요.','Google Drive write access granted. Review and select the changes in your existing folder.'):googleNotice?(notice==='connected'?label('Google Drive가 연결됐습니다. 사용할 폴더를 선택하세요.','Google Drive is connected. Select a folder.'):notice==='denied'?label('Google Drive 연결을 취소했습니다.','Google Drive connection canceled.'):label('Google Drive 인증에 실패했습니다. 다시 연결하세요.','Google Drive authentication failed. Try again.')):notice === 'connected' ? label('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.', 'OneDrive is connected. Select a folder to use.')
+      {initialSettingsId&&(notice==='failed'||notice==='denied')?label('인증 갱신이 완료되지 않았습니다. 기존 설정은 유지됩니다. 같은 서비스 계정으로 다시 인증해 주세요.','Authentication renewal was not completed. Existing settings were kept. Sign in again with the same provider account.'):notice==='renewed'?label('인증을 갱신했습니다. 기존 폴더와 권한 설정을 유지했습니다.','Authentication renewed. Existing folders and permissions were kept.'):notice==='connected-write'&&!googleNotice?label('OneDrive 쓰기 권한을 추가했습니다. 기존 폴더는 그대로 유지됩니다.','OneDrive write access added. Your linked folders are unchanged.'):notice==='connected-write'?label('Google Drive 쓰기 권한을 연결했습니다. 기존 폴더에서 다시 비교하고 작업을 선택하세요.','Google Drive write access granted. Review and select the changes in your existing folder.'):googleNotice?(notice==='connected'?label('Google Drive가 연결됐습니다. 사용할 폴더를 선택하세요.','Google Drive is connected. Select a folder.'):notice==='denied'?label('Google Drive 연결을 취소했습니다.','Google Drive connection canceled.'):label('Google Drive에 연결하지 못했어요. 선택한 계정과 Google의 접근 제한 안내를 확인하고 다시 시도하세요.','Check the selected Google account and any access restrictions, then try again.')):notice === 'connected' ? label('OneDrive가 연결됐습니다. 사용할 폴더를 선택하세요.', 'OneDrive is connected. Select a folder to use.')
         : notice === 'denied' ? label('OneDrive 연결을 취소했습니다.', 'OneDrive connection canceled.')
           : label('OneDrive 연결에 실패했습니다. 다시 시도하세요.', 'Could not connect OneDrive. Try again.')}
     </p>}
@@ -281,7 +296,7 @@ export function PersonalDriveWorkspace({ mode, active: workspaceActive, accountI
       onManage={(id)=>managePlugin('version', '', id)} settingsId={settings?.id} onSettingsBack={closeSettings}/>}
     {showGitLab&&<PersonalGitLab tab={pluginTab} settingsId={settings?.id} onManage={id=>managePlugin('version','gitlab',id)} back={closeSettings} browse={()=>browseConnections('version','gitlab')}/>}
     </section>}
-    {showMail && <PersonalMail tab={pluginTab} onConnected={showNewConnection} onBrowse={() => browseConnections('mail', pluginQuery)}
+    {showMail && <PersonalMail initialProvider={flow?.action==='connect'&&(flow.provider==='bizbee'||flow.provider==='naver')?flow.provider:undefined} tab={pluginTab} onConnected={(provider,id)=>flow?managePlugin('mail',provider,id):showNewConnection()} onBrowse={() => browseConnections('mail', pluginQuery)}
       providers={mailProviders}
       onManage={(provider,id)=>managePlugin('mail',provider,id)}
       settingsId={settings?.id} onSettingsBack={closeSettings}/>}
@@ -345,7 +360,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   const [sortKey,setSortKey]=useState<FileSortKey>('name');
   const [descending,setDescending]=useState(false);
   const [sortedRecent,setSortedRecent]=useState(false);
-  const [fileChange,setFileChange]=useState<'name'|'move'>();
+  const [fileChange,setFileChange]=useState<'name'|'move'|'replace'>();
   const [previewFile,setPreviewFile]=useState<Entry>();
   const [detailsOpen,setDetailsOpen]=useState(false);
   const [selectedFile, setSelectedFile] = useState<string>();
@@ -403,7 +418,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   const selecting = adding || !selectedId;
   const oneDrivePermissions=useOneDrivePermissions(path,google||mybox?undefined:selectedId);
   const googleCreate=!selecting && result?.current.id===(folder??selectedId) && result?.syncWritable===true && result.canAddChildren===true;
-  const permissions=mybox?{permissions:{canRead:!!result,canCreateFiles:!!result&&!selecting,canCreateFolders:!!result&&!selecting,canTrashFiles:false,canEditFiles:false}}:google?{permissions:{canRead:!!result,canCreateFiles:googleCreate,canCreateFolders:googleCreate,canEditFiles:!!result?.syncWritable && result.entries.some(i=>i.canRename),canTrashFiles:!!result?.syncWritable && result.entries.some(i=>i.canTrash)}}:oneDrivePermissions;
+  const permissions=mybox?{permissions:{canRead:!!result,canCreateFiles:!!result&&!selecting,canCreateFolders:!!result&&!selecting,canTrashFiles:!!result&&!selecting,canEditFiles:!!result&&!selecting}}:google?{permissions:{canRead:!!result,canCreateFiles:googleCreate,canCreateFolders:googleCreate,canEditFiles:!!result && !!(result.syncWritable||result.appFileEdit) && result.entries.some(i=>i.canRename),canTrashFiles:!!result && !!(result.syncWritable||result.appFileEdit) && result.entries.some(i=>i.canTrash)}}:oneDrivePermissions;
   // Keep existing uploads available while permission lookup is unavailable; OneDrive still authorizes the upload.
   const canUploadFiles = permissions?.permissions?.canCreateFiles !== false;
   const canChooseItems = !selecting && tab === 'files' && permissions?.permissions?.canTrashFiles === true;
@@ -509,9 +524,15 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
         setSelectedFile(entry.id);
         listing.go(Math.floor(shown.indexOf(entry)/listing.size)+1);
       }}/>
-    <button type="button" disabled={loading||busy} onClick={()=>openItem(inspected)}>
+    {mybox && !inspected.folder && !inspected.preview && selectedId ? <>
+      <span>{label('이 파일은 미리보기를 지원하지 않습니다.','Preview is unavailable for this file.')}</span>
+      <a className="personal-item-link" download={inspected.name}
+        href={loading||busy||inspected.available===false?undefined:fileUrl(path,selectedId,inspected.id,'download')}>
+        {label('원본 다운로드','Download original')}
+      </a>
+    </> : <button type="button" disabled={loading||busy||inspected.available===false} onClick={()=>openItem(inspected)}>
       {inspected.folder?label('폴더 열기','Open folder'):label('열기','Open')}
-    </button>
+    </button>}
   </div>;
   function showFiles(next: 'files'|'recent') {
     setSelectedFile(undefined);
@@ -700,12 +721,12 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
   function itemMenu(entry:Entry){
     if(!selectedId || selecting)return null;
     if(entry.available===false)return <small>{label('제한','Restricted')}</small>;
-    const edit=tab==='files' && !entry.folder && (!google||entry.canRename) && entry.trashVersion && permissions?.permissions?.canEditFiles;
-    function change(mode:'move'|'name'){setChecked(new Set([entry.id]));setFileChange(mode)}
-    return <PersonalRowMenu id={entry.id} google={google} name={entry.name} folder={entry.folder} open={()=>openItem(entry)}
+    const edit=tab==='files' && (mybox||!entry.folder) && (!google||entry.canRename) && entry.trashVersion && permissions?.permissions?.canEditFiles;
+    function change(mode:'move'|'name'|'replace'){setChecked(new Set([entry.id]));setFileChange(mode)}
+    return <PersonalRowMenu id={entry.id} google={google} hidePreview={mybox&&!entry.folder&&!entry.preview} name={entry.name} folder={entry.folder} open={()=>openItem(entry)}
       inspect={()=>{setSelectedFile(entry.id);setDetailsOpen(true)}}
       original={mybox||entry.folder?undefined:fileUrl(path,selectedId,entry.id,'open')} download={entry.folder||google?undefined:fileUrl(path,selectedId,entry.id,'download')}
-      rename={edit?()=>change('name'):undefined} move={edit&&!google?()=>change('move'):undefined}
+      rename={edit?()=>change('name'):undefined} replace={mybox&&edit&&!entry.folder?()=>change('replace'):undefined} move={edit&&!google&&!mybox?()=>change('move'):undefined}
       trash={canChooseItems&&(!google||entry.canTrash)&&entry.trashVersion?()=>openTrash([entry]):undefined}/>;
   }
   const svn=useGoogleSvn(google&&selectedId&&!selecting&&result&&!result.svnBlocked&&tab==='files'&&result.current.id===(folder??selectedId)
@@ -747,7 +768,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
           current={root.id} disabled={busy||loading} choose={id=>{setRootId(id);changeFolder()}}/></span>
         {ancestors.map((i,index)=><span key={i.id}><ChevronRight size={14} aria-hidden/>{index===ancestors.length-1?<span aria-current="page" title={i.name}>{i.name}</span>:<button title={i.name} disabled={busy||loading} onClick={()=>changeFolder(i.id)}>{i.name}</button>}</span>)}
       </nav>}
-      driveActions={{tab,changeTab:showFiles,readOnly:google?((svn.result?.writable??result?.syncWritable)===false):!canUploadFiles&&!permissions?.permissions?.canCreateFolders&&!permissions?.permissions?.canEditFiles,connection:trigger,extra:<>{!svn.target?.binding&&svnPanel}<FolderLabelMenu/></>,
+      driveActions={{tab,changeTab:showFiles,readOnly:google?(!result?.appFileEdit&&(svn.result?.writable??result?.syncWritable)===false):!canUploadFiles&&!permissions?.permissions?.canCreateFolders&&!permissions?.permissions?.canEditFiles,connection:trigger,extra:<>{!svn.target?.binding&&svnPanel}<FolderLabelMenu/></>,
         create: !selecting && tab==='files' && (canUploadFiles || permissions?.permissions?.canCreateFolders) && <>
             {permissions?.permissions?.canCreateFolders && <button disabled={busy||loading||!result} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setFolderName('');setFolderError('');folderDialog.current?.showModal()}}><FolderPlus size={16}/>{label('새 폴더','New folder')}</button>}
             {canUploadFiles && <button disabled={busy||loading||!result} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');picker.current?.click()}}><Plus size={16}/>{label('파일 올리기','Upload file')}</button>}
@@ -778,16 +799,17 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
             {label('취소','Cancel')}
           </button>}
         </> : selected.length ? <div className="personal-bulk-actions" role="group" aria-label={localizedUi("ui.selected-item-actions")}>
-        {selected.length===1 && <button disabled={busy} onClick={e=>openItem(selected[0],e.currentTarget)}><Eye size={16}/>{selected[0].folder?localizedUi("ui.open-folder-2"):localizedUi("ui.preview")}</button>}
+        {selected.length===1 && (!mybox||selected[0].folder||selected[0].preview) && <button disabled={busy} onClick={e=>openItem(selected[0],e.currentTarget)}><Eye size={16}/>{selected[0].folder?localizedUi("ui.open-folder-2"):localizedUi("ui.preview")}</button>}
         <LabelButton items={selected}/>
         {selectedId && selected.every(i=>!i.folder) && <>
           <button disabled={busy} onClick={()=>void navigator.clipboard.writeText(selected.map(i=>new URL(fileUrl(path,selectedId,i.id,'open'),location.origin).href).join('\n')).then(()=>notify({message:'링크를 복사했습니다.'})).catch(()=>setError('링크를 복사할 수 없습니다.'))}><LocalizedUiText id="ui.copy-link"/></button>
           {!google&&(selected.length===1?<a href={fileUrl(path,selectedId,selected[0].id,'download')} download={selected[0].name}><LocalizedUiText id="ui.download"/></a>:
             <button disabled={busy} onClick={()=>void run(()=>downloadZip(selected.map(i=>({name:i.name,path:fileUrl(path,selectedId,i.id,'download').slice('/api/'.length)})),'개인 문서.zip'))}><LocalizedUiText id="ui.download-zip-2"/></button>)}
         </>}
-        {tab==='files' && permissions?.permissions?.canEditFiles && selected.every(i=>!i.folder && i.trashVersion && (!google||i.canRename)) && <>
+        {tab==='files' && permissions?.permissions?.canEditFiles && selected.every(i=>(mybox||!i.folder) && i.trashVersion && (!google||i.canRename)) && <>
           {selected.length===1 && <button disabled={busy} onClick={()=>setFileChange('name')}><LocalizedUiText id="ui.rename"/></button>}
-          {!google&&<button disabled={busy} onClick={()=>setFileChange('move')}><LocalizedUiText id="ui.move"/></button>}
+          {mybox&&selected.length===1&&!selected[0].folder&&<button disabled={busy} onClick={()=>setFileChange('replace')}>{label('파일 교체','Replace file')}</button>}
+          {!google&&!mybox&&<button disabled={busy} onClick={()=>setFileChange('move')}><LocalizedUiText id="ui.move"/></button>}
         </>}
         {canChooseItems && selected.every(item=>item.trashVersion && (!google||item.canTrash)) && <>
         <button type="button" disabled={busy || !checked.size} onClick={()=>openTrash()}>
@@ -845,7 +867,7 @@ function PersonalFolder({ accountId, connection, onBack, onChange, initialRoot }
         dismiss={()=>setUploadFailure(null)} />
       {busy && !uploadBusy && <p role="status">{label(vendor+' 요청을 처리하는 중…', 'Working with '+vendor+'…')}</p>}
       {fileChange && root && selected.length>0 && <PersonalFileChange mode={fileChange} items={selected} path={path} root={{...root,folder:true}}
-        close={()=>setFileChange(undefined)} changed={(ids,message)=>{setChecked(prev=>new Set([...prev].filter(id=>!ids.includes(id))));setRevision(n=>n+1);ids.forEach(id=>forgetRecentDocument(recentScope,id));setRecentRevision(n=>n+1);notify({message:message??ids.length+'개 파일을 변경했습니다.'})}}/>}
+        close={()=>setFileChange(undefined)} changed={(ids,message)=>{setChecked(prev=>new Set([...prev].filter(id=>!ids.includes(id))));setRevision(n=>n+1);ids.forEach(id=>forgetRecentDocument(recentScope,id));setRecentRevision(n=>n+1);notify({message:message??ids.length+'개 항목을 변경했습니다.'})}}/>}
       {previewFile?.preview && selectedId && <PersonalDocumentPreview key={selectedId+previewFile.id} type={previewFile.preview} name={previewFile.name} url={fileUrl(path,selectedId,previewFile.id,'preview')} original={fileUrl(path,selectedId,previewFile.id,'open')} toggleInfo={()=>setDetailsOpen(!detailsOpen)}
         information={detailsOpen?<PersonalFileDetails thumbnailOnly entry={previewFile} root={selectedId} path={path} location={(remoteKey && root?[root.name]:currentPath).join(' / ')} onClose={()=>setDetailsOpen(false)}/>:undefined}
         media={previewFile.preview!=='docx' && <PreviewMedia src={fileUrl(path,selectedId,previewFile.id,'preview')} alt={previewFile.name} pdf={previewFile.preview==='pdf'}/>} close={()=>{setPreviewFile(undefined);lastRow.current?.focus()}}/>}
@@ -1031,9 +1053,9 @@ function PersonalFileDetails({ navigation, thumbnailOnly=false, entry, path, roo
         {entry.createdAt && <><dt>{label('생성일', 'Created')}</dt><dd>{date(entry.createdAt)}</dd></>}
         {entry.modifiedAt && <><dt>{label('수정일', 'Modified')}</dt><dd>{date(entry.modifiedAt)}</dd></>}
       </dl>
-      <a className="personal-item-link" href={fileUrl(path, root, entry.id, 'open')} target="_blank" rel="noreferrer">
+      {!(mybox && navigation && !entry.preview) && <a className="personal-item-link" href={fileUrl(path, root, entry.id, 'open')} target="_blank" rel="noreferrer">
         {mybox?label('MYBOX 파일 다운로드','Download MYBOX file'):google?label('Google Drive에서 원문 열기','Open original in Google Drive'):label('OneDrive에서 원문 열기', 'Open original in OneDrive')}<ArrowUpRight size={14} aria-hidden />
-      </a>
+      </a>}
     </PreviewDetailsPanel>
   );
 }

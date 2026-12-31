@@ -1,130 +1,55 @@
-import {TeamRoleHelp} from './member-role-help';
-import {Dropdown} from './ui-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
 import {useEffect,useState} from 'react';
 import {api,post} from './drive-api';
-import {SettingSwitch} from './setting-switch';
-import {DrivePermissionTable,type DrivePermission,type DrivePermissionKey} from './member-permissions';
+import {useDriveLocale} from './drive-language';
 
-type Role = 'viewer'|'editor'|'admin';
-type SpaceCatalog = {spaceId:number;name:string;drives:Pick<DrivePermission,'storageId'|'name'|'provider'>[]};
-type SpacePermission = {spaceId:number;role:Role;purge:boolean;drives:DrivePermission[]};
-type Policy = {enabled:boolean;revision:number;spaces:SpacePermission[];catalog:SpaceCatalog[]};
-export type AutoApprovalDraft = {accountId:string;policy:Policy};
-const editable=(policy:Policy)=>JSON.stringify({enabled:policy.enabled,spaces:policy.spaces});
-function normalize(policy:Policy):Policy {
-  return {...policy,spaces:policy.spaces.filter(s=>policy.catalog.some(c=>c.spaceId===s.spaceId)).map(space=>{
-    const registered=policy.catalog.find(c=>c.spaceId===space.spaceId)!;
-    return {...space,drives:registered.drives.map(root=>({
-      read:false,create:false,update:false,delete:false,...space.drives.find(d=>d.storageId===root.storageId),...root,
-    }))};
-  })};
-}
-export function MemberAutoApprovalSettings({accountId,draftRef}:{accountId:string;draftRef:{current:AutoApprovalDraft|undefined}}) {
-  const {t:localizedUi}=useUiLocale();
-
-  const [policy,setPolicy]=useState<Policy>();
-  const [savedPolicy,setSavedPolicy]=useState<Policy>();
-  const [busy,setBusy]=useState(false);
+type Account={id:string;email:string;status:string};
+type Inbox={spaces:{id:number;name:string}[];invites:{id:string;recipient:string;name:string;expires_at:string}[]};
+export function TeamInvites({accounts,userId}:{accounts?:Account[];userId:string}){
+  const {label}=useDriveLocale();
+  const path=accounts?'admin/team-invites':'team-invites';
+  const [data,setData]=useState<Inbox>({spaces:[],invites:[]});
   const [error,setError]=useState('');
-  const [message,setMessage]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [recipient,target]=useState('');
+  const [space,select]=useState('');
   useEffect(()=>{
-    const controller=new AbortController();
-    api('admin/member-auto-approval',{signal:controller.signal}).then(result=>{
-      if(controller.signal.aborted)return;
-      const saved=normalize(result);
-      setSavedPolicy(saved);
-      const draft=draftRef.current;
-      if(draft?.accountId===accountId&&draft.policy.revision===saved.revision){
-        setPolicy(normalize({...draft.policy,catalog:saved.catalog}));
-        setMessage('저장하지 않은 설정을 복원했습니다.');
-      }else{
-        draftRef.current=undefined;
-        setPolicy(saved);
-      }
-    }).catch(e=>{
-      if(!controller.signal.aborted) setError(e.message);
-    });
-    return ()=>controller.abort();
-  },[accountId,draftRef]);
-  const dirty=!!policy&&!!savedPolicy&&editable(policy)!==editable(savedPolicy);
-  useEffect(()=>{
-    if(!policy||!savedPolicy)return;
-    draftRef.current=dirty?{accountId,policy}:undefined;
-  },[accountId,draftRef,dirty,policy,savedPolicy]);
-  function updateSpace(id:number,change:(space:SpacePermission)=>SpacePermission){
-    setPolicy(current=>current&&({...current,spaces:current.spaces.map(space=>space.spaceId===id?change(space):space)}));
-    setMessage('');
-  }
-  function selectSpace(space:SpaceCatalog,enabled:boolean){
-    setPolicy(current=>current&&({...current,spaces:enabled?[...current.spaces,{
-      spaceId:space.spaceId,role:'viewer',purge:false,
-      drives:space.drives.map(root=>({...root,read:false,create:false,update:false,delete:false})),
-    }]:current.spaces.filter(s=>s.spaceId!==space.spaceId)}));
-    setMessage('');
-  }
-  function setRole(id:number,role:Role){
-    updateSpace(id,space=>({...space,role,purge:role==='admin'||(role==='editor'&&space.purge),
-      drives:role==='viewer'?space.drives.map(d=>({...d,create:false,update:false,delete:false})):space.drives}));
-  }
-  function setDrive(id:number,storageId:number,key:DrivePermissionKey,enabled:boolean){
-    updateSpace(id,space=>({...space,drives:space.drives.map(root=>root.storageId===storageId?
-      {...root,[key]:enabled,...(key==='read'&&!enabled?{create:false,update:false,delete:false}:{})}:root)}));
-  }
-  async function save(){
-    if(!policy||busy) return;
-    setBusy(true);setError('');setMessage('');
+    let live=true;
+    const load=()=>api(path).then(d=>{if(live){setData(d);setError('')}}).catch(e=>{if(live)setError(e.message)});
+    void load();
+    window.addEventListener('focus',load);
+    return ()=>{live=false;window.removeEventListener('focus',load)};
+  },[path,userId]);
+  async function submit(id?:string,accept=false){
+    if(busy)return;
+    setBusy(true);setError('');
     try{
-      const saved=await post('admin/member-auto-approval',{
-        enabled:policy.enabled,revision:policy.revision,
-        spaces:policy.spaces.map(({spaceId,role,purge,drives})=>({spaceId,role,purge,
-          drives:drives.map(({storageId,read,create,update,delete:remove})=>({storageId,read,create,update,delete:remove}))})),
-      });
-      const confirmed=normalize(saved);
-      const draft=draftRef.current;
-      if(draft?.accountId===accountId&&draft.policy.revision===policy.revision&&editable(draft.policy)===editable(policy))draftRef.current=undefined;
-      setSavedPolicy(confirmed);setPolicy(confirmed);setMessage('자동 승인 설정을 저장했습니다.');
-    }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+      await post(id?path+'/'+id:path,id?{accept}:{recipient,space:Number(space)});
+      if(accept){window.location.reload();return}
+      setData(await api(path));
+      target('');select('');
+    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
   }
-  return <section className="operation-block member-auto-approval">
-    <header><div><h3><LocalizedUiText id="ui.automatic-approval-for-signups"/></h3>
-      {savedPolicy&&<small className="account-role-detail"><LocalizedUiText id="ui.currently-applied"/> {savedPolicy.enabled?localizedUi("ui.on"):localizedUi("ui.off")}</small>}</div>
-      {policy&&<div className="member-approval-actions">
-        {dirty&&savedPolicy&&<button type="button" disabled={busy} onClick={()=>{setPolicy(savedPolicy);draftRef.current=undefined;setError('');setMessage('');}}><LocalizedUiText id="ui.discard-changes"/></button>}
-        <button type="button" className="primary" disabled={busy||!dirty||(policy.enabled&&!policy.spaces.length)} onClick={()=>void save()}><LocalizedUiText id="ui.save-automatic-approval-settings"/></button>
-      </div>}
-    </header>
-    {error&&<p role="alert"><UiMessage text={error}/></p>}
-    {policy?<fieldset disabled={busy}>
-      <SettingSwitch label={localizedUi("ui.automatically-approve-all-new-google-accounts")}
-        description={localizedUi("ui.when-enabled-first-time-google-accounts")}
-        checked={policy.enabled} onChange={e=>{setPolicy({...policy,enabled:e.target.checked});setMessage('');}}/>
-      {dirty&&<p className="member-approval-warning" role="status"><LocalizedUiText id="ui.changes-have-not-been-saved-select"/></p>}
-      {policy.enabled&&!policy.spaces.length&&<p className="member-approval-warning"><LocalizedUiText id="ui.select-a-team-workspace-for-automatic"/></p>}
-      {policy.enabled&&<p className="member-approval-warning" role="note"><LocalizedUiText id="ui.all-new-google-accounts-signing-up"/></p>}
-      <h4><LocalizedUiText id="ui.default-accessible-team-workspaces"/></h4>
-      {policy.catalog.map(space=>{
-        const selected=policy.spaces.find(s=>s.spaceId===space.spaceId);
-        return <div key={space.spaceId} className="member-policy-space">
-          <SettingSwitch label={space.name+localizedUi("ui.workspace-access")} description={localizedUi("ui.grant-automatically-approved-members-membership-in")}
-            checked={!!selected} onChange={e=>selectSpace(space,e.target.checked)}/>
-          {selected&&<div className="member-policy-details">
-            <label><LocalizedUiText id="ui.workspace-role"/> <Dropdown className="form-select" aria-label={space.name+localizedUi("ui.workspace-role-2")}
-              aria-describedby={'auto-team-role-'+space.spaceId} value={selected.role} onChange={e=>setRole(space.spaceId,e.target.value as Role)}>
-              <option value="viewer"><LocalizedUiText id="ui.viewer"/></option><option value="editor"><LocalizedUiText id="ui.editor"/></option><option value="admin"><LocalizedUiText id="ui.team-administrator"/></option>
-            </Dropdown></label>
-            <TeamRoleHelp id={'auto-team-role-'+space.spaceId} role={selected.role}/>
-            <section className="account-drive-permissions">
-              <DrivePermissionTable roots={selected.drives} allowWrites={selected.role!=='viewer'}
-                onChange={(id,key,enabled)=>setDrive(space.spaceId,id,key,enabled)}/>
-            </section>
-            <SettingSwitch label={space.name+localizedUi("ui.empty-trash-permission-2")} description={localizedUi("ui.permanently-delete-items-from-trash-in")}
-              checked={selected.role==='admin'||selected.purge} disabled={selected.role!=='editor'}
-              onChange={e=>updateSpace(space.spaceId,s=>({...s,purge:e.target.checked}))}/>
-          </div>}
-        </div>;
-      })}
-      {message&&<span role="status"><UiMessage text={message}/></span>}
-    </fieldset>:!error&&<p role="status"><LocalizedUiText id="ui.loading-automatic-approval-settings"/></p>}
-  </section>;
+  if(!accounts&&!data.invites.length&&!error)return null;
+  return <section className="operation-block" style={accounts?undefined:{position:'fixed',bottom:20,right:16,zIndex:90,width:'min(400px,92vw)',maxHeight:'60vh',overflow:'auto',padding:20,borderRadius:16,background:'Canvas',color:'CanvasText',boxShadow:'0 6px 30px #0003'}}>
+    <h3>{label('팀 초대','Team invitations')}</h3>
+    <p>{accounts?label('가입한 사용자에게 7일간 유효한 초대를 보냅니다. 수락 후 드라이브 권한을 지정하세요.','Invite a registered user for seven days. Assign drive permissions after acceptance.'):label('수락하면 팀에 참여합니다. 개인 파일과 메일은 공유되지 않습니다.','Accept to join. Your personal files and mail remain private.')}</p>
+    {accounts&&<div style={{display:'flex',flexWrap:'wrap',gap:10}}>
+      <select className="form-select" aria-label={label('계정','Account')} value={recipient} onChange={e=>target(e.target.value)}>
+        <option value="">{label('계정 선택','Choose account')}</option>
+        {accounts.filter(a=>a.status==='active'&&a.id!==userId).map(a=><option key={a.id} value={a.id}>{a.email}</option>)}
+      </select>
+      <select className="form-select" aria-label={label('팀','Team')} value={space} onChange={e=>select(e.target.value)}>
+        <option value="">{label('팀 선택','Choose team')}</option>
+        {data.spaces.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+      </select>
+      <button className="primary" type="button" disabled={busy||!recipient||!space} onClick={()=>void submit()}>{label('앱에서 초대','Invite in app')}</button>
+    </div>}
+    {data.invites.map(i=><div key={i.id} style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',marginTop:12}}>
+      <strong>{i.name}</strong>{accounts?.find(a=>a.id===i.recipient)?.email}
+      <small>{label('만료','Expires')} {new Date(i.expires_at).toLocaleDateString()}</small>
+      {!accounts&&<button type="button" className="primary" disabled={busy} onClick={()=>void submit(i.id,true)}>{label('수락','Accept')}</button>}
+      <button type="button" disabled={busy} onClick={()=>void submit(i.id)}>{accounts?label('초대 취소','Revoke'):label('거절','Decline')}</button>
+    </div>)}
+    {error&&<p role="alert">{error}</p>}
+  </section>
 }
