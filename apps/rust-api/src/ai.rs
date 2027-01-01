@@ -171,5 +171,25 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/ai-folders/{id}", get(folder).post(folder))
         .route("/api/ai-jobs/folder/{id}", get(jobs))
+        .route("/api/ai-jobs/conflict/{id}", get(conflict))
         .route("/api/ai-jobs/retention", post(retention))
+}
+
+async fn conflict(
+    State(app): State<App>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let mut a = actor(&app, &h, false).await?;
+    if !matches!(role(&mut a).await?.as_str(), "admin" | "editor") {
+        return Err(denied());
+    }
+    let response: Value = sqlx::query_scalar(include_str!("conflict.sql"))
+        .bind(id)
+        .bind(a.uid)
+        .bind(a.space)
+        .fetch_optional(&mut *a.tx)
+        .await?
+        .ok_or(Error(Code::CONFLICT))?;
+    Ok(Json(response))
 }

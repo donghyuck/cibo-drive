@@ -13,6 +13,7 @@ pub fn routes() -> Router<App> {
         .route("/api/keywords", get(keywords))
         .route("/api/upload-policy", get(policy))
         .route("/api/files/{id}/versions", get(history))
+        .route("/api/files/{id}/versions/restore", post(files::restore))
         .route("/api/files/{id}/text", get(read))
         .route("/api/document-types", get(types))
         .route("/api/personal-mail", get(accounts))

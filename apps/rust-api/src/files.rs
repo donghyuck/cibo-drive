@@ -349,3 +349,164 @@ pub async fn redeem(State(app): State<App>, h: HeaderMap) -> Result<Response> {
         .body(Body::from_stream(r.bytes_stream()))
         .unwrap())
 }
+
+pub async fn restore(
+    State(app): State<App>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>> {
+    use cloud_auth::{bad, denied};
+    let mut a = actor(&app, &h, false).await?;
+    let src = v["sourceRevision"].as_u64().ok_or_else(bad)?;
+    let expected = v["expectedRevision"].as_u64().ok_or_else(bad)?;
+    if src >= expected || expected >= i32::MAX as u64 {
+        return Err(bad());
+    }
+    let (src, expected) = (src as i32, expected as i32);
+    let _slot = app
+        .uploads
+        .try_acquire()
+        .map_err(|_| Error(Code::SERVICE_UNAVAILABLE))?;
+    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
+        .bind(a.space)
+        .fetch_one(&mut *a.tx)
+        .await?;
+    sqlx::query(
+        "SELECT 1 FROM lgn_ssn s JOIN user_acnt u USING(acnt_idntfr)
+         JOIN doc_space_acs_authrt m USING(acnt_idntfr)
+         WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND u.acnt_idntfr=$2
+         AND m.doc_space_idntfr=$3 AND s.active_space_idntfr=$3 AND u.acnt_stts_cd='active'
+         AND m.team_role_cd IN ('admin','editor') AND NOT m.root_acl_enabled
+         AND drive_root_allowed($2,$3,1,'update') FOR SHARE OF s,u,m",
+    )
+    .bind(&a.digest)
+    .bind(a.uid)
+    .bind(a.space)
+    .fetch_optional(&mut *a.tx)
+    .await?
+    .ok_or_else(denied)?;
+    let (rev, previous, current_size, current_hash): (i32, Option<i32>, i64, String) =
+        sqlx::query_as(
+            "SELECT f.cn_ver_no,f.rstr_src_ver_no,f.file_sz::bigint,f.file_sha256
+             FROM doc_artcl f JOIN doc_artcl p ON p.artcl_idntfr=f.up_artcl_idntfr
+             WHERE f.artcl_idntfr=$1 AND f.doc_space_idntfr=$2 AND f.del_grp_idntfr IS NULL
+             AND p.doc_space_idntfr=$2 AND p.del_grp_idntfr IS NULL AND p.s3_objt_key IS NULL
+             AND p.storage_id=1 AND f.storage_id=1 AND f.s3_objt_key IS NOT NULL
+             AND f.file_sz IS NOT NULL AND f.file_sha256 IS NOT NULL FOR UPDATE OF f",
+        )
+        .bind(id)
+        .bind(a.space)
+        .fetch_one(&mut *a.tx)
+        .await?;
+    sqlx::query(
+        "SELECT 1 FROM object_storage WHERE storage_id=1 AND owner_space_idntfr=$1
+         AND NOT writes_paused FOR SHARE",
+    )
+    .bind(a.space)
+    .fetch_optional(&mut *a.tx)
+    .await?
+    .ok_or(Error(Code::CONFLICT))?;
+    if rev == expected + 1 && previous == Some(src) {
+        return Ok(Json(
+            json!({"id":id,"revision":rev,"size":current_size,"sha256":current_hash}),
+        ));
+    }
+    if rev != expected {
+        return Err(Error(Code::CONFLICT));
+    }
+    sqlx::query("LOCK TABLE doc_artcl_ver IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *a.tx)
+        .await?;
+    let (key, size, digest): (String, i64, String) = sqlx::query_as(
+        "SELECT s3_objt_key::text,file_sz::bigint,file_sha256 FROM doc_artcl_ver
+         WHERE artcl_idntfr=$1 AND cn_ver_no=$2 AND storage_id=1",
+    )
+    .bind(id)
+    .bind(src)
+    .fetch_one(&mut *a.tx)
+    .await?;
+    if !(0..=64 * 1024 * 1024).contains(&size) {
+        return Err(Error(Code::BAD_GATEWAY));
+    }
+    let url = app
+        .bucket
+        .get_object(Some(&app.credentials), &key)
+        .sign(Duration::from_secs(120));
+    let mut r = app
+        .http
+        .get(url)
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await?;
+    if !r.status().is_success() || r.content_length() != Some(size as u64) {
+        return Err(Error(Code::BAD_GATEWAY));
+    }
+    let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
+    let mut sum = Sha256::new();
+    let mut count = 0;
+    while let Some(chunk) = r.chunk().await? {
+        count += chunk.len() as i64;
+        if count > size {
+            return Err(Error(Code::BAD_GATEWAY));
+        }
+        sum.update(&chunk);
+        file.write_all(&chunk).await?;
+    }
+    if count != size || format!("{:x}", sum.finalize()) != digest {
+        return Err(Error(Code::BAD_GATEWAY));
+    }
+    file.flush().await?;
+    file.rewind().await?;
+    let new_key = Uuid::new_v4();
+    for sql in [include_str!("archive.sql"), include_str!("prune-count.sql")] {
+        sqlx::query(sql).bind(id).execute(&mut *a.tx).await?;
+    }
+    sqlx::query(include_str!("prune-size.sql"))
+        .bind(1024_i64.pow(3))
+        .execute(&mut *a.tx)
+        .await?;
+    sqlx::query(
+        "UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,
+         cn_ver_no=cn_ver_no+1,rstr_src_ver_no=$5 WHERE artcl_idntfr=$1",
+    )
+    .bind(id)
+    .bind(new_key)
+    .bind(size)
+    .bind(&digest)
+    .bind(src)
+    .execute(&mut *a.tx)
+    .await?;
+    sqlx::query("DELETE FROM doc_artcl_txt WHERE artcl_idntfr=$1")
+        .bind(id)
+        .execute(&mut *a.tx)
+        .await?;
+    sqlx::query("INSERT INTO doc_artcl_txt(artcl_idntfr) SELECT artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=$1 AND lower(artcl_nm) ~ '[.](pdf|docx|pptx|txt|md|epub|xlsx|xlsm|csv|hwpx)$'")
+        .bind(id)
+        .execute(&mut *a.tx)
+        .await?;
+    sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'file.restore',$2)")
+        .bind(a.uid)
+        .bind(id)
+        .execute(&mut *a.tx)
+        .await?;
+    let url = app
+        .bucket
+        .put_object(Some(&app.credentials), &new_key.to_string())
+        .sign(Duration::from_secs(120));
+    let result = app
+        .http
+        .put(url)
+        .timeout(Duration::from_secs(60))
+        .header("content-length", size)
+        .body(reqwest::Body::wrap_stream(ReaderStream::new(file)))
+        .send()
+        .await?;
+    if !result.status().is_success() {
+        return Err(Error(Code::BAD_GATEWAY));
+    }
+    a.tx.commit().await?;
+    Ok(Json(
+        json!({"id":id,"revision":expected+1,"size":size,"sha256":digest}),
+    ))
+}

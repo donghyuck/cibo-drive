@@ -7,7 +7,16 @@ assert.match(schema,/^bench_[0-9a-f]{32}$/);
 const db=new pg.Client({connectionString:process.env.DATABASE_URL,options:'-c search_path='+schema});
 await db.connect();
 try {
-  if(process.argv[5]==='membership'){
+  if(process.argv[5]==='history'){
+    await db.query('BEGIN');
+    const prior = (await db.query("SELECT * FROM doc_artcl WHERE artcl_idntfr=$1 AND storage_id=1 AND cn_ver_no=0 FOR UPDATE",[user])).rows[0];
+    assert.ok(prior);
+    await db.query("DELETE FROM doc_artcl WHERE artcl_idntfr=$1",[user]);
+    await db.query("INSERT INTO doc_artcl_ver(artcl_idntfr,cn_ver_no,storage_id,s3_objt_key,file_sz,file_sha256,creatr_acnt_idntfr,reg_dt) VALUES($1,0,1,$2,$3,$4,$5,now())",[file,prior.s3_objt_key,prior.file_sz,prior.file_sha256,prior.creatr_acnt_idntfr]);
+    assert.equal((await db.query("UPDATE doc_artcl SET cn_ver_no=1 WHERE artcl_idntfr=$1",[file])).rowCount,1);
+    await db.query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'file.replace',$2)",[prior.creatr_acnt_idntfr,file]);
+    await db.query('COMMIT');
+  }else if(process.argv[5]==='membership'){
     const result=await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd,trash_purge_yn,root_acl_enabled,default_yn) SELECT acnt_idntfr,1,'admin',true,false,true FROM user_acnt WHERE oidc_subject='admin' AND role_cd='admin' RETURNING acnt_idntfr");
     assert.equal(result.rowCount,1);
     await db.query("UPDATE lgn_ssn SET active_space_idntfr=1 WHERE acnt_idntfr=$1",[result.rows[0].acnt_idntfr]);

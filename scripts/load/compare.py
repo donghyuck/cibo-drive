@@ -482,6 +482,30 @@ def contract(candidate):
         print(candidate,'CONTRACT passed: session, expiry, team, origin, MCP, bidirectional S3, search, conflicts, logout',flush=True)
 
 
+def restore_contract():
+    ctx=seed()
+    with service('node',ctx) as (node,_,_),service('rust',ctx) as (rust,_,_):
+        current=json.loads(node.upload('current.txt',b'newer'))
+        prior=json.loads(node.upload('previous.txt',b'older'))
+        file=current['id']
+        path='files/'+file+'/versions'
+        for client in (rust,node):
+            client.call('ai-jobs/conflict/'+file,status=409)
+            client.call(path+'/restore',dict(expectedRevision=0,sourceRevision=0),400)
+        subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],file,prior['id'],'history'],check=True)
+        request=dict(expectedRevision=1,sourceRevision=0)
+        rust.call(path+'/restore',dict(request,expectedRevision=2),409)
+        result=json.loads(rust.call(path+'/restore',request))
+        assert result['revision']==2 and result['id']==file
+        node.verify(result,b'older')
+        for client in (rust,node):
+            assert result==json.loads(client.call(path+'/restore',request))
+        assert json.loads(node.call(path))==json.loads(rust.call(path))
+        rolled=json.loads(node.call(path+'/restore',dict(expectedRevision=2,sourceRevision=1)))
+        rust.verify(rolled,b'newer')
+        print('RESTORE MATCH stale requests, idempotence, hash, history and reverse restore',flush=True)
+
+
 def account_contract():
     ctx=seed()
     with service('node',ctx) as (node,_,_),service('rust',ctx) as (rust,_,_):
@@ -585,6 +609,7 @@ if __name__=='__main__':
     if os.getenv('GITHUB_ACTIONS')!='true' or not RUST.exists():
         raise SystemExit('Requires an isolated GitHub Linux runner')
     account_contract()
+    restore_contract()
     for candidate in ('rust','hybrid'):
         contract(candidate)
     for kind in ('node','hybrid','rust'):
