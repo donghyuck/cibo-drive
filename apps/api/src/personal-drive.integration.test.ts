@@ -591,14 +591,8 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   let releasePreview!: () => void;
   const previewHold = new Promise<void>(resolve => { releasePreview = resolve; });
   const photo=page.getByRole('button',{name:'budget-photo.png',exact:true});
-  await photo.click();
-  const photoDialog=page.getByRole('dialog',{name:'budget-photo.png 미리보기'});
-  await photoDialog.getByRole('img',{name:'budget-photo.png'}).evaluate(image => (image as HTMLImageElement).decode());
-  assert.equal(await photoDialog.evaluate(el=>el.clientWidth),page.viewportSize()?.width);
-  await photoDialog.getByRole('button',{name:'미리보기 닫기'}).click();
-  await photoDialog.waitFor({state:'hidden'});
-  // Hold all matching previews until the details panel is mounted, including
-  // replacement requests when closing the full-screen viewer cancels a fetch.
+  // Exercise the loading state before the full-screen viewer can decode the
+  // same URL. A cached image can skip the network route and the spinner.
   const isPhotoPreview = (url: URL) => url.pathname === '/api/personal-drives/' + id + '/preview'
     && url.searchParams.get('item') === 'second-file';
   await page.route(isPhotoPreview, async route => { await previewHold; await route.continue(); });
@@ -622,6 +616,14 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await page.setViewportSize({width:560,height:850});
   assert.notEqual(await details.locator('.personal-file-preview').evaluate(element => getComputedStyle(element).position),'fixed');
   await page.setViewportSize({width:1280,height:720});
+  await details.getByRole('button',{name:'파일 정보 닫기'}).click();
+  await details.waitFor({state:'hidden'});
+  await photo.click();
+  const photoDialog=page.getByRole('dialog',{name:'budget-photo.png 미리보기'});
+  await photoDialog.getByRole('img',{name:'budget-photo.png'}).evaluate(image => (image as HTMLImageElement).decode());
+  assert.equal(await photoDialog.evaluate(el=>el.clientWidth),page.viewportSize()?.width);
+  await photoDialog.getByRole('button',{name:'미리보기 닫기'}).click();
+  await photoDialog.waitFor({state:'hidden'});
   const ownThumbnail = await owner.request.get(origin + '/api/personal-drives/' + id + '/thumbnail?root=second&item=second-file');
   assert.equal(ownThumbnail.status(),200);
   assert.equal(ownThumbnail.headers()['content-type'],'image/png');
