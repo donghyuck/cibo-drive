@@ -118,7 +118,7 @@ fn fixture(url: &Url) -> Option<String> {
     Some(format!("http://127.0.0.1:{port}{}", url.path()))
 }
 async fn read(app: &Server, login: &Login, path: Option<&str>, limit: usize) -> Result<Value> {
-    read_page(app, login, path, limit, false,false).await
+    read_page(app, login, path, limit, false, false).await
 }
 async fn read_page(
     app: &Server,
@@ -230,10 +230,14 @@ async fn read_page(
                 .find(|p| p.status.split_whitespace().nth(1) == Some("200"))
                 .map(|p| &p.prop)
             else {
-                if strict{return Err(upstream())}
+                if strict {
+                    return Err(upstream());
+                }
                 continue;
             };
-            if strict&&(prop.resourcetype.is_none()||row.href.trim().is_empty()){return Err(upstream())}
+            if strict && (prop.resourcetype.is_none() || row.href.trim().is_empty()) {
+                return Err(upstream());
+            }
             let folder = prop
                 .resourcetype
                 .as_ref()
@@ -246,16 +250,31 @@ async fn read_page(
                 || child.query().is_some()
                 || child.fragment().is_some()
             {
-                if strict{return Err(upstream())}
+                if strict {
+                    return Err(upstream());
+                }
                 continue;
             }
-            if strict{
-                let lower=child.path().to_ascii_lowercase();
-                let path=child.path().trim_end_matches('/');
-                if lower.contains("%2f")||lower.contains("%5c")||!child.username().is_empty()||child.password().is_some(){return Err(upstream())}
-                if path==url.path().trim_end_matches('/'){
-                    if !folder||found{return Err(upstream())}
-                }else if !path.strip_prefix(url.path()).is_some_and(|part|!part.is_empty()&&!part.contains('/')){return Err(upstream())}
+            if strict {
+                let lower = child.path().to_ascii_lowercase();
+                let path = child.path().trim_end_matches('/');
+                if lower.contains("%2f")
+                    || lower.contains("%5c")
+                    || !child.username().is_empty()
+                    || child.password().is_some()
+                {
+                    return Err(upstream());
+                }
+                if path == url.path().trim_end_matches('/') {
+                    if !folder || found {
+                        return Err(upstream());
+                    }
+                } else if !path
+                    .strip_prefix(url.path())
+                    .is_some_and(|part| !part.is_empty() && !part.contains('/'))
+                {
+                    return Err(upstream());
+                }
             }
             if child.path().trim_end_matches('/') == url.path().trim_end_matches('/') {
                 found = folder
@@ -263,7 +282,9 @@ async fn read_page(
                 let s = s.trim_end_matches('/');
                 if !s.is_empty() && !s.contains('/') {
                     let part = decode(s)?;
-                    if strict&&(part.trim()!=part||part.encode_utf16().count()>200){return Err(upstream())}
+                    if strict && (part.trim() != part || part.encode_utf16().count() > 200) {
+                        return Err(upstream());
+                    }
                     if listing {
                         if !paths.insert(part.clone()) || paths.len() > 5000 {
                             return Err(upstream());
@@ -378,7 +399,8 @@ async fn list(
 }
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/api/svn-folder-sync/{folder}/preview",post(pull::preview))
+        .route("/api/svn-folder-sync/{folder}/preview", post(pull::handle))
+        .route("/api/svn-folder-sync/{folder}/apply",post(pull::handle))
         .route("/api/svn-commit/{folder}", get(history))
         .route("/api/personal-svn/test", post(connect))
         .route("/api/personal-svn/{id}/directories", get(list))
@@ -412,7 +434,7 @@ pub(super) async fn import_list(
     path: &str,
 ) -> Result<Value> {
     let login = credentials(a, id).await?;
-    read_page(app, &login, Some(path), 20, true,false).await
+    read_page(app, &login, Some(path), 20, true, false).await
 }
 pub(super) async fn original(
     app: &Server,
@@ -425,6 +447,9 @@ pub(super) async fn original(
         return Err(denied());
     }
     let login = credentials(a, id).await?;
+    fetch_original(app,&login,path,version).await
+}
+async fn fetch_original(app:&Server,login:&Login,path:&str,version:&str)->Result<reqwest::Response>{
     let mut url = target(&login.address)?;
     url.path_segments_mut()
         .map_err(|_| bad())?
@@ -517,64 +542,161 @@ async fn history(
     Ok(Json(json!({"accounts":accounts,"history":history})))
 }
 
-#[derive(Deserialize,serde::Serialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct PushRights {
-    create:bool,update:bool,delete:bool
+    create: bool,
+    update: bool,
+    delete: bool,
 }
-#[derive(Deserialize,serde::Serialize)]
-#[serde(deny_unknown_fields,rename_all="camelCase")]
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Policy {
-    connection_id:Uuid,path:String,create:bool,update:bool,delete:bool,
-    #[serde(skip_serializing_if="Option::is_none")]
-    push:Option<PushRights>
+    connection_id: Uuid,
+    path: String,
+    create: bool,
+    update: bool,
+    delete: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    push: Option<PushRights>,
 }
 
-pub(super) async fn save_folder(State(app):State<App>,h:HeaderMap,Path(destination):Path<Uuid>,method:axum::http::Method,Json(v):Json<Value>)->Result<Response>{
-    let mut a=actor(&app,&h,false).await?;
-    let import=method==axum::http::Method::POST;
-    let input:Policy=serde_json::from_value(v).map_err(|_|bad())?;
-    let conflict=||Error(Code::CONFLICT);
+pub(super) async fn save_folder(
+    State(app): State<App>,
+    h: HeaderMap,
+    Path(destination): Path<Uuid>,
+    method: axum::http::Method,
+    Json(v): Json<Value>,
+) -> Result<Response> {
+    let mut a = actor(&app, &h, false).await?;
+    let import = method == axum::http::Method::POST;
+    let input: Policy = serde_json::from_value(v).map_err(|_| bad())?;
+    let conflict = || Error(Code::CONFLICT);
     let check="SELECT 1 FROM doc_space_acs_authrt m JOIN user_acnt u USING(acnt_idntfr) WHERE m.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND m.team_role_cd IN ('admin','editor') AND u.acnt_stts_cd='active'";
-    sqlx::query(check).bind(a.uid).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
-    let mut owner=management::Account{uid:a.uid,space:Some(a.space),tx:a.tx};
-    let login=credentials(&mut owner,input.connection_id).await?;
-    a.tx=owner.tx;
-    let url=target(&login.address)?;
-    if input.push.as_ref().is_some_and(|p|p.create||p.update||p.delete){
-        repositories::allowed(&url.origin().ascii_serialization(),"SVN_COMMIT")?;
+    sqlx::query(check)
+        .bind(a.uid)
+        .bind(a.space)
+        .fetch_optional(&mut *a.tx)
+        .await?
+        .ok_or_else(denied)?;
+    let mut owner = management::Account {
+        uid: a.uid,
+        space: Some(a.space),
+        tx: a.tx,
+    };
+    let login = credentials(&mut owner, input.connection_id).await?;
+    a.tx = owner.tx;
+    let url = target(&login.address)?;
+    if input
+        .push
+        .as_ref()
+        .is_some_and(|p| p.create || p.update || p.delete)
+    {
+        repositories::allowed(&url.origin().ascii_serialization(), "SVN_COMMIT")?;
     }
     let target=concat!(include_str!("tree.sql"),"SELECT storage_id,up_artcl_idntfr IS NULL,drive_root_allowed($2,$1,storage_id,$5) FROM tree WHERE artcl_idntfr=$4 AND s3_objt_key IS NULL");
-    let action=if import{"create"}else{"update"};
-    let before:(i32,bool,bool)=sqlx::query_as(target).bind(a.space).bind(a.uid).bind(false).bind(destination).bind(action).fetch_one(&mut *a.tx).await?;
-    if !before.2{return Err(denied())}
-    if !import&&before.1{return Err(bad())}
-    let policy="SELECT connection_id,directory FROM svn_folder_policy WHERE folder_id=$1 AND space_id=$2";
-    let linked:Option<(Uuid,String)>=sqlx::query_as(policy).bind(destination).bind(a.space).fetch_optional(&mut *a.tx).await?;
-    if let Some((id,path))=&linked{
-        if import||*id!=input.connection_id||*path!=input.path{return Err(conflict())}
-    }else{
-        read(&app,&login,Some(&input.path),20).await?;
+    let action = if import { "create" } else { "update" };
+    let before: (i32, bool, bool) = sqlx::query_as(target)
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(false)
+        .bind(destination)
+        .bind(action)
+        .fetch_one(&mut *a.tx)
+        .await?;
+    if !before.2 {
+        return Err(denied());
     }
-    sqlx::query("SELECT 1 FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE").bind(a.space).fetch_one(&mut *a.tx).await?;
-    sqlx::query(&format!("{check} FOR SHARE OF m,u")).bind(a.uid).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
-    let current:(i32,bool,bool)=sqlx::query_as(target).bind(a.space).bind(a.uid).bind(false).bind(destination).bind(action).fetch_one(&mut *a.tx).await?;
-    let locked:Option<(Uuid,String)>=sqlx::query_as(&format!("{policy} FOR UPDATE")).bind(destination).bind(a.space).fetch_optional(&mut *a.tx).await?;
-    if before!=current||linked!=locked{return Err(conflict())}
-    let folder:Uuid=if import{
-        let leaf=if input.path.is_empty(){
-            decode(url.path().trim_end_matches('/').rsplit('/').next().filter(|x|!x.is_empty()).or(url.host_str()).ok_or_else(bad)?)?
-        }else{input.path.rsplit('/').next().ok_or_else(bad)?.to_owned()};
-        let name=leaf.trim();
-        if matches!(name,""|"."|"..")||name.encode_utf16().count()>200{return Err(bad())}
+    if !import && before.1 {
+        return Err(bad());
+    }
+    let policy =
+        "SELECT connection_id,directory FROM svn_folder_policy WHERE folder_id=$1 AND space_id=$2";
+    let linked: Option<(Uuid, String)> = sqlx::query_as(policy)
+        .bind(destination)
+        .bind(a.space)
+        .fetch_optional(&mut *a.tx)
+        .await?;
+    if let Some((id, path)) = &linked {
+        if import || *id != input.connection_id || *path != input.path {
+            return Err(conflict());
+        }
+    } else {
+        read(&app, &login, Some(&input.path), 20).await?;
+    }
+    sqlx::query("SELECT 1 FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
+        .bind(a.space)
+        .fetch_one(&mut *a.tx)
+        .await?;
+    sqlx::query(&format!("{check} FOR SHARE OF m,u"))
+        .bind(a.uid)
+        .bind(a.space)
+        .fetch_optional(&mut *a.tx)
+        .await?
+        .ok_or_else(denied)?;
+    let current: (i32, bool, bool) = sqlx::query_as(target)
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(false)
+        .bind(destination)
+        .bind(action)
+        .fetch_one(&mut *a.tx)
+        .await?;
+    let locked: Option<(Uuid, String)> = sqlx::query_as(&format!("{policy} FOR UPDATE"))
+        .bind(destination)
+        .bind(a.space)
+        .fetch_optional(&mut *a.tx)
+        .await?;
+    if before != current || linked != locked {
+        return Err(conflict());
+    }
+    let folder: Uuid = if import {
+        let leaf = if input.path.is_empty() {
+            decode(
+                url.path()
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .filter(|x| !x.is_empty())
+                    .or(url.host_str())
+                    .ok_or_else(bad)?,
+            )?
+        } else {
+            input.path.rsplit('/').next().ok_or_else(bad)?.to_owned()
+        };
+        let name = leaf.trim();
+        if matches!(name, "" | "." | "..") || name.encode_utf16().count() > 200 {
+            return Err(bad());
+        }
         if sqlx::query("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL").bind(destination).bind(name).fetch_optional(&mut *a.tx).await?.is_some(){return Err(conflict())}
         let id:Uuid=sqlx::query_scalar("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,storage_id,creatr_acnt_idntfr) VALUES($1,$2,$3,$4,$5) RETURNING artcl_idntfr").bind(a.space).bind(destination).bind(name).bind(before.0).bind(a.uid).fetch_one(&mut *a.tx).await?;
         sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'folder.create',$2)").bind(a.uid).bind(id).execute(&mut *a.tx).await?;
         id
-    }else{destination};
-    if linked.is_none()&&sqlx::query("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL").bind(folder).fetch_optional(&mut *a.tx).await?.is_some(){return Err(conflict())}
-    if sqlx::query("SELECT 1 FROM svn_commit_review WHERE folder_id=$1 AND status IN ('running','uncertain')").bind(folder).fetch_optional(&mut *a.tx).await?.is_some(){return Err(conflict())}
-    let push=input.push.as_ref();
+    } else {
+        destination
+    };
+    if linked.is_none()
+        && sqlx::query(
+            "SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL",
+        )
+        .bind(folder)
+        .fetch_optional(&mut *a.tx)
+        .await?
+        .is_some()
+    {
+        return Err(conflict());
+    }
+    if sqlx::query(
+        "SELECT 1 FROM svn_commit_review WHERE folder_id=$1 AND status IN ('running','uncertain')",
+    )
+    .bind(folder)
+    .fetch_optional(&mut *a.tx)
+    .await?
+    .is_some()
+    {
+        return Err(conflict());
+    }
+    let push = input.push.as_ref();
     sqlx::query("INSERT INTO svn_folder_policy(folder_id,space_id,connection_id,directory,allow_create,allow_update,allow_delete,push_create,push_update,push_delete)
         VALUES($1,$2,$3,$4,$5,$6,$7,coalesce($8,false),coalesce($9,false),coalesce($10,false))
         ON CONFLICT(folder_id) DO UPDATE SET allow_create=excluded.allow_create,allow_update=excluded.allow_update,allow_delete=excluded.allow_delete,
@@ -582,10 +704,14 @@ pub(super) async fn save_folder(State(app):State<App>,h:HeaderMap,Path(destinati
         .bind(folder).bind(a.space).bind(input.connection_id).bind(&input.path).bind(input.create).bind(input.update).bind(input.delete)
         .bind(push.map(|p|p.create)).bind(push.map(|p|p.update)).bind(push.map(|p|p.delete)).execute(&mut *a.tx).await?;
     a.tx.commit().await?;
-    let mut settings=json!(input);
-    settings["address"]=json!(login.address);
-    Ok((if import{Code::CREATED}else{Code::OK},Json(json!({"folderId":folder,"settings":settings}))).into_response())
+    let mut settings = json!(input);
+    settings["address"] = json!(login.address);
+    Ok((
+        if import { Code::CREATED } else { Code::OK },
+        Json(json!({"folderId":folder,"settings":settings})),
+    )
+        .into_response())
 }
 
-#[path="pull.rs"]
+#[path = "pull.rs"]
 mod pull;

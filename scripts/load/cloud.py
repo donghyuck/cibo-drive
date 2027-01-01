@@ -48,12 +48,21 @@ class Provider(http.server.BaseHTTPRequestHandler):
         rows+='<D:response><D:href>/repo/from-svn.txt</D:href><D:propstat><D:prop><D:resourcetype/><D:getetag>"v3"</D:getetag><D:getcontentlength>3</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>'
         if self.path=="/repo/docs/":
             rows=rows[rows.index("<D:response><D:href>/repo/docs/"):rows.index("<D:response><D:href>/other/")]
+            if getattr(self.server,"revision",0):
+                rows+=f'<D:response><D:href>/repo/docs/readme.txt</D:href><D:propstat><D:prop><D:resourcetype/><D:getetag>"v{self.server.revision}"</D:getetag><D:getcontentlength>3</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>'
         self.xml(207,('<D:multistatus xmlns:D="DAV:">'+rows+'</D:multistatus>').encode())
 
     def do_GET(self):
         url=u.urlsplit(self.path)
         path=url.path
         body=self.rfile.read(int(self.headers.get("Content-Length","0")))
+        if path=="/repo/docs/readme.txt":
+            self.send_response(200)
+            self.send_header("ETag",f'"v{self.server.revision}"')
+            self.send_header("Content-Length","3")
+            self.end_headers()
+            self.wfile.write(b"one" if self.server.revision==1 else b"two")
+            return
         if path=="/repo/from-svn.txt":
             assert self.headers.get("Authorization","").startswith("Basic ")
             self.send_response(200)
@@ -342,6 +351,26 @@ def test(server):
         assert empty["changes"]==empty["batch"]==empty["items"]==[]
         key=[docs["folderId"],False,True,saved["id"],"docs",True,False,False,[],[],[]]
         assert empty["token"]==hashlib.sha256(json.dumps(key,separators=(",",":")).encode()).hexdigest()
+        apply="svn-folder-sync/"+docs["folderId"]+"/apply"
+        client.call(apply,dict(token="0"*64),409)
+        client.call(folders+docs["folderId"]+"/settings",dict(policy,path="docs",update=True,delete=True),method="PUT")
+        for rev,action,data in [(1,"create",b"one"),(2,"update",b"two"),(0,"delete",None)]:
+            server.revision=rev
+            pending=json.loads(client.call(check,{}))
+            assert pending["batch"]==["readme.txt"] and pending["changes"][0]["action"]==action
+            request=dict(token=pending["token"],selection=[pending["changes"][0]["choice"]])
+            if not rev:
+                client.call(apply,request,400)
+                request["deleteConfirmed"]=True
+            assert json.loads(client.call(apply,request))==dict(applied=1,next=None)
+            client.call(apply,request,409)
+            assert not json.loads(client.call(check,{}))["changes"]
+            entries=json.loads(node.call("folder?id="+docs["folderId"]))["entries"]
+            if rev:
+                assert node.call("files/"+entries[0]["id"])==data
+            else:
+                assert not entries
+        print("SVN PULL MATCH bytes, revision, explicit trash, stale token and replay",flush=True)
         print("SVN FOLDER MATCH create, conflict, path lock, update and Node read",flush=True)
         print("SVN IMPORT MATCH paths, ETag, size and content",flush=True)
         box="personal-drives/mybox"

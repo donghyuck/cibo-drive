@@ -525,25 +525,7 @@ pub(super) async fn restore_in(
     file.flush().await?;
     file.rewind().await?;
     let new_key = Uuid::new_v4();
-    for sql in [include_str!("archive.sql"), include_str!("prune-count.sql")] {
-        sqlx::query(sql).bind(id).execute(&mut *a.tx).await?;
-    }
-    // Match Node's global retention budget regardless of the actor's root visibility.
-    // Only the fixed eviction statement runs under the original role.
-    if scoped {
-        sqlx::query("SET LOCAL ROLE NONE")
-            .execute(&mut *a.tx)
-            .await?;
-    }
-    sqlx::query(include_str!("prune-size.sql"))
-        .bind(1024_i64.pow(3))
-        .execute(&mut *a.tx)
-        .await?;
-    if scoped {
-        sqlx::query("SET LOCAL ROLE cibo_drive_scoped")
-            .execute(&mut *a.tx)
-            .await?;
-    }
+    archive(a,id,scoped).await?;
     sqlx::query(
         "UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,
          cn_ver_no=cn_ver_no+1,rstr_src_ver_no=$5 WHERE artcl_idntfr=$1",
@@ -740,4 +722,27 @@ pub(super) async fn accept(State(app): State<App>, h: HeaderMap, body: Body) -> 
         Code::OK,
     )
     .await
+}
+
+pub(super) async fn archive(a:&mut Actor,id:Uuid,scoped:bool)->Result<()>{
+    for sql in [include_str!("archive.sql"), include_str!("prune-count.sql")] {
+        sqlx::query(sql).bind(id).execute(&mut *a.tx).await?;
+    }
+    // Match Node's global retention budget regardless of the actor's root visibility.
+    // Only the fixed eviction statement runs under the original role.
+    if scoped {
+        sqlx::query("SET LOCAL ROLE NONE")
+            .execute(&mut *a.tx)
+            .await?;
+    }
+    sqlx::query(include_str!("prune-size.sql"))
+        .bind(1024_i64.pow(3))
+        .execute(&mut *a.tx)
+        .await?;
+    if scoped {
+        sqlx::query("SET LOCAL ROLE cibo_drive_scoped")
+            .execute(&mut *a.tx)
+            .await?;
+    }
+    Ok(())
 }
