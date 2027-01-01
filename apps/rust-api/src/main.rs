@@ -27,6 +27,7 @@ mod draft;
 mod files;
 mod gitlab;
 mod grants;
+mod indexer;
 mod labels;
 mod library;
 mod login;
@@ -245,6 +246,9 @@ async fn main() {
         uploads: Semaphore::new(1),
         capacity: Semaphore::new(9),
     });
+    if env::var("CIBO_TEXT_INDEXER").as_deref() == Ok("on") && rag::port().is_some() {
+        tokio::spawn(indexer::run(app.clone()));
+    }
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route(

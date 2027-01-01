@@ -596,15 +596,22 @@ test('personal drive plugin uses an owned folder for browsing, uploads and cross
   await photoDialog.getByRole('img',{name:'budget-photo.png'}).evaluate(image => (image as HTMLImageElement).decode());
   assert.equal(await photoDialog.evaluate(el=>el.clientWidth),page.viewportSize()?.width);
   await photoDialog.getByRole('button',{name:'미리보기 닫기'}).click();
-  await page.route(url => url.pathname === '/api/personal-drives/' + id + '/preview' && url.searchParams.get('item') === 'second-file',
-    async route => { await previewHold; await route.continue(); }, {times:1});
+  await photoDialog.waitFor({state:'hidden'});
+  // Hold all matching previews until the details panel is mounted, including
+  // replacement requests when closing the full-screen viewer cancels a fetch.
+  const isPhotoPreview = (url: URL) => url.pathname === '/api/personal-drives/' + id + '/preview'
+    && url.searchParams.get('item') === 'second-file';
+  await page.route(isPhotoPreview, async route => { await previewHold; await route.continue(); });
   await page.getByRole('button',{name:'budget-photo.png 작업'}).click();
   await page.getByRole('button',{name:'상세정보',exact:true}).click();
   const details = page.getByRole('complementary', { name:'파일 정보' });
   const previewStatus = details.getByRole('status').filter({hasText:'미리보기를 불러오는 중…'});
   try {
     await previewStatus.locator('.loading-spinner').waitFor();
-  } finally { releasePreview(); }
+  } finally {
+    releasePreview();
+    await page.unroute(isPhotoPreview);
+  }
   await previewStatus.waitFor({state:'hidden'});
   await details.getByRole('link', { name:'OneDrive에서 원문 열기' }).waitFor();
   await details.getByText('수정일', { exact:true }).waitFor();

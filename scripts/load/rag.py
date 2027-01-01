@@ -100,11 +100,42 @@ def contract(port):
         rust.call('search/passages',{'question':'April'},403,**{'X-Cibo-Team':'999'})
 
 
+def automatic_index(port):
+    # New isolated database. No precomputed text or vectors are inserted here.
+    ctx=dict(seed(),port=port)
+    with service('rust',ctx) as (rust,_,_):
+        pending=json.loads(rust.upload('resume.md','시작일은 5일입니다.\r\nThe project ends in April.'.encode()))
+    ctx['indexer']=True
+    with service('rust',ctx) as (rust,_,_),service('node',ctx) as (node,_,_):
+        new=json.loads(rust.upload('fresh.txt','시작일은 6일입니다.\nThe project begins in April.'.encode()))
+        empty=json.loads(rust.upload('blank.txt',b'  \r\n'))
+        invalid=json.loads(rust.upload('invalid.txt',b'bad\x00text'))
+        for item,state in [(pending,'ready'),(new,'ready'),(empty,'empty'),(invalid,'extraction_failed')]:
+            path='files/'+item['id']+'/info'
+            for _ in range(100):
+                info=json.loads(rust.call(path))
+                if info['knowledge_state']==state:
+                    break
+                time.sleep(.1)
+            assert info['knowledge_state']==state,info
+            assert info==json.loads(node.call(path))
+            if state!='ready':
+                continue
+            for question,segment in [('시작일',0),('April',1)]:
+                args=dict(fileId=item['id'],question=question,limit=1)
+                def search(client):
+                    return client.rpc('tools/call',dict(name='search_passages',arguments=args))['structuredContent']
+                a,b=search(rust),search(node)
+                assert a==b and a['results'][0]['segment']==segment and a['citations'][0]['markdown'],(a,b)
+        print('AUTO INDEX MATCH upload, restart, Korean, English, citations, blank and invalid text',flush=True)
+
+
 if __name__=='__main__':
     assert os.getenv('GITHUB_ACTIONS')=='true' and RUST.exists()
     with http.server.ThreadingHTTPServer(('127.0.0.1',0),Vectors) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         try:
             contract(server.server_port)
+            automatic_index(server.server_port)
         finally:
             server.shutdown()

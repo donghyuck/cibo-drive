@@ -45,6 +45,8 @@ test(
     t.after(() => storage.closeStorage());
     const app = express(),
       server = app.listen(0, '127.0.0.1');
+    // Keep the test server socket alive while the browser exercises the background job.
+    server.keepAliveTimeout = 60_000;
     await once(server, 'listening');
     t.after(() => {
       server.closeAllConnections();

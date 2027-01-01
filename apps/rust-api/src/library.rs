@@ -33,16 +33,14 @@ struct Create {
     parent: Uuid,
     name: String,
 }
-async fn create(
-    State(app): State<App>,
-    h: HeaderMap,
-    Json(q): Json<Create>,
-) -> Result<Response> {
+async fn create(State(app): State<App>, h: HeaderMap, Json(q): Json<Create>) -> Result<Response> {
     let mut a = actor(&app, &h, false).await?;
     let name = q.name.trim();
     if matches!(name, "" | "." | "..")
         || name.encode_utf16().count() > 200
-        || name.chars().any(|c| c.is_control() || c == '/' || c == '\\')
+        || name
+            .chars()
+            .any(|c| c.is_control() || c == '/' || c == '\\')
     {
         return Err(Error(Code::BAD_REQUEST));
     }
@@ -61,7 +59,11 @@ async fn create(
     sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'folder.create',$2)")
         .bind(a.uid).bind(id).execute(&mut *a.tx).await?;
     a.tx.commit().await?;
-    Ok((Code::CREATED, Json(json!({"id":id,"size":null,"sha256":null}))).into_response())
+    Ok((
+        Code::CREATED,
+        Json(json!({"id":id,"size":null,"sha256":null})),
+    )
+        .into_response())
 }
 
 async fn destinations(
@@ -70,15 +72,23 @@ async fn destinations(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<Value>>> {
     let mut a = actor(&app, &h, false).await?;
-    let list = sqlx::query_scalar(concat!(include_str!("tree.sql"),"
+    let list = sqlx::query_scalar(concat!(
+        include_str!("tree.sql"),
+        "
       , counts AS (SELECT parent,count(*) AS n FROM tree
         CROSS JOIN LATERAL unnest(ids[1:cardinality(ids)-1]) AS ancestors(parent)
         WHERE s3_objt_key IS NOT NULL GROUP BY parent)
       SELECT jsonb_build_object('id',artcl_idntfr,'path',path,'file_count',coalesce(n,0))
       FROM tree LEFT JOIN counts ON parent=artcl_idntfr
       WHERE s3_objt_key IS NULL AND NOT ($4::uuid=ANY(ids))
-        AND storage_id=(SELECT storage_id FROM tree WHERE artcl_idntfr=$4) ORDER BY path"))
-        .bind(a.space).bind(a.uid).bind(false).bind(id).fetch_all(&mut *a.tx).await?;
+        AND storage_id=(SELECT storage_id FROM tree WHERE artcl_idntfr=$4) ORDER BY path"
+    ))
+    .bind(a.space)
+    .bind(a.uid)
+    .bind(false)
+    .bind(id)
+    .fetch_all(&mut *a.tx)
+    .await?;
     Ok(Json(list))
 }
 
@@ -100,7 +110,14 @@ async fn thumbnail(
       SELECT t.thmb_img FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr)
       WHERE f.artcl_idntfr=$4 AND ($5::integer IS NULL OR f.cn_ver_no=$5) AND t.thmb_img IS NOT NULL"))
         .bind(a.space).bind(a.uid).bind(false).bind(id).bind(q.revision).fetch_one(&mut *a.tx).await?;
-    Ok(([("content-type", "image/jpeg"), ("x-content-type-options", "nosniff")], bytes).into_response())
+    Ok((
+        [
+            ("content-type", "image/jpeg"),
+            ("x-content-type-options", "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 async fn notes(a: &mut Actor, file: Option<Uuid>, note: Option<Uuid>) -> Result<Vec<Value>> {
@@ -123,9 +140,18 @@ async fn list(
     let mut a = actor(&app, &h, false).await?;
     Ok(Json(notes(&mut a, Some(id), None).await?))
 }
-async fn get_note(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>> {
+async fn get_note(
+    State(app): State<App>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    Ok(Json(notes(&mut a, None, Some(id)).await?.pop().ok_or(Error(Code::NOT_FOUND))?))
+    Ok(Json(
+        notes(&mut a, None, Some(id))
+            .await?
+            .pop()
+            .ok_or(Error(Code::NOT_FOUND))?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -199,11 +225,19 @@ async fn edit(
 }
 async fn remove(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Code> {
     let mut a = actor(&app, &h, false).await?;
-    let changed = sqlx::query(concat!(include_str!("tree.sql"),"
+    let changed = sqlx::query(concat!(
+        include_str!("tree.sql"),
+        "
         DELETE FROM document_note d USING tree f,doc_space_acs_authrt m
         WHERE d.file_id=f.artcl_idntfr AND d.id=$4 AND m.doc_space_idntfr=$1 AND m.acnt_idntfr=$2
-        AND (m.team_role_cd='admin' OR (m.team_role_cd='editor' AND d.author_id=$2))"))
-        .bind(a.space).bind(a.uid).bind(false).bind(id).execute(&mut *a.tx).await?;
+        AND (m.team_role_cd='admin' OR (m.team_role_cd='editor' AND d.author_id=$2))"
+    ))
+    .bind(a.space)
+    .bind(a.uid)
+    .bind(false)
+    .bind(id)
+    .execute(&mut *a.tx)
+    .await?;
     if changed.rows_affected() != 1 {
         return Err(Error(Code::NOT_FOUND));
     }
@@ -216,19 +250,20 @@ async fn remove(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> R
 struct Team {
     space_id: i32,
 }
-async fn choose(
-    State(app): State<App>,
-    h: HeaderMap,
-    Json(q): Json<Team>,
-) -> Result<Code> {
+async fn choose(State(app): State<App>, h: HeaderMap, Json(q): Json<Team>) -> Result<Code> {
     if q.space_id <= 0 {
         return Err(Error(Code::BAD_REQUEST));
     }
-    let updated = sqlx::query("UPDATE lgn_ssn s SET active_space_idntfr=m.doc_space_idntfr
+    let updated = sqlx::query(
+        "UPDATE lgn_ssn s SET active_space_idntfr=m.doc_space_idntfr
        FROM doc_space_acs_authrt m JOIN user_acnt a USING(acnt_idntfr)
        WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND m.acnt_idntfr=s.acnt_idntfr
-       AND m.doc_space_idntfr=$2 AND a.acnt_stts_cd='active'")
-        .bind(cookie(&h)?).bind(q.space_id).execute(&app.pool).await?;
+       AND m.doc_space_idntfr=$2 AND a.acnt_stts_cd='active'",
+    )
+    .bind(cookie(&h)?)
+    .bind(q.space_id)
+    .execute(&app.pool)
+    .await?;
     if updated.rows_affected() != 1 {
         return Err(Error(Code::FORBIDDEN));
     }
