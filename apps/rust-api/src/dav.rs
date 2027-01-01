@@ -400,8 +400,11 @@ async fn list(
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/svn-folder-sync/{folder}/preview", post(pull::handle))
-        .route("/api/svn-folder-sync/{folder}/apply",post(pull::handle))
+        .route("/api/svn-folder-sync/{folder}/apply", post(pull::handle))
         .route("/api/svn-commit/{folder}", get(history))
+        .route("/api/svn-commit/{folder}/status",get(pull::push::inspect))
+        .route("/api/svn-commit/{folder}/preview",post(pull::push::inspect))
+        .route("/api/svn-commit/{folder}/{review}/{action}",post(pull::push::decide))
         .route("/api/personal-svn/test", post(connect))
         .route("/api/personal-svn/{id}/directories", get(list))
         .route("/api/personal-svn/{id}/history", post(list))
@@ -447,9 +450,14 @@ pub(super) async fn original(
         return Err(denied());
     }
     let login = credentials(a, id).await?;
-    fetch_original(app,&login,path,version).await
+    fetch_original(app, &login, path, version).await
 }
-async fn fetch_original(app:&Server,login:&Login,path:&str,version:&str)->Result<reqwest::Response>{
+async fn fetch_original(
+    app: &Server,
+    login: &Login,
+    path: &str,
+    version: &str,
+) -> Result<reqwest::Response> {
     let mut url = target(&login.address)?;
     url.path_segments_mut()
         .map_err(|_| bad())?
@@ -485,6 +493,9 @@ pub(super) async fn repository_uuid(
     id: Uuid,
     directory: &str,
 ) -> Result<Uuid> {
+    Ok(repository_info(app,a,id,directory).await?.0)
+}
+async fn repository_info(app:&Server,a:&mut management::Account,id:Uuid,directory:&str)->Result<(Uuid,Option<i64>)>{
     let login = credentials(a, id).await?;
     let mut url = target(&login.address)?;
     repositories::allowed(&url.origin().ascii_serialization(), "SVN_COMMIT")?;
@@ -518,8 +529,8 @@ pub(super) async fn repository_uuid(
     if !response.status().is_success() {
         return Err(upstream());
     }
-    Uuid::try_parse(header(response.headers(), "svn-repository-uuid").ok_or_else(upstream)?)
-        .map_err(|_| upstream())
+    let uuid=Uuid::try_parse(header(response.headers(), "svn-repository-uuid").ok_or_else(upstream)?).map_err(|_| upstream())?;
+    Ok((uuid,header(response.headers(),"svn-youngest-rev").and_then(|s|s.parse::<i64>().ok()).filter(|n|*n>=0)))
 }
 async fn history(
     State(app): State<App>,

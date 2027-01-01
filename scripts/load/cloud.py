@@ -37,6 +37,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         assert self.headers.get("Authorization","").startswith("Basic ")
         self.send_response(200)
+        self.send_header("SVN-Youngest-Rev","9")
         self.send_header("SVN-Repository-UUID","769b977a-cb80-4c61-81b3-bbc6fa78769d")
         self.end_headers()
 
@@ -370,6 +371,23 @@ def test(server):
                 assert node.call("files/"+entries[0]["id"])==data
             else:
                 assert not entries
+        commit="svn-commit/"+docs["folderId"]+"/"
+        query=commit+"status?connectionId="+saved["id"]
+        status=json.loads(client.call(query))
+        assert status["canPull"] and not status["canPush"] and not status["send"]
+        request=dict(connectionId=saved["id"],message="isolated review only")
+        client.call(commit+"preview",request,403)
+        access=dict(policy,path="docs",push={"create":True,"update":False,"delete":False})
+        client.call(folders+docs["folderId"]+"/settings",access,method="PUT")
+        new=json.loads(client.call("files?parent="+docs["folderId"]+"&name=local.txt",b"local change",201))
+        status=json.loads(client.call(query))
+        assert status["canPush"] and status["revision"]==9 and status["send"][0]["action"]=="add"
+        review=json.loads(client.call(commit+"preview",dict(request,itemIds=[new["id"]])))
+        assert review["changes"][0]["id"]==new["id"]
+        client.call(commit+review["id"]+"/reject",{},204)
+        client.call(commit+review["id"]+"/reject",{},409)
+        assert json.loads(node.call(commit[:-1]))["history"][0]["status"]=="rejected"
+        print("SVN REVIEW MATCH read-only status, scoped preview and rejection",flush=True)
         print("SVN PULL MATCH bytes, revision, explicit trash, stale token and replay",flush=True)
         print("SVN FOLDER MATCH create, conflict, path lock, update and Node read",flush=True)
         print("SVN IMPORT MATCH paths, ETag, size and content",flush=True)

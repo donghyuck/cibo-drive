@@ -525,7 +525,7 @@ pub(super) async fn restore_in(
     file.flush().await?;
     file.rewind().await?;
     let new_key = Uuid::new_v4();
-    archive(a,id,scoped).await?;
+    archive(a, id, scoped).await?;
     sqlx::query(
         "UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,
          cn_ver_no=cn_ver_no+1,rstr_src_ver_no=$5 WHERE artcl_idntfr=$1",
@@ -724,7 +724,7 @@ pub(super) async fn accept(State(app): State<App>, h: HeaderMap, body: Body) -> 
     .await
 }
 
-pub(super) async fn archive(a:&mut Actor,id:Uuid,scoped:bool)->Result<()>{
+pub(super) async fn archive(a: &mut Actor, id: Uuid, scoped: bool) -> Result<()> {
     for sql in [include_str!("archive.sql"), include_str!("prune-count.sql")] {
         sqlx::query(sql).bind(id).execute(&mut *a.tx).await?;
     }

@@ -3,7 +3,7 @@ use super::*;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq,Clone)]
 struct Remote {
     path: String,
     folder: bool,
@@ -11,7 +11,7 @@ struct Remote {
     etag: String,
     size: u64,
 }
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq,Clone)]
 #[serde(rename_all = "camelCase")]
 struct Local {
     id: Uuid,
@@ -39,7 +39,10 @@ struct Options {
     selection: Option<Vec<String>>,
     full: bool,
     overwrite_id: Option<Uuid>,
-    delete_confirmed: bool,overwrite_confirmed:bool,token:Option<String>,after:Option<String>,
+    delete_confirmed: bool,
+    overwrite_confirmed: bool,
+    token: Option<String>,
+    after: Option<String>,
 }
 fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |v| v.0)
@@ -277,7 +280,7 @@ fn baseline_json(v: &Value) -> String {
     }
 }
 pub(super) async fn handle(
-    path:MatchedPath,
+    path: MatchedPath,
     State(app): State<App>,
     h: HeaderMap,
     Path(folder): Path<Uuid>,
@@ -288,11 +291,27 @@ pub(super) async fn handle(
     let o: Options = serde_json::from_value(v).map_err(|_| bad())?;
     let hidden = o.include_hidden;
     let recursive = o.include_subfolders.unwrap_or(true);
-    let apply=path.as_str().ends_with("/apply");
-    if apply&&o.token.as_ref().is_none_or(|s|s.len()!=64||!s.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())){return Err(bad())}
-    if apply&&o.after.as_ref().is_some_and(|s|s.is_empty()){return Err(bad())}
-    if o.full&&(!apply||!recursive||o.selection.is_none())
-        ||o.overwrite_id.is_some()&&apply&&(!o.overwrite_confirmed||o.selection.as_ref().is_none_or(|s|s.len()!=1)||o.full||o.after.is_some())
+    let apply = path.as_str().ends_with("/apply");
+    if apply
+        && o.token.as_ref().is_none_or(|s| {
+            s.len() != 64
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+    {
+        return Err(bad());
+    }
+    if apply && o.after.as_ref().is_some_and(|s| s.is_empty()) {
+        return Err(bad());
+    }
+    if o.full && (!apply || !recursive || o.selection.is_none())
+        || o.overwrite_id.is_some()
+            && apply
+            && (!o.overwrite_confirmed
+                || o.selection.as_ref().is_none_or(|s| s.len() != 1)
+                || o.full
+                || o.after.is_some())
         || o.overwrite_id.is_some() && (hidden || o.delete_confirmed)
         || o.selection.as_ref().is_some_and(|s| {
             s.is_empty()
@@ -362,31 +381,41 @@ pub(super) async fn handle(
         return Err(conflict());
     }
     let base: Vec<Base> = serde_json::from_value(baseline.clone()).map_err(|_| upstream())?;
-    let signature=|files:&[Local],baseline:&Value,cursor:Option<&str>|->Result<String>{
-    let mut fields = vec![
-        json!(folder),
-        json!(hidden),
-        json!(recursive),
-        json!(id),
-        json!(dir),
-        json!(create),
-        json!(update),
-        json!(delete),
-    ]
-    .into_iter()
-    .map(|v| v.to_string())
-    .collect::<Vec<_>>();
-    fields.push(baseline_json(baseline));
-    if let Some(id) = o.overwrite_id {
-        fields.push(json!(id).to_string())
-    }
-    fields.push(serde_json::to_string(&remote).map_err(|_| upstream())?);
-    fields.push(serde_json::to_string(&files).map_err(|_| upstream())?);
-    if let Some(cursor)=cursor{fields.push(json!(cursor).to_string());fields.push(json!(o.selection).to_string());fields.push(json!(o.full).to_string())}
-    Ok(hash(&format!("[{}]", fields.join(","))))
+    let signature = |files: &[Local], baseline: &Value, cursor: Option<&str>| -> Result<String> {
+        let mut fields = vec![
+            json!(folder),
+            json!(hidden),
+            json!(recursive),
+            json!(id),
+            json!(dir),
+            json!(create),
+            json!(update),
+            json!(delete),
+        ]
+        .into_iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>();
+        fields.push(baseline_json(baseline));
+        if let Some(id) = o.overwrite_id {
+            fields.push(json!(id).to_string())
+        }
+        fields.push(serde_json::to_string(&remote).map_err(|_| upstream())?);
+        fields.push(serde_json::to_string(&files).map_err(|_| upstream())?);
+        if let Some(cursor) = cursor {
+            fields.push(json!(cursor).to_string());
+            fields.push(json!(o.selection).to_string());
+            fields.push(json!(o.full).to_string())
+        }
+        Ok(hash(&format!("[{}]", fields.join(","))))
     };
-    let token=signature(&files,baseline,if apply{o.after.as_deref()}else{None})?;
-    if apply&&o.token.as_deref()!=Some(&token){return Err(conflict())}
+    let token = signature(
+        &files,
+        baseline,
+        if apply { o.after.as_deref() } else { None },
+    )?;
+    if apply && o.token.as_deref() != Some(&token) {
+        return Err(conflict());
+    }
     let all = &base;
     let selected = all
         .iter()
@@ -400,46 +429,81 @@ pub(super) async fn handle(
         }
         changes = vec![overwrite(&changes, &remote, &files, &base, file, *id, dir)?];
     }
-    let mut eligible:Vec<&Value>=changes.iter().filter(|c|{
-        let path=c["path"].as_str().unwrap();
-        (c["reason"].is_null()||o.full&&c["afterChildren"]==true)
-        &&(o.full||!apply||o.after.as_ref().is_none_or(|p|order(path,p).is_gt()))
-        &&o.selection.as_ref().is_none_or(|s|s.iter().any(|v|c["choice"]==*v))
-    }).collect();
+    let mut eligible: Vec<&Value> = changes
+        .iter()
+        .filter(|c| {
+            let path = c["path"].as_str().unwrap();
+            (c["reason"].is_null() || o.full && c["afterChildren"] == true)
+                && (o.full || !apply || o.after.as_ref().is_none_or(|p| order(path, p).is_gt()))
+                && o.selection
+                    .as_ref()
+                    .is_none_or(|s| s.iter().any(|v| c["choice"] == *v))
+        })
+        .collect();
     if o.full {
-        eligible.sort_by(|a,b|{
-            let (x,y)=(a["path"].as_str().unwrap(),b["path"].as_str().unwrap());
-            match(a["action"]=="delete",b["action"]=="delete"){
-                (true,true)=>y.matches('/').count().cmp(&x.matches('/').count()).then(order(x,y)),
-                (l,r)=>l.cmp(&r).then(order(x,y))
+        eligible.sort_by(|a, b| {
+            let (x, y) = (a["path"].as_str().unwrap(), b["path"].as_str().unwrap());
+            match (a["action"] == "delete", b["action"] == "delete") {
+                (true, true) => y
+                    .matches('/')
+                    .count()
+                    .cmp(&x.matches('/').count())
+                    .then(order(x, y)),
+                (l, r) => l.cmp(&r).then(order(x, y)),
             }
         });
     }
     if apply {
-        if let Some(s)=&o.selection{
-            if o.after.is_none()&&(eligible.len()!=s.len()||s.iter().collect::<HashSet<_>>().len()!=s.len()){return Err(conflict())}
+        if let Some(s) = &o.selection {
+            if o.after.is_none()
+                && (eligible.len() != s.len() || s.iter().collect::<HashSet<_>>().len() != s.len())
+            {
+                return Err(conflict());
+            }
         }
-        if !o.delete_confirmed&&eligible.iter().any(|c|c["action"]=="delete"){return Err(bad())}
-        let mut available:HashSet<_>=files.iter().filter(|f|f.folder).map(|f|f.path.as_str()).collect();
-        let removing:HashSet<_>=eligible.iter().filter(|c|c["action"]=="delete").map(|c|c["path"].as_str().unwrap()).collect();
-        for c in &eligible{
-            let path=c["path"].as_str().unwrap();
-            if c["afterChildren"]==true&&files.iter().any(|f|parent(&f.path)==path&&!removing.contains(f.path.as_str())){return Err(conflict())}
-            if c["action"]=="create"{
-                if !parent(path).is_empty()&&!available.contains(parent(path)){return Err(bad())}
-                if c["folder"]==true{available.insert(path);}
+        if !o.delete_confirmed && eligible.iter().any(|c| c["action"] == "delete") {
+            return Err(bad());
+        }
+        let mut available: HashSet<_> = files
+            .iter()
+            .filter(|f| f.folder)
+            .map(|f| f.path.as_str())
+            .collect();
+        let removing: HashSet<_> = eligible
+            .iter()
+            .filter(|c| c["action"] == "delete")
+            .map(|c| c["path"].as_str().unwrap())
+            .collect();
+        for c in &eligible {
+            let path = c["path"].as_str().unwrap();
+            if c["afterChildren"] == true
+                && files
+                    .iter()
+                    .any(|f| parent(&f.path) == path && !removing.contains(f.path.as_str()))
+            {
+                return Err(conflict());
+            }
+            if c["action"] == "create" {
+                if !parent(path).is_empty() && !available.contains(parent(path)) {
+                    return Err(bad());
+                }
+                if c["folder"] == true {
+                    available.insert(path);
+                }
             }
         }
     }
-    let mut batch=Vec::new();
-    let mut n=0;
-    for &c in &eligible{
-        n+=c["size"].as_u64().unwrap();
-        if n>48*1024*1024||batch.len()==50{break}
+    let mut batch = Vec::new();
+    let mut n = 0;
+    for &c in &eligible {
+        n += c["size"].as_u64().unwrap();
+        if n > 48 * 1024 * 1024 || batch.len() == 50 {
+            break;
+        }
         batch.push(c);
     }
     if apply {
-        let mut staged=Vec::new();
+        let mut staged = Vec::new();
         let result:Result<Value>=async{
             let mut contents=HashMap::new();
             for c in &batch{
@@ -465,27 +529,46 @@ pub(super) async fn handle(
             let current=local(&mut a,folder,hidden,recursive).await?;
             Ok(json!({"after":cursor,"token":signature(&current,&saved,Some(cursor))?}))
         }.await;
-        let next=match result{
-            Ok(next)=>{a.tx.commit().await?;next}
-            Err(e)=>{
+        let next = match result {
+            Ok(next) => {
+                a.tx.commit().await?;
+                next
+            }
+            Err(e) => {
                 a.tx.rollback().await?;
-                for key in staged{
-                    let url=app.bucket.delete_object(Some(&app.credentials),&key.to_string()).sign(Duration::from_secs(60));
-                    if !app.http.delete(url).send().await.is_ok_and(|r|r.status().is_success()){
+                for key in staged {
+                    let url = app
+                        .bucket
+                        .delete_object(Some(&app.credentials), &key.to_string())
+                        .sign(Duration::from_secs(60));
+                    if !app
+                        .http
+                        .delete(url)
+                        .send()
+                        .await
+                        .is_ok_and(|r| r.status().is_success())
+                    {
                         sqlx::query("INSERT INTO objt_del_wait(storage_id,s3_objt_key,del_after_dt) VALUES(1,$1,now()) ON CONFLICT DO NOTHING").bind(key.to_string()).execute(&app.pool).await?;
                     }
                 }
-                return Err(e)
+                return Err(e);
             }
         };
-        let mut result=json!({"applied":batch.len(),"next":next});
-        if header(&h,"accept")==Some("text/event-stream"){
-            result["type"]=json!("result");
-            return Ok(([("content-type","text/event-stream; charset=utf-8"),("cache-control","private, no-store, no-transform")],format!("data: {result}\n\n")).into_response())
+        let mut result = json!({"applied":batch.len(),"next":next});
+        if header(&h, "accept") == Some("text/event-stream") {
+            result["type"] = json!("result");
+            return Ok((
+                [
+                    ("content-type", "text/event-stream; charset=utf-8"),
+                    ("cache-control", "private, no-store, no-transform"),
+                ],
+                format!("data: {result}\n\n"),
+            )
+                .into_response());
         }
-        return Ok(Json(result).into_response())
+        return Ok(Json(result).into_response());
     }
-    let batch=batch.iter().map(|c|&c["path"]).collect::<Vec<_>>();
+    let batch = batch.iter().map(|c| &c["path"]).collect::<Vec<_>>();
     let items = remote
         .iter()
         .filter(|r| o.overwrite_id.is_none() || changes[0]["path"] == r.path)
@@ -523,66 +606,141 @@ fn protects_local_changes_and_nested_folders() {
     assert_eq!(changes[1]["reason"], changes[2]["reason"]);
 }
 
-async fn save(app:&App,a:&mut Actor,folder:Uuid,batch:&[&Value],files:&[Local],remote:&[Remote],next:&mut Vec<Base>,contents:&mut HashMap<String,Vec<u8>>,staged:&mut Vec<Uuid>,scoped:bool)->Result<()>{
-    let mut dest:HashMap<String,Uuid>=files.iter().map(|f|(f.path.clone(),f.id)).collect();
-    dest.insert(String::new(),folder);
+async fn save(
+    app: &App,
+    a: &mut Actor,
+    folder: Uuid,
+    batch: &[&Value],
+    files: &[Local],
+    remote: &[Remote],
+    next: &mut Vec<Base>,
+    contents: &mut HashMap<String, Vec<u8>>,
+    staged: &mut Vec<Uuid>,
+    scoped: bool,
+) -> Result<()> {
+    let mut dest: HashMap<String, Uuid> = files.iter().map(|f| (f.path.clone(), f.id)).collect();
+    dest.insert(String::new(), folder);
     for c in batch {
-        let path=c["path"].as_str().ok_or_else(conflict)?;
-        let parent_id=*dest.get(parent(path)).ok_or_else(conflict)?;
-        let name=path.rsplit('/').next().ok_or_else(conflict)?;
-        let op=c["action"].as_str().ok_or_else(conflict)?;
-        let existing=files.iter().find(|f|f.path==path);
+        let path = c["path"].as_str().ok_or_else(conflict)?;
+        let parent_id = *dest.get(parent(path)).ok_or_else(conflict)?;
+        let name = path.rsplit('/').next().ok_or_else(conflict)?;
+        let op = c["action"].as_str().ok_or_else(conflict)?;
+        let existing = files.iter().find(|f| f.path == path);
         let permitted:bool=sqlx::query_scalar("SELECT drive_root_allowed($1,$2,1,$3) FROM doc_artcl WHERE artcl_idntfr=$4 AND doc_space_idntfr=$2 AND storage_id=1 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL FOR SHARE")
             .bind(a.uid).bind(a.space).bind(op).bind(parent_id).fetch_one(&mut *a.tx).await?;
-        if !permitted||existing.is_some_and(|x|x.nested){return Err(denied())}
-        next.retain(|b|b.path!=path);
-        if op=="delete"{
-            let f=existing.ok_or_else(conflict)?;
-            if f.folder&&sqlx::query("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL").bind(f.id).fetch_optional(&mut *a.tx).await?.is_some(){return Err(conflict())}
-            entries::apply(a,f.id,"trash",&json!({"expectedParent":parent_id,"expectedName":name})).await?;
-            dest.remove(path);
-            continue
+        if !permitted || existing.is_some_and(|x| x.nested) {
+            return Err(denied());
         }
-        let r=remote.iter().find(|r|r.path==path).ok_or_else(conflict)?;
-        let data=contents.remove(path);
-        if data.is_some()==r.folder||existing.is_some()!=(op=="update"){return Err(conflict())}
-        let digest=data.as_ref().map(|b|format!("{:x}",Sha256::digest(b)));
-        let mut key=None;
-        let mut history=None;
-        let changed=existing.is_none_or(|f|f.hash!=digest);
-        if changed{
-            if let Some(data)=data{
-                let uuid=Uuid::new_v4();
-                let url=app.bucket.put_object(Some(&app.credentials),&uuid.to_string()).sign(Duration::from_secs(120));
+        next.retain(|b| b.path != path);
+        if op == "delete" {
+            let f = existing.ok_or_else(conflict)?;
+            if f.folder
+                && sqlx::query(
+                    "SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL",
+                )
+                .bind(f.id)
+                .fetch_optional(&mut *a.tx)
+                .await?
+                .is_some()
+            {
+                return Err(conflict());
+            }
+            entries::apply(
+                a,
+                f.id,
+                "trash",
+                &json!({"expectedParent":parent_id,"expectedName":name}),
+            )
+            .await?;
+            dest.remove(path);
+            continue;
+        }
+        let r = remote
+            .iter()
+            .find(|r| r.path == path)
+            .ok_or_else(conflict)?;
+        let data = contents.remove(path);
+        if data.is_some() == r.folder || existing.is_some() != (op == "update") {
+            return Err(conflict());
+        }
+        let digest = data.as_ref().map(|b| format!("{:x}", Sha256::digest(b)));
+        let mut key = None;
+        let mut history = None;
+        let changed = existing.is_none_or(|f| f.hash != digest);
+        if changed {
+            if let Some(data) = data {
+                let uuid = Uuid::new_v4();
+                let url = app
+                    .bucket
+                    .put_object(Some(&app.credentials), &uuid.to_string())
+                    .sign(Duration::from_secs(120));
                 staged.push(uuid);
-                if !app.http.put(url).timeout(Duration::from_secs(60)).body(data).send().await?.status().is_success(){return Err(upstream())}
-                key=Some(uuid);
+                if !app
+                    .http
+                    .put(url)
+                    .timeout(Duration::from_secs(60))
+                    .body(data)
+                    .send()
+                    .await?
+                    .status()
+                    .is_success()
+                {
+                    return Err(upstream());
+                }
+                key = Some(uuid);
             }
         }
-        let id=if let Some(f)=existing{
-            if f.folder!=r.folder{return Err(conflict())}
-            if changed{
-                if key.is_none(){return Err(conflict())}
-                files::archive(a,f.id,scoped).await?;
+        let id = if let Some(f) = existing {
+            if f.folder != r.folder {
+                return Err(conflict());
+            }
+            if changed {
+                if key.is_none() {
+                    return Err(conflict());
+                }
+                files::archive(a, f.id, scoped).await?;
                 if sqlx::query("UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,cn_ver_no=cn_ver_no+1,rstr_src_ver_no=NULL WHERE artcl_idntfr=$1 AND cn_ver_no=$5 AND storage_id=1 AND up_artcl_idntfr=$6 AND del_grp_idntfr IS NULL")
                     .bind(f.id).bind(key).bind(r.size as i64).bind(&digest).bind(f.revision).bind(parent_id).execute(&mut *a.tx).await?.rows_affected()!=1{return Err(conflict())}
-                sqlx::query("DELETE FROM doc_artcl_txt WHERE artcl_idntfr=$1").bind(f.id).execute(&mut *a.tx).await?;
-                history=Some("file.replace")
+                sqlx::query("DELETE FROM doc_artcl_txt WHERE artcl_idntfr=$1")
+                    .bind(f.id)
+                    .execute(&mut *a.tx)
+                    .await?;
+                history = Some("file.replace")
             }
             f.id
-        }else{
-            history=Some(if r.folder{"folder.create"}else{"file.upload"});
+        } else {
+            history = Some(if r.folder {
+                "folder.create"
+            } else {
+                "file.upload"
+            });
             sqlx::query_scalar("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz,file_sha256,storage_id) VALUES($1,$2,$3,$4,$5,$6,$7,1) RETURNING artcl_idntfr")
                 .bind(a.space).bind(parent_id).bind(name).bind(key).bind(a.uid).bind(key.map(|_|r.size as i64)).bind(&digest).fetch_one(&mut *a.tx).await?
         };
-        if let Some(action)=history{
-            if !r.folder{
+        if let Some(action) = history {
+            if !r.folder {
                 sqlx::query("INSERT INTO doc_artcl_txt(artcl_idntfr) SELECT artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=$1 AND lower(artcl_nm) ~ '[.](pdf|docx|pptx|txt|md|epub|xlsx|xlsm|csv|hwpx)$'").bind(id).execute(&mut *a.tx).await?;
             }
-            sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,$2,$3)").bind(a.uid).bind(action).bind(id).execute(&mut *a.tx).await?;
+            sqlx::query(
+                "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,$2,$3)",
+            )
+            .bind(a.uid)
+            .bind(action)
+            .bind(id)
+            .execute(&mut *a.tx)
+            .await?;
         }
-        dest.insert(path.to_owned(),id);
-        next.push(Base{id,path:path.to_owned(),hash:digest,etag:r.etag.clone(),folder:r.folder});
+        dest.insert(path.to_owned(), id);
+        next.push(Base {
+            id,
+            path: path.to_owned(),
+            hash: digest,
+            etag: r.etag.clone(),
+            folder: r.folder,
+        });
     }
     Ok(())
 }
+
+#[path="push.rs"]
+pub(super) mod push;
