@@ -6,7 +6,7 @@ use axum::{body::Bytes, extract::MatchedPath, routing::delete};
 use url::Url;
 
 #[path = "bindings.rs"]
-mod bindings;
+pub(crate) mod bindings;
 #[path = "copy.rs"]
 mod copy;
 #[path = "personal_search.rs"]

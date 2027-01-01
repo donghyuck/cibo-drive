@@ -1,5 +1,6 @@
-// Compare normalized Google/SVN snapshots supplied by the isolated provider.
-// A proposal is private, expiring, and never writes to a repository.
+// MCP can prepare and request approval only. The browser must confirm the
+// exact bound snapshot before any repository write.
+use crate::cloud::bindings::sync;
 use super::*;
 use serde::Serialize;
 use std::{
@@ -17,6 +18,8 @@ pub struct Proposal {
     until: Instant,
     expires: String,
     details: Value,
+    review:Option<Uuid>,
+    job:Option<Value>,
     state: &'static str,
 }
 pub type Store = Mutex<HashMap<Uuid, Proposal>>;
@@ -59,13 +62,13 @@ struct File {
     size: Option<u64>,
     hash: Option<String>,
 }
-#[derive(Serialize)]
+#[derive(Serialize,Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Change {
     path: String,
     folder: bool,
-    status: &'static str,
-    reason: &'static str,
+    status:String,
+    reason:String,
     drive_size: Option<u64>,
     svn_size: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -148,8 +151,8 @@ fn compare(s: &Snapshot, baseline: &Value) -> Result<Vec<Change>> {
         };
         rows.push(Change {
             path: path.into(),
-            status,
-            reason,
+            status:status.into(),
+            reason:reason.into(),
             folder: file.folder,
             drive_size: left.and_then(|x| x.size),
             svn_size: right.and_then(|x| x.size),
@@ -184,7 +187,7 @@ fn summarize(binding: Uuid, s: &Snapshot, rows: &[Change], args: &Value) -> Resu
     let mut changes = vec![];
     let mut related = 0;
     for r in rows {
-        counts[r.status] = json!(counts[r.status].as_u64().unwrap_or_default() + 1);
+        counts[r.status.as_str()] = json!(counts[r.status.as_str()].as_u64().unwrap_or_default() + 1);
         if r.status == "same" {
             continue;
         }
@@ -192,7 +195,7 @@ fn summarize(binding: Uuid, s: &Snapshot, rows: &[Change], args: &Value) -> Resu
         if relevant {
             related += 1;
         }
-        let priority = match r.status {
+        let priority = match r.status.as_str() {
             "check" => 0,
             "receive" => 1,
             _ => 2,
@@ -243,6 +246,9 @@ async fn snapshot(app: &Server, id: Uuid) -> Result<Snapshot> {
     }
     serde_json::from_slice(&bytes).map_err(|_| Error(Code::BAD_GATEWAY))
 }
+fn same_grant(actual:&Value,expected:&Value,submitted:bool)->bool{
+    actual==expected||submitted&&["label","directory","drive","root","folder","svn"].iter().all(|&k|actual[k]==expected[k])
+}
 async fn progress(app: &Server, a: &mut Actor, id: Uuid, op: &str) -> Result<Value> {
     let p = app
         .proposals
@@ -255,7 +261,7 @@ async fn progress(app: &Server, a: &mut Actor, id: Uuid, op: &str) -> Result<Val
     if p.owner != a.uid
         || (!web && p.token != a.digest)
         || p.until <= Instant::now()
-        || grant(a, &p.token, p.binding).await? != p.grant
+        || !same_grant(&grant(a,&p.token,p.binding).await?,&p.grant,p.job.is_some())
     {
         return Err(missing());
     }
@@ -275,6 +281,7 @@ async fn progress(app: &Server, a: &mut Actor, id: Uuid, op: &str) -> Result<Val
         item.state = "awaiting_approval";
     }
     let mut v = json!({"state":item.state,"expiresAt":item.expires});
+    if let Some(job)=&item.job{v["job"]=job.clone();}
     if approval && item.state == "awaiting_approval" {
         v["requiresBrowserApproval"] = json!(true);
         v["approvalUrl"] = json!(format!("{}/?svnReview={id}", cloud_auth::origin()));
@@ -296,14 +303,20 @@ pub async fn call(app: &Server, a: &mut Actor, op: &str, args: &Value) -> Result
     let binding = records::id(&args["bindingId"])?;
     let token = a.digest.clone();
     let current = grant(a, &token, binding).await?;
-    let data = snapshot(app, binding).await?;
-    let rows = compare(&data, &current["baseline"])?;
-    if grant(a, &token, binding).await? != current {
-        return Err(missing());
-    }
-    if op == "review_google_svn_changes" {
-        return summarize(binding, &data, &rows, args);
-    }
+    let fixture=env::var_os("CIBO_FIXTURE").is_some()&&env::var("CIBO_SVN_PORT").is_ok_and(|s|!s.is_empty());
+    let (data,rows)=if fixture{
+        let data=snapshot(app,binding).await?;
+        let rows=compare(&data,&current["baseline"])?;
+        (data,rows)
+    }else{
+        let info=sync::proposal(app,a.uid,a.space,&current,binding,None).await?;
+        let rows:Vec<Change>=serde_json::from_value(info["rows"].clone()).map_err(|_|conflict())?;
+        let data=Snapshot{google:vec![],svn:vec![],checked_at:info["checkedAt"].as_str().ok_or_else(conflict)?.into(),revision:Value::Null,author:String::new(),has_exclusions:info["hasExclusions"]==true};
+        (data,rows)
+    };
+    if grant(a,&token,binding).await?!=current{return Err(missing());}
+    if op=="review_google_svn_changes"{return summarize(binding,&data,&rows,args);}
+    if op!="prepare_google_svn_commit"||!a.allows(&["repository:read","repository:write","storage:read"]){return Err(missing());}
     let message = args["message"].as_str().ok_or_else(bad)?.trim();
     let ids = args["fileIds"].as_array().ok_or_else(bad)?;
     if message.is_empty()
@@ -344,6 +357,15 @@ pub async fn call(app: &Server, a: &mut Actor, op: &str, args: &Value) -> Result
     let id = Uuid::new_v4();
     let expires:String=sqlx::query_scalar("SELECT to_char((clock_timestamp()+interval '590 seconds') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')").fetch_one(&mut *a.tx).await?;
     let mut details = json!({"folder":current["label"],"directory":current["directory"],"revision":data.revision,"message":message,"entries":entries,"author":data.author});
+    let review=if fixture{None}else{
+        let selected=ids.iter().map(|v|v.as_str().map(str::to_owned).ok_or_else(bad)).collect::<Result<Vec<_>>>()?;
+        let view=sync::proposal(app,a.uid,a.space,&current,binding,Some((id,selected))).await?;
+        if grant(a,&token,binding).await?!=current{return Err(missing());}
+        details["revision"]=view["revision"].clone();
+        details["author"]=view["author"].clone();
+        details["entries"]=json!(view["entries"].as_array().ok_or_else(conflict)?.iter().map(|e|json!({"path":e["path"],"action":e["action"],"folder":e["folder"]})).collect::<Vec<_>>());
+        Some(records::id(&view["review"])?)
+    };
     let mut store = app.proposals.lock().await;
     store.retain(|_, p| p.until > Instant::now());
     if store.len() >= 32 {
@@ -359,7 +381,7 @@ pub async fn call(app: &Server, a: &mut Actor, op: &str, args: &Value) -> Result
             until: Instant::now() + Duration::from_secs(590),
             expires: expires.clone(),
             details: details.clone(),
-            state: "prepared",
+            state: "prepared",review,job:None,
         },
     );
     details.as_object_mut().unwrap().remove("author");
@@ -383,10 +405,25 @@ async fn reject(
     Json(args): Json<Value>,
 ) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    if args["action"] != "reject" {
-        return Err(Error(Code::NOT_IMPLEMENTED));
-    }
-    Ok(Json(progress(&app, &mut a, id, "reject").await?))
+    if args["action"]=="reject"{return Ok(Json(progress(&app,&mut a,id,"reject").await?));}
+    if args["action"]!="approve"{return Err(bad());}
+    progress(&app,&mut a,id,"inspect").await?;
+    let proposal={
+        let mut store=app.proposals.lock().await;
+        let p=store.get_mut(&id).ok_or_else(missing)?;
+        if p.state!="awaiting_approval"||p.until<=Instant::now()||p.review.is_none(){return Err(conflict());}
+        p.state="starting";p.clone()
+    };
+    drop(a);
+    let outcome=sync::confirm(&app,&h,proposal.owner,&proposal.token,id,proposal.review.ok_or_else(conflict)?,proposal.details["message"].as_str().ok_or_else(bad)?.into(),proposal.grant["version"].as_str().ok_or_else(conflict)?).await;
+    let mut store=app.proposals.lock().await;
+    let item=store.get_mut(&id).ok_or_else(missing)?;
+    let job=match outcome{
+        Ok(v)=>v,Err(e)=>{item.state="awaiting_approval";return Err(e);}
+    };
+    item.state=if job["revision"].is_number(){"completed"}else{"held"};
+    item.job=Some(job.clone());
+    Ok(Json(json!({"state":item.state,"expiresAt":item.expires,"job":job})))
 }
 pub fn routes() -> Router<App> {
     Router::new().route(

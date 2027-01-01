@@ -505,7 +505,7 @@ async fn evaluate(
     Ok(Json(json!({"revision":info.map(|i|i.1),"canPull":can_pull,"canPush":can_push,"fileUpdates":updates,"receive":receive,"send":send,"checkedAt":now})).into_response())
 }
 #[path = "commit.rs"]
-mod commit;
+pub(crate) mod commit;
 
 fn uncertain(id: Uuid) -> Response {
     (Code::ACCEPTED, Json(json!({"status":"uncertain","id":id}))).into_response()

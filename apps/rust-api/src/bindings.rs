@@ -305,7 +305,7 @@ async fn change(
     Ok(Json(result).into_response())
 }
 #[path = "sync.rs"]
-mod sync;
+pub(crate) mod sync;
 pub fn routes() -> Router<App> {
     Router::new()
         .route(
@@ -402,7 +402,15 @@ async fn log(
         );
         history.push(item)
     }
-    Ok(private(json!({"history":history})))
+    let mut out=json!({"history":history});
+    if let Some(r)=entries.as_array().and_then(|rows|rows.first()).filter(|r|r["runtime"]=="rust"){
+        let n=r["entries"].as_array().map(Vec::len).unwrap_or_default();
+        let mut job=json!({"phase":"결과 확인","done":n,"total":n,"skipped":0});
+        if r["revision"].is_number(){job["revision"]=r["revision"].clone();}
+        else{job["error"]=json!("전송 여부가 불확실합니다. 재전송하지 말고 결과 확인을 실행하세요.");}
+        out["job"]=job;
+    }
+    Ok(private(out))
 }
 async fn permission(
     State(app): State<App>,

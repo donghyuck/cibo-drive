@@ -479,10 +479,13 @@ async fn connect(provider: &str, address: &str, password: &str) -> Result<Imap> 
         TcpStream::connect((host, 993)).await
     }
     .map_err(|_| invalid())?;
-    let config = ClientConfig::builder_with_provider(Arc::new(tokio_rustls::rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions().map_err(|_|invalid())?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let config = ClientConfig::builder_with_provider(Arc::new(
+        tokio_rustls::rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|_| invalid())?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     let tls = TlsConnector::from(Arc::new(config))
         .connect(ServerName::try_from(host).map_err(|_| invalid())?, tcp)
         .await

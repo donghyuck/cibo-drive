@@ -322,10 +322,17 @@ def test(server):
                 assert json.loads(client.call(base+"/apply",stage,202,**ticket))["task"]==report
                 assert not json.loads(client.call(base+"/compare",{}))["staged"][0]["stale"]
                 review=json.loads(client.call(base+"/commit/preview",{}))
-                assert review["entries"][0]["action"]=="add" and review["previewOnly"]
+                assert review["entries"][0]["action"]=="add"
+                approval=dict(review=review["review"],groups=[review["entries"][0]["group"]],message="fixture only",confirmDelete=False)
+                client.call(base+"/commit/approve",dict(approval,groups=[]),409)
+                client.call(base+"/commit/approve",dict(approval,groups=approval["groups"]*2),409)
+                client.call(base+"/commit/approve",approval,403)
+                client.call(base+"/commit/verify",{},409)
+                assert json.loads(client.call(base+"/commit"))=={"history":[]}
                 unstage=dict(stage,choices=[dict(action="unstage",path="file")])
                 assert json.loads(client.call(base+"/apply",unstage))["results"][0]["ok"]
                 assert not json.loads(client.call(base+"/compare",{}))["staged"]
+                client.call(base+"/commit/approve",approval,409)
                 client.call(base,method="DELETE",status=204)
                 print("GOOGLE SYNC MATCH scoped inventory, stage, status, preview, replay and unstage",flush=True)
                 print("GOOGLE SVN MATCH ownership, ancestry, overlap, grants, ignore version and revoke",flush=True)

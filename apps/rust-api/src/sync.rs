@@ -699,7 +699,7 @@ pub(super) async fn handle(
 
 // Preview-only in the standalone candidate. Never convert review IDs into
 // permission to submit, or acknowledge an unverified repository change.
-#[derive(Deserialize)]
+#[derive(Clone,Deserialize,Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ReviewOptions {
     file_ids: Option<Vec<String>>,
@@ -712,25 +712,38 @@ pub(super) async fn review(
     Query(q): Query<Args>,
     body: Bytes,
 ) -> Result<Response> {
-    let mut a = management::member(&app, &h, false).await?;
-    if action != "preview" {
-        return Err(if matches!(action.as_str(), "approve" | "verify") {
-            Error(Code::NOT_IMPLEMENTED)
-        } else {
-            missing()
-        });
+    let mut a=management::member(&app,&h,false).await?;
+    let scope=cookie(&h)?;
+    let _slot=SLOTS.try_acquire().map_err(|_|Error(Code::TOO_MANY_REQUESTS))?;
+    match action.as_str(){
+        "preview"=>{
+            let opt:ReviewOptions=serde_json::from_slice(&body).map_err(|_|bad())?;
+            let l=Link::load(&app,&mut a,drive,&q,binding,true).await?;
+            let plan=prepare(&app,&mut a,&l,opt,&scope).await?;
+            a.tx.commit().await?;
+            Ok(private(remember(plan)?))
+        },
+        "approve"=>{
+            let input:Approval=serde_json::from_slice(&body).map_err(|_|conflict())?;
+            let job=approve(&app,a,drive,&q,binding,&scope,&scope,input,None).await?;
+            Ok((Code::ACCEPTED,Json(json!({"job":job}))).into_response())
+        },
+        "verify"=>{
+            let job=reconcile(&app,&mut a,drive,&q,binding,None).await?;
+            a.tx.commit().await?;
+            Ok((Code::ACCEPTED,Json(json!({"job":job}))).into_response())
+        },
+        _=>Err(missing())
     }
-    let opt: ReviewOptions = serde_json::from_slice(&body).map_err(|_| bad())?;
+}
+async fn prepare(app:&Server,a:&mut management::Account,l:&Link,opt:ReviewOptions,scope:&str)->Result<Plan>{
+    let binding=l.binding;
     if opt.file_ids.as_ref().is_some_and(|ids| {
         ids.is_empty() || ids.len() > 100 || ids.iter().any(|id| valid(id, true).is_err())
     }) {
         return Err(bad());
     }
-    let _slot = SLOTS
-        .try_acquire()
-        .map_err(|_| Error(Code::TOO_MANY_REQUESTS))?;
-    let l = Link::load(&app, &mut a, drive, &q, binding, true).await?;
-    let (uuid, rev) = dav::repository_info(&app, &mut a, l.svn, &l.dir).await?;
+    let (uuid, rev) = dav::repository_info(app, a, l.svn, &l.dir).await?;
     let revision = rev.ok_or_else(upstream)?;
     let (address, author): (String, String) = sqlx::query_as(
         "SELECT address,username FROM personal_svn_connection WHERE id=$1 AND account_id=$2",
@@ -754,13 +767,14 @@ pub(super) async fn review(
     if !enabled {
         return Err(denied());
     }
-    let c = timeout(Duration::from_secs(90), l.compare(&app))
+    let c = timeout(Duration::from_secs(90), l.compare(app))
         .await
         .map_err(|_| upstream())??;
-    if dav::repository_info(&app, &mut a, l.svn, &l.dir).await? != (uuid, rev) {
+    if dav::repository_info(app, a, l.svn, &l.dir).await? != (uuid, rev) {
         return Err(conflict());
     }
     let mut entries = Vec::new();
+    let mut private_entries=vec![];
     let mut chosen = HashSet::new();
     for row in c.output["rows"].as_array().ok_or_else(conflict)? {
         let Some(id) = row["driveId"].as_str() else {
@@ -809,16 +823,163 @@ pub(super) async fn review(
         if row["folder"] == false {
             chosen.insert(id);
         }
+        let file=c.files.iter().find(|f|f.id==id&&norm(&f.path)==path).ok_or_else(conflict)?;
+        let mut internal=item.clone();
+        internal["id"]=json!(Uuid::new_v4());
+        internal["driveId"]=json!(id);
+        internal["version"]=json!(file.version);
+        internal["hash"]=json!(file.hash);
+        internal["size"]=json!(file.size);
+        internal["put"]=json!(!file.folder);
+        private_entries.push(internal);
         entries.push(item);
     }
     if opt
-        .file_ids
+        .file_ids.as_ref()
         .is_some_and(|ids| ids.iter().any(|id| !chosen.contains(id.as_str())))
     {
         return Err(conflict());
     }
+    if entries.len()>1000{return Err(Error(Code::PAYLOAD_TOO_LARGE));}
+    let view=json!({"review":Uuid::new_v4(),"revision":revision,"author":author,"entries":entries});
+    let stamp=hash(&json!([grant,l.drive.identity,l.state,l.base,c.output["snapshot"],revision,entries]).to_string());
+    Ok(Plan{view,entries:private_entries,stamp,scope:scope.into(),owner:a.uid,binding,drive:l.drive.id,root:l.root.clone(),options:opt,target,expires:std::time::Instant::now()+Duration::from_secs(600)})
+}
+
+// Store a bounded, session-specific preview. Never accept paths, hashes or
+// provider IDs from the approval request itself.
+#[derive(Clone)]
+struct Plan{
+    view:Value,entries:Vec<Value>,stamp:String,target:String,scope:String,
+    owner:Uuid,binding:Uuid,drive:Uuid,root:String,options:ReviewOptions,
+    expires:std::time::Instant
+}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct Approval{review:Uuid,groups:Vec<String>,message:String,confirm_delete:bool}
+static PLANS:LazyLock<Mutex<HashMap<Uuid,Plan>>>=LazyLock::new(Default::default);
+fn remember(p:Plan)->Result<Value>{
+    let id=records::id(&p.view["review"])?;
+    let mut store=PLANS.lock().map_err(|_|conflict())?;
+    store.retain(|_,plan|plan.expires>std::time::Instant::now());
+    if store.len()>=32||p.entries.len()+store.values().map(|v|v.entries.len()).sum::<usize>()>2000{return Err(Error(Code::TOO_MANY_REQUESTS));}
+    let out=p.view.clone();store.insert(id,p);Ok(out)
+}
+fn select(p:&Plan,input:&Approval)->Result<Vec<Value>>{
+    if input.message.trim().is_empty()||input.message.contains('\0')||input.message.encode_utf16().count()>1000||!(1..=100).contains(&input.groups.len()){return Err(conflict());}
+    let groups=input.groups.iter().map(String::as_str).collect::<HashSet<_>>();
+    let entries=p.entries.iter().filter(|e|e["group"].as_str().is_some_and(|g|groups.contains(g))).cloned().collect::<Vec<_>>();
+    if entries.len()!=input.groups.len()||groups.len()!=entries.len()||entries.iter().any(|e|!e["reason"].is_null()||!matches!(e["action"].as_str(),Some("add"|"modify"))||e["action"]=="delete"&&!input.confirm_delete){return Err(conflict());}
+    Ok(entries)
+}
+fn held(n:usize)->Value{json!({"phase":"결과 확인","done":n,"total":n,"skipped":0,"error":"전송 여부가 불확실합니다. 재전송하지 말고 결과 확인을 실행하세요."})}
+
+#[allow(clippy::too_many_arguments)]
+async fn approve(app:&Server,mut a:management::Account,drive:Uuid,q:&Args,binding:Uuid,scope:&str,session:&str,input:Approval,token:Option<&str>)->Result<Value>{
+    let p=PLANS.lock().map_err(|_|conflict())?.get(&input.review).filter(|p|p.owner==a.uid&&p.scope==scope&&p.binding==binding&&p.drive==drive&&p.expires>std::time::Instant::now()).cloned().ok_or_else(conflict)?;
+    let entries=select(&p,&input)?;
+    let l=Link::load(app,&mut a,drive,q,binding,true).await?;
+    if l.root!=p.root||prepare(app,&mut a,&l,p.options.clone(),scope).await?.stamp!=p.stamp{return Err(conflict());}
+    // No repository write or outbound file transfer is permitted by a test fixture.
+    if env::var_os("CIBO_FIXTURE").is_some(){return Err(denied());}
+    let mut files=HashMap::new();
+    let mut size=0usize;
+    for entry in &entries{
+        if entry["put"]!=true{continue;}
+        let id=string(&entry["driveId"])?;
+        let len=entry["size"].as_u64().filter(|n|*n<=MAX as u64).ok_or_else(conflict)? as usize;
+        size+=len;if size>3*MAX{return Err(Error(Code::PAYLOAD_TOO_LARGE));}
+        let response=app.http.get(l.drive.base(id)?).query(&[("alt","media"),("supportsAllDrives","true")]).bearer_auth(&l.drive.access).timeout(Duration::from_secs(35)).send().await?.error_for_status()?;
+        let bytes=auth::bytes(response,MAX).await?;
+        if bytes.len()!=len||entry["hash"]!=format!("{:x}",Sha256::digest(&bytes)){return Err(conflict());}
+        files.insert(records::id(&entry["id"])?,bytes.to_vec());
+    }
+    if prepare(app,&mut a,&l,p.options.clone(),scope).await?.stamp!=p.stamp||p.expires<=std::time::Instant::now(){return Err(conflict());}
+    if let Some(t)=token{
+        sqlx::query("SELECT 1 FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2 AND expry_dt>now() AND pkce_challenge IS NULL AND (service_scopes IS NULL OR service_scopes @> ARRAY['repository:read','repository:write','storage:read']::text[]) FOR SHARE")
+            .bind(t).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    }
+    sqlx::query("SELECT 1 FROM lgn_ssn WHERE ssn_tkn_sha256=$1 AND acnt_idntfr=$2 AND expry_dt>now() FOR SHARE").bind(session).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let revision=p.view["revision"].as_i64().ok_or_else(conflict)?;
+    let id=Uuid::new_v4();
+    let at:String=sqlx::query_scalar("SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')").fetch_one(&mut *a.tx).await?;
+    let record=json!({"id":id,"before":revision,"author":p.view["author"],"target":p.target,"entries":entries,"message":input.message.trim(),"at":at,"skipped":0,"runtime":"rust"});
+    let row=sqlx::query("UPDATE google_svn_binding SET commit_log=jsonb_build_array($2::jsonb)||(commit_log - 19) WHERE id=$1 AND drive_id=$3 AND root_id=$4 AND sync_state=$5 AND (commit_log->0 IS NULL OR commit_log->0->>'revision' IS NOT NULL)").bind(binding).bind(&record).bind(drive).bind(&p.root).bind(&l.state).execute(&mut *a.tx).await?;
+    if row.rows_affected()!=1||PLANS.lock().map_err(|_|conflict())?.remove(&input.review).is_none(){return Err(conflict());}
+    // Commit the operation ID before launching svnmucc. Only verification may
+    // follow a timeout, disconnected client, crash or missing receipt.
     a.tx.commit().await?;
-    Ok(private(
-        json!({"review":Uuid::new_v4(),"revision":revision,"author":author,"entries":entries,"previewOnly":true}),
-    ))
+    let _=dav::pull::push::commit::submit(&l.login,&l.dir,id,revision,input.message.trim(),&entries,&files).await;
+    drop(files);
+    let result=async{
+        let mut account=management::Account{uid:a.uid,space:a.space,tx:app.pool.begin().await?};
+        let job=reconcile(app,&mut account,drive,q,binding,Some(id)).await?;
+        account.tx.commit().await?;
+        Ok::<_,Error>(job)
+    }.await;
+    Ok(result.unwrap_or_else(|_|held(entries.len())))
+}
+
+async fn reconcile(app:&Server,a:&mut management::Account,drive:Uuid,q:&Args,binding:Uuid,expected:Option<Uuid>)->Result<Value>{
+    let l=Link::load(app,a,drive,q,binding,false).await?;
+    let record:Option<Value>=sqlx::query_scalar("SELECT commit_log->0 FROM google_svn_binding WHERE id=$1").bind(binding).fetch_one(&mut *a.tx).await?;
+    let r=record.ok_or_else(conflict)?;
+    let id=records::id(&r["id"])?;
+    if expected.is_some_and(|v|v!=id)||r["runtime"]!="rust"||!r["revision"].is_null(){return Err(conflict());}
+    let (uuid,_)=dav::repository_info(app,a,l.svn,&l.dir).await?;
+    let (address,author):(String,String)=sqlx::query_as("SELECT address,username FROM personal_svn_connection WHERE id=$1 AND account_id=$2 FOR SHARE").bind(l.svn).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    if r["target"]!=hash(&json!([binding,address,l.dir,uuid]).to_string())||r["author"]!=author{return Err(conflict());}
+    let entries=r["entries"].as_array().filter(|v|(1..=100).contains(&v.len())).ok_or_else(conflict)?;
+    let base=r["before"].as_i64().ok_or_else(conflict)?;
+    let Ok(Some(revision))=dav::pull::push::commit::verify(&l.login,&l.dir,id,base,entries).await else{return Ok(held(entries.len()));};
+    let remote=dav::pull::inventory(app,&l.login,&l.dir,false,true,|path,folder|ignored(&l.exclude,path,folder)).await?;
+    let (repo,head)=dav::repository_info(app,a,l.svn,&l.dir).await?;
+    if repo!=uuid||head.is_none_or(|v|v<revision){return Err(conflict());}
+    let mut state=l.state;
+    let mut baseline=l.base.as_array().cloned().ok_or_else(conflict)?;
+    baseline.retain(|b|!entries.iter().any(|e|b["id"]==e["driveId"]||b["path"]==e["path"]));
+    for key in ["exports","staged"]{
+        if let Some(rows)=state[key].as_array_mut(){rows.retain(|b|!entries.iter().any(|e|b["id"]==e["driveId"]));}
+    }
+    state["generation"]=json!(Uuid::new_v4());
+    if head==Some(revision){
+        for e in entries{
+            let item=remote.iter().find(|f|e["path"]==norm(&f.path)&&e["folder"]==f.folder).ok_or_else(conflict)?;
+            baseline.push(json!({"id":e["driveId"],"path":e["path"],"hash":e["hash"],"folder":item.folder,"etag":item.etag}));
+        }
+    }
+    let updated=sqlx::query("UPDATE google_svn_binding SET baseline=$2,sync_state=$3,commit_log=jsonb_set(commit_log,'{0,revision}',to_jsonb($4::bigint)),checked_at=NULL WHERE id=$1 AND commit_log->0=$5")
+        .bind(binding).bind(json!(baseline)).bind(state).bind(revision).bind(&r).execute(&mut *a.tx).await?;
+    if updated.rows_affected()!=1{return Err(conflict());}
+    Ok(json!({"phase":"결과 확인","done":entries.len(),"total":entries.len(),"skipped":0,"revision":revision}))
+}
+
+pub(crate) async fn proposal(app:&Server,uid:Uuid,space:i32,current:&Value,binding:Uuid,request:Option<(Uuid,Vec<String>)>)->Result<Value>{
+    let _slot=SLOTS.try_acquire().map_err(|_|Error(Code::TOO_MANY_REQUESTS))?;
+    let mut a=management::Account{uid,space:Some(space),tx:app.pool.begin().await?};
+    let q=Args{root:Some(string(&current["root"])?.into()),..Default::default()};
+    let drive=records::id(&current["drive"])?;
+    let l=Link::load(app,&mut a,drive,&q,binding,request.is_some()).await?;
+    if let Some((id,file_ids))=request{
+        let options=ReviewOptions{file_ids:Some(file_ids),include_outgoing:None};
+        let p=prepare(app,&mut a,&l,options,&format!("proposal:{id}")).await?;
+        if p.entries.is_empty()||p.entries.len()>100||p.entries.iter().any(|e|e.get("reason").is_some()||e["folder"]!=false){return Err(conflict());}
+        a.tx.commit().await?;
+        remember(p)
+    }else{
+        let c=timeout(Duration::from_secs(90),l.compare(app)).await.map_err(|_|upstream())??;
+        let at:String=sqlx::query_scalar("SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')").fetch_one(&mut *a.tx).await?;
+        a.tx.commit().await?;
+        Ok(json!({"rows":c.output["rows"],"hasExclusions":!l.exclude.is_empty(),"checkedAt":at}))
+    }
+}
+pub(crate) async fn confirm(app:&Server,h:&HeaderMap,uid:Uuid,token:&str,id:Uuid,review:Uuid,message:String,version:&str)->Result<Value>{
+    let _slot=SLOTS.try_acquire().map_err(|_|Error(Code::TOO_MANY_REQUESTS))?;
+    let mut a=management::member(app,h,false).await?;
+    let plan=PLANS.lock().map_err(|_|conflict())?.get(&review).cloned().ok_or_else(conflict)?;
+    if uid!=a.uid||plan.owner!=uid||plan.scope!=format!("proposal:{id}"){return Err(missing());}
+    sqlx::query("SELECT 1 FROM google_svn_binding WHERE id=$1 AND xmin::text=$2 AND mcp_review_label IS NOT NULL FOR UPDATE").bind(plan.binding).bind(version).fetch_one(&mut *a.tx).await?;
+    let groups=plan.entries.iter().map(|e|string(&e["group"]).map(str::to_owned)).collect::<Result<Vec<_>>>()?;
+    let q=Args{root:Some(plan.root),..Default::default()};
+    approve(app,a,plan.drive,&q,plan.binding,&plan.scope,&cookie(h)?,Approval{review,groups,message,confirm_delete:false},Some(token)).await
 }

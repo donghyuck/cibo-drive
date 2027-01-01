@@ -81,7 +81,7 @@ async fn run(
     .map_err(|_| upstream())?
 }
 
-pub(super) async fn submit(
+pub(crate) async fn submit(
     login: &Login,
     dir: &str,
     id: Uuid,
@@ -174,7 +174,7 @@ fn receipt(xml: &[u8], id: Uuid, user: &str) -> Result<Option<i64>> {
     Ok(found)
 }
 
-pub(super) async fn verify(
+pub(crate) async fn verify(
     login: &Login,
     dir: &str,
     id: Uuid,

@@ -215,7 +215,17 @@ pub async fn scoped(
         (None, 0, 0)
     };
     let fields = evidence::fields(args)?;
-    let candidates=args.get("candidateIds").map(|v|v.as_array().filter(|list|list.len()<=6).ok_or_else(bad)?.iter().map(records::id).collect::<Result<Vec<_>>>()).transpose()?;
+    let candidates = args
+        .get("candidateIds")
+        .map(|v| {
+            v.as_array()
+                .filter(|list| list.len() <= 6)
+                .ok_or_else(bad)?
+                .iter()
+                .map(records::id)
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?;
     let model = model_id();
     let vector = embedding(app, q).await?;
     sqlx::query("SET LOCAL statement_timeout='8s'")
@@ -244,9 +254,14 @@ pub async fn scoped(
             .fetch_all(&mut *a.tx)
             .await?;
     if rows.is_empty() {
-        let mut empty=json!({"results":[]});
-        if !fields.is_empty(){evidence::describe(&mut empty,&fields);}
-        if fields.len()>1{empty["nextAction"]=json!("No evidence. Mark each requested condition 미확인 (unconfirmed).");}
+        let mut empty = json!({"results":[]});
+        if !fields.is_empty() {
+            evidence::describe(&mut empty, &fields);
+        }
+        if fields.len() > 1 {
+            empty["nextAction"] =
+                json!("No evidence. Mark each requested condition 미확인 (unconfirmed).");
+        }
         return Ok(empty);
     }
     let mut index = HashMap::new();
@@ -297,8 +312,10 @@ pub async fn scoped(
         result["citations"] = json!(citations);
         result["nextAction"]=json!("Use this evidence now if it covers the question. Check all returned passages before requesting only genuinely missing or conflicting facts. Use citations[].markdown or the exact cell link. Never use segment or resultIndex as a page.");
     }
-    if !fields.is_empty(){evidence::describe(&mut result,&fields);}
-    if ai&&fields.len()>1{
+    if !fields.is_empty() {
+        evidence::describe(&mut result, &fields);
+    }
+    if ai && fields.len() > 1 {
         result["nextAction"]=json!("Check documents[].conditionEvidence per file and revision. Each candidate is a literal lead only. Verify the claim, values and exceptions in results[resultIndex].text. Cite its exact citations[resultIndex].markdown beside that condition. Share a link only if its passage directly supports every grouped claim. Mark unsupported or conflicting conditions 미확인 (unconfirmed). Never infer absence.");
     }
     Ok(result)
