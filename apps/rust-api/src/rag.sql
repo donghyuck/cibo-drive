@@ -2,6 +2,7 @@
  SELECT f.*,t.srch_sctn_list,t.cmp_sctn_ready,s.display_name AS root
  FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr) JOIN object_storage s USING(storage_id)
  WHERE f.s3_objt_key IS NOT NULL AND t.idx_stts_cd='ready' AND t.prcs_stts_cd='ready' AND t.idx_mdl_nm=$4
+ AND ($18::uuid[] IS NULL OR f.artcl_idntfr=ANY($18))
  AND ($17::uuid IS NULL OR EXISTS (SELECT FROM team_item_label tl JOIN drive_label dl ON dl.id=tl.label_id AND dl.space_id=tl.space_id
      WHERE tl.space_id=$1 AND tl.label_id=$17 AND (tl.item_id=f.artcl_idntfr OR (dl.inherit AND tl.item_id=ANY(f.ids)))))
  AND ($5::uuid IS NULL OR f.artcl_idntfr=$5) AND ($6::uuid IS NULL OR $6=ANY(f.ids))

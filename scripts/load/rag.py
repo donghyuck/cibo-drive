@@ -108,6 +108,12 @@ def contract(port):
                     raise AssertionError((name,key,{k:(l.get(k),r.get(k)) for k in set(l)|set(r) if l.get(k)!=r.get(k)}))
             print('RAG MATCH',name,flush=True)
             return left['structuredContent']
+        check=pair('search_passages',dict(question='April',fileId=record['id'],fields=[
+            dict(label='종료',aliases=['April']),dict(label='Unknown')]))
+        doc=check['documents'][0]
+        assert doc['unmatchedFieldIndexes']==[1]
+        assert doc['conditionEvidence'][0]['quote']=='The project ends in April.'
+        assert doc['conditionEvidence'][1]['status']=='unconfirmed'
         items=[dict(fileId=record['id'],revision=0)]
         assert pair('get_comparison_covers',dict(items=items))['available']==1
         assert pair('get_comparison_covers',dict(items=[dict(fileId=record['id'],revision=1)]))['available']==0
@@ -121,6 +127,12 @@ def contract(port):
         hints=[dict(fileId=f['id'],expectedRevision=0) for f in [record,other]]
         result=pair('search_comparison_evidence',dict(questions=['April','시작일'],hints=hints,limit=1))
         assert result['distinctDocumentCount']==2 and len(result['citations'])==2
+        titles=dict(questions=['April','시작일'],hints=[dict(requiredTitle='rag'),dict(requiredTitle='second')],limit=1)
+        for client in [node,rust]:
+            found=client.rpc('tools/call',dict(name='search_comparison_evidence',arguments=titles))['structuredContent']
+            assert [t['identity']['fileId'] for t in found['targets']]==[record['id'],other['id']]
+            assert all(t['identity']['status']=='specified_title' for t in found['targets'])
+        print('RAG MATCH verified title identities and condition excerpts',flush=True)
         # Repeated queries intentionally include any per-runtime query cache.
         for wave,order in enumerate([(node,rust),(rust,node)]):
             for client in order:

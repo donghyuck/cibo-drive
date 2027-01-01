@@ -364,9 +364,7 @@ pub async fn evidence(app: &Server, a: &mut Actor, args: &Value) -> Result<Value
     {
         return Err(bad());
     }
-    if !list(&args["fields"]).is_empty() {
-        return Err(Error(Code::NOT_IMPLEMENTED));
-    }
+    let fields=evidence::fields(args)?;
     let mut targets = vec![];
     let mut citations = vec![];
     let mut distinct = HashSet::new();
@@ -380,13 +378,8 @@ pub async fn evidence(app: &Server, a: &mut Actor, args: &Value) -> Result<Value
         let mut identity = json!({"status":"unscoped"});
         let hint = hints.get(i).unwrap_or(&Value::Null);
         if !hint.is_null() {
-            if hint.get("requiredTitle").is_some()
-                || hint.get("filenameTerms").is_some()
-                || hint.get("concepts").is_some()
-                || hint["verification"].as_str().is_some_and(|v| v != "facts")
-            {
-                return Err(Error(Code::NOT_IMPLEMENTED));
-            }
+            if !hint.is_object()||hint.get("verification").is_some_and(|v|!matches!(v.as_str(),Some("facts"|"end"|"full")))||hint.get("requiredTitle").is_some()&&(hint.get("fileId").is_some()||hint.get("filenameTerms").is_some()){return Err(bad());}
+            if let Some(concepts)=hint.get("concepts"){evidence::fields(&json!({"fields":concepts}))?;}
             if let Some(id) = hint.get("fileId") {
                 request["fileId"] = json!(records::id(id)?);
                 identity = json!({"status":"specified","fileId":id});
@@ -396,49 +389,36 @@ pub async fn evidence(app: &Server, a: &mut Actor, args: &Value) -> Result<Value
                 }
             } else if hint.get("expectedRevision").is_some() {
                 return Err(bad());
+            } else if hint.get("requiredTitle").is_some()||hint.get("filenameTerms").is_some(){
+                identity=evidence::identity(a,hint).await?;
+                if let Some(file)=identity.get("fileId"){request["fileId"]=file.clone();}
+                else if matches!(identity["status"].as_str(),Some("title_not_found"|"title_ambiguous")){
+                    let mut t=json!({"index":i,"status":identity["status"],"identity":identity,"results":[]});
+                    evidence::describe(&mut t,&fields);targets.push(t);continue;
+                }else if identity["status"]=="ambiguous_filename_match"&&identity["moreCandidates"]==false{
+                    request["candidateIds"]=json!(list(&identity["candidates"]).iter().map(|c|&c["fileId"]).collect::<Vec<_>>());
+                }
             }
         }
         let found = rag::search(app, a, &request, true).await?;
         let hits = list(&found["results"]);
-        if identity["expectedRevision"].is_number()
+        if request.get("candidateIds").is_some()&&hits.iter().any(|h|!list(&identity["candidates"]).iter().any(|c|c["fileId"]==h["fileId"]&&c["revision"]==h["revision"]))||identity["expectedRevision"].is_number()
             && hits
                 .iter()
                 .any(|h| h["revision"] != identity["expectedRevision"])
         {
-            targets.push(json!({"index":i,"status":"revision_changed","identity":identity,"results":[],"documents":[],"requestedFields":[]}));
+            let mut t=json!({"index":i,"status":"revision_changed","identity":identity,"results":[]});
+            evidence::describe(&mut t,&fields);targets.push(t);
             continue;
         }
-        let mut docs: Vec<Value> = vec![];
         for (j, h) in hits.iter().enumerate() {
             distinct.insert(records::id(&h["fileId"])?);
-            let pos = docs
-                .iter()
-                .position(|d| d["fileId"] == h["fileId"] && d["revision"] == h["revision"])
-                .unwrap_or_else(|| {
-                    let mut doc =
-                        json!({"fieldCoverage":[],"unmatchedFieldIndexes":[],"resultIndexes":[]});
-                    for k in [
-                        "fileId",
-                        "name",
-                        "path",
-                        "revision",
-                        "storageId",
-                        "registeredAt",
-                    ] {
-                        doc[k] = h[k].clone();
-                    }
-                    docs.push(doc);
-                    docs.len() - 1
-                });
-            docs[pos]["resultIndexes"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!(j));
             let mut c = found["citations"][j].clone();
             c["targetIndex"] = json!(i);
             citations.push(c);
         }
-        let mut target = json!({"index":i,"status":"ok","identity":identity,"results":hits,"documents":docs,"requestedFields":[]});
+        let mut target = json!({"index":i,"status":"ok","identity":identity,"results":hits});
+        evidence::describe(&mut target,&fields);
         if found["groups"].is_array() {
             target["groups"] = found["groups"].clone();
         }
@@ -460,14 +440,20 @@ pub async fn evidence(app: &Server, a: &mut Actor, args: &Value) -> Result<Value
             primary.push(json!({"targetIndex":i,"resultIndex":j,"name":hit["name"],"revision":hit["revision"],"citation":citation}));
             let terms = rag::terms(questions[i].as_str().unwrap());
             let body = hit["text"].as_str().unwrap_or("").to_lowercase();
-            if terms.is_empty() || !terms.iter().all(|s| body.contains(s)) {
-                weak.push(i);
-                gaps.push(json!({"index":i,"reasons":["partial_concepts"]}));
-            }
+            let mut reasons=vec![];
+            let hint=hints.get(i).unwrap_or(&Value::Null);
+            let parts=list(&targets[i]["results"]).iter().filter(|r|r["fileId"]==hit["fileId"]&&r["revision"]==hit["revision"]).filter_map(|r|r["text"].as_str()).collect::<Vec<_>>().join(" ").to_lowercase();
+            let focused=list(&hint["concepts"]);
+            let sufficient=if focused.is_empty(){!terms.is_empty()&&terms.iter().all(|s|body.contains(s))}else{focused.iter().all(|c|std::iter::once(&c["label"]).chain(list(&c["aliases"])).filter_map(Value::as_str).any(|s|parts.contains(&s.to_lowercase())))};
+            if !sufficient{weak.push(i);reasons.push("partial_concepts");}
+            if list(&targets[i]["documents"]).iter().any(|doc|doc["fileId"]==hit["fileId"]&&doc["revision"]==hit["revision"]&&(!list(&doc["unmatchedFieldIndexes"]).is_empty()||list(&doc["conditionEvidence"]).iter().any(|v|v["status"]=="unconfirmed"))){reasons.push("missing_fields");}
+            if hint["verification"]=="full"{reasons.push("full_read_requested");}
+            if hint["verification"]=="end"{reasons.push("unverified_end");}
+            if !reasons.is_empty(){gaps.push(json!({"index":i,"reasons":reasons}));}
         } else {
             let mut reasons = vec![];
             if targets[i]["status"] != "ok" {
-                reasons.push("revision_changed");
+                reasons.push(targets[i]["status"].as_str().unwrap_or("revision_changed"));
             }
             reasons.push("missing_source");
             missing.push(i);

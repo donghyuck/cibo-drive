@@ -34,6 +34,7 @@ mod disconnect;
 mod discovery;
 mod draft;
 mod entries;
+mod evidence;
 mod files;
 mod gitlab;
 mod grants;

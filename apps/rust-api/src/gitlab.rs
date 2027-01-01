@@ -301,11 +301,12 @@ async fn pipeline(project: &Project, app: &Server, id: u64) -> Result<Value> {
     if row["id"] != json!(id) {
         return Ok(invalid("identity_mismatch"));
     }
-    report(project,app,id,&row).await
+    report(project, app, id, &row).await
 }
-async fn report(project:&Project,app:&Server,id:u64,row:&Value)->Result<Value>{
-    let tail=format!("pipelines/{id}");
-    let invalid=|reason:&str|json!({"stage":"pipeline","state":"lookup_failed","reason":reason});
+async fn report(project: &Project, app: &Server, id: u64, row: &Value) -> Result<Value> {
+    let tail = format!("pipelines/{id}");
+    let invalid =
+        |reason: &str| json!({"stage":"pipeline","state":"lookup_failed","reason":reason});
     let sha = row["sha"].as_str().unwrap_or("");
     let status = row["status"].as_str().unwrap_or("");
     if !(row["project_id"] == json!(project.id)
@@ -370,10 +371,17 @@ async fn report(project:&Project,app:&Server,id:u64,row:&Value)->Result<Value>{
 }
 pub async fn inspect(app: &Server, a: &mut Actor, args: &Value) -> Result<Value> {
     let target = args["project"].as_str().ok_or_else(bad)?.trim();
-    let ids=issue::numbers(args,"pipelineIds",5)?;
-    let numbers=issue::numbers(args,"issueNumbers",3)?;
-    if ids.is_empty()&&numbers.is_empty(){return Err(bad());}
-    if args.get("includeAcceptance").is_some_and(|v|!v.is_boolean()){return Err(bad());}
+    let ids = issue::numbers(args, "pipelineIds", 5)?;
+    let numbers = issue::numbers(args, "issueNumbers", 3)?;
+    if ids.is_empty() && numbers.is_empty() {
+        return Err(bad());
+    }
+    if args
+        .get("includeAcceptance")
+        .is_some_and(|v| !v.is_boolean())
+    {
+        return Err(bad());
+    }
     let enabled = records::projects(a, true).await?;
     let mut matches = enabled.iter().filter(|x| {
         x["path"]
@@ -389,16 +397,23 @@ pub async fn inspect(app: &Server, a: &mut Actor, args: &Value) -> Result<Value>
     if found["path"] != project.path || found["projectId"] != project.id.to_string() {
         return Err(Error(Code::NOT_FOUND));
     }
-    let mut issues=Vec::new();
-    for iid in numbers{
-        let mut entry=issue::inspect(&project,app,iid,args["includeAcceptance"]==true).await.unwrap_or_else(|_| json!({"ci":issue::failure("merge_request")}));
-        entry["iid"]=json!(iid);
-        entry["issue"]=json!(format!("{}/{}/-/issues/{iid}",project.origin,project.path));
+    let mut issues = Vec::new();
+    for iid in numbers {
+        let mut entry = issue::inspect(&project, app, iid, args["includeAcceptance"] == true)
+            .await
+            .unwrap_or_else(|_| json!({"ci":issue::failure("merge_request")}));
+        entry["iid"] = json!(iid);
+        entry["issue"] = json!(format!(
+            "{}/{}/-/issues/{iid}",
+            project.origin, project.path
+        ));
         issues.push(entry);
     }
-    let mut pipelines=Vec::new();
-    for id in ids{
-        let ci=pipeline(&project,app,id).await.unwrap_or_else(|_|issue::failure("pipeline"));
+    let mut pipelines = Vec::new();
+    for id in ids {
+        let ci = pipeline(&project, app, id)
+            .await
+            .unwrap_or_else(|_| issue::failure("pipeline"));
         pipelines.push(json!({"pipelineId":id,"ci":ci}));
     }
     if resolve(a, binding, true).await? != project {
