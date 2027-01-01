@@ -149,7 +149,8 @@ export async function raw(settings: Settings, r: any) {
     if (obj.Body && 'destroy' in obj.Body) obj.Body.destroy();
     throw changed();
   }
-  const bytes = Buffer.from(await obj.Body.transformToByteArray());
+  const view = await obj.Body.transformToByteArray();
+  const bytes = Buffer.from(view.buffer, view.byteOffset, view.byteLength);
   if (bytes.length !== r.size || (r.hash && sha256(bytes) !== r.hash))
     throw changed();
   return bytes;

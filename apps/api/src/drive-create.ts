@@ -1,3 +1,4 @@
+import type { Spool } from './transfer.js';
 import { requireRootPermission } from './root-access.js';
 import { requireStorageWrite, storageOwnedBy, storageFor, type StorageSettings } from './object-storage.js';
 import { archiveOriginal, measureOriginal } from './file-versions.js';
@@ -109,7 +110,7 @@ export async function createEntry(
   user: EntryUser,
   parent: string,
   name: string,
-  bytes: Buffer | null,
+  bytes: Buffer | Spool | null,
   authorize?: (client: pg.PoolClient) => Promise<void>,
   replacement?: Replacement,
   reservation?: Reservation,
@@ -136,14 +137,14 @@ export async function writeEntry(
   user: EntryUser,
   parent: string,
   name: string,
-  bytes: Buffer | null,
+  bytes: Buffer | Spool | null,
   trackObject: (storageId: number, key: string) => void,
   replacement?: Replacement,
   reservation?: Reservation,
   allowExistingContent = false,
   preserveRepositoryPaths = false,
 ) {
-  let checksum = bytes === null ? null : sha256(bytes);
+  let checksum = bytes === null ? null : Buffer.isBuffer(bytes) ? sha256(bytes) : bytes.checksum;
   let size = bytes?.length ?? null;
   let storedKey: string | null = null;
   if (bytes)
@@ -274,10 +275,14 @@ export async function writeEntry(
     const { s3, bucket } = await storageFor(settings, storageId, client);
     storedKey = randomUUID();
     trackObject(storageId, storedKey);
-    await s3.send(
-      new PutObjectCommand({ Bucket: bucket, Key: storedKey, Body: bytes }),
-      { abortSignal: AbortSignal.timeout(60000) },
-    );
+    const stream = Buffer.isBuffer(bytes) ? undefined : bytes.stream();
+    try {
+      await s3.send(
+        new PutObjectCommand({ Bucket: bucket, Key: storedKey,
+          ...(Buffer.isBuffer(bytes) ? {Body:bytes} : {Body:stream,ContentLength:bytes.length}) }),
+        { abortSignal: AbortSignal.timeout(60000) },
+      );
+    } finally { stream?.destroy(); }
   }
   if (replacement) {
     await archiveOriginal(client, replacement.id);
