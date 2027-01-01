@@ -1,0 +1,228 @@
+"""Matched, disposable, single-host Linux benchmark. Never contacts production."""
+import concurrent.futures as futures
+import contextlib
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import statistics
+import secrets
+import subprocess
+import threading
+import time
+import urllib.request
+import urllib.error
+import uuid
+
+IMAGE = 'node:24-trixie-slim'
+ORIGIN = 'http://127.0.0.1:3000'
+MIB = 1024**2
+ROOT = Path.cwd()
+RUST = ROOT / 'apps/rust-api/target/release/cibo-rust-api'
+
+
+def docker(*args):
+    return subprocess.check_output(['docker', *args], text=True).strip()
+
+
+def seed():
+    schema = 'bench_' + uuid.uuid4().hex
+    result = subprocess.check_output(['node', '--env-file=.env', 'scripts/load/server.mjs'],
+        env={**os.environ, 'CIBO_FIXTURE':'isolated', 'CIBO_MODE':'seed', 'CIBO_SCHEMA':schema}, text=True)
+    ctx = json.loads(next(x[8:] for x in result.splitlines() if x.startswith('FIXTURE ')))
+    return dict(ctx, schema=schema, assertion=secrets.token_hex(32))
+
+
+@contextlib.contextmanager
+def service(kind, ctx):
+    # Same filesystem and kernel accounting for both processes. No sidecar in either cgroup.
+    cmd = ['node','--max-old-space-size=112','scripts/load/server.mjs'] if kind=='node' else ['/app/apps/rust-api/target/release/cibo-rust-api']
+    cid = docker('run','-d','--network','host','--user','node','--cpus','1','--memory','232m','--memory-swap','232m',
+        '--env-file','.env','-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
+        '-e','CIBO_TEST_ASSERTION='+ctx['assertion'],'-v',str(ROOT)+':/app:ro','-w','/app',IMAGE,*cmd)
+    try:
+        for _ in range(150):
+            logs = docker('logs',cid)
+            base = next((x[6:] for x in logs.splitlines() if x.startswith('READY ')),None)
+            if base:
+                break
+            if docker('inspect','-f','{{.State.Running}}',cid) != 'true':
+                raise RuntimeError(kind+' stopped during startup')
+            time.sleep(.1)
+        assert base and base.startswith('http://127.0.0.1:')
+        pid = docker('inspect','-f','{{.State.Pid}}',cid)
+        group = Path('/sys/fs/cgroup') / Path('/proc/'+pid+'/cgroup').read_text().split('0::/')[1].strip()
+        assert int((group/'memory.max').read_text())==232*MIB
+        assert (group/'cpu.max').read_text().split()==['100000','100000']
+        yield Client(base,ctx),group,Path('/proc/'+pid+'/status')
+    except Exception:
+        print('Failure in',kind,'OOM',docker('inspect','-f','{{.State.OOMKilled}}',cid),flush=True)
+        docker('logs','--tail','8',cid)
+        raise
+    finally:
+        docker('rm','-f',cid)
+
+
+class Client:
+    def __init__(self,base,ctx):
+        self.base,self.ctx=base,ctx
+
+    def call(self,path,body=None,status=200,**extra):
+        headers={'Cookie':self.ctx['member'],'Origin':ORIGIN,'Content-Type':'application/octet-stream'}
+        if isinstance(body,dict):
+            headers['Content-Type']='application/json'
+            body=json.dumps(body).encode()
+        headers.update(extra)
+        request=urllib.request.Request(self.base+path,body,headers)
+        try:
+            res=urllib.request.urlopen(request,timeout=95)
+        except urllib.error.HTTPError as e:
+            res=e
+        with res:
+            if res.status!=status:
+                raise RuntimeError((path,res.status,status,res.read(120)))
+            return res.read()
+
+    def rpc(self,method,params):
+        data=json.loads(self.call('mcp',{'jsonrpc':'2.0','id':1,'method':method,'params':params},
+            Cookie='',Authorization='Bearer '+self.ctx['token'],Accept='application/json, text/event-stream'))
+        assert data['id']==1 and not data['result'].get('isError'),method
+        return data['result']
+
+    def search(self,mode,term):
+        if mode=='web':
+            return json.loads(self.call('search?q='+term))
+        result=self.rpc('tools/call',{'name':'search_files','arguments':{'query':term,'limit':30}})
+        return json.loads(result['content'][0]['text'])['entries']
+
+    def upload(self,name,data,status=201):
+        return self.call('files?parent='+self.ctx['root']+'&name='+name,data,status)
+
+    def verify(self,saved,data):
+        digest=hashlib.sha256(data).hexdigest()
+        assert saved['sha256']==digest and saved['size']==len(data)
+        assert hashlib.sha256(self.call('files/'+saved['id'])).hexdigest()==digest
+
+
+def contract():
+    ctx=seed()
+    payload=b'cibo-round-trip'*9001
+    with service('node',ctx) as (node,_,_),service('rust',ctx) as (rust,_,_):
+        for client in (node,rust):
+            assert json.loads(client.call('me'))==ctx['actor']
+            client.call('me',Cookie='',status=401)
+            client.call('me',Cookie=ctx['expired'],status=401)
+            client.call('me',status=403,**{'X-Cibo-Team':'999'})
+            client.call('mcp',{},status=401,Cookie='')
+            client.call('files',b'x',status=403,Origin='https://other.invalid')
+            client.upload('invalid.exe',b'no',400)
+            init=client.rpc('initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'bench','version':'1'}})
+            assert 'tools' in init['capabilities']
+            assert 'search_files' in [x['name'] for x in client.rpc('tools/list',{})['tools']]
+        for issuer,peer in [(node,rust),(rust,node)]:
+            issuer.call('login',{'credential':'invalid'},401)
+            req=urllib.request.Request(issuer.base+'login',json.dumps({'credential':ctx['assertion']}).encode(),
+                {'Content-Type':'application/json','Origin':ORIGIN})
+            with urllib.request.urlopen(req,timeout=10) as res:
+                assert res.status==204
+                session=res.headers['Set-Cookie'].split(';')[0]
+            assert json.loads(peer.call('me',Cookie=session))['id']==ctx['actor']['id']
+            peer.call('logout',{},204,Cookie=session)
+            issuer.call('me',Cookie=session,status=401)
+        for name,writer,reader in [('left.txt',node,rust),('right.txt',rust,node)]:
+            data=name.encode()+payload
+            saved=json.loads(writer.upload(name,data))
+            reader.verify(saved,data)
+            reader.upload(name,b'conflict',409)
+            for mode in ('web','mcp'):
+                for client in (node,rust):
+                    hits=client.search(mode,name)
+                    assert [(r['id'],r['name'],r['size']) for r in hits]==[(saved['id'],name,len(data))],mode
+        rust.call('logout',{},204)
+        node.call('me',status=401)
+        rust.call('me',status=401)
+        print('CONTRACT passed: session, expiry, team, origin, MCP, bidirectional S3, search, conflicts, logout',flush=True)
+
+
+def metric(group,file,key):
+    return int(dict(line.split() for line in (group/file).read_text().splitlines())[key])
+
+
+def rss(proc):
+    return int(next(x.split()[1] for x in proc.read_text().splitlines() if x.startswith('VmRSS:')))/1024
+
+
+def summary(xs):
+    return dict(n=len(xs),avg=round(statistics.mean(xs),3),p95=round(sorted(xs)[math.ceil(.95*len(xs))-1],3),max=round(max(xs),3))
+
+
+def run(kind,count,rounds,trial):
+    with service(kind,seed()) as (client,group,proc):
+        assert json.loads(client.call('me'))==client.ctx['actor']
+        time.sleep(.3)
+        idle=rss(proc)
+        samples=[idle]
+        stop=threading.Event()
+        def monitor():
+            while not stop.wait(.05):
+                try:
+                    samples.append(rss(proc))
+                except (OSError,StopIteration):
+                    return
+        thread=threading.Thread(target=monitor,daemon=True)
+        thread.start()
+        durations=[]
+        walls=[]
+        after=[]
+        cpu=0
+        try:
+            with futures.ThreadPoolExecutor(count) as pool:
+                for wave in range(rounds):
+                    data=[bytes([1+i+count*wave])*(35*MIB) for i in range(count)]
+                    barrier=threading.Barrier(count,timeout=15)
+                    def transfer(i):
+                        barrier.wait()
+                        t=time.monotonic()
+                        saved=json.loads(client.upload(str(i+count*wave)+'.txt',data[i]))
+                        client.verify(saved,data[i])
+                        return time.monotonic()-t
+                    start=metric(group,'cpu.stat','usage_usec')
+                    t=time.monotonic()
+                    durations.extend(pool.map(transfer,range(count)))
+                    walls.append(time.monotonic()-t)
+                    cpu+=metric(group,'cpu.stat','usage_usec')-start
+                    del data
+                    time.sleep(1 if rounds>1 else .3)
+                    after.append(round(rss(proc),1))
+        finally:
+            stop.set()
+            thread.join()
+        oom=metric(group,'memory.events','oom_kill')
+        print('TRANSFER',kind,trial,count,rounds,json.dumps(dict(summary(durations),
+            seconds=[round(x,4) for x in durations],cpu_s=round(cpu/1e6,3),wall_s=round(sum(walls),3),
+            idle=round(idle,1),peakRSS=round(max(samples),1),after=after,oom=oom,
+            peak=round(int((group/'memory.peak').read_text())/MIB,1))),flush=True)
+        assert not oom
+        if rounds>1:
+            for mode in ('me','web','mcp'):
+                def read(_):
+                    start=time.monotonic()
+                    if mode=='me':
+                        assert json.loads(client.call('me'))==client.ctx['actor']
+                    else:
+                        assert len(client.search(mode,'.txt'))==25
+                    return (time.monotonic()-start)*1000
+                read(0)
+                with futures.ThreadPoolExecutor(5) as pool:
+                    values=list(pool.map(read,range(100)))
+                print('LATENCY_MS',kind,trial,mode,json.dumps(summary(values)),flush=True)
+
+
+if __name__=='__main__':
+    if os.getenv('GITHUB_ACTIONS')!='true' or not RUST.exists():
+        raise SystemExit('Requires an isolated GitHub Linux runner')
+    contract()
+    for i,(count,rounds) in enumerate([(1,1),(3,1),(5,1),(5,5),(5,5)]):
+        for kind in (('node','rust') if i%2==0 else ('rust','node')):
+            run(kind,count,rounds,i)
