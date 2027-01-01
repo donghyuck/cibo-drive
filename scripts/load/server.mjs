@@ -74,7 +74,7 @@ const server=app.listen(0,'127.0.0.1',async()=>{
     await db.query("UPDATE lgn_ssn SET expry_dt=now()-interval '1 second' WHERE ssn_tkn_sha256=$1",
       [createHash('sha256').update(expired.split('=')[1]).digest('hex')]);
     const actor=await (await call('me',member)).json();
-    console.log('FIXTURE '+JSON.stringify({root,member,token,expired,actor}));
+    console.log('FIXTURE '+JSON.stringify({root,admin,member,token,expired,actor}));
     server.close();await db.end();s3.destroy();process.exit(0);
   }
   console.log('READY '+JSON.stringify({base,member,root}));

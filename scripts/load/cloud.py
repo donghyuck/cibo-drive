@@ -25,6 +25,21 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def xml(self,code,body):
+        assert self.headers["Authorization"]=="Basic "+base64.b64encode(b"reader:fixture").decode()
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(code)
+        self.send_header("Content-Length",str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_REPORT(self):
+        self.xml(200,b'<S:log-report xmlns:S="svn:" xmlns:D="DAV:"><S:log-item><D:version-name>9</D:version-name><D:creator-displayname>reader</D:creator-displayname><S:date>today</S:date><D:comment>a &amp; b</D:comment></S:log-item></S:log-report>')
+
+    def do_PROPFIND(self):
+        rows="".join(f"<D:response><D:href>{s}</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>" for s in ["/repo/","/repo/docs/","/other/","/repo/docs/child/"])
+        self.xml(207,('<D:multistatus xmlns:D="DAV:">'+rows+'</D:multistatus>').encode())
+
     def do_GET(self):
         url=u.urlsplit(self.path)
         path=url.path
@@ -134,7 +149,9 @@ def test(server):
             picker=get("picker" if google else "folder?select=1")
             assert [x["id"] for x in picker["entries"]]==["selected"]
             linked=json.loads(client.call(path+"root",dict(folder="selected")))
-            assert linked in connections(node) and linked["rootName"]=="selected"
+            expected=linked if google else dict(linked,writeAccess=True)
+            assert expected in connections(node) and linked["rootName"]=="selected"
+            assert connections(node)==connections(client)
             assert [x["id"] for x in get("folder")["entries"]]==["file"]
             client.call(path+"open?item=outside",status=404)
             client.call(path+"folder?root=elsewhere",status=404)
@@ -151,6 +168,16 @@ def test(server):
             assert not json.loads(client.call(path+"root?root=selected",method="DELETE"))["roots"]
             print("CLOUD PASS",provider,"PKCE, replay, refresh, folder scope, bytes and version checks",flush=True)
         assert server.refresh==2
+        login=dict(address="https://svn.example.invalid/repo",username="reader",password="fixture")
+        client.call("personal-svn/test",dict(login,address="https://other.invalid/repo"),403)
+        client.call("personal-svn/test",login,204)
+        saved=json.loads(client.call("personal-svn",login,201))
+        assert saved in json.loads(node.call("personal-svn"))["connections"]
+        path="personal-svn/"+saved["id"]
+        assert json.loads(client.call(path+"/history",{}))["revisions"]==[dict(revision="9",author="reader",date="today",message="a & b")]
+        assert json.loads(client.call(path+"/directories"))["directories"]==["docs"]
+        client.call(path+"/directories?path=..",status=400)
+        print("DAV PASS connection, authentication, history, scoped directories",flush=True)
 
 
 if __name__=="__main__":

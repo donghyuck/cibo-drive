@@ -69,10 +69,21 @@ async fn connections(a: &mut Actor) -> Result<Vec<Value>> {
 }
 async fn drives(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let providers = ["onedrive", "google", "mybox"].map(|id| json!({"id":id,"configured":cloud_auth::enabled(id)}));
-    Ok(Json(
-        json!({"providers":providers,"connections":connections(&mut a).await?}),
-    ))
+    let providers = ["onedrive", "google", "mybox"]
+        .map(|id| json!({"id":id,"configured":cloud_auth::enabled(id)}));
+    let mut items=connections(&mut a).await?;
+    let credentials:Vec<(Uuid,String)>=sqlx::query_as("SELECT id,sealed_token FROM personal_drive_connection WHERE account_id=$1 AND provider='onedrive'").bind(a.uid).fetch_all(&mut *a.tx).await?;
+    for (id,sealed) in credentials{
+      let aad=cloud_auth::context(cloud_auth::MS,a.uid,id);
+      if let Ok(raw)=cloud_auth::open(&aad,&sealed){
+       if let Ok(t)=serde_json::from_str::<Value>(&raw){
+        if let Some(v)=items.iter_mut().find(|v|v["id"]==id.to_string()){
+         v["writeAccess"]=json!(t.get("scope").is_none()||cloud_auth::writable(cloud_auth::MS,&t));
+        }
+       }
+      }
+    }
+    Ok(Json(json!({"providers":providers,"connections":items})))
 }
 async fn notices(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>> {
     let mut a = actor(&app, &h, false).await?;

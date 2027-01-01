@@ -1,0 +1,149 @@
+// WebDAV access is limited to HTTPS origins explicitly configured for this instance.
+use super::*;
+use cloud_auth::{bad,denied,upstream,bytes,open,seal};
+use url::Url;
+use axum::extract::MatchedPath;
+use std::collections::BTreeSet;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Login{address:String,username:String,password:String}
+#[derive(Deserialize)]
+struct Dir{#[serde(default)]path:String}
+#[derive(Deserialize)]
+#[serde(rename="log-report")]
+struct History{#[serde(rename="log-item",default)]rows:Vec<Revision>}
+#[derive(Deserialize,Default)]
+#[serde(default)]
+struct Revision{
+ #[serde(rename="version-name")] revision:String,
+ #[serde(rename="creator-displayname")] author:String,
+ date:String,
+ comment:Comment,
+}
+#[derive(Default,Deserialize)]
+struct Comment{#[serde(rename="@encoding")]encoding:Option<String>,#[serde(rename="$text",default)]text:String}
+#[derive(Deserialize)]
+struct Directory{#[serde(rename="response",default)]rows:Vec<Entry>}
+#[derive(Deserialize)]
+struct Entry{href:String,#[serde(default)]propstat:Vec<Propstat>}
+#[derive(Deserialize)]
+struct Propstat{status:String,prop:Props}
+#[derive(Deserialize)]
+struct Props{resourcetype:Option<Resource>}
+#[derive(Deserialize)]
+struct Resource{collection:Option<()>}
+
+fn decode(s:&str)->Result<String>{
+ let mut out=Vec::new();
+ let mut it=s.bytes();
+ while let Some(c)=it.next(){
+ if c==b'%'{
+ let mut digit=||it.next().and_then(|v|(v as char).to_digit(16)).ok_or_else(bad);
+ out.push((16*digit()?+digit()?) as u8);
+ }else{out.push(c)}
+ }
+ let v=String::from_utf8(out).map_err(|_|bad())?;
+ if matches!(v.as_str(),"."|"..")||v.chars().any(|c|c.is_control()||"/\\%".contains(c)){return Err(bad())}
+ Ok(v)
+}
+fn target(s:&str)->Result<Url>{
+ if s.len()>2048||s.chars().any(|c|c.is_control()||c=='\\'||c==' '){return Err(bad())}
+ let url=Url::parse(s).map_err(|_|bad())?;
+ if !url.username().is_empty()||url.password().is_some()||url.query().is_some()||url.fragment().is_some(){return Err(bad())}
+ repositories::allowed(&url.origin().ascii_serialization(),"SVN")?;
+ for part in url.path().split('/'){decode(part)?;}
+ Ok(url)
+}
+fn context(uid:Uuid,id:Uuid,l:&Login)->String{json!(["personal-svn",uid,id,l.address,l.username]).to_string()}
+fn fixture(url:&Url)->Option<String>{
+ if url.host_str()!=Some("svn.example.invalid")||env::var("CIBO_STORAGE_MASTER_KEY").ok()? !="63".repeat(32){return None}
+ let port=env::var("CIBO_DAV_TEST_PORT").ok()?.parse::<u16>().ok()?;
+ Some(format!("http://127.0.0.1:{port}{}",url.path()))
+}
+async fn read(app:&Server,login:&Login,path:Option<&str>,limit:usize)->Result<Value>{
+ if !web::configured()||env::var("CIBO_STORAGE_BINDING_MODE").as_deref()==Ok("recovery"){return Err(denied())}
+ let mut url=target(&login.address)?;
+ if let Some(s)=path{
+ if s.len()>2048{return Err(bad())}
+ let mut parts=url.path_segments_mut().map_err(|_|bad())?;
+ parts.pop_if_empty();
+ if !s.is_empty(){for part in s.split('/'){if part.is_empty()||part.contains('%'){return Err(bad())}decode(part)?;parts.push(part);}}
+ parts.push("");
+ }
+ let method=if path.is_some(){"PROPFIND"}else{"REPORT"};
+ let mut b=app.http.request(reqwest::Method::from_bytes(method.as_bytes()).map_err(|_|bad())?,fixture(&url).unwrap_or_else(||url.to_string())).timeout(Duration::from_secs(8)).header("content-type","text/xml; charset=utf-8");
+ if !login.username.is_empty(){b=b.basic_auth(&login.username,Some(&login.password))}
+ b=if path.is_some(){b.header("depth","1").body(r#"<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>"#)}else{
+ b.body(format!(r#"<S:log-report xmlns:S="svn:"><S:end-revision>0</S:end-revision><S:limit>{limit}</S:limit><S:strict-node-history/><S:path/></S:log-report>"#))};
+ let r=b.send().await?;
+ if r.status().as_u16()!=if path.is_some(){207}else{200}{return Err(Error(Code::UNPROCESSABLE_ENTITY))}
+ let xml=String::from_utf8(bytes(r,if path.is_some(){1024*1024}else{256*1024}).await?).map_err(|_|upstream())?;
+ if xml.contains("<!DOCTYPE")||xml.contains("<!ENTITY"){return Err(upstream())}
+ let expected=if path.is_some(){"multistatus"}else{"log-report"};
+ let mut parser=quick_xml::Reader::from_str(&xml);
+ let mut depth=0usize;let mut seen=false;
+ use quick_xml::events::Event;
+ loop{
+ let event=parser.read_event().map_err(|_|upstream())?;
+ match event{
+ Event::Start(ref e)|Event::Empty(ref e)=>{
+ if depth==0{if seen||e.local_name().as_ref()!=expected.as_bytes(){return Err(upstream())}seen=true;}
+ if matches!(event,Event::Start(_)){depth+=1;if depth>16{return Err(upstream())}}
+ },
+ Event::End(_)=>depth=depth.checked_sub(1).ok_or_else(upstream)?,Event::Eof=>break,
+ _=>()
+ }
+ }
+ if let Some(path)=path{
+ let result:Directory=quick_xml::de::from_str(&xml).map_err(|_|upstream())?;
+ let mut folders=BTreeSet::new();let mut found=false;
+ for row in result.rows{
+ if !row.propstat.iter().any(|p|p.status.split_whitespace().nth(1).is_some_and(|s|s.starts_with('2'))&&p.prop.resourcetype.as_ref().is_some_and(|r|r.collection.is_some())){continue}
+ let child=url.join(row.href.trim()).map_err(|_|upstream())?;
+ if child.origin()!=url.origin()||child.query().is_some()||child.fragment().is_some(){continue}
+ if child.path().trim_end_matches('/')==url.path().trim_end_matches('/'){found=true}
+ else if let Some(s)=child.path().strip_prefix(url.path()){
+ let s=s.trim_end_matches('/');
+ if !s.is_empty()&&!s.contains('/'){folders.insert(decode(s)?);}
+ }
+ }
+ if !found{return Err(upstream())}
+ Ok(json!({"path":path,"directories":folders}))
+ }else{
+ let result:History=quick_xml::de::from_str(&xml).map_err(|_|upstream())?;
+ if result.rows.len()>limit{return Err(upstream())}
+ let mut rows=Vec::new();
+ for r in result.rows{
+ let rev=r.revision.trim();
+ if !(1..=19).contains(&rev.len())||!rev.bytes().all(|b|b.is_ascii_digit()){return Err(upstream())}
+ let msg=if r.comment.encoding.is_some(){String::new()}else{r.comment.text.chars().take(4096).collect()};
+ rows.push(json!({"revision":rev,"author":r.author.chars().take(256).collect::<String>(),"date":r.date.chars().take(40).collect::<String>(),"message":msg}))
+ }
+ Ok(json!({"revisions":rows}))
+ }
+}
+pub async fn connect(State(app):State<App>,h:HeaderMap,path:MatchedPath,Json(mut login):Json<Login>)->Result<Response>{
+ let mut a=actor(&app,&h,false).await?;
+ login.address=target(login.address.trim())?.to_string();
+ login.username=login.username.trim().into();
+ if login.username.contains(':')||login.username.len()>254||login.password.len()>512||login.username.is_empty()!=login.password.is_empty()||login.username.chars().chain(login.password.chars()).any(char::is_control){return Err(bad())}
+ read(&app,&login,None,1).await?;
+ if path.as_str().ends_with("/test"){return Ok(Code::NO_CONTENT.into_response())}
+ let id=Uuid::new_v4();
+ let encrypted=seal(&context(a.uid,id,&login),&login.password)?;
+ sqlx::query("INSERT INTO personal_svn_connection(id,account_id,address,username,sealed_password) VALUES($1,$2,$3,$4,$5)").bind(id).bind(a.uid).bind(&login.address).bind(&login.username).bind(encrypted).execute(&mut *a.tx).await?;
+ a.tx.commit().await?;
+ Ok((Code::CREATED,Json(json!({"id":id,"address":login.address,"username":login.username}))).into_response())
+}
+async fn list(State(app):State<App>,h:HeaderMap,path:MatchedPath,Path(id):Path<Uuid>,Query(q):Query<Dir>)->Result<Json<Value>>{
+ let mut a=actor(&app,&h,false).await?;
+ let (address,username,encrypted):(String,String,String)=sqlx::query_as("SELECT address,username,sealed_password FROM personal_svn_connection WHERE id=$1 AND account_id=$2 FOR SHARE").bind(id).bind(a.uid).fetch_one(&mut *a.tx).await?;
+ let mut login=Login{address,username,password:String::new()};
+ login.password=open(&context(a.uid,id,&login),&encrypted)?;
+ Ok(Json(read(&app,&login,path.as_str().ends_with("/directories").then_some(q.path.as_str()),20).await?))
+}
+pub fn routes()->Router<App>{
+ Router::new().route("/api/personal-svn/test",post(connect))
+ .route("/api/personal-svn/{id}/directories",get(list))
+ .route("/api/personal-svn/{id}/history",post(list))
+}

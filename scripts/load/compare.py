@@ -43,7 +43,7 @@ def service(kind, ctx):
     cid = docker('run','-d','--network','host','--user','node','--cpus','1','--memory','232m','--memory-swap','232m',
         '--env-file','.env','-e','CIBO_EMBED_MODEL=fixture','-e','CIBO_EMBED_DIMENSIONS=3','-e','CIBO_CAPTURE_PORT='+str(ctx.get('capture','')),'-e','CIBO_SVN_PORT='+str(ctx.get('capture','')),'-e','CIBO_IMAP_PORT='+str(ctx.get('imap','')),'-e','CIBO_MAIL_SOURCE='+str(ctx.get('source','')),'-e','CIBO_GITLAB_PORT='+str(ctx.get('gitlab','')),'-e','CIBO_EMBED_PORT='+str(ctx.get('port','')),'-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
         *(['-e','CIBO_GITLAB_ORIGINS=https://gitlab.example.invalid','-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('gitlab') else []),
-        *(['-e','CIBO_DRIVE_TEST_PORT='+str(ctx['cloud']),'-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('cloud') else []),
+        *(['-e','CIBO_SVN_ORIGINS=https://svn.example.invalid','-e','CIBO_DAV_TEST_PORT='+str(ctx['cloud']),'-e','CIBO_DRIVE_TEST_PORT='+str(ctx['cloud']),'-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('cloud') else []),
         '-e','CIBO_TEXT_INDEXER='+('on' if ctx.get('indexer') and kind=='rust' else 'off'),
         '-e','CIBO_TEST_ASSERTION='+ctx['assertion'],'-v',str(ROOT)+':/app:ro','-w','/app',IMAGE,*cmd)
     try:
@@ -200,6 +200,23 @@ def contract(candidate):
             assert reference[key]==observed[key],key
         assert reference==observed
         oauth_contract(node,rust)
+        for path in ['admin/accounts','admin/accounts/pending-count','admin/team-invites']:
+            rust.call(path,status=403)
+            assert json.loads(node.call(path,Cookie=ctx['admin']))==json.loads(rust.call(path,Cookie=ctx['admin'])),path
+        assert json.loads(node.call('team-invites'))==json.loads(rust.call('team-invites'))
+        rust.call('admin/upload-policy',dict(limitMiB=65),400,Cookie=ctx['admin'])
+        rust.call('admin/upload-policy',dict(limitMiB=1),403)
+        args=dict(name='Research',description='Synthetic',terms=['Alpha'],active=True)
+        row=json.loads(rust.call('admin/document-types',args,201,Cookie=ctx['admin']))
+        assert row in json.loads(node.call('document-types',Cookie=ctx['admin']))
+        rust.call('admin/document-types/'+row['id'],dict(args,active=False),Cookie=ctx['admin'])
+        for issuer,peer in [(rust,node),(node,rust)]:
+            grant=json.loads(issuer.call('mcp-tokens',dict(name='temporary'),201))
+            token=grant.pop('token')
+            assert grant in json.loads(peer.call('mcp-tokens'))
+            peer.call('mcp-tokens/'+grant['id'],status=204,method='DELETE')
+            issuer.call('mcp',{},401,Cookie='',Authorization='Bearer '+token)
+        print('MANAGEMENT MATCH',candidate,'admin isolation, invitations, document types and token revocation',flush=True)
         for issuer,peer in [(node,rust),(rust,node)]:
             issuer.call('login',{'credential':'invalid'},401)
             req=urllib.request.Request(issuer.base+'login',json.dumps({'credential':ctx['assertion']}).encode(),

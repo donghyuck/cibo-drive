@@ -24,6 +24,7 @@ use uuid::Uuid;
 mod books;
 mod cloud;
 mod cloud_auth;
+mod dav;
 mod disconnect;
 mod discovery;
 mod draft;
@@ -35,6 +36,7 @@ mod labels;
 mod library;
 mod login;
 mod mailbox;
+mod management;
 mod metadata;
 mod oauth;
 mod rag;
@@ -283,6 +285,8 @@ async fn main() {
         .merge(cloud_auth::routes())
         .merge(cloud::routes())
         .merge(grants::routes())
+        .merge(management::routes())
+        .merge(dav::routes())
         .merge(repositories::routes())
         .merge(disconnect::routes())
         .merge(metadata::routes())

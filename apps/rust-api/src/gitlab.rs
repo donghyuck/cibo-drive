@@ -7,8 +7,8 @@ struct Project {
     id: i64,
     path: String,
     marker: String,
-    origin:String,
-    token:Option<String>,
+    origin: String,
+    token: Option<String>,
 }
 async fn resolve(a: &mut Actor, binding: Uuid, ai: bool) -> Result<Project> {
     let (id,path,marker,origin,connection,user):(i64,String,String,String,Uuid,i64)=sqlx::query_as(
@@ -18,12 +18,25 @@ async fn resolve(a: &mut Actor, binding: Uuid, ai: bool) -> Result<Project> {
            SELECT FROM mcp_acs_tkn t WHERE t.tkn_sha256=$5 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$3
            AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))")
          .bind(binding).bind(a.uid).bind(a.space).bind(ai).bind(&a.digest).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::NOT_FOUND))?;
-    let base=repositories::git_base(&origin)?;
- let token=if base.starts_with("https://"){
- if env::var("CIBO_STORAGE_BINDING_MODE").as_deref()==Ok("recovery"){return Err(Error(Code::FORBIDDEN))}
- Some(cloud_auth::open(&repositories::git_aad(a.uid,connection,&origin,user),&marker)?)
- }else{None};
- Ok(Project{id,path,marker,origin,token})
+    let base = repositories::git_base(&origin)?;
+    let token = if base.starts_with("https://") {
+        if env::var("CIBO_STORAGE_BINDING_MODE").as_deref() == Ok("recovery") {
+            return Err(Error(Code::FORBIDDEN));
+        }
+        Some(cloud_auth::open(
+            &repositories::git_aad(a.uid, connection, &origin, user),
+            &marker,
+        )?)
+    } else {
+        None
+    };
+    Ok(Project {
+        id,
+        path,
+        marker,
+        origin,
+        token,
+    })
 }
 
 fn bad() -> Error {
@@ -39,7 +52,12 @@ impl Project {
         tail: &str,
         params: &[(&str, String)],
     ) -> Result<(Value, Option<u32>)> {
-        let mut url=reqwest::Url::parse(&format!("{}projects/{}/",repositories::git_base(&self.origin)?,self.id)).map_err(|_|bad())?;
+        let mut url = reqwest::Url::parse(&format!(
+            "{}projects/{}/",
+            repositories::git_base(&self.origin)?,
+            self.id
+        ))
+        .map_err(|_| bad())?;
         {
             let mut path = url.path_segments_mut().map_err(|_| bad())?;
             path.pop_if_empty();
@@ -53,12 +71,11 @@ impl Project {
             url.query_pairs_mut()
                 .extend_pairs(params.iter().map(|(k, v)| (*k, v.as_str())));
         }
-        let mut b=app.http.get(url);
-        if let Some(t)=&self.token{b=b.header("PRIVATE-TOKEN",t)}
-        let mut res=b
-            .timeout(Duration::from_secs(8))
-            .send()
-            .await?;
+        let mut b = app.http.get(url);
+        if let Some(t) = &self.token {
+            b = b.header("PRIVATE-TOKEN", t)
+        }
+        let mut res = b.timeout(Duration::from_secs(8)).send().await?;
         if !res.status().is_success() {
             return Err(upstream());
         }

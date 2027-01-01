@@ -125,7 +125,7 @@ async fn connections(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>
 
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/api/personal-svn", get(connections))
+        .route("/api/personal-svn", get(connections).post(dav::connect))
         .route("/api/personal-mail/sending", get(sending))
         .route("/api/personal-mail/chat-send-connections", get(tokens))
         .route("/api/personal-mail/{id}", patch(toggle).delete(remove))
