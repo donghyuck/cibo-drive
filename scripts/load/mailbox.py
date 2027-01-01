@@ -111,6 +111,15 @@ def test(imap,source):
         first,second=[invoke(c,'read_mail_attachment',att) for c in (node,rust)]
         assert first['structuredContent']==second['structuredContent']
         assert first['content'][-1]==second['content'][-1] and second['content'][-1]['data']==PNG
+        for mode in ('reply','replyAll','forward'):
+            body=dict(account,mode=mode,source=dict(uid=3,uidValidity='37',folder='INBOX'),body='Test only')
+            if mode=='forward':
+                body['to']=['another@example.invalid']
+            preview=json.loads(rust.call('mail-drafts',body,201))
+            assert preview['to']==body.get('to',['sender@example.invalid']) and preview['cc']==[]
+            assert preview['subject']==('Fwd: ' if mode=='forward' else 'Re: ')+'Pilot'
+            assert ('Pilot body' in preview['body'])==(mode=='forward')
+        print('MAIL THREADS MATCH reply, reply all, forward without delivery',flush=True)
         setup('revoke')
         for c in (node,rust):
             invoke(c,'read_mail',dict(read,uidValidity='36'),True)

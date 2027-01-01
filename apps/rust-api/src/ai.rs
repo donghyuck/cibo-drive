@@ -433,7 +433,7 @@ fn reconcile(
     }
     Ok(text)
 }
-async fn original_text(app: &Server, key: Uuid, digest: &str) -> Result<String> {
+async fn original_bytes(app: &Server, key: Uuid, digest: &str) -> Result<Vec<u8>> {
     let url = app
         .bucket
         .get_object(Some(&app.credentials), &key.to_string())
@@ -450,7 +450,7 @@ async fn original_text(app: &Server, key: Uuid, digest: &str) -> Result<String> 
     if format!("{:x}", Sha256::digest(&bytes)) != digest {
         return Err(changed());
     }
-    String::from_utf8(bytes).map_err(|_| changed())
+    Ok(bytes)
 }
 async fn resolve(
     State(app): State<App>,
@@ -479,9 +479,10 @@ async fn resolve(
         Vec<u8>,
         Value,
         bool,
+        bool,
     );
-    let (file,job,previous,current,old_key,old_hash,key,digest,draft_hash,draft,issue,scoped):Snapshot=sqlx::query_as(
-        "SELECT d.artcl_idntfr,u.job_id,u.prev_ver_no,d.cn_ver_no,b.s3_objt_key,b.file_sha256,d.s3_objt_key,d.file_sha256,u.file_sha256,u.conflict_bytes,u.conflict,m.root_acl_enabled
+    let (file,job,previous,current,old_key,old_hash,key,digest,draft_hash,draft,issue,scoped,xlsx):Snapshot=sqlx::query_as(
+        "SELECT d.artcl_idntfr,u.job_id,u.prev_ver_no,d.cn_ver_no,b.s3_objt_key,b.file_sha256,d.s3_objt_key,d.file_sha256,u.file_sha256,u.conflict_bytes,u.conflict,m.root_acl_enabled,lower(d.artcl_nm) LIKE '%.xlsx'
         FROM mcp_upld_req u JOIN mcp_acs_tkn t USING(tkn_idntfr)
         JOIN doc_space_acs_authrt m ON m.acnt_idntfr=t.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr
         JOIN ai_job j ON j.id=u.job_id AND j.actor=$2 AND j.space_id=$3
@@ -491,7 +492,7 @@ async fn resolve(
         WHERE u.conflict_id=$1 AND u.expry_dt>clock_timestamp() AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$3
         AND t.expry_dt>clock_timestamp() AND t.pkce_challenge IS NULL AND t.wrt_aprv_yn AND t.edit_aprv_yn AND t.original_read_yn
         AND d.cn_ver_no=(u.conflict->>'revision')::int AND d.cn_ver_no-u.prev_ver_no BETWEEN 1 AND 3
-        AND d.up_artcl_idntfr=u.up_artcl_idntfr AND d.artcl_nm=u.artcl_nm AND lower(d.artcl_nm) ~ '[.](txt|md|csv)$'
+        AND d.up_artcl_idntfr=u.up_artcl_idntfr AND d.artcl_nm=u.artcl_nm AND lower(d.artcl_nm) ~ '[.](txt|md|csv|xlsx)$'
         AND length(u.conflict_bytes)=u.file_sz AND u.file_sz<=2097152 AND j.closed_at IS NULL AND j.active_until>now()
         AND u.storage_id=1 AND u.write_generation=s.write_generation AND NOT s.writes_paused
         AND drive_root_allowed($2,$3,1,'update') AND ai_allowed($3,d.artcl_idntfr,'update')
@@ -499,17 +500,16 @@ async fn resolve(
     if v["revision"] != current || format!("{:x}", Sha256::digest(&draft)) != draft_hash {
         return Err(changed());
     }
-    let base = original_text(&app, old_key, &old_hash).await?;
-    let team = original_text(&app, key, &digest).await?;
-    let output = reconcile(
-        &base,
-        std::str::from_utf8(&draft).map_err(|_| changed())?,
-        &team,
-        &issue,
-        &v["choices"],
-    )?;
-    let size = output.len() as i64;
-    let sha = hash(&output);
+    let base=original_bytes(&app,old_key,&old_hash).await?;
+    let team=original_bytes(&app,key,&digest).await?;
+    let output=if xlsx{
+        let choices=v["choices"].clone();
+        tokio::task::spawn_blocking(move||workbook::merge(&base,&draft,&team,&issue,&choices)).await.map_err(|_|changed())??
+    }else{
+        reconcile(std::str::from_utf8(&base).map_err(|_|changed())?,std::str::from_utf8(&draft).map_err(|_|changed())?,std::str::from_utf8(&team).map_err(|_|changed())?,&issue,&v["choices"])?.into_bytes()
+    };
+    let size=output.len() as i64;
+    let sha=format!("{:x}",Sha256::digest(&output));
     let mut revision = current;
     if sha != digest {
         let key = Uuid::new_v4();

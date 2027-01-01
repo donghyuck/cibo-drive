@@ -29,8 +29,8 @@ mod catalog;
 mod cloud;
 mod cloud_auth;
 mod dav;
-mod disconnect;
 mod delivery;
+mod disconnect;
 mod discovery;
 mod draft;
 mod entries;
@@ -59,6 +59,7 @@ mod storage;
 mod svn;
 mod team_labels;
 mod web;
+mod workbook;
 
 const ORIGIN: &str = "http://127.0.0.1:3000";
 type Tx = Transaction<'static, Postgres>;

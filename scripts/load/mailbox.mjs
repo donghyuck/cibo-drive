@@ -36,7 +36,7 @@ if(process.argv[1]?.endsWith('/mailbox.mjs')){
     }else{
       const id=randomUUID(),address='reader@example.invalid';
       const sealed=sealSecret({CIBO_STORAGE_MASTER_KEY:'63'.repeat(32)},JSON.stringify(['personal-mail',account,id,'bizbee',address]),'synthetic');
-      await db.query("INSERT INTO personal_mail_connection(id,account_id,provider,address,sealed_password,mcp_enabled,attachment_enabled) VALUES($1,$2,'bizbee',$3,$4,true,true)",[id,account,address,sealed]);
+      await db.query("INSERT INTO personal_mail_connection(id,account_id,provider,address,sealed_password,mcp_enabled,attachment_enabled,send_enabled) VALUES($1,$2,'bizbee',$3,$4,true,true,true)",[id,account,address,sealed]);
       console.log(id);
     }
   }finally{await db.end();}

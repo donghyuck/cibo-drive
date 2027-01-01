@@ -1,7 +1,7 @@
 // Read-only IMAP. Live credentials are restricted to the provider TLS endpoints.
 use super::*;
-use mail_parser::{MessageParser,MimeHeaders};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use mail_parser::{MessageParser, MimeHeaders};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
     net::TcpStream,
@@ -124,16 +124,14 @@ fn addresses(raw: &str, k: &str) -> Vec<String> {
         .collect()
 }
 fn envelope(raw: &str, uid: u32) -> Result<(Value, Option<String>)> {
-    let subject = header_field(raw, "subject").unwrap_or("");
-    if subject.contains("=?") {
-        return Err(unsupported());
-    }
-    let from = addresses(raw, "from");
-    let to = addresses(raw, "to");
-    let date = header_field(raw, "date");
-    if date.is_some_and(|s| !s.ends_with('Z')) {
-        return Err(unsupported());
-    }
+    let parsed=MessageParser::default().parse(raw.as_bytes()).ok_or_else(unsupported)?;
+    let subject=parsed.subject().unwrap_or("");
+    let from=addresses(raw,"from");
+    let to=addresses(raw,"to");
+    let date=if let Some(d)=parsed.date(){
+        let t=time::OffsetDateTime::from_unix_timestamp(d.to_timestamp()).map_err(|_|unsupported())?;
+        Some(format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z",t.year(),t.month() as u8,t.day(),t.hour(),t.minute(),t.second()))
+    }else{None};
     let id = header_field(raw, "message-id");
     let names = |items: &[String]| {
         items
@@ -155,16 +153,27 @@ fn extract(
     folder: &str,
     attachment: bool,
 ) -> Result<Option<Value>> {
-    let msg=MessageParser::default().parse(raw.as_bytes()).ok_or_else(unsupported)?;
-    if msg.attachments().count()>50{return Err(unsupported())}
-    let text=msg.body_text(0).map(|v|v.trim_end_matches(['\r','\n']).to_owned());
+    let msg = MessageParser::default()
+        .parse(raw.as_bytes())
+        .ok_or_else(unsupported)?;
+    if msg.attachments().count() > 50 {
+        return Err(unsupported());
+    }
+    let text = msg
+        .body_text(0)
+        .map(|v| v.trim_end_matches(['\r', '\n']).to_owned());
     let mut files = Vec::new();
     let mut names = Vec::new();
     let mut selected = None;
-    for part in msg.attachments(){
-        let name=part.attachment_name().unwrap_or("attachment");
-        let kind=part.content_type().map(|c|format!("{}/{}",c.ctype(),c.subtype().unwrap_or("octet-stream")).to_lowercase()).unwrap_or_else(||"application/octet-stream".into());
-        let bytes=part.contents();
+    for part in msg.attachments() {
+        let name = part.attachment_name().unwrap_or("attachment");
+        let kind = part
+            .content_type()
+            .map(|c| {
+                format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")).to_lowercase()
+            })
+            .unwrap_or_else(|| "application/octet-stream".into());
+        let bytes = part.contents();
         let internal = hash(
             &json!([
                 reference,
