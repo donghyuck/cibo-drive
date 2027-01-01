@@ -116,6 +116,11 @@ async fn change(
     } else {
         serde_json::from_slice(&body).map_err(|_| bad())?
     };
+    apply(&mut a,id,&op,&v).await?;
+    a.tx.commit().await?;
+    Ok(Code::NO_CONTENT)
+}
+pub(super) async fn apply(a:&mut Actor,id:Uuid,op:&str,v:&Value)->Result<()>{
     sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
         .bind(a.space)
         .fetch_one(&mut *a.tx)
@@ -131,7 +136,7 @@ async fn change(
     if v.get("expectedParent").is_some_and(|p| *p != json!(parent)) {
         return Err(conflict());
     }
-    match op.as_str() {
+    match op {
         "rename" => {
             if v.get("expectedName").is_some_and(|n| *n != old) {
                 return Err(conflict());
@@ -164,7 +169,7 @@ async fn change(
         "trash" | "disconnect" => {
             let disconnect = op == "disconnect";
             if disconnect || !file {
-                let (p, mut ids) = plan(&mut a, id).await?;
+                let (p, mut ids) = plan(a, id).await?;
                 if disconnect && p["canDisconnect"] != true {
                     return Err(denied());
                 }
@@ -219,8 +224,7 @@ async fn change(
     .bind(id)
     .execute(&mut *a.tx)
     .await?;
-    a.tx.commit().await?;
-    Ok(Code::NO_CONTENT)
+    Ok(())
 }
 pub fn routes() -> Router<App> {
     Router::new()

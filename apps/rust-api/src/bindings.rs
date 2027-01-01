@@ -306,6 +306,8 @@ async fn change(
 }
 pub fn routes() -> Router<App> {
     Router::new()
+        .route("/api/personal-drives/google/{id}/svn/{binding}/commit",get(log))
+        .route("/api/personal-drives/google/{id}/svn/{binding}/commit-access",get(permission).post(permission))
         .route("/api/personal-drives/google/{id}/svn", get(list).post(link))
         .route(
             "/api/personal-drives/google/{id}/svn/{binding}",
@@ -340,4 +342,49 @@ fn ignore_paths() {
     assert!(!ignored(&r, "prefix/root/a/test", false));
     assert!(update(&mut state, &v).is_err());
     assert!(rules(&json!(["../x"])).is_err());
+}
+
+async fn log(State(app):State<App>,h:HeaderMap,Path((drive,id)):Path<(Uuid,Uuid)>,Query(q):Query<Args>)->Result<Response>{
+    let mut a=management::member(&app,&h,false).await?;
+    let root=selected(&roots(&mut a,drive).await?,&q)?;
+    let entries:Value=sqlx::query_scalar("SELECT commit_log FROM google_svn_binding WHERE drive_id=$1 AND root_id=$2 AND id=$3").bind(drive).bind(root).bind(id).fetch_one(&mut *a.tx).await?;
+    let mut history=Vec::new();
+    for row in entries.as_array().ok_or_else(conflict)?{
+        let mut item=json!({});
+        for key in ["id","at","author","message","revision","skipped"]{
+            if let Some(v)=row.get(key){item[key]=v.clone()}
+        }
+        item["paths"]=Value::Array(row["entries"].as_array().ok_or_else(conflict)?.iter().map(|e|e["path"].clone()).collect());
+        history.push(item)
+    }
+    Ok(private(json!({"history":history})))
+}
+async fn permission(State(app):State<App>,h:HeaderMap,Path((drive,id)):Path<(Uuid,Uuid)>,Query(q):Query<Args>,method:axum::http::Method,body:Bytes)->Result<Response>{
+    let mut a=management::member(&app,&h,false).await?;
+    let root=selected(&roots(&mut a,drive).await?,&q)?;
+    let change=if method==axum::http::Method::POST{
+        let v:Value=serde_json::from_slice(&body).map_err(|_|bad())?;
+        let version=v["version"].as_str().filter(|s|s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())).ok_or_else(bad)?;
+        if v.as_object().is_none_or(|o|o.len()!=2){return Err(bad())}
+        if !sqlx::query_scalar::<_,bool>("SELECT pg_try_advisory_xact_lock(hashtextextended($1,5987))").bind(id.to_string()).fetch_one(&mut *a.tx).await?{return Err(conflict())}
+        Some((version.to_owned(),v["enabled"].as_bool().ok_or_else(bad)?))
+    }else{None};
+    let (folder,directory,svn,mut state,address,author):(String,String,Uuid,Value,String,String)=sqlx::query_as("SELECT b.folder_id,b.directory,b.svn_id,b.sync_state,s.address,s.username FROM google_svn_binding b JOIN personal_svn_connection s ON b.svn_id=s.id WHERE b.drive_id=$1 AND b.root_id=$2 AND b.id=$3 AND s.account_id=$4 FOR UPDATE OF b FOR SHARE OF s").bind(drive).bind(root).bind(id).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let uuid=dav::repository_uuid(&app,&mut a,svn,&directory).await?;
+    let target=hash(&json!([id,address,directory,uuid]).to_string());
+    let grant=hash(&json!([target,a.uid,folder,svn,author]).to_string());
+    let mut enabled=state.get("commitGrant").map(|v|*v==grant).unwrap_or_else(||env::var("CIBO_GOOGLE_SVN_COMMIT_TARGET").unwrap_or_default().split(',').any(|s|s==target));
+    let mut version=hash(&json!([grant,state["generation"],enabled]).to_string());
+    if let Some((expected,next))=change{
+        if expected!=version{return Err(conflict())}
+        if next!=enabled{
+            state["generation"]=json!(Uuid::new_v4());
+            state["commitGrant"]=if next{json!(grant)}else{json!(false)};
+            enabled=next;
+            version=hash(&json!([grant,state["generation"],enabled]).to_string());
+            sqlx::query("UPDATE google_svn_binding SET sync_state=$1,checked_at=NULL WHERE id=$2").bind(state).bind(id).execute(&mut *a.tx).await?;
+        }
+    }
+    a.tx.commit().await?;
+    Ok(private(json!({"enabled":enabled,"version":version,"author":author,"address":address,"directory":directory})))
 }

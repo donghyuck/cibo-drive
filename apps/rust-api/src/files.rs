@@ -40,10 +40,19 @@ pub async fn upload(
     Query(q): Query<Upload>,
     body: Body,
 ) -> Result<Response> {
-    ingest(app,h,q,body,None).await
+    ingest(app, h, q, body, None).await
 }
-pub(super) enum Expected { Blob(String), Size(u64) }
-pub(super) async fn ingest(app:App,h:HeaderMap,q:Upload,body:Body,expected:Option<Expected>)->Result<Response>{
+pub(super) enum Expected {
+    Blob(String),
+    Size(u64),
+}
+pub(super) async fn ingest(
+    app: App,
+    h: HeaderMap,
+    q: Upload,
+    body: Body,
+    expected: Option<Expected>,
+) -> Result<Response> {
     let mut a = actor(&app, &h, false).await?;
     validate(&q.name)?;
     if header(&h, "content-type") != Some("application/octet-stream") {
@@ -87,25 +96,38 @@ pub(super) async fn ingest(app:App,h:HeaderMap,q:Upload,body:Body,expected:Optio
     }
     file.flush().await?;
     file.rewind().await?;
-    match expected{
-        Some(Expected::Blob(blob))=>{
+    match expected {
+        Some(Expected::Blob(blob)) => {
             use ring::digest;
             use tokio::io::AsyncReadExt;
-            let alg=if blob.len()==40{&digest::SHA1_FOR_LEGACY_USE_ONLY}else{&digest::SHA256};
-            let mut hash=digest::Context::new(alg);
+            let alg = if blob.len() == 40 {
+                &digest::SHA1_FOR_LEGACY_USE_ONLY
+            } else {
+                &digest::SHA256
+            };
+            let mut hash = digest::Context::new(alg);
             hash.update(format!("blob {size}\0").as_bytes());
-            let mut buf=vec![0;65536];
-            loop{
-                let n=file.read(&mut buf).await?;
-                if n==0{break}
+            let mut buf = vec![0; 65536];
+            loop {
+                let n = file.read(&mut buf).await?;
+                if n == 0 {
+                    break;
+                }
                 hash.update(&buf[..n]);
             }
-            let actual:String=hash.finish().as_ref().iter().map(|b|format!("{b:02x}")).collect();
-            if actual!=blob{return Err(Error(Code::CONFLICT))}
+            let actual: String = hash
+                .finish()
+                .as_ref()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            if actual != blob {
+                return Err(Error(Code::CONFLICT));
+            }
             file.rewind().await?;
         }
-        Some(Expected::Size(n)) if n!=size=>return Err(Error(Code::CONFLICT)),
-        _=>()
+        Some(Expected::Size(n)) if n != size => return Err(Error(Code::CONFLICT)),
+        _ => (),
     }
     let digest = format!("{:x}", sum.finalize());
     let mut a = actor(&app, &h, false).await?;
@@ -380,8 +402,13 @@ pub async fn restore(
     Path(id): Path<Uuid>,
     Json(v): Json<Value>,
 ) -> Result<Json<Value>> {
-    use cloud_auth::{bad, denied};
     let mut a = actor(&app, &h, false).await?;
+    let result=restore_in(&app,&mut a,id,&v).await?;
+    a.tx.commit().await?;
+    Ok(result)
+}
+pub(super) async fn restore_in(app:&Server,a:&mut Actor,id:Uuid,v:&Value)->Result<Json<Value>>{
+    use cloud_auth::{bad,denied};
     let src = v["sourceRevision"].as_u64().ok_or_else(bad)?;
     let expected = v["expectedRevision"].as_u64().ok_or_else(bad)?;
     if src >= expected || expected >= i32::MAX as u64 {
@@ -541,7 +568,7 @@ pub async fn restore(
     if !result.status().is_success() {
         return Err(Error(Code::BAD_GATEWAY));
     }
-    a.tx.commit().await?;
+
     Ok(Json(
         json!({"id":id,"revision":expected+1,"size":size,"sha256":digest}),
     ))

@@ -34,6 +34,12 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_OPTIONS(self):
+        assert self.headers.get("Authorization","").startswith("Basic ")
+        self.send_response(200)
+        self.send_header("SVN-Repository-UUID","769b977a-cb80-4c61-81b3-bbc6fa78769d")
+        self.end_headers()
+
     def do_REPORT(self):
         self.xml(200,b'<S:log-report xmlns:S="svn:" xmlns:D="DAV:"><S:log-item><D:version-name>9</D:version-name><D:creator-displayname>reader</D:creator-displayname><S:date>today</S:date><D:comment>a &amp; b</D:comment></S:log-item></S:log-report>')
 
@@ -235,6 +241,8 @@ def test(server):
                 link=json.loads(client.call(addr,body,201))
                 client.call(addr,body,409)
                 base=path+"svn/"+link["id"]
+                assert json.loads(client.call(base+"/commit"))==json.loads(node.call(base+"/commit"))=={"history":[]}
+                assert json.loads(client.call("svn-commit/"+ctx["root"]))==json.loads(node.call("svn-commit/"+ctx["root"]))
                 def binding():
                     result=get("svn")
                     assert result==json.loads(node.call(path+"svn"))
@@ -250,6 +258,14 @@ def test(server):
                 client.call(base+"/ignore",dict(opts,rules=["../bad"]),400)
                 assert json.loads(client.call(base+"/ignore",opts))==dict(rules=["*.tmp"])
                 client.call(base+"/ignore",opts,409)
+                policy=base+"/commit-access"
+                current=json.loads(client.call(policy))
+                assert not current["enabled"]
+                change=dict(enabled=True,version=current["version"])
+                changed=json.loads(client.call(policy,change))
+                assert changed["enabled"]
+                client.call(policy,change,409)
+                client.call(policy,dict(enabled=False,version=changed["version"]))
                 client.call(base+"/review-access",dict(enabled=False))
                 assert not binding()["historyEnabled"]
                 client.call(base,method="DELETE",status=204)

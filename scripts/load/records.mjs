@@ -7,7 +7,17 @@ assert.match(schema,/^bench_[0-9a-f]{32}$/);
 const db=new pg.Client({connectionString:process.env.DATABASE_URL,options:'-c search_path='+schema});
 await db.connect();
 try {
-  if(process.argv[5]==='history'){
+  if(process.argv[5]==='rename-job'){
+    await db.query('BEGIN');
+    const {space,parent}=(await db.query('SELECT doc_space_idntfr AS space,up_artcl_idntfr AS parent FROM doc_artcl WHERE artcl_idntfr=$1',[file])).rows[0];
+    await db.query("INSERT INTO ai_folder_policy(folder_id,space_id,mode,allow_create,allow_update,allow_delete) VALUES($1,$2,'work',true,true,true) ON CONFLICT (folder_id) DO UPDATE SET mode='work',allow_update=true",[parent,space]);
+    const job=(await db.query("INSERT INTO ai_job(space_id,actor,client_name,title,active_until,explicit_job) VALUES ($1,$2,'fixture','rename',now()+interval '1 hour',true) RETURNING id",[space,user])).rows[0].id;
+    await db.query("SELECT set_config('cibo.ai_job',$1,true)",[job]);
+    for(const name of ['intermediate.txt','rename-test.txt'])await db.query('UPDATE doc_artcl SET artcl_nm=$1 WHERE artcl_idntfr=$2',[name,file]);
+    const events=(await db.query('SELECT id FROM ai_event WHERE job_id=$1 ORDER BY created_at DESC',[job])).rows.map(e=>e.id);
+    await db.query('COMMIT');
+    console.log(JSON.stringify({job,events}));
+  }else if(process.argv[5]==='history'){
     await db.query('BEGIN');
     const prior = (await db.query("SELECT * FROM doc_artcl WHERE artcl_idntfr=$1 AND storage_id=1 AND cn_ver_no=0 FOR UPDATE",[user])).rows[0];
     assert.ok(prior);

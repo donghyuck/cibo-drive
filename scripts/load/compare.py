@@ -46,7 +46,7 @@ def service(kind, ctx):
         *(['-e','CIBO_STORAGE_MASTER_KEY='+'63'*32,'-e','CIBO_EMBED_URL=http://127.0.0.1:'+str(ctx['models'])+'/v1/embeddings',
            '-e','CIBO_TOPIC_URL=http://127.0.0.1:'+str(ctx['models'])+'/v1/chat/completions'] if ctx.get('models') else []),
         *(['-e','CIBO_GITLAB_ORIGINS=https://gitlab.example.invalid','-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('gitlab') else []),
-        *(['-e','CIBO_SVN_ORIGINS=https://svn.example.invalid','-e','CIBO_DAV_TEST_PORT='+str(ctx['cloud']),'-e','CIBO_DRIVE_TEST_PORT='+str(ctx['cloud']),'-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('cloud') else []),
+        *(['-e','CIBO_SVN_ORIGINS=https://svn.example.invalid','-e','CIBO_SVN_COMMIT_ORIGINS=https://svn.example.invalid','-e','CIBO_DAV_TEST_PORT='+str(ctx['cloud']),'-e','CIBO_DRIVE_TEST_PORT='+str(ctx['cloud']),'-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('cloud') else []),
         '-e','CIBO_TEXT_INDEXER='+('on' if ctx.get('indexer') and kind=='rust' else 'off'),
         '-e','CIBO_TEST_ASSERTION='+ctx['assertion'],'-v',str(ROOT)+':/app:ro','-w','/app',IMAGE,*cmd)
     try:
@@ -529,6 +529,18 @@ def restore_contract():
         assert json.loads(node.call(path))==json.loads(rust.call(path))
         rolled=json.loads(node.call(path+'/restore',dict(expectedRevision=2,sourceRevision=1)))
         rust.verify(rolled,b'newer')
+        job=json.loads(subprocess.check_output(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],file,ctx['actor']['id'],'rename-job']))
+        undo='ai-jobs/'+job['job']+'/restore'
+        events=job["events"]
+        assert len(events)==2
+        rust.call(undo,dict(confirmed=False,events=events),400)
+        partial=json.loads(rust.call(undo,dict(confirmed=True,events=events[1:])))
+        assert not partial['results'][0]['restored']
+        request=dict(confirmed=True,events=events)
+        assert json.loads(rust.call(undo,request))['results']==[dict(id=i,restored=True) for i in events]
+        assert not json.loads(node.call(undo,request))['results']
+        assert node.search('web','current.txt')[0]['id']==file
+        print('AI UNDO MATCH continuous history, confirmation, duplicate and skipped events',flush=True)
         print('RESTORE MATCH stale requests, idempotence, hash, history and reverse restore',flush=True)
 
 

@@ -58,8 +58,8 @@ struct Propstat {
 #[derive(Deserialize)]
 struct Props {
     resourcetype: Option<Resource>,
-    getetag:Option<String>,
-    getcontentlength:Option<u64>,
+    getetag: Option<String>,
+    getcontentlength: Option<u64>,
 }
 #[derive(Deserialize)]
 struct Resource {
@@ -118,9 +118,15 @@ fn fixture(url: &Url) -> Option<String> {
     Some(format!("http://127.0.0.1:{port}{}", url.path()))
 }
 async fn read(app: &Server, login: &Login, path: Option<&str>, limit: usize) -> Result<Value> {
-    read_page(app,login,path,limit,false).await
+    read_page(app, login, path, limit, false).await
 }
-async fn read_page(app:&Server,login:&Login,path:Option<&str>,limit:usize,listing:bool)->Result<Value>{
+async fn read_page(
+    app: &Server,
+    login: &Login,
+    path: Option<&str>,
+    limit: usize,
+    listing: bool,
+) -> Result<Value> {
     if !web::configured() || env::var("CIBO_STORAGE_BINDING_MODE").as_deref() == Ok("recovery") {
         return Err(denied());
     }
@@ -214,12 +220,24 @@ async fn read_page(app:&Server,login:&Login,path:Option<&str>,limit:usize,listin
         let result: Directory = quick_xml::de::from_str(&xml).map_err(|_| upstream())?;
         let mut folders = BTreeSet::new();
         let mut found = false;
-        let mut items=Vec::new();
-        let mut paths=BTreeSet::new();
+        let mut items = Vec::new();
+        let mut paths = BTreeSet::new();
         for row in result.rows {
-            let Some(prop)=row.propstat.iter().find(|p|p.status.split_whitespace().nth(1)==Some("200")).map(|p|&p.prop) else{continue};
-            let folder=prop.resourcetype.as_ref().is_some_and(|r|r.collection.is_some());
-            if !listing&&!folder{continue}
+            let Some(prop) = row
+                .propstat
+                .iter()
+                .find(|p| p.status.split_whitespace().nth(1) == Some("200"))
+                .map(|p| &p.prop)
+            else {
+                continue;
+            };
+            let folder = prop
+                .resourcetype
+                .as_ref()
+                .is_some_and(|r| r.collection.is_some());
+            if !listing && !folder {
+                continue;
+            }
             let child = url.join(row.href.trim()).map_err(|_| upstream())?;
             if child.origin() != url.origin()
                 || child.query().is_some()
@@ -232,23 +250,41 @@ async fn read_page(app:&Server,login:&Login,path:Option<&str>,limit:usize,listin
             } else if let Some(s) = child.path().strip_prefix(url.path()) {
                 let s = s.trim_end_matches('/');
                 if !s.is_empty() && !s.contains('/') {
-                    let part=decode(s)?;
-                    if listing{
-                        if !paths.insert(part.clone())||paths.len()>5000{return Err(upstream())}
-                        let full=if path.is_empty(){part}else{format!("{path}/{part}")};
-                        let (version,n)=if folder{("",0)}else{
-                            (prop.getetag.as_deref().map(str::trim).filter(|s|!s.is_empty()).ok_or_else(upstream)?,prop.getcontentlength.ok_or_else(upstream)?)
+                    let part = decode(s)?;
+                    if listing {
+                        if !paths.insert(part.clone()) || paths.len() > 5000 {
+                            return Err(upstream());
+                        }
+                        let full = if path.is_empty() {
+                            part
+                        } else {
+                            format!("{path}/{part}")
+                        };
+                        let (version, n) = if folder {
+                            ("", 0)
+                        } else {
+                            (
+                                prop.getetag
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .ok_or_else(upstream)?,
+                                prop.getcontentlength.ok_or_else(upstream)?,
+                            )
                         };
                         items.push(json!({"path":full,"folder":folder,"version":version,"size":n}))
-                    }else{folders.insert(part);}
-
+                    } else {
+                        folders.insert(part);
+                    }
                 }
             }
         }
         if !found {
             return Err(upstream());
         }
-        if listing{return Ok(json!({"items":items}))}
+        if listing {
+            return Ok(json!({"items":items}));
+        }
         Ok(json!({"path":path,"directories":folders}))
     } else {
         let result: History = quick_xml::de::from_str(&xml).map_err(|_| upstream())?;
@@ -329,6 +365,7 @@ async fn list(
 }
 pub fn routes() -> Router<App> {
     Router::new()
+        .route("/api/svn-commit/{folder}",get(history))
         .route("/api/personal-svn/test", post(connect))
         .route("/api/personal-svn/{id}/directories", get(list))
         .route("/api/personal-svn/{id}/history", post(list))
@@ -354,21 +391,77 @@ pub(super) async fn check_dir(
     read(app, &login, Some(path), 20).await?;
     Ok(())
 }
-pub(super) async fn import_list(app:&Server,a:&mut management::Account,id:Uuid,path:&str)->Result<Value>{
-    let login=credentials(a,id).await?;
-    read_page(app,&login,Some(path),20,true).await
+pub(super) async fn import_list(
+    app: &Server,
+    a: &mut management::Account,
+    id: Uuid,
+    path: &str,
+) -> Result<Value> {
+    let login = credentials(a, id).await?;
+    read_page(app, &login, Some(path), 20, true).await
 }
-pub(super) async fn original(app:&Server,a:&mut management::Account,id:Uuid,path:&str,version:&str)->Result<reqwest::Response>{
-    if !web::configured()||env::var("CIBO_STORAGE_BINDING_MODE").as_deref()==Ok("recovery"){return Err(denied())}
+pub(super) async fn original(
+    app: &Server,
+    a: &mut management::Account,
+    id: Uuid,
+    path: &str,
+    version: &str,
+) -> Result<reqwest::Response> {
+    if !web::configured() || env::var("CIBO_STORAGE_BINDING_MODE").as_deref() == Ok("recovery") {
+        return Err(denied());
+    }
+    let login = credentials(a, id).await?;
+    let mut url = target(&login.address)?;
+    url.path_segments_mut()
+        .map_err(|_| bad())?
+        .pop_if_empty()
+        .extend(path.split('/'));
+    let mut req = app
+        .http
+        .get(fixture(&url).unwrap_or_else(|| url.to_string()));
+    if !login.username.is_empty() {
+        req = req.basic_auth(&login.username, Some(&login.password))
+    }
+    let response = req.send().await?;
+    let etag = response
+        .headers()
+        .get("etag")
+        .ok_or(Error(Code::CONFLICT))?
+        .as_bytes();
+    let tag = etag.strip_prefix(b"W/").unwrap_or(etag);
+    let expected = version.strip_prefix("W/").unwrap_or(version);
+    if response.status() != Code::OK
+        || tag.is_empty()
+        || (tag != expected.as_bytes()
+            && tag.iter().map(|c| char::from(*c)).collect::<String>() != expected)
+    {
+        return Err(Error(Code::CONFLICT));
+    }
+    Ok(response)
+}
+
+pub(super) async fn repository_uuid(app:&Server,a:&mut management::Account,id:Uuid,directory:&str)->Result<Uuid>{
     let login=credentials(a,id).await?;
     let mut url=target(&login.address)?;
-    url.path_segments_mut().map_err(|_|bad())?.pop_if_empty().extend(path.split('/'));
-    let mut req=app.http.get(fixture(&url).unwrap_or_else(||url.to_string()));
+    repositories::allowed(&url.origin().ascii_serialization(),"SVN_COMMIT")?;
+    if !web::configured()||env::var("CIBO_STORAGE_BINDING_MODE").as_deref()==Ok("recovery"){return Err(denied())}
+    if !directory.is_empty(){
+        for s in directory.split('/'){if s.is_empty()||s.contains('%'){return Err(bad())}decode(s)?;}
+        url.path_segments_mut().map_err(|_|bad())?.pop_if_empty().extend(directory.split('/')).push("");
+    }
+    let mut req=app.http.request(reqwest::Method::OPTIONS,fixture(&url).unwrap_or_else(||url.to_string())).timeout(Duration::from_secs(8));
     if !login.username.is_empty(){req=req.basic_auth(&login.username,Some(&login.password))}
     let response=req.send().await?;
-    let etag=response.headers().get("etag").ok_or(Error(Code::CONFLICT))?.as_bytes();
-    let tag=etag.strip_prefix(b"W/").unwrap_or(etag);
-    let expected=version.strip_prefix("W/").unwrap_or(version);
-    if response.status()!=Code::OK||tag.is_empty()||(tag!=expected.as_bytes()&&tag.iter().map(|c|char::from(*c)).collect::<String>()!=expected){return Err(Error(Code::CONFLICT))}
-    Ok(response)
+    if !response.status().is_success(){return Err(upstream())}
+    Uuid::try_parse(header(response.headers(),"svn-repository-uuid").ok_or_else(upstream)?).map_err(|_|upstream())
+}
+async fn history(State(app):State<App>,h:HeaderMap,Path(folder):Path<Uuid>)->Result<Json<Value>>{
+    let mut a=actor(&app,&h,false).await?;
+    let rows:Vec<(Uuid,String,String,bool,bool)>=sqlx::query_as("SELECT c.id,c.username,c.address,c.id=p.connection_id,p.push_create OR p.push_update OR p.push_delete FROM personal_svn_connection c JOIN personal_svn_connection s ON s.address=c.address JOIN svn_folder_policy p ON p.connection_id=s.id WHERE p.folder_id=$1 AND p.space_id=$2 AND c.account_id=$3").bind(folder).bind(a.space).bind(a.uid).fetch_all(&mut *a.tx).await?;
+    let accounts=rows.into_iter().map(|(id,username,address,owner,push)|{
+        let enabled=push&&Url::parse(&address).is_ok_and(|url|repositories::allowed(&url.origin().ascii_serialization(),"SVN_COMMIT").is_ok());
+        json!({"id":id,"username":username,"owner":owner,"enabled":enabled})
+    }).collect::<Vec<_>>();
+    let history:Vec<Value>=sqlx::query_scalar(r#"SELECT jsonb_build_object('id',id,'status',status,'message',message,'revision',revision,'created_at',to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) FROM svn_commit_review WHERE folder_id=$1 AND space_id=$2 AND actor=$3 ORDER BY created_at DESC LIMIT 20"#).bind(folder).bind(a.space).bind(a.uid).fetch_all(&mut *a.tx).await?;
+    Ok(Json(json!({"accounts":accounts,"history":history})))
 }
