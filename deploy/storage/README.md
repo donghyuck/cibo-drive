@@ -1,6 +1,6 @@
 # 유휴 서버에서 SeaweedFS 단독 실행
 
-로컬 PC에서 웹·API를 실행하고, PostgreSQL은 기존 `dev-postgres-vm`, S3 원본은 `instance-mysql`에 둔다. 아래 명령은 Docker Engine과 Compose 플러그인이 설치된 지원 대상 Linux에서 사용한다. 현재 CentOS 7 서버는 OS 전환 후 적용한다.
+원본 저장소만 별도 Linux 서버에서 실행한다. Docker Engine과 Compose 플러그인이 필요하다. 서버의 `.env`에서 [SeaweedFS 메모리와 CPU](../README.md#서버-자원-설정)를 조정할 수 있다.
 
 1. 서버의 데이터 볼륨을 마운트한 뒤 `mountpoint /srv/cibo-volume && sudo install -d -m 700 /srv/cibo-volume/objects`로 디렉터리를 준비한다. 재부팅 시 Docker보다 먼저 마운트되도록 설정한다.
 2. 이 디렉터리의 `compose.yml`과 `.env.example`을 서버의 전용 디렉터리에 복사한다. 해당 디렉터리에서 최초 한 번 다음 명령을 실행한다. 이미 사용 중인 키와 버킷이 있으면 기존 값을 사용한다.

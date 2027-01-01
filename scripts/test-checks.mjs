@@ -16,6 +16,7 @@ npm('run', 'typecheck');
 npm('test');
 run(env.CIBO_EXTRACT_PYTHON, '-m', 'unittest', 'discover', '-s', 'apps/api/extraction');
 run('python3', 'deploy/tests/test_release_pressure.py');
+run('python3', 'deploy/tests/test_resources.py');
 run('python3', 'scripts/test-public-plugin.py');
 node('--test', 'scripts/recovery/*.test.mjs', 'scripts/recovery/oci/*.test.mjs');
 npm('run', 'build');

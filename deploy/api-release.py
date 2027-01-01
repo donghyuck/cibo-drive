@@ -17,9 +17,10 @@ ROOT = '/config/cibo'
 HOLD = '/app/.cibo-background-hold'
 CONF = '/etc/caddy/Caddyfile'
 SLOTS = ('api', 'api-green')
-LIMIT = 232
+MIB = 1024**2
 RESERVE = 96
-ADMISSION = LIMIT + RESERVE
+# Retain the original safety floor before spawning Docker to read Compose.
+ADMISSION = 328
 
 
 def run(*args, env=None, timeout=180):
@@ -86,8 +87,19 @@ def check_slots():
     services = json.loads(compose('config', '--format', 'json'))['services']
     blue, green = (services[name] for name in SLOTS)
     green.pop('profiles', None)
-    if blue != green or int(blue.get('mem_limit', 0)) != LIMIT * 1024**2:
+    if blue != green:
         raise RuntimeError('API slot settings or memory limits differ')
+    limit = int(blue.get('mem_limit') or 0)
+    if limit <= 0 or limit % MIB:
+        raise RuntimeError('Expected a positive whole-MiB API memory limit')
+    return limit // MIB
+
+
+def check_capacity():
+    limit = check_slots()
+    required = max(ADMISSION, limit + RESERVE)
+    guard(required)
+    return limit, required
 
 
 def archive_ids(archive):
@@ -113,13 +125,13 @@ def archive_ids(archive):
     return ids
 
 
-def import_image(args):
+def import_image(args, required):
     """Consume only a trusted, externally built archive with out-of-band IDs."""
     if not re.fullmatch('sha256:[0-9a-f]{64}', args.image_id or ''):
         raise ValueError('Expected immutable image ID')
     if not re.fullmatch('[0-9a-f]{64}', args.sha256 or ''):
         raise ValueError('Expected archive SHA-256')
-    guard(ADMISSION)
+    guard(required)
     with open(args.archive, 'rb') as source:
         digest = hashlib.sha256()
         for chunk in iter(lambda: source.read(1024 * 1024), b''):
@@ -132,7 +144,7 @@ def import_image(args):
             if args.image_id not in ids:
                 raise ValueError('Archive image ID mismatch')
         source.seek(0)
-        guard(ADMISSION)
+        guard(required)
         # Avoid buffering the archive in RAM. Cancel the CLI on pressure and
         # never start a candidate until the daemon has finished loading.
         with subprocess.Popen(['docker', 'image', 'load', '--quiet'], stdin=source,
@@ -148,7 +160,7 @@ def import_image(args):
             finally:
                 if loader.poll() is None:
                     loader.kill()
-    guard(ADMISSION)
+    guard(required)
     for digest in ids:
         result = subprocess.run(['docker','image','inspect','--format','{{.Id}}',digest],
                                 capture_output=True, text=True, timeout=30)
@@ -167,7 +179,7 @@ def deploy(args):
 
 
 def deploy_locked(args):
-    check_slots()
+    limit, required = check_capacity()
     web = container('web')
 
     def execute(*cmd):
@@ -228,11 +240,11 @@ def deploy_locked(args):
         probe()
         if previous and inspect(previous, 'State.Running') == 'true':
             raise RuntimeError('Both slots running; inspect before proceeding')
-        guard(ADMISSION)
+        guard(required)
         old_image = inspect(current, 'Image')
         if args.rollback and not saved.startswith('sha256:'):
             raise RuntimeError('No verified previous API')
-        image = saved if args.rollback else import_image(args)
+        image = saved if args.rollback else import_image(args, required)
         target = run('docker', 'image', 'inspect', '--format', '{{.Id}}', image)
         if target == old_image:
             raise RuntimeError('Image already active')
@@ -242,11 +254,12 @@ def deploy_locked(args):
         run('docker', 'tag', old_image, project + '-release:' + old)
         if saved.startswith('sha256:'):
             run('docker', 'tag', saved, project + '-release:' + new)
-        guard(ADMISSION)
+        guard(required)
         candidate = None
         switched = False
         try:
-            if args.rollback and previous and inspect(previous, 'Image') == target:
+            if (args.rollback and previous and inspect(previous, 'Image') == target
+                    and int(inspect(previous, 'HostConfig.Memory')) == limit * MIB):
                 candidate = previous
             else:
                 compose('up', '--no-start', '--force-recreate', '--no-deps',
@@ -255,14 +268,14 @@ def deploy_locked(args):
                 candidate = container(new)
             if inspect(candidate, 'Image') != target:
                 raise RuntimeError('Candidate image mismatch')
-            if int(inspect(candidate, 'HostConfig.Memory')) != LIMIT * 1024**2:
+            if int(inspect(candidate, 'HostConfig.Memory')) != limit * MIB:
                 raise RuntimeError('Unexpected candidate memory limit')
             # Also gate a stopped rollback slot. Never set a marker on a live API.
             if inspect(candidate, 'State.Running') != 'false':
                 raise RuntimeError('Expected a stopped API candidate')
             with tempfile.NamedTemporaryFile() as marker:
                 run('docker', 'cp', marker.name, candidate + ':' + HOLD)
-            guard(ADMISSION)
+            guard(required)
             run('docker', 'start', candidate)
             ready(new, candidate)
             guard(RESERVE)
@@ -315,8 +328,7 @@ if __name__ == '__main__':
         cli.error('Rollback uses the previous local image only')
     if args.preflight:
         guard(ADMISSION)
-        check_slots()
-        guard(ADMISSION)
-        print('API slot settings match')
+        limit, required = check_capacity()
+        print(f'API slot settings match: {limit} MiB per slot, {required} MiB required')
     else:
         deploy(args)
