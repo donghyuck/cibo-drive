@@ -270,8 +270,10 @@ impl Drive {
             .map(|v| {
                 let mut x = self.public(v);
                 if !self.google {
-                    x["trashVersion"] = if select || self.folder(v) {
+                    x["trashVersion"] = if select {
                         Value::Null
+                    } else if self.folder(v) {
+                        if !self.write{Value::Null}else if v["cTag"].is_string(){v["cTag"].clone()}else if v["folder"]["childCount"]==0{v["eTag"].clone()}else{Value::Null}
                     } else {
                         v["eTag"].clone()
                     };
@@ -492,6 +494,22 @@ fn safe_link(s: &str, media: bool) -> Result<Url> {
     Ok(url)
 }
 impl Drive {
+    async fn protect_folders(&self,app:&Server,a:&mut management::Account,root:&str)->Result<std::collections::HashSet<String>>{
+        let mut protected=std::collections::HashSet::from([root.to_owned()]);
+        let ids:Vec<String>=sqlx::query_scalar("SELECT x->>'id' FROM personal_drive_connection d CROSS JOIN LATERAL jsonb_array_elements(jsonb_build_array(jsonb_build_object('id',d.root_id))||d.additional_roots) AS x WHERE d.account_id=$1 AND d.provider='onedrive' AND d.provider_identity_hash=$2 AND x->>'id' IS NOT NULL").bind(a.uid).bind(&self.identity).fetch_all(&mut *a.tx).await?;
+        for mut id in ids{
+            let mut seen=std::collections::HashSet::new();
+            while !protected.contains(&id){
+                if !seen.insert(id.clone())||seen.len()>64{return Err(conflict())}
+                let f=self.item(app,&id).await?;
+                if !self.folder(&f){return Err(conflict())}
+                let Some(parent)=self.parent(&f) else{break};
+                id=parent.into()
+            }
+            protected.extend(seen);
+        }
+        Ok(protected)
+    }
     async fn file(
         &self,
         app: &Server,
@@ -508,9 +526,8 @@ impl Drive {
             .await?
             .pop()
             .ok_or_else(missing)?;
-        if self.folder(&item) {
-            return Err(missing());
-        }
+        let directory=op=="trash-folder";
+        if self.folder(&item)!=directory||directory&&self.google{return Err(missing())}
         if op == "open" {
             let link = if self.google {
                 format!("https://drive.google.com/open?id={id}")
@@ -526,19 +543,32 @@ impl Drive {
             )
                 .into_response());
         }
-        if matches!(op, "file" | "file-change") {
+        if matches!(op, "file" | "file-change" | "trash-folder") {
             if !self.write {
                 return Err(denied());
             }
-            let trash = op == "file";
+            let trash = op == "file"||directory;
             let version = if self.google {
                 if item["capabilities"][if trash { "canTrash" } else { "canRename" }] != true {
                     return Err(denied());
                 }
                 format!("\"{}\"", string(&item["version"])?)
+            } else if directory{
+                if self.protect_folders(app,a,&root).await?.contains(id){return Err(conflict())}
+                if item["parentReference"]["driveId"].as_str().is_none_or(|s|hash(s)!=self.identity){return Err(denied())}
+                if let Some(tag)=item["cTag"].as_str(){tag.to_owned()}else{
+                    if item["folder"]["childCount"]!=0{return Err(denied())}
+                    let children=request(app.http.get(format!("{}/children",self.base(id)?)).bearer_auth(&self.access)).await?;
+                    if children["value"].as_array().is_none_or(|v|!v.is_empty())||!children["@odata.nextLink"].is_null(){return Err(conflict())}
+                    string(&item["eTag"])?.to_owned()
+                }
             } else {
                 string(&item["eTag"])?.to_owned()
             };
+            if !self.google{
+                let tag=version.strip_prefix("W/").unwrap_or(&version);
+                if tag.len()<3||!tag.starts_with('"')||!tag.ends_with('"')||!tag[1..tag.len()-1].bytes().all(|b|b.is_ascii_graphic()&&b!=b'"'){return Err(denied())}
+            }
             if header(h, "if-match") != Some(version.as_str()) {
                 return Err(conflict());
             }
@@ -596,7 +626,7 @@ impl Drive {
                     .bind(id)
                     .bind(&root)
                     .bind(string(&item["name"])?)
-                    .bind(false)
+                    .bind(directory)
                     .bind(a.uid)
                     .execute(&mut *a.tx)
                     .await?;
@@ -718,7 +748,7 @@ async fn handle(
     // Persist a rotated refresh token even if the subsequent file operation fails.
     a.tx.commit().await?;
     let mut a = management::member(&app, &h, false).await?;
-    if op == "root" {
+    if op == "root"||op=="folder"&&method==axum::http::Method::DELETE {
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,857129))")
             .bind(a.uid.to_string())
             .execute(&mut *a.tx)
@@ -730,6 +760,7 @@ async fn handle(
     }
     d = current;
     let response = match op {
+        "folder" if method==axum::http::Method::DELETE=>d.file(&app,&mut a,&q,"trash-folder",&h,&body).await?,
         "folder" | "picker" => Json(d.browse(&app, &q, op == "picker").await?).into_response(),
         "root" => Json(
             d.change_root(
@@ -783,7 +814,7 @@ pub fn routes() -> Router<App> {
         .route("/api/personal-drives/google/{id}/file-change", post(handle))
         .route("/api/personal-drives/google/{id}/file", delete(handle))
         .route("/api/personal-drives/google/{id}/open", get(handle))
-        .route("/api/personal-drives/{id}/folder", get(handle))
+        .route("/api/personal-drives/{id}/folder", get(handle).delete(handle))
         .route(
             "/api/personal-drives/{id}/root",
             post(handle).delete(handle),

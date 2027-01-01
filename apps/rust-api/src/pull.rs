@@ -67,9 +67,16 @@ async fn scan(
     hidden: bool,
     recursive: bool,
 ) -> Result<Vec<Remote>> {
-    inventory(app,login,root,hidden,recursive,|_,_|false).await
+    inventory(app, login, root, hidden, recursive, |_, _| false).await
 }
-pub(crate) async fn inventory(app:&Server,login:&Login,root:&str,hidden:bool,recursive:bool,ignore:impl Fn(&str,bool)->bool)->Result<Vec<Remote>>{
+pub(crate) async fn inventory(
+    app: &Server,
+    login: &Login,
+    root: &str,
+    hidden: bool,
+    recursive: bool,
+    ignore: impl Fn(&str, bool) -> bool,
+) -> Result<Vec<Remote>> {
     let mut queue = vec![String::new()];
     let mut files = Vec::new();
     while let Some(prefix) = queue.pop() {
@@ -89,7 +96,7 @@ pub(crate) async fn inventory(app:&Server,login:&Login,root:&str,hidden:bool,rec
                     .ok_or_else(upstream)?
                     .to_owned()
             }
-            if ignore(&r.path,r.folder)||!visible(&r.path, r.folder, hidden, recursive) {
+            if ignore(&r.path, r.folder) || !visible(&r.path, r.folder, hidden, recursive) {
                 continue;
             }
             if files.len() >= 1000 || r.path.split('/').count() > 24 {

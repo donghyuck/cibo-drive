@@ -130,12 +130,13 @@ class Provider(http.server.BaseHTTPRequestHandler):
         def item(i):
             isfile=i in ("file","outside")
             v=dict(id=i,name="copied.txt" if i=="file" and not is_google else i, size=0 if not isfile else len(BINARY))
-            parent={"file":"selected","outside":"elsewhere","selected":"top","elsewhere":"top"}.get(i)
+            parent={"file":"selected","newdir":"selected","outside":"elsewhere","selected":"top","elsewhere":"top"}.get(i)
             if is_google:
                 v.update(trashed=False,mimeType="image/png" if isfile else FOLDER,
                     capabilities=dict(canListChildren=True,canAddChildren=True,canRename=True,canTrash=True),
                     parents=[parent] if parent else [],version="2")
             else:
+                if i=="newdir":v["cTag"]='"folder-version"'
                 v["file" if isfile else "folder"]=dict(mimeType="image/png") if isfile else {}
                 v.update(parentReference=dict(id=parent,driveId="drive"),eTag='"2"',webUrl="https://onedrive.live.com/example")
             return v
@@ -154,9 +155,19 @@ class Provider(http.server.BaseHTTPRequestHandler):
                 assert json.loads(body)["@microsoft.graph.conflictBehavior"]=="fail"
             return self.reply(dict(id="newdir",name="folder",folder={}))
         if not is_google and "includeDeletedItems=true" in url.query:
+            if path.endswith("/newdir") and self.command=="DELETE":
+                assert self.headers["If-Match"]=='"folder-version"'
+                self.send_response(204)
+                self.end_headers()
+                return
             assert path.endswith("/file")
             return self.reply(dict(id="file",deleted={}))
         if self.command in ("PATCH","DELETE"):
+            if path.endswith("/newdir") and self.command=="DELETE":
+                assert self.headers["If-Match"]=='"folder-version"'
+                self.send_response(204)
+                self.end_headers()
+                return
             assert path.endswith("/file")
             if not is_google:
                 assert self.headers["If-Match"]=='"2"'
@@ -348,6 +359,9 @@ def test(server):
                 assert trash["items"][0]["id"]==row["id"]+":file" and trash["items"][0]["rootName"]=="selected"
                 assert json.loads(client.call(trash_url+"?offset=1"))["items"]==[]
                 client.call(trash_url+"?offset=100001",status=400)
+                client.call(path+"folder?item=selected",status=409,method="DELETE",**{"If-Match":'"2"'})
+                client.call(path+"folder?item=newdir",status=409,method="DELETE",**{"If-Match":'"2"'})
+                client.call(path+"folder?item=newdir",status=204,method="DELETE",**{"If-Match":'"folder-version"'})
             assert not json.loads(client.call(path+"root?root=selected",method="DELETE"))["roots"]
             if not google:
                 assert json.loads(client.call(trash_url))["items"]==[]

@@ -194,7 +194,11 @@ def mail_contract(client):
     def status():
         return invoke('get_mail_draft_status',{'id':preview['id']})['state']
     assert status()=='pending'
-    client.call(path,{'action':'reject','nonce':details['nonce']})
+    edit=dict(nonce=details["nonce"],to=args["to"],cc=[],bcc=[],subject="Updated",body="Updated draft",fileIds=[])
+    changed=json.loads(client.call(path,edit,method="PATCH"))
+    assert changed["edited"] and changed["nonce"]!=details["nonce"] and changed["mail"]["text"]==edit["body"]
+    client.call(path,edit,409,method="PATCH")
+    client.call(path,{'action':'reject','nonce':changed['nonce']})
     assert status()=='rejected'
     client.call('mail-drafts',{**args,'to':args['to']*2},400)
     return {k:v for k,v in preview.items() if k not in ('id','expiresAt','expiresAtKst','approvalUrl')}
@@ -215,6 +219,7 @@ def anonymous_inventory(node, rust):
 
     total=present=equal=0
     differences=[]
+    absent=[]
     failures=[]
     for pair in inventory['methods']:
         method,pattern=pair.split()
@@ -223,6 +228,7 @@ def anonymous_inventory(node, rust):
         expected=probe(node,method,path)
         actual=probe(rust,method,path)
         if pattern not in inventory['paths']:
+            absent.append(pair)
             continue
         # A missing session may be rejected by middleware before method dispatch.
         # Probe once more with an expired fixture cookie to distinguish 405s.
@@ -233,10 +239,13 @@ def anonymous_inventory(node, rust):
                 equal+=1
             else:
                 differences.append([pair,expected,actual])
+        else:
+            absent.append(pair)
         if (actual>=500 and actual!=expected) or (expected in (401,403) and 200<=actual<300):
             failures.append([pair,expected,actual])
     print('ANONYMOUS HTTP',dict(explicit=total,responded=present,status_match=equal,missing_or_404=total-present),flush=True)
     print('ANONYMOUS DIFFERENCES',differences,flush=True)
+    print('UNRESOLVED HTTP',absent,flush=True)
     assert not failures,failures
     assert not differences,differences
     assert present>=188,present

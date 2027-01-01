@@ -304,14 +304,26 @@ async fn change(
     a.tx.commit().await?;
     Ok(Json(result).into_response())
 }
-#[path="sync.rs"]
+#[path = "sync.rs"]
 mod sync;
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/api/personal-drives/google/{id}/svn/{binding}/compare",post(sync::handle))
-        .route("/api/personal-drives/google/{id}/svn/{binding}/apply",post(sync::handle))
-        .route("/api/personal-drives/google/{id}/svn/{binding}/task",get(sync::handle))
-        .route("/api/personal-drives/google/{id}/svn/{binding}/commit/{action}",post(sync::review))
+        .route(
+            "/api/personal-drives/google/{id}/svn/{binding}/compare",
+            post(sync::handle),
+        )
+        .route(
+            "/api/personal-drives/google/{id}/svn/{binding}/apply",
+            post(sync::handle),
+        )
+        .route(
+            "/api/personal-drives/google/{id}/svn/{binding}/task",
+            get(sync::handle),
+        )
+        .route(
+            "/api/personal-drives/google/{id}/svn/{binding}/commit/{action}",
+            post(sync::review),
+        )
         .route(
             "/api/personal-drives/google/{id}/svn/{binding}/commit",
             get(log),
