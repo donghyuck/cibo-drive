@@ -1,0 +1,34 @@
+name: Package verified API for PR 275
+on:
+  push:
+    branches: [build/api-275-c66fa83]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c66fa83668abf7e1be06c717c836e84198e00803
+          persist-credentials: false
+      - name: Build and verify the tested tree
+        run: |
+          test "$(git rev-parse HEAD^{tree})" = 12617bcc348a9430db3d02de2476e523c13b6d9d
+          deploy/build-api.sh linux/amd64 api275.tar
+          python3 - <<'PY'
+          import runpy, tarfile
+          verify = runpy.run_path('deploy/api-release.py')['archive_ids']
+          with tarfile.open('api275.tar') as tar:
+              print(verify(tar))
+          PY
+          docker run --rm --network none --memory 232m --entrypoint sha256sum "cibo-api:$(git rev-parse HEAD)" apps/api/dist/transfer.js apps/api/dist/drive.js
+          gzip -1 api275.tar
+          sha256sum api275.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api275-c66fa83
+          path: api275.tar.gz
+          compression-level: 0
+          retention-days: 1
