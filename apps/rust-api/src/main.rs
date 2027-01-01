@@ -64,6 +64,7 @@ mod storage;
 mod svn;
 mod team_labels;
 mod web;
+mod weekly;
 mod workbook;
 
 const ORIGIN: &str = "http://127.0.0.1:3000";

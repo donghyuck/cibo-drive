@@ -145,6 +145,23 @@ def contract(port):
         assert left==right,(left,right)
         assert [(s['scope'],{x['id'] for x in s['items']}) for s in left['sources']]==[('label',{record['id']}),('outside_label',{adjacent['id']})]
         print('RAG MATCH separate authorized label and outside evidence',flush=True)
+        for opts in [dict(myboxFilename='Atlas'),dict(googleSvnFocus=['April']),
+                     dict(wbs=dict(asOf='2027-01-01',terms=['test'])),
+                     dict(mail=dict(provider='bizbee',terms=['pilot'])),
+                     dict(weekly=dict(mode='wbs_gitlab',start='2026-12-26',end='2027-01-01'))]:
+            def evidence(c):
+                out=c.rpc('tools/call',dict(name='search_label_evidence',arguments=dict(label='pilot',**opts)))
+                assert 'structuredContent' in out, (list(opts),out.get('isError'))
+                value=out['structuredContent']
+                assert value.get('sources'),list(opts)
+                if 'weekly' in opts:
+                    assert value['weekly']['coverage']['analyzedRows']==0
+                if 'wbs' in opts:
+                    assert value['asOf']==opts['wbs']['asOf'] and 'comparison' in value
+                return ([(s['source'],s['scope'],s['status'],s['limited'],len(s['items'])) for s in value['sources']],value['notices'])
+            left,right=evidence(node),evidence(rust)
+            assert left==right,(list(opts),left,right)
+            print('RAG MATCH evidence',next(iter(opts)),flush=True)
         # Repeated queries intentionally include any per-runtime query cache.
         for wave,order in enumerate([(node,rust),(rust,node)]):
             for client in order:
