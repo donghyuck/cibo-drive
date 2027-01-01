@@ -412,6 +412,26 @@ def contract(candidate):
         assert not json.loads(node.call('admin/indexing',Cookie=admin))['isbnEnrichment']
         assert json.loads(rust.call('admin/catalog/reprocess',dict(fileIds=[saved['id']]),202,Cookie=admin))['queued']==[saved['id']]
         assert json.loads(node.call('admin/catalog/reprocess?ids='+saved['id'],Cookie=admin))['pending']==1
+        for path in ('admin/storage','team/storage'):
+            assert json.loads(node.call(path,Cookie=admin))==json.loads(rust.call(path,Cookie=admin)),path
+        rust.call('admin/storage',status=403)
+        rust.call('team/storage/1/import-environment',{},403,Cookie=admin)
+        rust.call('admin/storage/1/test',{},Cookie=admin)
+        for paused in (True,False):
+            rust.call('admin/storage/1/write-state',dict(paused=paused),204,Cookie=admin)
+            assert json.loads(node.call('admin/storage',Cookie=admin))[0]['writesPaused']==paused
+        rust.call('admin/backup',status=503,Cookie=admin)
+        print("STORAGE MATCH",candidate,flush=True)
+        path='files/'+saved['id']+'/shares'
+        for writer,reader in ((node,rust),(rust,node)):
+            share=json.loads(writer.call(path,dict(expiresAt='2090-01-01T00:00:00.000Z',allowDownload=True),201,Cookie=admin))
+            body=dict(token=share['path'].split('#')[1])
+            assert json.loads(reader.call('shared/view',body,Cookie=''))==json.loads(writer.call('shared/view',body,Cookie=''))
+            assert reader.call('shared/download',body,Cookie='')==writer.call('shared/download',body,Cookie='')
+            assert json.loads(reader.call(path,Cookie=admin))==json.loads(writer.call(path,Cookie=admin))
+            reader.call(path+'/'+share['id'],status=204,method='DELETE',Cookie=admin)
+            writer.call('shared/view',body,404,Cookie='')
+        print("SHARE MATCH",candidate,flush=True)
         print("INDEX ADMIN MATCH",candidate,"scoped lists, usage, stale revisions, ISBN setting and catalog queue",flush=True)
         rust.call('logout',{},204)
         node.call('me',status=401)

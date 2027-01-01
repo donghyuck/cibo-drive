@@ -19,15 +19,56 @@ jobs:
           echo ENDFMT
   compare:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - working-directory: apps/rust-api
-        run: |
-          cargo metadata --format-version 1 > /dev/null
-          echo STARTLOCK
-          git diff -- Cargo.lock | gzip -c | base64
-          echo ENDLOCK
-          find ~/.cargo/registry/src -path '*/rusty-s3-0.5.0/src/bucket.rs' -exec grep 'pub fn' {} \;
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/rust-api/target
+          key: cibo-rust-${{ runner.os }}-${{ hashFiles('apps/rust-api/Cargo.toml') }}
+      - run: |
+          cd apps/rust-api
+          rustc --version
+          bash core/build.sh
+          cargo fmt
+          cargo test --release --locked -q
+          cargo build --release --locked -q
           cargo test --release --locked --test public_network -- --ignored
+      - id: prepare
+        name: Prepare the same local database, bucket and runtime image
+        run: |
+          npm ci
+          npm run build -w @cibo/api
+          cp .env.example .env
+          docker compose up -d --wait
+          docker pull node:24-trixie-slim
+          npm run infra:check
+      - name: Inventory web API paths
+        run: node scripts/load/surface.mjs
+      - name: Compare indexed Korean and English evidence and citation URLs
+        run: python3 scripts/load/rag.py
+      - name: Compare GitLab file, project and pipeline reads with a local provider
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 scripts/load/gitlab.py
+      - name: Compare mailbox reads, binary attachments and grant revocation
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 scripts/load/mailbox.py
+      - name: Compare isolated SVN proposals and capture-only mail approvals
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 scripts/load/proposals.py
+      - name: Verify signed login, cloud OAuth, file operations and SVN with local services
+        run: python3 scripts/load/cloud.py
+      - name: Verify interoperability and measure both services
+        run: python3 scripts/load/compare.py
+      - name: Five minute mixed request soak
+        run: python3 scripts/load/soak.py
+      - if: always()
+        run: test ! -e .env || docker compose down -v
+
