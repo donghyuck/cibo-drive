@@ -37,9 +37,9 @@ def seed():
 @contextlib.contextmanager
 def service(kind, ctx):
     # Same filesystem and kernel accounting for both processes. No sidecar in either cgroup.
-    cmd = ['node','--max-old-space-size=112','scripts/load/server.mjs'] if kind=='node' else ['/app/apps/rust-api/target/release/cibo-rust-api']
+    cmd = ['node','--max-old-space-size=112','scripts/load/server.mjs'] if kind in ('node','hybrid') else ['/app/apps/rust-api/target/release/cibo-rust-api']
     cid = docker('run','-d','--network','host','--user','node','--cpus','1','--memory','232m','--memory-swap','232m',
-        '--env-file','.env','-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
+        '--env-file','.env','-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
         '-e','CIBO_TEST_ASSERTION='+ctx['assertion'],'-v',str(ROOT)+':/app:ro','-w','/app',IMAGE,*cmd)
     try:
         for _ in range(150):
@@ -105,10 +105,10 @@ class Client:
         assert hashlib.sha256(self.call('files/'+saved['id'])).hexdigest()==digest
 
 
-def contract():
+def contract(candidate):
     ctx=seed()
     payload=b'cibo-round-trip'*9001
-    with service('node',ctx) as (node,_,_),service('rust',ctx) as (rust,_,_):
+    with service('node',ctx) as (node,_,_),service(candidate,ctx) as (rust,_,_):
         for client in (node,rust):
             assert json.loads(client.call('me'))==ctx['actor']
             client.call('me',Cookie='',status=401)
@@ -142,7 +142,7 @@ def contract():
         rust.call('logout',{},204)
         node.call('me',status=401)
         rust.call('me',status=401)
-        print('CONTRACT passed: session, expiry, team, origin, MCP, bidirectional S3, search, conflicts, logout',flush=True)
+        print(candidate,'CONTRACT passed: session, expiry, team, origin, MCP, bidirectional S3, search, conflicts, logout',flush=True)
 
 
 def metric(group,file,key):
@@ -222,7 +222,17 @@ def run(kind,count,rounds,trial):
 if __name__=='__main__':
     if os.getenv('GITHUB_ACTIONS')!='true' or not RUST.exists():
         raise SystemExit('Requires an isolated GitHub Linux runner')
-    contract()
+    for candidate in ('rust','hybrid'):
+        contract(candidate)
+    for kind in ('node','hybrid','rust'):
+        ctx=seed()
+        with service(kind,ctx) as (client,_,_):
+            saved=json.loads(client.upload('restart.txt',b'restart'))
+        with service(kind,ctx) as (client,_,_):
+            client.verify(saved,b'restart')
+            client.upload('restart.txt',b'duplicate',409)
+            assert client.search('mcp','restart.txt')[0]['id']==saved['id']
+        print('RESTART passed',kind,flush=True)
     for i,(count,rounds) in enumerate([(1,1),(3,1),(5,1),(5,5),(5,5)]):
-        for kind in (('node','rust') if i%2==0 else ('rust','node')):
+        for kind in (('node','rust','hybrid') if i%2==0 else ('hybrid','rust','node')):
             run(kind,count,rounds,i)

@@ -1,3 +1,4 @@
+import { core } from './rust-core.js';
 import express from 'express';
 import { randomUUID, createHash } from 'node:crypto';
 import { createTransport } from 'nodemailer';
@@ -57,6 +58,7 @@ const editInput = z
   .strict();
 type Actor = { id: string; space_id: number | null; token?: string; grantId?: string };
 function sameGrant(a: Actor, b: Actor) {
+  if (core) return !!core.grant(Number(!!(a.grantId && b.grantId)),Number(a.grantId===b.grantId),Number(a.token===b.token));
   return a.grantId && b.grantId ? a.grantId === b.grantId : a.token === b.token;
 }
 type FileRef = {
@@ -553,7 +555,8 @@ function makeOutbox(settings: Settings) {
     if (!parsed.success) throw invalid();
     const { nonce, to, cc, bcc, subject, body, fileIds } = parsed.data;
     const assertCurrent = () => {
-      if (d.state !== 'pending' || d.nonce !== nonce || d.expires <= Date.now())
+      if (core ? !core.editable(Number(d.state==='pending'),Number(d.nonce===nonce),d.expires-Date.now())
+        : d.state !== 'pending' || d.nonce !== nonce || d.expires <= Date.now())
         throw new HttpError(
           409,
           '초안이 변경되었거나 만료되었습니다. 최신 상태를 확인하세요.',

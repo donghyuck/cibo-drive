@@ -1,3 +1,4 @@
+import { core, input } from './rust-core.js';
 import express from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -29,6 +30,7 @@ function grantedScopes(row:{wrt_aprv_yn:boolean;edit_aprv_yn:boolean;trash_aprv_
   return documentScopes.filter(s=>s===scope || (s===writeScope ? row.wrt_aprv_yn : s === editScope ? row.edit_aprv_yn : row.trash_aprv_yn)).concat(row.service_scopes??[]);
 }
 function validScopes(value: unknown) {
+  if (core) return typeof value==='string' && !!input(core,value).oauth_valid();
   return typeof value === 'string' && dependenciesMet(value.split(' ')) && value.split(' ').includes(scope) && (!value.split(' ').some(s => s === editScope || s === trashScope) || value.split(' ').includes(writeScope)) && value.split(' ').every(item => scopes.includes(item));
 }
 const secret = () => randomBytes(32).toString('base64url');
