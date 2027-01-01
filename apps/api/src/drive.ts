@@ -1,3 +1,4 @@
+import { measure, withUpload } from './transfer.js';
 import { inviteRoutes } from './member-auto-approval.js';
 import { rootScopedPool, withRootAccess, requireEntryRootPermission } from './root-access.js';
 import {transfers} from './mybox-transfer.js';
@@ -22,7 +23,7 @@ import { embeddingKeyAdmin } from './embedding-key.js';
 import { storageAdmin, storageRoots } from './storage-admin.js';
 import type { storageTarget } from '../../../scripts/recovery/storage.mjs';
 import { storageFor, storageOwnedBy, objectIdentity, type StorageSettings } from './object-storage.js';
-import {maxUploadMiB,uploadBody,uploadLimit} from './upload-policy.js';
+import {maxUploadMiB,uploadLimit} from './upload-policy.js';
 import { purgeRoutes } from './trash-purge.js';
 import { backupAdmin } from './backup-admin.js';
 import {listFileVersions} from './file-versions.js';
@@ -744,11 +745,14 @@ export function driveRouter(runtime: Settings) {
     res.json(await copyFile(settings,res.locals.user,args.data));
   });
   router.use('/repository-import',repositoryImport(settings));
-  router.post('/files', uploadBody(db), async(req,res)=>{
+  router.post('/files', async(req,res)=>{
     const name=fileName(req.query.name);
-    if (!Buffer.isBuffer(req.body)) throw new HttpError(400,'원본 파일이 필요합니다.');
-    const parent=await folder(db,req.query.parent,res.locals.user.space_id);
-    res.status(201).json(await createEntry(settings,res.locals.user,parent.id,name,req.body));
+    const user=res.locals.user;
+    const parent=await folder(db,req.query.parent,user.space_id);
+    const limit=await uploadLimit(db,user.space_id);
+    const saved=await measure('upload',()=>withUpload(req,limit,
+      file=>createEntry(settings,user,parent.id,name,file)));
+    res.status(201).json(saved);
   });
   async function findFile(id: string, space: number) {
     const { rows } = await db.query(
@@ -852,7 +856,7 @@ export function driveRouter(runtime: Settings) {
       .attachment(file.name)
       .type('application/octet-stream')
       .set('X-Content-Type-Options', 'nosniff');
-    await pipeline(stream, res);
+    await measure('download',()=>pipeline(stream, res));
   });
   router.get('/files/:id/thumbnail', async (req, res) => {
     const revision = req.query.revision === undefined ? null : Number(req.query.revision);

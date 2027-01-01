@@ -1,3 +1,4 @@
+import { measure } from './transfer.js';
 import {randomBytes,createHmac} from 'node:crypto';
 import {listAiFolder,listFolder} from './drive-reads.js';
 import {createMcpFolder} from './mcp-write.js';
@@ -71,6 +72,9 @@ export async function browseCopy(s:Settings,u:User,hash:string,p:Point,folder:st
 }
 let occupied=false;
 export async function copyFile(s:Settings,u:User,args:Copy,hash?:string,attachment?:{name:string;data:Buffer}){
+ return measure('copy',()=>copyOriginal(s,u,args,hash,attachment));
+}
+async function copyOriginal(s:Settings,u:User,args:Copy,hash?:string,attachment?:{name:string;data:Buffer}){
  if(occupied)throw new HttpError(429,'다른 파일을 복사 중입니다. 잠시 후 다시 시도하세요.');
  occupied=true;
  try{

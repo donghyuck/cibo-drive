@@ -1,0 +1,36 @@
+name: Transfer memory comparison
+on:
+  push:
+    branches: [perf/bounded-transfers]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: |
+          npm ci
+          npm run build -w @cibo/api
+          base="$RUNNER_TEMP/base"
+          mkdir -p "$base"
+          git archive c91b9a0283b49791a3328f193a1aa1734faa8d5c | tar -x -C "$base"
+          ln -s "$PWD/node_modules" "$base/node_modules"
+          ./node_modules/.bin/tsc -p "$base/apps/api"
+          unlink "$base/node_modules"
+          mkdir -p "$base/node_modules" "$base/scripts/load"
+          echo "BASE_DIR=$base" >> "$GITHUB_ENV"
+          cp .env.example .env
+          docker compose up -d --wait
+          docker pull node:24-bookworm-slim
+          npm run infra:check
+      - run: python3 scripts/load/run.py
+      - if: always()
+        run: test ! -e .env || docker compose down -v

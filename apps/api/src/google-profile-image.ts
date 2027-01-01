@@ -1,5 +1,6 @@
 const maxBytes = 128 * 1024;
 const maxEntries = 64;
+const maxCacheBytes = 2 * 1024 * 1024;
 const maxConcurrent = 6;
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']);
 
@@ -58,7 +59,17 @@ export async function cachedGoogleProfileImage(value: string | null): Promise<Im
   const request = fetchImage(url).catch(() => null).then(image => {
     console.info(JSON.stringify({ event: 'note_avatar_fetch', success: image !== null }));
     cache.set(url, { image, expiry: Date.now() + (image ? 6 * 60 * 60_000 : 60_000) });
-    if (cache.size > maxEntries) cache.delete(cache.keys().next().value!);
+    let bytes = 0;
+    const now = Date.now();
+    for (const [key, entry] of cache) {
+      if (entry.expiry <= now) cache.delete(key);
+      else bytes += entry.image?.bytes.length ?? 0;
+    }
+    while (cache.size > maxEntries || bytes > maxCacheBytes) {
+      const key = cache.keys().next().value!;
+      bytes -= cache.get(key)?.image?.bytes.length ?? 0;
+      cache.delete(key);
+    }
     return image;
   }).finally(() => requests.delete(url));
   requests.set(url, request);
