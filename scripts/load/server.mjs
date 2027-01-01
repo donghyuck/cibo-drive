@@ -20,8 +20,18 @@ const s3=new S3Client({endpoint:process.env.S3_ENDPOINT,region:'us-east-1',force
   requestChecksumCalculation:'WHEN_REQUIRED',credentials:{accessKeyId:process.env.S3_ACCESS_KEY_ID,secretAccessKey:process.env.S3_SECRET_ACCESS_KEY}});
 app.use('/.well-known',oauthDiscovery(origin));
 const port=Number(process.env.CIBO_EMBED_PORT);
+const glPort=Number(process.env.CIBO_GITLAB_PORT);
+const gitlab=glPort ? {
+  serverEnv:{...process.env,CIBO_STORAGE_MASTER_KEY:'63'.repeat(32)},
+  gitlabRead:async (url,token)=>{
+    if(url.origin!=='https://gitlab.example.invalid'||token!=='fixture-only') throw Error('Wrong GitLab grant');
+    const res=await fetch('http://127.0.0.1:'+glPort+url.pathname+url.search,{redirect:'error'});
+    if(!res.ok) throw Error('Unexpected GitLab path');
+    return {body:await res.json()};
+  }
+}:{};
 const embeddings=port?embeddingProvider({CIBO_EMBED_URL:'http://127.0.0.1:'+port+'/v1/embeddings',CIBO_EMBED_MODEL:'fixture',CIBO_EMBED_DIMENSIONS:'3'}):undefined;
-app.use('/api',driveRouter({db,embeddings,s3,bucket:process.env.S3_BUCKET,origin,clientId:'test',masterSubject:'admin',
+app.use('/api',driveRouter({db,...gitlab,embeddings,s3,bucket:process.env.S3_BUCKET,origin,clientId:'test',masterSubject:'admin',
   verify:async subject=>{
     if(serve){
       if(!process.env.CIBO_TEST_ASSERTION || subject!==process.env.CIBO_TEST_ASSERTION) throw Error('invalid assertion');

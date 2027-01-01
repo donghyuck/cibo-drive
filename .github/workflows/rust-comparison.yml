@@ -39,10 +39,14 @@ jobs:
           npm run infra:check
       - name: Compare indexed Korean and English evidence and citation URLs
         run: python3 scripts/load/rag.py
+      - name: Compare GitLab file, project and pipeline reads with a local provider
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 scripts/load/gitlab.py
       - name: Verify interoperability and measure both services
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: python3 scripts/load/compare.py
       - name: Five minute mixed request soak
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: python3 scripts/load/soak.py
       - if: always()
         run: test ! -e .env || docker compose down -v

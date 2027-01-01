@@ -11,7 +11,7 @@ fn visible(a:&Actor,name:&str)->bool{
         "prepare_mail_draft"|"get_mail_draft_status"=>a.allows(&["mail:read","mail:draft"]),
         "search_passages"=>rag::port().is_some(),
         "list_mail_accounts"=>a.allows(&["mail:read"]),
-        "list_gitlab_projects"=>a.allows(&["repository:read"]),
+        "read_gitlab_project"|"inspect_gitlab_ci"|"list_gitlab_projects"=>a.allows(&["repository:read"]),
         "search_label_evidence"|"get_label_context"|"list_google_svn_bindings"=>a.allows(&["repository:read","storage:read"]),
         _=>true
     }
@@ -23,7 +23,7 @@ pub fn catalog(a:&Actor)->Vec<&'static Value>{
 }
 pub fn handles(a:&Actor,name:&Value)->bool{
     let Some(n)=name.as_str() else {return false};
-    visible(a,n)&&matches!(n,"get_label_context"|"search_label_evidence"|"prepare_mail_draft"|"get_mail_draft_status"|"search_passages"|"connection_status"|"list_mail_accounts"|"list_gitlab_projects"|"list_google_svn_bindings"|"list_file_versions"|"get_file_metadata"|"read_file_text"|"get_workspace_permissions")
+    visible(a,n)&&matches!(n,"read_gitlab_project"|"inspect_gitlab_ci"|"get_label_context"|"search_label_evidence"|"prepare_mail_draft"|"get_mail_draft_status"|"search_passages"|"connection_status"|"list_mail_accounts"|"list_gitlab_projects"|"list_google_svn_bindings"|"list_file_versions"|"get_file_metadata"|"read_file_text"|"get_workspace_permissions")
 }
 pub fn id(v:&Value)->Result<Uuid>{
     v.as_str().and_then(|s|Uuid::parse_str(s).ok()).ok_or(Error(Code::BAD_REQUEST))
@@ -49,6 +49,8 @@ pub async fn call(app:&Server,a:&mut Actor,n:&str,args:&Value)->Result<Value>{
         "search_passages"=>rag::search(app,a,args,true).await,
         "list_file_versions"=>versions(a,id(&args["fileId"])?,true).await,
         "list_mail_accounts"=>mail(a,true).await,
+        "read_gitlab_project"=>gitlab::read(app,a,args,true).await,
+        "inspect_gitlab_ci"=>gitlab::inspect(app,a,args).await,
         "list_gitlab_projects"=>Ok(json!({"projects":projects(a,true).await?})),
         "list_google_svn_bindings"=>{
             let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('bindingId',b.id,'folderAtGrant',b.mcp_review_label,'svnDirectory',b.directory)

@@ -1,0 +1,183 @@
+// Lab transport accepts a loopback port only. Never decrypt a user's token or
+// forward a credential to a URL obtained from a tool argument.
+use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use std::collections::HashSet;
+
+#[derive(PartialEq,Eq)]
+struct Project {
+    id:i64, path:String, marker:String,
+}
+async fn resolve(a:&mut Actor,binding:Uuid,ai:bool)->Result<Project>{
+    let (id,path,marker):(i64,String,String)=sqlx::query_as(
+        "SELECT p.project_id,p.project_path,c.sealed_token FROM gitlab_project p JOIN gitlab_connection c ON p.connection_id=c.id
+         WHERE p.id=$1 AND c.account_id=$2 AND (p.space_id=$3 OR p.space_id IS NULL)
+         AND c.origin='https://gitlab.example.invalid' AND (NOT $4 OR (p.review_enabled AND EXISTS (
+           SELECT FROM mcp_acs_tkn t WHERE t.tkn_sha256=$5 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$3
+           AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))")
+         .bind(binding).bind(a.uid).bind(a.space).bind(ai).bind(&a.digest).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::NOT_FOUND))?;
+    Ok(Project{id,path,marker})
+}
+
+fn bad()->Error{Error(Code::BAD_REQUEST)}
+fn upstream()->Error{Error(Code::BAD_GATEWAY)}
+impl Project{
+    async fn get(&self,app:&Server,tail:&str,params:&[(&str,String)])->Result<(Value,Option<u32>)>{
+        let port=env::var("CIBO_GITLAB_PORT").ok().and_then(|v|v.parse::<u16>().ok()).filter(|p|*p>0).ok_or(Error(Code::SERVICE_UNAVAILABLE))?;
+        let mut url=reqwest::Url::parse(&format!("http://127.0.0.1:{port}/api/v4/projects/{}/",self.id)).map_err(|_|bad())?;
+        {
+            let mut path=url.path_segments_mut().map_err(|_|bad())?;
+            path.pop_if_empty();
+            if let Some((prefix,name))=tail.split_once('|'){path.extend(prefix.split('/')).push(name);}
+            else{path.extend(tail.split('/'));}
+        }
+        if !params.is_empty(){url.query_pairs_mut().extend_pairs(params.iter().map(|(k,v)|(*k,v.as_str())));}
+        let mut res=app.http.get(url).timeout(Duration::from_secs(8)).send().await?;
+        if !res.status().is_success(){return Err(upstream());}
+        let next=res.headers().get("x-next-page").and_then(|v|v.to_str().ok()).and_then(|v|v.parse::<u32>().ok());
+        let mut bytes=Vec::new();
+        while let Some(chunk)=res.chunk().await?{
+            if bytes.len()+chunk.len()>2*1024*1024{return Err(upstream());}
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok((serde_json::from_slice(&bytes).map_err(|_|upstream())?,next))
+    }
+}
+fn cut(s:&str,start:usize,len:usize)->String{
+    String::from_utf16_lossy(&s.encode_utf16().skip(start).take(len).collect::<Vec<_>>())
+}
+fn present(item:&Value,kind:&str)->Result<Value>{
+    if !item.is_object(){return Err(upstream());}
+    let mut out=json!({});
+    for k in "id iid name path type title state status sha short_id ref created_at updated_at closed_at due_date committed_date source_branch target_branch slug file_path commit_id old_path new_path new_file renamed_file deleted_file collapsed too_large startline default protected".split_whitespace(){
+        if item[k].is_string()||item[k].is_boolean()||item[k].is_number(){out[k]=item[k].clone();}
+    }
+    if kind=="branches"&&item["commit"]["id"].is_string(){out["commit"]=item["commit"]["id"].clone();}
+    if let Some(name)=item["author"]["name"].as_str().or(item["author_name"].as_str()){out["author"]=json!(name);}
+    if kind!="file"{
+        if let Some(text)=["diff","data","description","message","content"].iter().find_map(|k|item[*k].as_str()){
+            let part=cut(text,0,if kind=="wiki"{12000}else{2000});
+            out["truncated"]=json!(part!=text);
+            out["text"]=json!(part);
+        }
+    }
+    Ok(out)
+}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct Read {
+    binding_id:Uuid,kind:String,path:Option<String>,query:Option<String>,iid:Option<u64>,
+    sha:Option<String>,page:Option<u32>,r#ref:Option<String>,
+}
+pub async fn read(app:&Server,a:&mut Actor,args:&Value,ai:bool)->Result<Value>{
+    let q:Read=serde_json::from_value(args.clone()).map_err(|_|bad())?;
+    let page=q.page.unwrap_or(1);
+    if !(1..=10000).contains(&page)||q.path.as_ref().is_some_and(|s|s.len()>1024||s.split('/').any(|p|matches!(p,""|"."|".."))||s.chars().any(|c|c.is_control()||c=='%'||c=='\\'))
+       ||[&q.query,&q.r#ref].iter().any(|s|s.as_ref().is_some_and(|v|v.trim().is_empty()||v.encode_utf16().count()>200||v.chars().any(char::is_control))){return Err(bad());}
+    let project=resolve(a,q.binding_id,ai).await?;
+    let mut params=vec![("page",page.to_string()),("per_page","20".to_owned())];
+    let kind=q.kind.as_str();
+    let mut add=|key:&'static str,value:&Option<String>|{if let Some(v)=value{params.push((key,v.clone()));}};
+    let tail=match kind{
+        "branches"=>{add("search",&q.query);"repository/branches".into()},
+        "tree"=>{add("ref",&q.r#ref);add("path",&q.path);"repository/tree".into()},
+        "search" if q.query.is_some()=>{add("scope",&Some("blobs".into()));add("search",&q.query);add("ref",&q.r#ref);"search".into()},
+        "commits"=>{add("ref_name",&q.r#ref);add("path",&q.path);"repository/commits".into()},
+        "diff"|"commit"=>{
+            let sha=q.sha.as_ref().filter(|v|(7..=64).contains(&v.len())&&v.bytes().all(|c|c.is_ascii_hexdigit())).ok_or_else(bad)?;
+            format!("repository/commits/{sha}{}",if kind=="diff"{"/diff"}else{""})
+        },
+        "issues"|"merge_requests"=>{add("search",&q.query);kind.to_owned()},
+        "pipelines"=>{add("ref",&q.r#ref);kind.to_owned()},
+        "issue"|"merge_request"|"pipeline"=>format!("{kind}s/{}",q.iid.filter(|i|(1..=9007199254740991).contains(i)).ok_or_else(bad)?),
+        "wikis"=>{add("with_content",&Some("false".into()));kind.to_owned()},
+        "file"|"wiki"=>{
+            let path=q.path.as_deref().ok_or_else(bad)?;
+            if kind=="file"{add("ref",&Some(q.r#ref.clone().unwrap_or("HEAD".into())));}
+            format!("{}|{path}",if kind=="file"{"repository/files"}else{"wikis"})
+        },
+        _=>return Err(bad())
+    };
+    let (body,next)=project.get(app,&tail,&params).await?;
+    if resolve(a,q.binding_id,ai).await?!=project{return Err(Error(Code::NOT_FOUND));}
+    let many=body.is_array();
+    let rows=body.as_array().map(Vec::as_slice).unwrap_or_else(||std::slice::from_ref(&body));
+    if rows.len()>20{return Err(upstream());}
+    let mut items=rows.iter().map(|r|present(r,kind)).collect::<Result<Vec<_>>>()?;
+    let mut next_page=if many{next.or((items.len()==20).then_some(page+1))}else{None};
+    if kind=="file"{
+        if many||body["encoding"]!="base64"||body["file_path"].as_str()!=q.path.as_deref(){return Err(upstream());}
+        let data=STANDARD.decode(body["content"].as_str().ok_or_else(upstream)?.replace(['\n','\r'],"")).map_err(|_|upstream())?;
+        if body["size"]!=json!(data.len())||body.get("content_sha256").is_some_and(|v|*v!=json!(format!("{:x}",Sha256::digest(&data)))){return Err(upstream());}
+        let s=std::str::from_utf8(&data).ok().filter(|s|!s.contains('\0')).ok_or(Error(Code::UNSUPPORTED_MEDIA_TYPE))?;
+        items[0]["text"]=json!(cut(s,(page as usize-1)*12000,12000));
+        next_page=(s.encode_utf16().count()>page as usize*12000).then_some(page+1);
+    }
+    Ok(json!({"items":items,"nextPage":next_page}))
+}
+pub async fn web(State(app):State<App>,h:HeaderMap,Json(args):Json<Value>)->Result<Json<Value>>{
+    let mut a=actor(&app,&h,false).await?;
+    Ok(Json(read(&app,&mut a,&args,false).await?))
+}
+
+async fn pipeline(project:&Project,app:&Server,id:u64)->Result<Value>{
+    let tail=format!("pipelines/{id}");
+    let (row,_)=project.get(app,&tail,&[]).await?;
+    let invalid=|reason:&str| json!({"stage":"pipeline","state":"lookup_failed","reason":reason});
+    if row["id"]!=json!(id){return Ok(invalid("identity_mismatch"));}
+    let sha=row["sha"].as_str().unwrap_or("");
+    let status=row["status"].as_str().unwrap_or("");
+    if !(row["project_id"]==json!(project.id)||row["project_id"]==json!(project.id.to_string()))||!matches!(sha.len(),40|64)||!sha.bytes().all(|c|c.is_ascii_hexdigit())||status.is_empty(){
+        return Ok(invalid("invalid_pipeline_identity"));
+    }
+    let mut info=json!({"stage":"pipeline","id":id,"sha":sha,"status":status,"url":format!("https://gitlab.example.invalid/{}/-/pipelines/{id}",project.path)});
+    let (state,reason)=match status{
+        "skipped"=>("not_run","skipped"),
+        "created"|"waiting_for_resource"|"preparing"|"pending"|"running"|"scheduled"|"manual"=>("pending","not_final"),
+        "success"|"failed"|"canceled"=>{
+            info["stage"]=json!("test_report");
+            let (report,_)=project.get(app,&format!("{tail}/test_report_summary"),&[("per_page","1".into())]).await?;
+            let total=&report["total"];
+            let suites=report["test_suites"].as_array();
+            let broken=|x:&Value| !matches!(&x["suite_error"],Value::Null|Value::Bool(false))&&x["suite_error"]!="";
+            let mut tests=json!({});
+            let mut counts=Vec::new();
+            for k in ["count","success","failed","skipped","error"]{
+                if let Some(v)=total[k].as_u64().filter(|n|*n<=9007199254740991){tests[k]=json!(v);counts.push(v);}
+            }
+            if broken(total)||broken(&report)||suites.is_some_and(|s|s.iter().any(broken)){("lookup_failed","suite_error")}
+            else if counts.len()!=5||counts[0]!=counts[1..].iter().sum::<u64>(){("lookup_failed","invalid_totals")}
+            else if counts[0]>0{info["tests"]=tests;("reported","test_summary")}
+            else if suites.is_some_and(Vec::is_empty){("report_missing","no_published_tests")}
+            else{("lookup_failed","empty_or_invalid_suite")}
+        }
+        _=>("lookup_failed","unknown_status")
+    };
+    info["state"]=json!(state);
+    info["reason"]=json!(reason);
+    Ok(info)
+}
+pub async fn inspect(app:&Server,a:&mut Actor,args:&Value)->Result<Value>{
+    if args["issueNumbers"].as_array().is_some_and(|x|!x.is_empty())||args["includeAcceptance"]==true{return Err(Error(Code::NOT_IMPLEMENTED));}
+    let target=args["project"].as_str().ok_or_else(bad)?.trim();
+    let ids=args["pipelineIds"].as_array().filter(|v|(1..=5).contains(&v.len())).ok_or_else(bad)?;
+    let enabled=records::projects(a,true).await?;
+    let mut matches=enabled.iter().filter(|x|x["path"].as_str().is_some_and(|s|s==target||s.rsplit('/').next()==Some(target)));
+    let found=matches.next().ok_or(Error(Code::NOT_FOUND))?;
+    if matches.next().is_some(){return Err(Error(Code::NOT_FOUND));}
+    let binding=records::id(&found["bindingId"])?;
+    let project=resolve(a,binding,true).await?;
+    if found["path"]!=project.path||found["projectId"]!=project.id.to_string(){return Err(Error(Code::NOT_FOUND));}
+    let mut pipelines=Vec::new();
+    let mut seen=HashSet::new();
+    for raw in ids{
+        let id=raw.as_u64().filter(|n|(1..=9007199254740991).contains(n)).ok_or_else(bad)?;
+        if seen.insert(id){
+            let ci=pipeline(&project,app,id).await?;
+            pipelines.push(json!({"pipelineId":id,"ci":ci}));
+        }
+    }
+    if resolve(a,binding,true).await?!=project{return Err(Error(Code::NOT_FOUND));}
+    Ok(json!({"project":project.path,"issues":[],"pipelines":pipelines,
+        "rule":"Keep MR-reported counts separate from verified CI tests. pipeline_not_found means no visible pipeline for this exact SHA. report_missing means no published test results. Neither proves tests never ran. Never substitute a branch pipeline."}))
+}

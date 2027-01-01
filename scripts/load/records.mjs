@@ -7,6 +7,10 @@ assert.match(schema,/^bench_[0-9a-f]{32}$/);
 const db=new pg.Client({connectionString:process.env.DATABASE_URL,options:'-c search_path='+schema});
 await db.connect();
 try {
+  if(process.argv[5]==='catalog'){
+    const catalog={keywords:['Pilot'],keywordKeys:['pilot'],keywordAliases:['alias']};
+    await db.query('UPDATE doc_artcl_txt t SET catalog_rev_no=f.cn_ver_no,catalog_json=$1 FROM doc_artcl f WHERE t.artcl_idntfr=f.artcl_idntfr AND f.artcl_idntfr=$2',[JSON.stringify(catalog),file]);
+  }else{
   const segments=['프로젝트 시작일은 1월 5일입니다.','The project ends in April.'].map((text,i)=>({text,unit:'line',start:i+1,end:i+1}));
   assert.equal((await db.query("UPDATE doc_artcl_txt SET prcs_stts_cd='ready',src_sctn_list=$1 WHERE artcl_idntfr=$2",[JSON.stringify(segments),file])).rowCount,1);
   await db.query("WITH l AS (INSERT INTO drive_label(space_id,name,color,aliases) VALUES(1,'Atlas','blue',ARRAY['pilot']) RETURNING id) INSERT INTO team_item_label(item_id,label_id,space_id) SELECT $1,id,1 FROM l",[file]);
@@ -19,4 +23,5 @@ try {
   }
   await db.query("INSERT INTO personal_mail_connection(account_id,provider,address,sealed_password,mcp_enabled,send_enabled) VALUES ($1,'naver','demo@example.invalid','fixture',true,true),($1,'bizbee','hidden@example.invalid','fixture',false,false)",[user]);
   await db.query("INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,root_id,root_name,reauth_required) VALUES (gen_random_uuid(),$1,'google','fixture','demo','자료',true),(gen_random_uuid(),$1,'onedrive','fixture',null,null,false)",[user]);
+  }
 }finally{await db.end();}

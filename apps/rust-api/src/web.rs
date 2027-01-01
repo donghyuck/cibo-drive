@@ -3,6 +3,7 @@ use records::{mail,versions,text,projects};
 
 pub fn routes()->Router<App>{
     Router::new()
+      .route("/api/keywords",get(keywords))
       .route("/api/upload-policy",get(policy))
       .route("/api/files/{id}/versions",get(history))
       .route("/api/files/{id}/text",get(read))
@@ -72,4 +73,20 @@ async fn roots(State(app):State<App>,h:HeaderMap)->Result<Json<Vec<Value>>>{
 async fn policy(State(app):State<App>,h:HeaderMap)->Result<Json<Value>>{
     let mut a=actor(&app,&h,false).await?;
     Ok(Json(sqlx::query_scalar("SELECT jsonb_build_object('limitMiB',file_upld_lmt_mib,'maxMiB',64) FROM doc_space WHERE doc_space_idntfr=$1").bind(a.space).fetch_one(&mut *a.tx).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct KeywordQuery { folder_id:Option<Uuid> }
+async fn keywords(State(app):State<App>,h:HeaderMap,Query(q):Query<KeywordQuery>)->Result<Response>{
+    let mut a=actor(&app,&h,false).await?;
+    let terms:Vec<Value>=sqlx::query_scalar(concat!(include_str!("tree.sql"),"
+      SELECT jsonb_build_object('key',term.key,'label',coalesce(min(t.catalog_json->'keywords'->>(term.pos::int-1)),term.key),
+        'count',count(DISTINCT f.artcl_idntfr))
+      FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr)
+      CROSS JOIN LATERAL jsonb_array_elements_text(t.catalog_json->'keywordKeys') WITH ORDINALITY AS term(key,pos)
+      WHERE f.s3_objt_key IS NOT NULL AND t.catalog_rev_no=f.cn_ver_no AND ($4::uuid IS NULL OR $4=ANY(f.ids))
+      GROUP BY term.key ORDER BY count(DISTINCT f.artcl_idntfr) DESC,term.key LIMIT 20"))
+      .bind(a.space).bind(a.uid).bind(false).bind(q.folder_id).fetch_all(&mut *a.tx).await?;
+    Ok(([("cache-control","private, no-store")],Json(terms)).into_response())
 }

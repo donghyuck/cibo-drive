@@ -26,6 +26,7 @@ mod records;
 mod web;
 mod rag;
 mod labels;
+mod gitlab;
 mod draft;
 mod files;
 mod login;
@@ -235,6 +236,7 @@ async fn main() {
         .route("/.well-known/oauth-protected-resource/api/knowledge-mcp", get(oauth::discovery))
         .route("/api/oauth/token", post(oauth::token).layer(DefaultBodyLimit::max(8192)))
         .merge(web::routes()).merge(draft::routes())
+        .route("/api/gitlab/read",post(gitlab::web))
         .route("/api/search/passages",post(rag::web))
         .route("/api/me", get(me))
         .route("/api/login", post(login::login))

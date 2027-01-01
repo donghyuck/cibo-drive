@@ -3,14 +3,18 @@ use super::*;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebQuery {
+    #[serde(default)]
     q: String,
+    keyword: Option<String>,
     #[serde(rename = "folderId")]
     folder: Option<Uuid>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Args {
+    #[serde(default)]
     query: String,
+    keyword: Option<String>,
     #[serde(rename = "folderId")]
     folder: Option<Uuid>,
     limit: Option<i64>,
@@ -23,8 +27,11 @@ async fn find(
     ai: bool,
     limit: Option<i64>,
     offset: i64,
+    keyword: Option<String>,
 ) -> Result<Vec<Value>> {
-    if q.trim().is_empty() || q.encode_utf16().count() > 200 || offset < 0 {
+    let key = keyword.map(|k| k.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase());
+    if key.as_ref().is_some_and(|k| k.is_empty() || k.encode_utf16().count()>80)
+        || (q.trim().is_empty() && key.is_none()) || q.encode_utf16().count() > 200 || offset < 0 {
         return Err(Error(Code::BAD_REQUEST));
     }
     let rows = sqlx::query_scalar(concat!(include_str!("tree.sql"),include_str!("search.sql")))
@@ -35,6 +42,7 @@ async fn find(
         .bind(folder)
         .bind(limit)
         .bind(offset)
+        .bind(key)
         .fetch_all(&mut *a.tx)
         .await?;
     a.tx.commit().await?;
@@ -53,6 +61,7 @@ pub async fn search(
             false,
             None,
             0,
+            q.keyword,
         )
         .await?,
     ))
@@ -123,13 +132,14 @@ pub async fn mcp(State(app): State<App>, h: HeaderMap, Json(r): Json<Value>) -> 
             let offset = args.offset.unwrap_or(0);
             if !(1..=100).contains(&limit)
                 || !(0..=1000000).contains(&offset)
-                || args.query.trim().is_empty()
+                || (args.query.trim().is_empty() && args.keyword.as_ref().is_none_or(|k|k.trim().is_empty()))
+                || args.keyword.as_ref().is_some_and(|k|k.trim().is_empty()||k.trim().encode_utf16().count()>80)
                 || args.query.encode_utf16().count() > 200
             {
                 return Ok(error(-32602, "Invalid params"));
             }
             let mut entries =
-                find(a, &args.query, args.folder, true, Some(limit + 1), offset).await?;
+                find(a, &args.query, args.folder, true, Some(limit + 1), offset, args.keyword).await?;
             let next = (entries.len() > limit as usize).then_some(offset + limit);
             entries.truncate(limit as usize);
             let page = json!({"entries":entries,"nextOffset":next});

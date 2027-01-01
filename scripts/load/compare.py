@@ -41,7 +41,7 @@ def service(kind, ctx):
     # Same filesystem and kernel accounting for both processes. No sidecar in either cgroup.
     cmd = ['node','--max-old-space-size=112','scripts/load/server.mjs'] if kind in ('node','hybrid') else ['/app/apps/rust-api/target/release/cibo-rust-api']
     cid = docker('run','-d','--network','host','--user','node','--cpus','1','--memory','232m','--memory-swap','232m',
-        '--env-file','.env','-e','CIBO_EMBED_PORT='+str(ctx.get('port','')),'-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
+        '--env-file','.env','-e','CIBO_GITLAB_PORT='+str(ctx.get('gitlab','')),'-e','CIBO_EMBED_PORT='+str(ctx.get('port','')),'-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
         '-e','CIBO_TEST_ASSERTION='+ctx['assertion'],'-v',str(ROOT)+':/app:ro','-w','/app',IMAGE,*cmd)
     try:
         for _ in range(150):
@@ -86,10 +86,10 @@ class Client:
                 raise RuntimeError((path,res.status,status,res.read(120)))
             return res.read()
 
-    def rpc(self,method,params):
+    def rpc(self,method,params,expect_error=False):
         data=json.loads(self.call('mcp',{'jsonrpc':'2.0','id':1,'method':method,'params':params},
             Cookie='',Authorization='Bearer '+self.ctx['token'],Accept='application/json, text/event-stream'))
-        assert data['id']==1 and not data['result'].get('isError'),method
+        assert data['id']==1 and bool(data['result'].get('isError'))==expect_error,method
         return data['result']
 
     def search(self,mode,term):
@@ -223,7 +223,9 @@ def contract(candidate):
             assert len(hits)==1 and hits[0]['note_match']['id']==note['id']
         subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],saved['id'],ctx['actor']['id']],check=True)
         errors=[]
-        for path in ('personal-mail','personal-drives','personal-drives/auth-notices','gitlab','document-types','storage-roots',
+        subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],saved['id'],ctx['actor']['id'],'catalog'],check=True)
+        assert json.loads(node.call('keywords'))==[dict(key='pilot',label='Pilot',count=1)]
+        for path in ('keywords','search?keyword=PILOT','search?keyword=alias','personal-mail','personal-drives','personal-drives/auth-notices','gitlab','document-types','storage-roots',
                      'upload-policy','files/'+saved['id']+'/versions','files/'+saved['id']+'/text'):
             try:
                 expected=json.loads(node.call(path))
@@ -235,7 +237,8 @@ def contract(candidate):
                 print('WEB MISMATCH',path,str(ex)[:500],flush=True)
                 errors.append(path)
         file={'fileId':saved['id']}
-        for name,args in [('get_label_context',{'label':'pilot'}),('get_label_context',{'label':'unknown'}),
+        for name,args in [('search_files',{'keyword':'PILOT'}),('search_files',{'keyword':'unknown'}),
+                          ('search_files',{'query':'right','keyword':'alias'}),('get_label_context',{'label':'pilot'}),('get_label_context',{'label':'unknown'}),
                           ('search_label_evidence',{'label':'unknown','teamQuestion':'April'}),
                           ('search_label_evidence',{'label':'pilot','teamQuestion':'April'}),
                           ('connection_status',{}),('list_mail_accounts',{}),('list_gitlab_projects',{}),
