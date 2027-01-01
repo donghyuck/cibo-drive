@@ -95,9 +95,13 @@ async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
     let (sql, key) = if mcp {
         let token = header(h, "authorization")
             .and_then(|s| s.strip_prefix("Bearer "))
-            .filter(|s| s.starts_with("cibo_mcp_") && s.len() == 52)
+            .filter(|s| (s.starts_with("cibo_mcp_") && s.len() == 52) || (s.starts_with("cibo_oauth_") && s.len()==54))
             .ok_or(Error(Code::UNAUTHORIZED))?;
+        if token.starts_with("cibo_oauth_") {
+            ("SELECT t.acnt_idntfr,t.doc_space_idntfr FROM mcp_acs_tkn t WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND t.oauth_clnt_id IS NOT NULL AND t.oauth_clnt_id<>'cibo-knowledge' AND t.oauth_rsrc_url='http://127.0.0.1:3000/api/mcp'",hash(&format!("{ORIGIN}/api/mcp\n{token}")))
+        } else {
         ("SELECT t.acnt_idntfr,t.doc_space_idntfr FROM mcp_acs_tkn t WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND t.oauth_clnt_id IS NULL",hash(token))
+        }
     } else {
         ("SELECT s.acnt_idntfr,coalesce(s.active_space_idntfr,(SELECT doc_space_idntfr FROM doc_space_acs_authrt m WHERE m.acnt_idntfr=s.acnt_idntfr AND m.default_yn)) FROM lgn_ssn s WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now()",cookie(h)?)
     };
@@ -154,7 +158,7 @@ async fn logout(State(app): State<App>, h: HeaderMap) -> Result<Response> {
 }
 async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     if req.method() == "POST"
-        && (req.uri().path() != "/api/mcp" || req.headers().contains_key("origin"))
+        && (!matches!(req.uri().path(), "/api/mcp" | "/api/oauth/token") || req.headers().contains_key("origin"))
         && header(req.headers(), "origin") != Some(ORIGIN)
     {
         return Code::FORBIDDEN.into_response();
@@ -215,6 +219,7 @@ async fn main() {
         .route("/.well-known/oauth-protected-resource", get(oauth::discovery))
         .route("/.well-known/oauth-protected-resource/api/mcp", get(oauth::discovery))
         .route("/.well-known/oauth-protected-resource/api/knowledge-mcp", get(oauth::discovery))
+        .route("/api/oauth/token", post(oauth::token).layer(DefaultBodyLimit::max(8192)))
         .route("/api/me", get(me))
         .route("/api/login", post(login::login))
         .route("/api/logout", post(logout))

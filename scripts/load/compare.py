@@ -1,4 +1,6 @@
 """Matched, disposable, single-host Linux benchmark. Never contacts production."""
+import base64
+import urllib.parse
 import concurrent.futures as futures
 import contextlib
 import hashlib
@@ -105,6 +107,44 @@ class Client:
         assert hashlib.sha256(self.call('files/'+saved['id'])).hexdigest()==digest
 
 
+def oauth_contract(node, other):
+    for issuer,peer in [(node,other),(other,node)]:
+        verifier=secrets.token_urlsafe(32)
+        challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+        callback='http://127.0.0.1:36789/callback'
+        consent=dict(client_id='cibo-codex',response_type='code',redirect_uri=callback,
+                     state=uuid.uuid4().hex,code_challenge=challenge,code_challenge_method='S256',
+                     scope='documents:read',approve=True)
+        link=json.loads(node.call('oauth/approve',consent))['redirect']
+        code=urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)['code'][0]
+
+        def exchange(client,form,status=200):
+            payload=urllib.parse.urlencode(dict(client_id='cibo-codex',**form)).encode()
+            return json.loads(client.call('oauth/token',payload,status,Cookie='',
+                              **{'Content-Type':'application/x-www-form-urlencoded'}))
+
+        def check(client,token,status=200):
+            msg={'jsonrpc':'2.0','id':1,'method':'tools/list','params':{}}
+            result=client.call('mcp',msg,status,Cookie='',Authorization='Bearer '+token,
+                               Accept='application/json, text/event-stream')
+            if status==200:
+                assert 'search_files' in [t['name'] for t in json.loads(result)['result']['tools']]
+
+        initial=dict(grant_type='authorization_code',code=code,redirect_uri=callback,code_verifier=verifier)
+        exchange(issuer,{**initial,'code_verifier':secrets.token_urlsafe(32)},400)
+        grant=exchange(issuer,initial)
+        assert grant['scope']=='documents:read' and grant['expires_in']==3600
+        check(peer,grant['access_token'])
+        form=dict(grant_type='refresh_token',refresh_token=grant['refresh_token'])
+        exchange(peer,{**form,'scope':'documents:read documents:write'},400)
+        rotated=exchange(peer,form)
+        check(issuer,grant['access_token'],401)
+        check(issuer,rotated['access_token'])
+        exchange(issuer,form,400)
+        check(peer,rotated['access_token'],401)
+    print('OAUTH cross-runtime code, refresh, scope and replay checks passed',flush=True)
+
+
 def contract(candidate):
     ctx=seed()
     payload=b'cibo-round-trip'*9001
@@ -132,6 +172,7 @@ def contract(candidate):
         print('CATALOG',candidate,len(reference),len(observed),'missing',len(reference.keys()-observed.keys()),flush=True)
         if candidate=='hybrid':
             assert reference==observed
+        oauth_contract(node,rust)
         for issuer,peer in [(node,rust),(rust,node)]:
             issuer.call('login',{'credential':'invalid'},401)
             req=urllib.request.Request(issuer.base+'login',json.dumps({'credential':ctx['assertion']}).encode(),
