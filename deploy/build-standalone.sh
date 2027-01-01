@@ -8,4 +8,4 @@ cp apps/rust-api/target/release/cibo-rust-api "$dir/"
 for codec in requirements.txt extract.py ebook.py thumbnail.py; do
     cp "apps/api/extraction/$codec" "$dir/"
 done
-docker build -f deploy/standalone.Dockerfile -t "$image" "$dir"
+docker build --provenance=false --label "org.opencontainers.image.revision=${GITHUB_SHA:-local}" -f deploy/standalone.Dockerfile -t "$image" "$dir"

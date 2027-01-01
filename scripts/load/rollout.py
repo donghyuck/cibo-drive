@@ -96,6 +96,70 @@ def files(client,items):
         for mode in ('web','mcp'):
             assert client.search(mode,name)[0]['id']==entry['id']
 
+def native_startup(ctx):
+    """Exercise the production entry points with no fixture flags or outbound routes."""
+    schema=ctx['schema']
+    assert re.fullmatch('bench_[0-9a-f]{32}',schema)
+    dump=db('pg_dump','-U','cibo','-Fc','--schema',schema,'cibo')
+    pg_image=docker('inspect','-f','{{.Image}}',docker('compose','ps','-q','db'))
+    with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as cleanup:
+        def command(*args):
+            subprocess.run(['openssl',*args],cwd=directory,check=True,stderr=subprocess.PIPE)
+        command('req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=isolated-ca',
+                '-addext','basicConstraints=critical,CA:TRUE','-keyout','ca.key','-out','ca.pem')
+        command('req','-new','-newkey','rsa:2048','-nodes','-subj','/CN=pgtest',
+                '-keyout','server.key','-out','server.csr')
+        Path(directory,'ext').write_text('subjectAltName=DNS:pgtest\nextendedKeyUsage=serverAuth\n')
+        command('x509','-req','-in','server.csr','-CA','ca.pem','-CAkey','ca.key','-CAcreateserial',
+                '-days','1','-extfile','ext','-out','server.pem')
+        os.chmod(Path(directory,'ca.pem'),0o644)
+        network=docker('network','create','--internal','native-'+schema)
+        cleanup.callback(docker,'network','rm',network)
+        password=secrets.token_hex(24)
+        pg=docker('run','-d','--network',network,'--network-alias','pgtest',
+                  '-e','POSTGRES_PASSWORD='+password,'-e','POSTGRES_USER=cibo','--entrypoint','sh',
+                  '-v',directory+'/server.key:/server.key:ro','-v',directory+'/server.pem:/server.pem:ro',
+                  pg_image,'-ec','cp /server.key /tmp/server.key && chown postgres /tmp/server.key && '
+                  'chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on '
+                  '-c ssl_key_file=/tmp/server.key -c ssl_cert_file=/server.pem')
+        cleanup.callback(docker,'rm','-fv',pg)
+        for _ in range(60):
+            if subprocess.call(['docker','exec',pg,'pg_isready','-q','-h','127.0.0.1','-U','cibo'])==0:break
+            time.sleep(.25)
+        else:raise RuntimeError('isolated TLS database did not start')
+        subprocess.run(['docker','exec','-i',pg,'pg_restore','--exit-on-error','-U','cibo','-d','cibo'],input=dump,check=True)
+        def query(sql):
+            return docker('exec',pg,'psql','-U','cibo','-At','-v','ON_ERROR_STOP=1','-c',sql)
+        query('ALTER DATABASE cibo SET search_path='+schema+',public')
+        env=dict(DATABASE_URL='postgres://cibo:'+password+'@pgtest/cibo?sslmode=verify-full&sslrootcert=/ca.pem',
+                 CIBO_WEB_ORIGIN=SITE,CIBO_MASTER_GOOGLE_SUB='isolated',GOOGLE_CLIENT_ID='isolated',
+                 S3_ENDPOINT='https://objects.invalid',S3_BUCKET='test',S3_ACCESS_KEY_ID='test',
+                 S3_SECRET_ACCESS_KEY='test',CIBO_STORAGE_MASTER_KEY=secrets.token_hex(32))
+        envargs=[arg for k,v in env.items() for arg in ('-e',k+'='+v)]
+        for mode,limit in [('--serve','232m'),('--extract','256m')]:
+            cid=docker('create','--network',network,'--memory',limit,'--cpus','1',
+                       '-v',directory+'/ca.pem:/ca.pem:ro',*envargs,IMAGE,mode)
+            cleanup.callback(docker,'rm','-fv',cid)
+            # Same startup gate as deploy/api-release.py, no duplicate indexing.
+            Path(directory,'hold').touch()
+            docker('cp',directory+'/hold',cid+':/app/.cibo-background-hold')
+            docker('start',cid)
+            for _ in range(40):
+                assert docker('inspect','-f','{{.State.Running}}',cid)=='true',mode
+                if query("SELECT count(*) FROM pg_stat_ssl JOIN pg_stat_activity USING(pid) WHERE ssl AND application_name='cibo-rust-api'")!='0':break
+                time.sleep(.25)
+            else:raise RuntimeError('no verified TLS session for '+mode)
+            if mode=='--serve':
+                for _ in range(25):
+                    if subprocess.call(['docker','exec',cid,'cibo-rust-api','--healthcheck'])==0:break
+                    time.sleep(.2)
+                else:raise RuntimeError('standalone healthcheck failed')
+            else:
+                time.sleep(1)  # let the worker enter its held poll and register SIGTERM
+            docker('stop','-t','12',cid)
+            assert docker('inspect','-f','{{.State.ExitCode}} {{.State.OOMKilled}}',cid)=='0 false',mode
+        print('STANDALONE MATCH production API and extraction startup with verified TLS and background hold',flush=True)
+
 def run():
     assert os.environ.get('GITHUB_ACTIONS')=='true'
     subprocess.run(['bash','deploy/build-standalone.sh',IMAGE],check=True)
@@ -138,6 +202,7 @@ def run():
             files(rust,items)
         print('STANDALONE RESTORE new PostgreSQL database, retained bucket, all six file hashes',flush=True)
 
+        native_startup(ctx)
         import standalone
         standalone.test(seed,service,candidate,settings,db,docker,IMAGE)
 

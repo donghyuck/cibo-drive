@@ -269,8 +269,16 @@ pub fn tasks(rows: &[Value], spec: &Value, all: bool) -> Result<Vec<Value>> {
         let mut task = json!({"id":(!id.is_empty()).then_some(id),"name":name,"owner":(!get("owner").is_empty()).then_some(get("owner")),"sheet":sheet,"row":num,"start":dates("start"),"due":due,"done":done,"actual":actual,"planned":percent(get("planned")),"estimate":percent(get("estimate")),"cells":refs,"status":status,"missing":missing,"isParent":false});
         if all {
             task["parentId"] = json!(parent);
-            task["signals"]=json!([name,get("criteria"),get("feature"),get("screen"),get("requirement"),get("note")].join(" "));
-            task["feature"]=json!(get("feature"));
+            task["signals"] = json!([
+                name,
+                get("criteria"),
+                get("feature"),
+                get("screen"),
+                get("requirement"),
+                get("note")
+            ]
+            .join(" "));
+            task["feature"] = json!(get("feature"));
         }
         plans.push(task);
     }
@@ -355,8 +363,20 @@ pub fn summarize(spec: &Value, mut plans: Vec<Value>, sources: &[Value], weekly:
     }
     let mut matched = HashSet::new();
     let mut sheets = std::collections::BTreeMap::<String, (usize, u64, u64)>::new();
-    let known:HashSet<_>=plans.iter().filter_map(|t|t["id"].as_str().map(str::to_uppercase)).collect();
-    let issues:HashMap<_,_>=refs.iter().filter(|(key,_,_)|weekly&&*key=="gitlab").filter_map(|(_,x,_)|Some((x["citation"].as_str()?,issue_signals::Issue::parse(x["text"].as_str()?)))).collect();
+    let known: HashSet<_> = plans
+        .iter()
+        .filter_map(|t| t["id"].as_str().map(str::to_uppercase))
+        .collect();
+    let issues: HashMap<_, _> = refs
+        .iter()
+        .filter(|(key, _, _)| weekly && *key == "gitlab")
+        .filter_map(|(_, x, _)| {
+            Some((
+                x["citation"].as_str()?,
+                issue_signals::Issue::parse(x["text"].as_str()?),
+            ))
+        })
+        .collect();
     let mut priorities: [Vec<usize>; 6] = Default::default();
     for (i, t) in plans.iter_mut().enumerate() {
         let id = t["id"].as_str().unwrap_or("").to_lowercase();
@@ -364,10 +384,15 @@ pub fn summarize(spec: &Value, mut plans: Vec<Value>, sources: &[Value], weekly:
         let mut links = vec![];
         for (key, x, body) in &refs {
             let exact = title.chars().count() >= 4 && body.contains(&title);
-            if let Some(issue)=issues.get(x["citation"].as_str().unwrap_or("")).filter(|_|*key=="gitlab"){
-                if let Some((kind,why))=issue.link(t,&known,exact){
+            if let Some(issue) = issues
+                .get(x["citation"].as_str().unwrap_or(""))
+                .filter(|_| *key == "gitlab")
+            {
+                if let Some((kind, why)) = issue.link(t, &known, exact) {
                     matched.insert(x["citation"].as_str().unwrap_or(""));
-                    links.push(json!({"source":key,"reference":x["citation"],"match":kind,"reason":[why]}));
+                    links.push(
+                        json!({"source":key,"reference":x["citation"],"match":kind,"reason":[why]}),
+                    );
                 }
                 continue;
             }
@@ -605,22 +630,53 @@ fn weekly_delivery_references_workbook_and_issue() {
 }
 
 #[test]
-fn weekly_mapping_prioritizes_ids_and_distinguishes_cues(){
-    let w=json!({"start":"2026-12-21","end":"2026-12-27"});
-    let rows=json!([
+fn weekly_mapping_prioritizes_ids_and_distinguishes_cues() {
+    let w = json!({"start":"2026-12-21","end":"2026-12-27"});
+    let rows = json!([
         {"sheet":"공정계획","row":1,"cells":{"A":"WBS","B":"작업명","C":"화면 ID","D":"계획 완료","E":"완료·확인 기준","F":"요구사항 번호"}},
         {"sheet":"공정계획","row":2,"cells":{"A":"4","B":"구현","D":"2026-12-30"}},
         {"sheet":"공정계획","row":3,"cells":{"A":"4.4","B":"교육 전후 진단","C":"CMP-012","F":"SFR-공통-017-02","D":"2026-12-21"}},
         {"sheet":"공정계획","row":4,"cells":{"A":"4.5","B":"결과 처리","C":"CMP-012","E":"진단 결과 조회","D":"2026-12-22"}}]);
-    let mut plans=tasks(list(&rows),&w,true).unwrap();
-    for p in &mut plans{p["citation"]=json!(format!("w!{}",p["row"]));}
-    let items:Vec<_>=["WBS 4.4","WBS 4.5.1","CMP-012","진단결과 팝업","무관한 요청","SFR-공통-017-02","WBS 4"].iter().enumerate().map(|(i,title)|json!({"text":title,"citation":format!("issue/{i}")})).collect();
-    let sources=vec![json!({"source":"gitlab","status":"ok","limited":false,"items":items}),json!({"source":"wbs","status":"ok","limited":false,"items":[]})];
-    let mut report=summarize(&w,plans,&sources,true);
-    deliver(&mut report,&sources);
-    let statuses:Vec<_>=list(&report["issueMapping"]).iter().map(|x|x["status"].as_str().unwrap()).collect();
-    assert_eq!(statuses,["direct","broader_scope","ambiguous","similar_function","unmapped","direct","broader_scope"]);
-    assert_eq!(report["possibleOmissionRefs"],json!([5]));
-    assert_eq!(report["issueMapping"][3]["candidates"][0]["parent"],"4");
-    assert_eq!(report["coverage"]["parentRows"],1);
+    let mut plans = tasks(list(&rows), &w, true).unwrap();
+    for p in &mut plans {
+        p["citation"] = json!(format!("w!{}", p["row"]));
+    }
+    let items: Vec<_> = [
+        "WBS 4.4",
+        "WBS 4.5.1",
+        "CMP-012",
+        "진단결과 팝업",
+        "무관한 요청",
+        "SFR-공통-017-02",
+        "WBS 4",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, title)| json!({"text":title,"citation":format!("issue/{i}")}))
+    .collect();
+    let sources = vec![
+        json!({"source":"gitlab","status":"ok","limited":false,"items":items}),
+        json!({"source":"wbs","status":"ok","limited":false,"items":[]}),
+    ];
+    let mut report = summarize(&w, plans, &sources, true);
+    deliver(&mut report, &sources);
+    let statuses: Vec<_> = list(&report["issueMapping"])
+        .iter()
+        .map(|x| x["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            "direct",
+            "broader_scope",
+            "ambiguous",
+            "similar_function",
+            "unmapped",
+            "direct",
+            "broader_scope"
+        ]
+    );
+    assert_eq!(report["possibleOmissionRefs"], json!([5]));
+    assert_eq!(report["issueMapping"][3]["candidates"][0]["parent"], "4");
+    assert_eq!(report["coverage"]["parentRows"], 1);
 }

@@ -154,7 +154,7 @@ pub async fn next(app: &Server) -> Result<bool> {
         let defs=sqlx::query_as("SELECT doc_type_cd,clsfc_term_list FROM doc_type_def WHERE use_yn AND doc_type_cd<>'unclassified' ORDER BY doc_type_nm,doc_type_cd").fetch_all(&mut *tx).await?;
         let name = job["name"].as_str().unwrap_or("");
         let mut result = derive(name, &samples, defs);
-        topics::enrich(app,&mut tx,&job,&mut result).await?;
+        topics::enrich(app, &mut tx, &job, &mut result).await?;
         for field in ["bibliography", "isbnParserVersion", "embeddedBibliography"] {
             if let Some(value) = job["existing"].get(field) {
                 result[field] = value.clone();
