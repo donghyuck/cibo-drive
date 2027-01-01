@@ -5,7 +5,7 @@ from pathlib import Path
 def docker(*args):
     return subprocess.check_output(['docker',*args], text=True).strip()
 
-def run(label, folder, count):
+def run(label, folder, count, rounds=1):
     cid=docker('run','-d','--network','host','--memory','232m','--memory-swap','232m','--cpus','1',
         '--env-file','.env','-e','CIBO_FIXTURE=isolated','-e','NODE_OPTIONS=--max-old-space-size=112',
         '-v',str(Path(folder).resolve())+':/app:ro','-v',str(Path('node_modules').resolve())+':/app/node_modules:ro',
@@ -36,7 +36,15 @@ def run(label, folder, count):
             except Exception as e: return str(e)[:70]
         time.sleep(.3)
         with concurrent.futures.ThreadPoolExecutor(count) as pool:
-            results=list(pool.map(transfer,range(count)))
+            results=[]
+            for r in range(rounds):
+                batch=list(pool.map(transfer,range(r*count,(r+1)*count)))
+                results.extend(batch)
+                if rounds>1:
+                    time.sleep(1)
+                    sample=[json.loads(x[7:]) for x in docker('logs',cid).splitlines() if x.startswith('SAMPLE ')][-1]
+                    print('ROUND',r+1,'RSS/buffers/cgroup peak MiB',[round(x/2**20,1) for x in sample],flush=True)
+                if not all(isinstance(x,float) for x in batch): break
         time.sleep(.3)
         samples=[json.loads(x[7:]) for x in docker('logs',cid).splitlines() if x.startswith('SAMPLE ')]
         oom=docker('inspect','-f','{{.State.OOMKilled}}',cid)
@@ -51,4 +59,5 @@ if __name__=='__main__':
     for n in (1,3,5):
         run('baseline',os.environ['BASE_DIR'],n)
         passed=run('candidate','.',n) and passed
+    passed=run('repeat','.',5,5) and passed
     if not passed: raise SystemExit('Candidate transfer failed')

@@ -97,6 +97,10 @@ docker compose exec -T db psql -U cibo -d cibo -c \
 | 내장·단독 SeaweedFS | `CIBO_OBJECTS_MEMORY_MIB=352` | `CIBO_OBJECTS_GO_MIB=240` | `CIBO_OBJECTS_CPUS=0` |
 | 선택 백업 서비스 | `CIBO_BACKUP_MEMORY_MIB=180` | `CIBO_BACKUP_HEAP_MIB=72` | `CIBO_BACKUP_CPUS=0.50` |
 
+팀 파일 전송을 진단할 때만 `CIBO_TRANSFER_METRICS=true`로 설정합니다. API 로그에 작업 종류, 성공 여부, 소요 시간(ms), 작업 전후 프로세스 메모리(bytes)를 기록합니다. 동시에 진행된 다른 요청의 사용량도 포함됩니다. 기본값은 꺼짐입니다.
+
+웹 팀 업로드는 API 프로세스마다 한 건씩 처리하며 최대 8건이 60초까지 대기합니다. 대기 한도를 넘기면 HTTP 503을 반환합니다. 원본을 압축 없이 전송하고 컨테이너 임시 디스크에 파일 한 건 분량의 공간을 확보하세요.
+
 - **메모리**는 외부 DB·외부 S3 기준으로 웹·API·추출 상한 합계가 552 MiB다. 외부 S3에 백업 서비스를 더하면 732 MiB다. 외부 S3 대신 내장 저장소를 사용하면 백업 없이도 904 MiB다. 실제 사용량은 부하에 따라 달라진다. 1 GiB 서버에서는 외부 저장소를 권장한다. OS·Docker와 API 교체 중의 추가 컨테이너도 고려한다.
 - **런타임**에서 `HEAP_MIB`는 Node.js의 V8 올드 스페이스 상한, `GO_MIB`는 Go의 `GOMEMLIMIT` 목표다. 파일 버퍼, 네이티브 메모리, 추출용 Python 프로세스 여유를 두고 컨테이너 상한보다 낮게 정한다.
 - **CPU**는 `0`이면 별도 할당량 제한이 없고 `0.5`면 논리 CPU 절반까지 사용한다. `CIBO_EXTRACTION_CPU_SHARES=256`은 CPU 경합 시 추출 워커의 상대 가중치다.

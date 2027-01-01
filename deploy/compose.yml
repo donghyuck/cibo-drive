@@ -42,6 +42,7 @@ services:
       <<: *object-storage
       NODE_ENV: production
       NODE_OPTIONS: --max-old-space-size=${CIBO_API_HEAP_MIB:-112}
+      CIBO_TRANSFER_METRICS: ${CIBO_TRANSFER_METRICS:-false}
       CIBO_GOOGLE_SVN_COMMIT_TARGET: ${CIBO_GOOGLE_SVN_COMMIT_TARGET:-}
       # Clear legacy image defaults. AI locations now come from folder policies.
       CIBO_AI_TRIAL_ROOT: ""

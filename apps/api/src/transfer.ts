@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { open, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { unlink } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import type { Request } from 'express';
 import { HttpError } from './drive-db.js';
@@ -52,7 +51,11 @@ export async function withUpload<T>(req: Request, limit: number, save: (file: Sp
   if (!req.is('application/octet-stream')) throw new HttpError(400,'원본 파일이 필요합니다.');
   if ((req.headers['content-encoding'] ?? 'identity').toLowerCase() !== 'identity')
     throw new HttpError(415,'압축하지 않은 원본을 보내세요.');
-  checkUploadSize(Number(req.headers['content-length']),limit);
+  const declared = Number(req.headers['content-length']);
+  if (declared > limit * MiB) {
+    req.resume();
+    checkUploadSize(declared,limit);
+  }
   await acquire(req);
   try {
     const path = join(tmpdir(),'cibo-upload-'+randomUUID());

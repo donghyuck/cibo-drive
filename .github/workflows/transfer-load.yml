@@ -32,5 +32,12 @@ jobs:
           docker pull node:24-bookworm-slim
           npm run infra:check
       - run: python3 scripts/load/run.py
+      - name: API unit tests
+        run: npm test -w @cibo/api
+      - name: Drive integration
+        run: |
+          python3 -m venv apps/api/extraction/.venv
+          apps/api/extraction/.venv/bin/pip install -q -r apps/api/extraction/requirements.txt
+          node --env-file=.env --import tsx --test apps/api/src/drive.integration.test.ts
       - if: always()
         run: test ! -e .env || docker compose down -v
