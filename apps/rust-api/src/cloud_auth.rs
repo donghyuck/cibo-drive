@@ -231,7 +231,7 @@ async fn exchange(
     )
     .await?;
     let granted = v["scope"].as_str().unwrap_or(scope(p, w));
-    if (p == GOOGLE && granted != scope(p, w)) || (p == MS && !graph_scope(granted,w)) {
+    if (p == GOOGLE && granted != scope(p, w)) || (p == MS && !graph_scope(granted, w)) {
         return Err(denied());
     }
     let refresh = v["refresh_token"]
@@ -435,19 +435,39 @@ pub fn routes() -> Router<App> {
         .route("/api/personal-drives/callback/google", get(callback))
 }
 
-fn graph_scope(granted:&str,write:bool)->bool {
-    let expected=if write{"Files.ReadWrite"}else{"Files.Read"};
-    let mut found=false;
-    for part in granted.split_whitespace(){
-        if part=="offline_access"{continue}
-        if part.strip_prefix("https://graph.microsoft.com/").unwrap_or(part)!=expected{return false}
-        found=true;
+fn graph_scope(granted: &str, write: bool) -> bool {
+    let expected = if write {
+        "Files.ReadWrite"
+    } else {
+        "Files.Read"
+    };
+    let mut found = false;
+    for part in granted.split_whitespace() {
+        if part == "offline_access" {
+            continue;
+        }
+        if part
+            .strip_prefix("https://graph.microsoft.com/")
+            .unwrap_or(part)
+            != expected
+        {
+            return false;
+        }
+        found = true;
     }
     found
 }
 #[test]
-fn graph_grants(){
-    assert!(graph_scope(scope(MS,true),true));
-    assert!(graph_scope("Files.Read",false));
-    for value in ["","offline_access","Files.ReadWrite","Files.Read Mail.Send","Files.Read.All"]{assert!(!graph_scope(value,false))}
+fn graph_grants() {
+    assert!(graph_scope(scope(MS, true), true));
+    assert!(graph_scope("Files.Read", false));
+    for value in [
+        "",
+        "offline_access",
+        "Files.ReadWrite",
+        "Files.Read Mail.Send",
+        "Files.Read.All",
+    ] {
+        assert!(!graph_scope(value, false))
+    }
 }

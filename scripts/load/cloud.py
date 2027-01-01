@@ -5,6 +5,7 @@ import http.client
 import http.server
 import json
 import os
+import subprocess
 import threading
 import urllib.parse as u
 from compare import seed, service, ORIGIN
@@ -47,6 +48,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
         is_google=path.startswith(("/oauth2.googleapis.com/","/www.googleapis.com/"))
         assert is_google or path.startswith(("/login.microsoftonline.com/","/graph.microsoft.com/"))
         p="google" if is_google else "onedrive"
+        if path=="/www.googleapis.com/oauth2/v3/certs":
+            return self.reply(dict(keys=[self.server.key]))
         if path.endswith("/token"):
             f=u.parse_qs(body.decode())
             assert f["client_id"]==["fixture"] and f["client_secret"]==["fixture-secret"]
@@ -123,6 +126,18 @@ def test(server):
             data=r.read()
             c.close()
             return r.status,r.headers,data
+
+        fixture=json.loads(subprocess.check_output(["node","scripts/load/identity.mjs"]))
+        server.key=fixture["key"]
+        for credential in fixture["invalid"]:
+            assert raw("login",dict(credential=credential),"")[0]==401
+        status,h,_=raw("login",dict(credential=fixture["good"]),"")
+        assert status==204,status
+        session=h["Set-Cookie"].split(";")[0]
+        assert json.loads(node.call("me",Cookie=session))["id"]==ctx["actor"]["id"]
+        node.call("logout",{},204,Cookie=session)
+        client.call("me",Cookie=session,status=401)
+        print("OIDC PASS signed login, issuer, audience, validity, email, fixture user, signature and logout",flush=True)
 
         for provider in ["google","onedrive"]:
             google=provider=="google"

@@ -37,13 +37,13 @@ mod library;
 mod login;
 mod mailbox;
 mod management;
-mod team_labels;
 mod metadata;
 mod oauth;
 mod rag;
 mod records;
 mod repositories;
 mod svn;
+mod team_labels;
 mod web;
 
 const ORIGIN: &str = "http://127.0.0.1:3000";
@@ -260,7 +260,7 @@ async fn main() {
         .route("/healthz", get(|| async { "ok" }))
         .route(
             "/api/config",
-            get(|| async { Json(json!({"clientId":"test"})) }),
+            get(|| async { Json(json!({"clientId":login::client_id()})) }),
         )
         .route(
             "/.well-known/oauth-authorization-server",

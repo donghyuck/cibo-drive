@@ -4,22 +4,38 @@ use cloud_auth::{bad, denied};
 
 // A service administrator or invite recipient may not yet belong to a team.
 // This context must never be used to authorize team file access.
-pub(super) struct Account {pub(super) uid:Uuid,space:Option<i32>,pub(super) tx:Tx}
-async fn member(app:&Server,h:&HeaderMap,admin:bool)->Result<Account>{
- let mut tx=app.pool.begin().await?;
- let (uid,space,active,is_admin):(Uuid,Option<i32>,bool,bool)=sqlx::query_as("SELECT a.acnt_idntfr,m.doc_space_idntfr,a.acnt_stts_cd='active',a.role_cd='admin'
+pub(super) struct Account {
+    pub(super) uid: Uuid,
+    space: Option<i32>,
+    pub(super) tx: Tx,
+}
+async fn member(app: &Server, h: &HeaderMap, admin: bool) -> Result<Account> {
+    let mut tx = app.pool.begin().await?;
+    let (uid, space, active, is_admin): (Uuid, Option<i32>, bool, bool) = sqlx::query_as(
+        "SELECT a.acnt_idntfr,m.doc_space_idntfr,a.acnt_stts_cd='active',a.role_cd='admin'
  FROM lgn_ssn s JOIN user_acnt a USING(acnt_idntfr)
  LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND
  (m.doc_space_idntfr=s.active_space_idntfr OR (s.active_space_idntfr IS NULL AND m.default_yn))
- WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() FOR NO KEY UPDATE OF a FOR SHARE OF s").bind(cookie(h)?).fetch_optional(&mut *tx).await?.ok_or(Error(Code::UNAUTHORIZED))?;
- if !active || (admin&&!is_admin) || (h.contains_key("x-cibo-team") && header(h,"x-cibo-team")!=Some(space.unwrap_or(0).to_string().as_str())){return Err(denied())}
- Ok(Account{uid,space,tx})
+ WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() FOR NO KEY UPDATE OF a FOR SHARE OF s",
+    )
+    .bind(cookie(h)?)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error(Code::UNAUTHORIZED))?;
+    if !active
+        || (admin && !is_admin)
+        || (h.contains_key("x-cibo-team")
+            && header(h, "x-cibo-team") != Some(space.unwrap_or(0).to_string().as_str()))
+    {
+        return Err(denied());
+    }
+    Ok(Account { uid, space, tx })
 }
 async fn accounts(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>> {
     let mut a = member(&app, &h, true).await?;
     Ok(Json(
         sqlx::query_scalar(include_str!("accounts_admin.sql"))
-            .bind(env::var("CIBO_MASTER_SUBJECT").unwrap_or_else(|_| "admin".into()))
+            .bind(login::master())
             .fetch_all(&mut *a.tx)
             .await?,
     ))
@@ -33,7 +49,7 @@ async fn pending(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
 }
 async fn policy(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Result<Json<Value>> {
     let mut a = member(&app, &h, true).await?;
-    let space=a.space.ok_or_else(denied)?;
+    let space = a.space.ok_or_else(denied)?;
     let limit = v["limitMiB"]
         .as_i64()
         .filter(|n| (1..=64).contains(n))
@@ -187,7 +203,7 @@ async fn issue(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Re
     }
     let name = text(&v["name"], 64)?;
     let token = format!("cibo_mcp_{}", cloud_auth::nonce());
-    if let Some(space)=a.space{
+    if let Some(space) = a.space {
         sqlx::query("SELECT 1 FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2 FOR SHARE").bind(a.uid).bind(space).fetch_one(&mut *a.tx).await?;
     }
     sqlx::query(
@@ -249,8 +265,17 @@ pub fn routes() -> Router<App> {
         .route("/api/mcp-tokens/handoff", post(handoff))
 }
 
-pub(super) async fn catalog_user(app:&Server,h:&HeaderMap)->Result<Account>{
-    let a=member(app,h,false).await?;
-    if a.space.is_none() && !sqlx::query_scalar::<_,bool>("SELECT role_cd='admin' FROM user_acnt WHERE acnt_idntfr=$1").bind(a.uid).fetch_one(&mut *a.tx).await?{return Err(denied())}
+pub(super) async fn catalog_user(app: &Server, h: &HeaderMap) -> Result<Account> {
+    let mut a = member(app, h, false).await?;
+    if a.space.is_none()
+        && !sqlx::query_scalar::<_, bool>(
+            "SELECT role_cd='admin' FROM user_acnt WHERE acnt_idntfr=$1",
+        )
+        .bind(a.uid)
+        .fetch_one(&mut *a.tx)
+        .await?
+    {
+        return Err(denied());
+    }
     Ok(a)
 }
