@@ -192,11 +192,18 @@ pub(crate) async fn inspect(
     } else {
         json!(q)
     };
-    evaluate(app,a,folder,preview,v,None).await
+    evaluate(app, a, folder, preview, v, None).await
 }
 
-async fn evaluate(app:App,mut a:Actor,folder:Uuid,preview:bool,v:Value,decision:Option<(Uuid,bool)>)->Result<Response>{
-    static SLOTS: Semaphore=Semaphore::const_new(3);
+async fn evaluate(
+    app: App,
+    mut a: Actor,
+    folder: Uuid,
+    preview: bool,
+    v: Value,
+    decision: Option<(Uuid, bool)>,
+) -> Result<Response> {
+    static SLOTS: Semaphore = Semaphore::const_new(3);
     let conn = records::id(&v["connectionId"])?;
     let message = v["message"].as_str().unwrap_or("").trim();
     if preview && (message.is_empty() || message.encode_utf16().count() > 1000) {
@@ -269,28 +276,51 @@ async fn evaluate(app:App,mut a:Actor,folder:Uuid,preview:bool,v:Value,decision:
         push,
         &meta,
     );
-    if let Some((id,verify))=decision{
-        let (uuid,rev)=info.ok_or_else(denied)?;
-        if v["binding"]!=json!(binding)||v["dir"]!=dir||v["uuid"]!=uuid.to_string(){return Err(conflict())}
-        let changes=v["changes"].as_array().ok_or_else(conflict)?;
-        let previous=v["base"].as_i64().ok_or_else(conflict)?;
-        if verify{
-            if env::var_os("CIBO_FIXTURE").is_some(){return Ok(uncertain(id))}
-            let Some(found)=commit::verify(&login,dir,id,previous,changes).await? else{return Ok(uncertain(id))};
-            if found!=rev{return Ok(uncertain(id))}
-            let mut next=base;
-            for change in changes{
-                let file=records::id(&change["id"])?;
-                let path=change["path"].as_str().ok_or_else(conflict)?;
-                if change["from"].as_str().is_some_and(|from|from!=path&&remote.iter().any(|r|r.path==from)){return Err(conflict())}
-                next.retain(|b|b.id!=file);
-                let row=remote.iter().find(|r|r.path==path);
-                let digest=change["hash"].as_str().map(str::to_owned);
-                if change["action"]=="delete"{
-                    if row.is_some(){return Err(conflict())}
-                }else{
-                    let r=row.filter(|r|change["folder"]==r.folder).ok_or_else(conflict)?;
-                    next.push(Base{path:path.into(),id:file,folder:r.folder,hash:digest.clone(),etag:r.etag.clone()});
+    if let Some((id, verify)) = decision {
+        let (uuid, rev) = info.ok_or_else(denied)?;
+        if v["binding"] != json!(binding) || v["dir"] != dir || v["uuid"] != uuid.to_string() {
+            return Err(conflict());
+        }
+        let changes = v["changes"].as_array().ok_or_else(conflict)?;
+        let previous = v["base"].as_i64().ok_or_else(conflict)?;
+        if verify {
+            if env::var_os("CIBO_FIXTURE").is_some() {
+                return Ok(uncertain(id));
+            }
+            let Some(found) = commit::verify(&login, dir, id, previous, changes).await? else {
+                return Ok(uncertain(id));
+            };
+            if found != rev {
+                return Ok(uncertain(id));
+            }
+            let mut next = base;
+            for change in changes {
+                let file = records::id(&change["id"])?;
+                let path = change["path"].as_str().ok_or_else(conflict)?;
+                if change["from"]
+                    .as_str()
+                    .is_some_and(|from| from != path && remote.iter().any(|r| r.path == from))
+                {
+                    return Err(conflict());
+                }
+                next.retain(|b| b.id != file);
+                let row = remote.iter().find(|r| r.path == path);
+                let digest = change["hash"].as_str().map(str::to_owned);
+                if change["action"] == "delete" {
+                    if row.is_some() {
+                        return Err(conflict());
+                    }
+                } else {
+                    let r = row
+                        .filter(|r| change["folder"] == r.folder)
+                        .ok_or_else(conflict)?;
+                    next.push(Base {
+                        path: path.into(),
+                        id: file,
+                        folder: r.folder,
+                        hash: digest.clone(),
+                        etag: r.etag.clone(),
+                    });
                 }
                 sqlx::query("UPDATE ai_event SET svn_revision=$2 WHERE file_id=$1 AND svn_revision IS NULL AND restored_at IS NULL AND after_state->>'sha256' IS NOT DISTINCT FROM $3 AND job_id IN (SELECT id FROM ai_job WHERE space_id=$4)")
                     .bind(file).bind(found).bind(digest).bind(a.space).execute(&mut *a.tx).await?;
@@ -298,44 +328,83 @@ async fn evaluate(app:App,mut a:Actor,folder:Uuid,preview:bool,v:Value,decision:
             sqlx::query("UPDATE svn_commit_review SET status='done',revision=$2,completed_at=now() WHERE id=$1").bind(id).bind(found).execute(&mut *a.tx).await?;
             sqlx::query("UPDATE svn_folder_policy SET sync_baseline=$2,repository_uuid=$3 WHERE folder_id=$1").bind(folder).bind(json!(next)).bind(uuid.to_string()).execute(&mut *a.tx).await?;
             a.tx.commit().await?;
-            return Ok(Json(json!({"status":"done","id":id,"revision":found,"applied":changes.len(),"skipped":0})).into_response())
+            return Ok(Json(json!({"status":"done","id":id,"revision":found,"applied":changes.len(),"skipped":0})).into_response());
         }
-        if previous!=rev{return Err(conflict())}
-        let selected=v["groups"].as_array().ok_or_else(bad)?;
-        let mut approved=Vec::new();
-        for group in selected{
-            let before:Vec<_>=changes.iter().filter(|c|&c["group"]==group).collect();
-            let now:Vec<_>=send.iter().filter(|c|&c["group"]==group).collect();
-            if before.is_empty()||before!=now||before.iter().any(|c|c["reason"].is_string()||(c["action"]=="delete"&&v["deleteConfirmed"]!=true)){return Err(conflict())}
-            for c in before{
-                if approved.contains(c){return Err(bad())}
+        if previous != rev {
+            return Err(conflict());
+        }
+        let selected = v["groups"].as_array().ok_or_else(bad)?;
+        let mut approved = Vec::new();
+        for group in selected {
+            let before: Vec<_> = changes.iter().filter(|c| &c["group"] == group).collect();
+            let now: Vec<_> = send.iter().filter(|c| &c["group"] == group).collect();
+            if before.is_empty()
+                || before != now
+                || before.iter().any(|c| {
+                    c["reason"].is_string()
+                        || (c["action"] == "delete" && v["deleteConfirmed"] != true)
+                })
+            {
+                return Err(conflict());
+            }
+            for c in before {
+                if approved.contains(c) {
+                    return Err(bad());
+                }
                 approved.push(c.clone());
             }
         }
-        if approved.is_empty(){return Err(conflict())}
-        let mut data=HashMap::new();
-        let mut total=0usize;
-        for c in &approved{
-            if c["put"]!=true{continue}
-            let file=records::id(&c["id"])?;
+        if approved.is_empty() {
+            return Err(conflict());
+        }
+        let mut data = HashMap::new();
+        let mut total = 0usize;
+        for c in &approved {
+            if c["put"] != true {
+                continue;
+            }
+            let file = records::id(&c["id"])?;
             let (storage,key,size):(i32,Uuid,i64)=sqlx::query_as("SELECT storage_id,s3_objt_key,file_sz FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND cn_ver_no=$3 AND del_grp_idntfr IS NULL FOR SHARE")
                 .bind(file).bind(a.space).bind(c["revision"].as_i64().ok_or_else(conflict)? as i32).fetch_one(&mut *a.tx).await?;
-            if !(0..=16777216).contains(&size)||total+size as usize>33554432{return Err(Error(Code::PAYLOAD_TOO_LARGE))}
-            let target=storage::resolve(&app,storage).await?;
-            let url=target.bucket.get_object(Some(&target.credentials),&key.to_string()).sign(Duration::from_secs(60));
-            let content=bytes(app.http.get(url).send().await?.error_for_status()?,size as usize).await?;
-            if content.len()!=size as usize||c["hash"]!=format!("{:x}",Sha256::digest(&content)){return Err(conflict())}
-            total+=content.len();
-            data.insert(file,content);
+            if !(0..=16777216).contains(&size) || total + size as usize > 33554432 {
+                return Err(Error(Code::PAYLOAD_TOO_LARGE));
+            }
+            let target = storage::resolve(&app, storage).await?;
+            let url = target
+                .bucket
+                .get_object(Some(&target.credentials), &key.to_string())
+                .sign(Duration::from_secs(60));
+            let content = bytes(
+                app.http.get(url).send().await?.error_for_status()?,
+                size as usize,
+            )
+            .await?;
+            if content.len() != size as usize
+                || c["hash"] != format!("{:x}", Sha256::digest(&content))
+            {
+                return Err(conflict());
+            }
+            total += content.len();
+            data.insert(file, content);
         }
         let n=sqlx::query("UPDATE svn_commit_review SET status='running',approved_at=now(),changes=$2 WHERE id=$1 AND status='pending' AND expires_at>clock_timestamp()")
             .bind(id).bind(json!(approved)).execute(&mut *a.tx).await?.rows_affected();
-        if n!=1{return Err(conflict())}
-        a.tx.commit().await?;
-        if commit::submit(&login,dir,id,rev,message,&approved,&data).await.is_err(){
-            sqlx::query("UPDATE svn_commit_review SET status='uncertain' WHERE id=$1 AND status='running'").bind(id).execute(&app.pool).await?;
+        if n != 1 {
+            return Err(conflict());
         }
-        return Ok(uncertain(id))
+        a.tx.commit().await?;
+        if commit::submit(&login, dir, id, rev, message, &approved, &data)
+            .await
+            .is_err()
+        {
+            sqlx::query(
+                "UPDATE svn_commit_review SET status='uncertain' WHERE id=$1 AND status='running'",
+            )
+            .bind(id)
+            .execute(&app.pool)
+            .await?;
+        }
+        return Ok(uncertain(id));
     }
     if preview {
         let (uuid, rev) = info.ok_or_else(denied)?;
@@ -438,43 +507,71 @@ async fn evaluate(app:App,mut a:Actor,folder:Uuid,preview:bool,v:Value,decision:
 #[path = "commit.rs"]
 mod commit;
 
-fn uncertain(id:Uuid)->Response{
-    (Code::ACCEPTED,Json(json!({"status":"uncertain","id":id}))).into_response()
+fn uncertain(id: Uuid) -> Response {
+    (Code::ACCEPTED, Json(json!({"status":"uncertain","id":id}))).into_response()
 }
 pub(crate) async fn decide(
-    State(app):State<App>,h:HeaderMap,Path((folder,id,action)):Path<(Uuid,Uuid,String)>,body:axum::body::Bytes
-)->Result<Response>{
-    let mut a=actor(&app,&h,false).await?;
-    if action=="reject"{
+    State(app): State<App>,
+    h: HeaderMap,
+    Path((folder, id, action)): Path<(Uuid, Uuid, String)>,
+    body: axum::body::Bytes,
+) -> Result<Response> {
+    let mut a = actor(&app, &h, false).await?;
+    if action == "reject" {
         let changed=sqlx::query("UPDATE svn_commit_review SET status='rejected' WHERE id=$1 AND folder_id=$2 AND actor=$3 AND space_id=$4 AND status='pending'")
             .bind(id).bind(folder).bind(a.uid).bind(a.space).execute(&mut *a.tx).await?;
-        if changed.rows_affected()!=1{return Err(conflict())}
+        if changed.rows_affected() != 1 {
+            return Err(conflict());
+        }
         a.tx.commit().await?;
-        return Ok(Code::NO_CONTENT.into_response())
+        return Ok(Code::NO_CONTENT.into_response());
     }
-    let verify=action=="verify";
-    if !verify&&action!="approve"{return Err(conflict())}
-    let request:Value=if verify{Value::Null}else{serde_json::from_slice(&body).map_err(|_|bad())?};
-    let result=review(&app,a,folder,id,&request,verify).await?;
-    if !verify&&result.status()==Code::ACCEPTED&&env::var_os("CIBO_FIXTURE").is_none(){
-        let fresh=actor(&app,&h,false).await?;
-        return review(&app,fresh,folder,id,&Value::Null,true).await
+    let verify = action == "verify";
+    if !verify && action != "approve" {
+        return Err(conflict());
+    }
+    let request: Value = if verify {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body).map_err(|_| bad())?
+    };
+    let result = review(&app, a, folder, id, &request, verify).await?;
+    if !verify && result.status() == Code::ACCEPTED && env::var_os("CIBO_FIXTURE").is_none() {
+        let fresh = actor(&app, &h, false).await?;
+        return review(&app, fresh, folder, id, &Value::Null, true).await;
     }
     Ok(result)
 }
 
-async fn review(app:&App,mut a:Actor,folder:Uuid,id:Uuid,request:&Value,verify:bool)->Result<Response>{
-    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE").bind(a.space).fetch_one(&mut *a.tx).await?;
+async fn review(
+    app: &App,
+    mut a: Actor,
+    folder: Uuid,
+    id: Uuid,
+    request: &Value,
+    verify: bool,
+) -> Result<Response> {
+    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
+        .bind(a.space)
+        .fetch_one(&mut *a.tx)
+        .await?;
     let mut v:Value=sqlx::query_scalar("SELECT jsonb_build_object('connectionId',connection_id,'binding',binding_id,'dir',directory,'uuid',repository_uuid,'base',base_revision,'message',message,'changes',changes,'status',status,'valid',expires_at>now()) FROM svn_commit_review WHERE id=$1 AND folder_id=$2 AND actor=$3 AND space_id=$4 FOR UPDATE")
         .bind(id).bind(folder).bind(a.uid).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(conflict)?;
-    if verify{
-        if !matches!(v["status"].as_str(),Some("running"|"uncertain")){return Err(conflict())}
-    }else{
-        if v["status"]!="pending"||v["valid"]!=true||request["confirmed"]!=true{return Err(conflict())}
-        let groups:Vec<Uuid>=serde_json::from_value(request["groups"].clone()).map_err(|_|bad())?;
-        if groups.is_empty()||groups.len()>2000{return Err(bad())}
-        v["groups"]=json!(groups);
-        v["deleteConfirmed"]=json!(request["deleteConfirmed"]==true);
+    if verify {
+        if !matches!(v["status"].as_str(), Some("running" | "uncertain")) {
+            return Err(conflict());
+        }
+    } else {
+        if v["status"] != "pending" || v["valid"] != true || request["confirmed"] != true {
+            return Err(conflict());
+        }
+        let groups: Vec<Uuid> =
+            serde_json::from_value(request["groups"].clone()).map_err(|_| bad())?;
+        if groups.is_empty() || groups.len() > 2000 {
+            return Err(bad());
+        }
+        v["groups"] = json!(groups);
+        v["deleteConfirmed"] = json!(request["deleteConfirmed"] == true);
     }
-    evaluate(app.clone(),a,folder,true,v,Some((id,verify))).await
+    evaluate(app.clone(), a, folder, true, v, Some((id, verify))).await
 }

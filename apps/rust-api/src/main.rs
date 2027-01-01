@@ -48,6 +48,7 @@ mod metadata;
 mod models;
 mod mybox;
 mod oauth;
+mod reviewer;
 mod operations;
 mod purge;
 mod rag;
@@ -65,6 +66,7 @@ const ORIGIN: &str = "http://127.0.0.1:3000";
 type Tx = Transaction<'static, Postgres>;
 type App = Arc<Server>;
 struct Server {
+    demo: reviewer::Store,
     drafts: draft::Store,
     proposals: svn::Store,
     pool: PgPool,
@@ -246,7 +248,7 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
     // Reject missing web sessions before parsing bodies or query parameters.
     // The handler still validates expiry, user status and resource permissions.
     let path = req.uri().path();
-    let public = matches!(
+    let public = path == "/api/oauth/reviewer" || path.starts_with("/api/oauth/reviewer/") || path.starts_with("/api/reviewer/atlas/") || matches!(
         path,
         "/api/config"
             | "/api/login"
@@ -374,6 +376,7 @@ async fn main() {
         (bucket, credentials)
     };
     let app = Arc::new(Server {
+        demo: Default::default(),
         drafts: Default::default(),
         proposals: Default::default(),
         pool,
@@ -498,6 +501,7 @@ async fn main() {
             .merge(draft::routes())
             .merge(library::routes())
             .merge(mailbox::routes())
+            .merge(reviewer::routes())
             .merge(svn::routes())
             .route("/api/gitlab/read", post(gitlab::web))
             .route("/api/search/passages", post(rag::web))

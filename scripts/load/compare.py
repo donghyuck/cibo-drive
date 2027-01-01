@@ -49,6 +49,7 @@ def service(kind, ctx):
            '-e','CIBO_TOPIC_URL=http://127.0.0.1:'+str(ctx['models'])+'/v1/chat/completions'] if ctx.get('models') else []),
         *(['-e','CIBO_GITLAB_ORIGINS=https://gitlab.example.invalid','-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('gitlab') else []),
         *(['-e','CIBO_SVN_ORIGINS=https://svn.example.invalid','-e','CIBO_SVN_COMMIT_ORIGINS=https://svn.example.invalid','-e','CIBO_DAV_TEST_PORT='+str(ctx['cloud']),'-e','CIBO_DRIVE_TEST_PORT='+str(ctx['cloud']),'-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('cloud') else []),
+        *(['-e','CIBO_ATLAS_VERIFIER='+ctx['reviewer']] if ctx.get('reviewer') else []),
         '-e','CIBO_TEXT_INDEXER='+('on' if ctx.get('indexer') and kind=='rust' else 'off'),
         '-e','CIBO_TEST_ASSERTION='+ctx['assertion'],'-v',str(ROOT)+':/app:ro','-w','/app',IMAGE,*cmd)
     try:

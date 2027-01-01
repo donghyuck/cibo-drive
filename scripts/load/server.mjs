@@ -1,4 +1,5 @@
 // Disposable GitHub runner only. No public listener or production credentials.
+import {reviewer} from '../../apps/api/dist/reviewer.js';
 import { oauthDiscovery } from '../../apps/api/dist/mcp-oauth.js';
 import {embeddingProvider} from '../../apps/api/dist/embeddings.js';
 import express from 'express';
@@ -41,6 +42,7 @@ const gitlab=glPort||mailSource||capture ? {
   }
 }:{};
 const embeddings=port?embeddingProvider({CIBO_EMBED_URL:'http://127.0.0.1:'+port+'/v1/embeddings',CIBO_EMBED_MODEL:'fixture',CIBO_EMBED_DIMENSIONS:'3'}):undefined;
+if(process.env.CIBO_ATLAS_VERIFIER) app.use('/api',reviewer(origin,async()=>{throw Error('No outbound mail in fixtures')}));
 app.use('/api',driveRouter({db,...gitlab,embeddings,s3,bucket:process.env.S3_BUCKET,origin,clientId:'test',masterSubject:'admin',
   verify:async subject=>{
     if(serve){

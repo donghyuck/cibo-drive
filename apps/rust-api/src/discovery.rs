@@ -92,6 +92,11 @@ pub async fn mcp(
     Json(r): Json<Value>,
 ) -> Result<Response> {
     let knowledge = path.as_str() == "/api/knowledge-mcp";
+    if !knowledge {
+        if let Some(key)=header(&h,"authorization").and_then(|s|s.strip_prefix("Bearer ")).filter(|s|s.starts_with("demo_")){
+            return reviewer::mcp(&app, key, r).await;
+        }
+    }
     let mut a = resource_actor(&app, &h, true, knowledge).await?;
     let id = &r["id"];
     let error = |code: i32, message: &str| {
