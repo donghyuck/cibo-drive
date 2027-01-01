@@ -21,8 +21,9 @@ services:
     image: ${WEB_IMAGE:?Set WEB_IMAGE}
     environment:
       SITE_ADDRESS: ${SITE_DOMAIN:?Set SITE_DOMAIN}
-      GOMEMLIMIT: 42MiB
-    mem_limit: 64m
+      GOMEMLIMIT: ${CIBO_WEB_GO_MIB:-42}MiB
+    mem_limit: ${CIBO_WEB_MEMORY_MIB:-64}m
+    cpus: ${CIBO_WEB_CPUS:-0}
     ports:
       - "80:80"
       - "443:443"
@@ -35,11 +36,12 @@ services:
   api: &api
     <<: *runtime
     image: ${API_IMAGE:?Set API_IMAGE}
-    mem_limit: 232m
+    mem_limit: ${CIBO_API_MEMORY_MIB:-232}m
+    cpus: ${CIBO_API_CPUS:-0}
     environment:
       <<: *object-storage
       NODE_ENV: production
-      NODE_OPTIONS: --max-old-space-size=112
+      NODE_OPTIONS: --max-old-space-size=${CIBO_API_HEAP_MIB:-112}
       CIBO_GOOGLE_SVN_COMMIT_TARGET: ${CIBO_GOOGLE_SVN_COMMIT_TARGET:-}
       # Clear legacy image defaults. AI locations now come from folder policies.
       CIBO_AI_TRIAL_ROOT: ""
@@ -87,13 +89,14 @@ services:
     image: ${API_IMAGE:?Set API_IMAGE}
     command: ["node","apps/api/dist/extraction-worker.js"]
     init: true
-    mem_limit: 256m
-    cpu_shares: 256
+    mem_limit: ${CIBO_EXTRACTION_MEMORY_MIB:-256}m
+    cpus: ${CIBO_EXTRACTION_CPUS:-0}
+    cpu_shares: ${CIBO_EXTRACTION_CPU_SHARES:-256}
     stop_grace_period: 70s
     environment:
       <<: *object-storage
       NODE_ENV: production
-      NODE_OPTIONS: --max-old-space-size=64
+      NODE_OPTIONS: --max-old-space-size=${CIBO_EXTRACTION_HEAP_MIB:-64}
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
       CIBO_NL_ISBN_KEY: ${CIBO_NL_ISBN_KEY:-}
       CIBO_TOPIC_MODEL: ${CIBO_TOPIC_MODEL:-}
@@ -108,9 +111,10 @@ services:
     <<: *runtime
     image: chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
     command: ["mini","-dir=/data"]
-    mem_limit: 352m
+    mem_limit: ${CIBO_OBJECTS_MEMORY_MIB:-352}m
+    cpus: ${CIBO_OBJECTS_CPUS:-0}
     environment:
-      GOMEMLIMIT: 240MiB
+      GOMEMLIMIT: ${CIBO_OBJECTS_GO_MIB:-240}MiB
       AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Set S3_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY}
       S3_BUCKET: ${S3_BUCKET:?Set S3_BUCKET}

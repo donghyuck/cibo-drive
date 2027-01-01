@@ -11,8 +11,8 @@ services:
     image: ${BACKUP_IMAGE:?Set BACKUP_IMAGE}
     restart: unless-stopped
     user: "1000:1000"
-    mem_limit: 180m
-    cpus: 0.50
+    mem_limit: ${CIBO_BACKUP_MEMORY_MIB:-180}m
+    cpus: ${CIBO_BACKUP_CPUS:-0.50}
     environment:
       CIBO_BACKUP_BUCKET: ${CIBO_BACKUP_BUCKET:-}
       CIBO_BACKUP_NAMESPACE: ${CIBO_BACKUP_NAMESPACE:-}
@@ -21,7 +21,7 @@ services:
       CIBO_STORAGE_MASTER_KEY: ${CIBO_STORAGE_MASTER_KEY:-}
       CIBO_BACKUP_COVERAGE_DIR: /settings/status/coverage
       CIBO_BACKUP_DISK_CHECK: "true"
-      NODE_OPTIONS: --max-old-space-size=72
+      NODE_OPTIONS: --max-old-space-size=${CIBO_BACKUP_HEAP_MIB:-72}
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
       S3_ENDPOINT: ${S3_ENDPOINT:?Set S3_ENDPOINT}
       S3_REGION: ${S3_REGION:-ap-seoul-1}

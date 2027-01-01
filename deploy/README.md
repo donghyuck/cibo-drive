@@ -1,6 +1,8 @@
-# OCI 1코어·1GB 서버에 Cibo Drive 설치
+# Cibo Drive 서버 설치와 운영
 
-기존 PostgreSQL 서버에 전용 DB를 만들고, 유휴 Linux VM에서 Caddy, Cibo API, 문서 추출 워커와 필요한 경우 SeaweedFS를 실행한다. 브라우저는 HTTPS 한 주소를 사용한다. Caddy가 미리 빌드한 웹 파일을 제공하고 `/api/*`를 내부 API로 전달한다. API는 기존 DB에 메타데이터를, SeaweedFS의 비공개 버킷에 파일 원본을 저장한다.
+Docker Compose로 Linux 서버에 웹(Caddy), API, 문서 추출 워커를 설치한다. 파일 정보와 권한은 전용 PostgreSQL DB에 보관한다. 파일 원본은 외부 S3 호환 버킷 또는 내장 SeaweedFS에 보관한다. 웹과 API는 같은 HTTPS 도메인을 사용한다.
+
+처음 설치할 때는 [서버와 도메인 준비](#1-서버와-도메인-준비)부터 4단계까지 진행한다. 외부 버킷을 사용한다면 4단계에서 [외부 S3 실행 명령](#https-시험-배포에서-oci-사용)을 사용한다.
 
 로컬에서 앱을 실행하고 유휴 서버에는 원본만 보관하려면 [SeaweedFS 단독 배포](storage/README.md)를 사용한다.
 
@@ -35,7 +37,7 @@ docker compose -f compose.yml -f compose.tls.yml up -d --wait web api extraction
 
 ## 기존 DB를 사용해 로컬에서 먼저 운영하기
 
-PostgreSQL은 기존 `dev-postgres-vm`의 Cibo 전용 DB를 사용한다. 로컬 PC에서는 웹·API를 실행하고 SeaweedFS만 Docker로 띄울 수 있다. 저장소 루트의 `.env`를 준비하고, `DATABASE_URL`에는 VPN 등으로 접근할 수 있는 DB의 실제 사설 DNS 이름과 전용 계정을 입력한다. OCI 콘솔의 VM 표시 이름은 DNS 이름과 다를 수 있다. 최초 DB·역할 생성과 TLS 설정은 아래 2절을 따른다.
+PostgreSQL은 기존 서버의 Cibo 전용 DB를 사용한다. 로컬 PC에서는 웹·API를 실행하고 SeaweedFS만 Docker로 띄울 수 있다. 저장소 루트의 `.env`를 준비하고, `DATABASE_URL`에는 VPN 등으로 접근할 수 있는 DB의 실제 사설 DNS 이름과 전용 계정을 입력한다. OCI 콘솔의 VM 표시 이름은 DNS 이름과 다를 수 있다. 최초 DB·역할 생성과 TLS 설정은 아래 2절을 따른다.
 
 ```sh
 # 저장소 루트에서 실행. 기존 .env가 있으면 유지한다.
@@ -53,10 +55,53 @@ npm run dev
 
 ## 1. 서버와 도메인 준비
 
-- 유휴 서버에서 `uname -m`, `free -h`, `df -h`, `swapon --show`, `docker compose version`을 확인한다. Docker Engine과 Compose 플러그인이 필요하다. 컨테이너 상한은 웹 64 MiB, API 232 MiB, 추출 워커 256 MiB다. 외부 S3를 사용하는 경우 합계는 552 MiB이며 180 MiB 한도의 백업 서비스까지 포함하면 732 MiB다. SeaweedFS를 같은 서버에 두면 352 MiB가 추가되므로, 1GB 서버에서 원격 백업 작업까지 운영하는 구성은 외부 S3를 사용한다. 추출 워커는 CPU를 공유하며 API와 웹이 동시에 실행될 때 더 낮은 우선순위를 사용한다.
+- 유휴 서버에서 `uname -m`, `free -h`, `df -h`, `swapon --show`, `docker compose version`을 확인한다. Docker Engine과 Compose 플러그인이 필요하다. [서버 자원 설정](#서버-자원-설정)을 참고해 서비스별 상한을 정한다.
 - 도메인의 A 레코드를 유휴 서버의 공인 IP에 연결한다. AAAA 레코드가 있으면 IPv6도 올바르게 연결한다. OCI 보안 규칙과 OS 방화벽에서 TCP 80·443을 허용하고, SSH는 관리자의 접속 경로로 제한한다. Caddy가 인증서 발급·갱신을 담당하므로 서버에서 외부 HTTPS로 접속할 수 있어야 한다.
-- 파일을 저장할 볼륨을 마운트하고 재부팅 후에도 같은 경로가 되도록 설정한다. 예를 들어 `/srv/cibo-volume`이 마운트 지점이라면 `mountpoint /srv/cibo-volume && sudo install -d -m 700 /srv/cibo-volume/objects`로 데이터 디렉터리를 만든다. `.env`의 `OBJECT_DATA_DIR`에 이 절대경로를 입력한다. OS 디스크의 빈 디렉터리로 잘못 기동하지 않도록 마운트 후 Docker를 시작한다.
+- 내장 SeaweedFS를 사용한다면 파일을 저장할 볼륨을 마운트하고 재부팅 후에도 같은 경로가 되도록 설정한다. 예를 들어 `/srv/cibo-volume`이 마운트 지점이라면 `mountpoint /srv/cibo-volume && sudo install -d -m 700 /srv/cibo-volume/objects`로 데이터 디렉터리를 만든다. `.env`의 `OBJECT_DATA_DIR`에 이 절대경로를 입력한다. OS 디스크의 빈 디렉터리로 잘못 기동하지 않도록 마운트 후 Docker를 시작한다.
 - Google 웹 OAuth 클라이언트의 승인된 JavaScript 원본에 실제 주소(예: `https://drive.example.org`)를 등록한다. 클라이언트 ID와 마스터 관리자의 검증된 Google `sub`를 준비한다.
+
+## 로그인과 개인 저장소 인증
+
+`drive.example.org`를 본인의 도메인으로 바꾼다. 서버의 `.env`에는 `SITE_DOMAIN=drive.example.org`를 넣는다. Compose가 API의 `CIBO_WEB_ORIGIN`을 `https://drive.example.org`로 설정한다. 도메인을 바꾸면 아래 등록 주소와 MCP 클라이언트의 주소도 함께 변경한다.
+
+### Google 로그인과 최초 관리자
+
+1. [Google Cloud에서 웹 클라이언트](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)를 만들고 승인된 JavaScript 원본에 `https://drive.example.org`를 등록한다. 클라이언트 ID를 `GOOGLE_CLIENT_ID`에 넣는다.
+2. 최초 관리자 계정의 Google `sub`를 모르면 같은 클라이언트에 개발용 원본 `http://127.0.0.1:3000`도 등록한다. [로컬 실행](../README.md#로컬에서-실행하기) 환경에서만 `CIBO_MASTER_GOOGLE_SUB`를 비워 두고 관리자 본인이 로그인한다. 기본 개발 DB를 쓴다면 저장소 루트에서 이메일을 바꾸고 다음을 실행한다.
+
+```sh
+docker compose exec -T db psql -U cibo -d cibo -c \
+  "SELECT oidc_subject FROM user_acnt WHERE oidc_issuer = 'https://accounts.google.com' AND user_eml_addr = 'admin@example.org';"
+```
+
+3. 본인이 방금 인증한 계정과 일치하는 한 건인지 확인한다. 조회한 `oidc_subject`를 **서버**의 `CIBO_MASTER_GOOGLE_SUB`에 넣는다. 이메일이나 OAuth 클라이언트 ID를 넣지 않는다. 배포용 Compose는 이 값이 있어야 시작된다. 개발용 원본이 더 필요 없으면 등록을 해제한다.
+4. 설치 후 그 계정으로 다시 로그인해 관리자 메뉴를 확인한다. 팀 가입과 드라이브별 권한은 별도로 설정한다.
+
+### 개인 저장소 연결 선택하기
+
+개인 저장소를 쓰려면 `openssl rand -hex 32`로 키를 한 번 생성해 `CIBO_STORAGE_MASTER_KEY`에 저장한다. 키가 바뀌면 기존 연결 정보를 복호화할 수 없다. 서버 재설치나 복구에도 같은 키를 사용한다. 키와 클라이언트 비밀 값은 권한을 `600`으로 제한한 `.env`에 두고 별도 보안 저장소에 백업한다. Git에 올리지 않는다.
+
+- **Google Drive**를 쓰면 Drive API를 사용 설정하고 [OAuth 동의 화면과 웹 클라이언트](https://developers.google.com/identity/protocols/oauth2/web-server)를 준비한다. 테스트 상태에서는 사용할 Google 계정을 테스트 사용자로 추가한다. 승인된 리디렉션 URI는 `https://drive.example.org/api/personal-drives/callback/google`이다. 클라이언트 ID와 비밀 값을 `CIBO_GOOGLE_DRIVE_CLIENT_ID`, `CIBO_GOOGLE_DRIVE_CLIENT_SECRET`에 넣는다. 사용 기능에 따라 `drive.readonly`, `drive.file`, `drive` 범위를 확인하고 외부 공개 전 필요한 검증을 마친다.
+- **OneDrive**는 개인 Microsoft 계정용이다. [Microsoft Entra 앱 등록](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app)에서 개인 계정을 지원하도록 설정하고 [웹 리디렉션 URI](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url)를 `https://drive.example.org/api/personal-drives/callback`으로 지정한다. Microsoft Graph 위임 권한 `Files.ReadWrite`와 `offline_access`를 확인한다. 애플리케이션 ID와 클라이언트 암호의 **값**을 `CIBO_ONEDRIVE_CLIENT_ID`, `CIBO_ONEDRIVE_CLIENT_SECRET`에 넣고 만료 전에 갱신한다.
+- 사용하지 않는 제공자의 ID와 비밀 값은 비워 둔다. 설정한 제공자는 웹의 **플러그인 → 내 연결**에서 사용자가 직접 동의하고 허용 폴더를 고른다. 콜백 오류가 나면 프로토콜·호스트명·경로·끝 슬래시까지 등록값과 대조한다.
+
+## 서버 자원 설정
+
+배포 디렉터리의 `.env`에서 변경할 항목만 지정한다. 기존 `.env`에 해당 항목이 없으면 아래 기본값을 사용한다. 메모리는 MiB 단위의 양의 정수만 입력한다. `512m` 대신 `512`로 쓴다.
+
+| 서비스 | 컨테이너 상한 | 런타임 설정 | CPU 상한 |
+| --- | --- | --- | --- |
+| 웹 | `CIBO_WEB_MEMORY_MIB=64` | `CIBO_WEB_GO_MIB=42` | `CIBO_WEB_CPUS=0` |
+| API 한 개 | `CIBO_API_MEMORY_MIB=232` | `CIBO_API_HEAP_MIB=112` | `CIBO_API_CPUS=0` |
+| 문서 추출 | `CIBO_EXTRACTION_MEMORY_MIB=256` | `CIBO_EXTRACTION_HEAP_MIB=64` | `CIBO_EXTRACTION_CPUS=0` |
+| 내장·단독 SeaweedFS | `CIBO_OBJECTS_MEMORY_MIB=352` | `CIBO_OBJECTS_GO_MIB=240` | `CIBO_OBJECTS_CPUS=0` |
+| 선택 백업 서비스 | `CIBO_BACKUP_MEMORY_MIB=180` | `CIBO_BACKUP_HEAP_MIB=72` | `CIBO_BACKUP_CPUS=0.50` |
+
+- **메모리**는 외부 DB·외부 S3 기준으로 웹·API·추출 상한 합계가 552 MiB다. 외부 S3에 백업 서비스를 더하면 732 MiB다. 외부 S3 대신 내장 저장소를 사용하면 백업 없이도 904 MiB다. 실제 사용량은 부하에 따라 달라진다. 1 GiB 서버에서는 외부 저장소를 권장한다. OS·Docker와 API 교체 중의 추가 컨테이너도 고려한다.
+- **런타임**에서 `HEAP_MIB`는 Node.js의 V8 올드 스페이스 상한, `GO_MIB`는 Go의 `GOMEMLIMIT` 목표다. 파일 버퍼, 네이티브 메모리, 추출용 Python 프로세스 여유를 두고 컨테이너 상한보다 낮게 정한다.
+- **CPU**는 `0`이면 별도 할당량 제한이 없고 `0.5`면 논리 CPU 절반까지 사용한다. `CIBO_EXTRACTION_CPU_SHARES=256`은 CPU 경합 시 추출 워커의 상대 가중치다.
+- **적용**은 [설정 예시](../README.md#서버-사양에-맞게-조정하기)를 참고한다. 최초 설치 시 아래 4단계에서 자동 적용된다. 기존 설치는 현재 이미지 태그와 추가 Compose 파일을 유지하고 `docker compose -f compose.yml config --quiet`로 검사한 뒤 변경 서비스만 재생성한다. 예를 들어 추출 워커만 바꿨다면 작업 종료 후 `docker compose -f compose.yml up -d --no-deps --wait extraction`을 실행한다. `restart`만으로는 변경되지 않는다. `docker stats --no-stream`으로 적용 결과를 확인한다.
+- **API 교체**에는 같은 버전의 `api-release.py`와 Compose 파일을 함께 사용한다. `api`와 `api-green`에 같은 설정이 적용된다. 기존에 두 슬롯을 사용하는 서버에서는 활성 슬롯을 확인하고 [교체 절차](#api-무중단-교체와-직전-이미지-복구)를 따른다. 새 설정으로 두 슬롯을 동시에 기동하지 않는다.
 
 ## 2. 기존 PostgreSQL 서버 준비
 
@@ -81,6 +126,9 @@ hostssl  cibo  cibo  10.0.1.25/32  scram-sha-256
 ```yaml
 services:
   api:
+    volumes:
+      - ./db-ca.pem:/etc/cibo/db-ca.pem:ro
+  api-green:
     volumes:
       - ./db-ca.pem:/etc/cibo/db-ca.pem:ro
   extraction:
@@ -112,7 +160,7 @@ scp "cibo-$release.tar.gz" deploy/compose.yml deploy/.env.example ubuntu@APP_HOS
 cd ~/cibo
 release=abc1234  # 전송한 이미지의 실제 커밋 태그
 gzip -dc "cibo-$release.tar.gz" | docker load
-install -m 600 .env.example .env
+test -e .env || install -m 600 .env.example .env
 ```
 
 `.env`에 다음 값을 입력한다.
@@ -122,11 +170,16 @@ install -m 600 .env.example .env
 | SITE_DOMAIN | 프로토콜·경로를 제외한 도메인 |
 | API_IMAGE / WEB_IMAGE | 빌드한 태그 두 개. 예: `cibo-api:abc1234`, `cibo-web:abc1234` |
 | DATABASE_URL | 기존 서버의 전용 DB 접속 문자열 |
-| CIBO_GOOGLE_DRIVE_CLIENT_ID / CIBO_GOOGLE_DRIVE_CLIENT_SECRET | [개인 Google Drive 읽기 전용 연결](../docs/google-drive-phase1.md)용 OAuth 웹 클라이언트. 미설정 시 비활성 |
+| CIBO_GOOGLE_DRIVE_CLIENT_ID / CIBO_GOOGLE_DRIVE_CLIENT_SECRET | 개인 Google Drive용 웹 클라이언트 (선택) |
+| CIBO_ONEDRIVE_CLIENT_ID / CIBO_ONEDRIVE_CLIENT_SECRET | 개인 OneDrive용 웹 클라이언트 (선택) |
+| CIBO_STORAGE_MASTER_KEY | 연결 정보 암호화용 64자리 16진수 키 |
+| S3_ENDPOINT / S3_REGION | 외부 버킷의 엔드포인트와 리전. 내장 저장소는 공란 |
 | GOOGLE_CLIENT_ID / CIBO_MASTER_GOOGLE_SUB | Google 웹 클라이언트 ID와 최초 관리자 식별자 |
 | S3_BUCKET | 소문자 버킷 이름. 최초 실행 때 SeaweedFS가 생성 |
-| S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY | 이 배포만 사용하는 자격증명. 각각 `openssl rand -hex 16`, `openssl rand -hex 32`로 생성 가능 |
-| OBJECT_DATA_DIR | 마운트 및 생성한 원본 데이터 디렉터리의 절대경로 |
+| S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY | 외부 버킷은 제공자가 발급한 키를 사용한다. 내장 저장소는 각각 `openssl rand -hex 16`, `openssl rand -hex 32`로 생성 가능 |
+| OBJECT_DATA_DIR | 내장 저장소에 사용할 데이터 디렉터리의 절대경로 |
+
+아래는 내장 저장소용이다. 외부 버킷은 [웹·API·추출 워커만 시작한다](#https-시험-배포에서-oci-사용).
 
 ```sh
 docker compose -f compose.yml config --quiet
@@ -157,7 +210,7 @@ docker compose -f compose.yml exec -T api node apps/api/dist/check-infra.js
 
 ### 문단 임베딩 운영
 
-1GB VM은 원격 모델 서버를 호출합니다. 배포 환경의 `CIBO_EMBED_MODEL`, `CIBO_EMBED_URL`, `CIBO_EMBED_DIMENSIONS`, `CIBO_EMBED_API_KEY`를 [색인 설정](../README.md#문단-임베딩과-자동-색인)에 맞춰 지정합니다. 배포 이미지에서는 `docker compose exec api node apps/api/dist/index-jobs.js failed`로 실패 목록을 확인하고 `docker compose exec api node apps/api/dist/index-jobs.js retry <파일 UUID>`로 재시도합니다.
+1GB VM은 원격 모델 서버를 호출합니다. 배포 환경의 `CIBO_EMBED_MODEL`, `CIBO_EMBED_URL`, `CIBO_EMBED_DIMENSIONS`, `CIBO_EMBED_API_KEY`를 [색인 설정](../docs/reference.md#문단-임베딩과-자동-색인)에 맞춰 지정합니다. 배포 이미지에서는 `docker compose exec api node apps/api/dist/index-jobs.js failed`로 실패 목록을 확인하고 `docker compose exec api node apps/api/dist/index-jobs.js retry <파일 UUID>`로 재시도합니다.
 
 웹의 **색인 관리**에서는 문서 공간에 접근할 수 있는 활성 관리자가 본문 추출·분할·임베딩 상태, 완료된 문단 수와 마지막 실패 원인을 확인합니다. 실패한 파일에서 **재시도**를 선택하면 해당 단계만 대기열에 돌아갑니다. 부분 색인이 남아 있으면 완료한 문단 다음부터 진행합니다. **새로고침**으로 처리 결과를 확인합니다.
 
@@ -210,7 +263,7 @@ GRANT cibo_drive_scoped TO <서비스_DB_계정> WITH SET TRUE;
 ### 준비
 
 - 현재 운영 이미지와 배포할 출력물의 API 호환성을 확인한다. `/config`는 기존 Compose의 영구 볼륨이어야 한다. 기존 Caddyfile과 새 파일의 HTTPS 설정, API 주소 및 사용자 지정 규칙을 대조한다.
-- `free -m`의 available, Docker 통계와 여유 디스크를 확인한다. 웹 한도 64MiB와 GOMEMLIMIT 42MiB를 유지한다. 전환 중에는 현재·직전·후보 파일과 전송본이 함께 존재할 수 있다. 호스트에 빌드 도구나 두 번째 웹 서버는 필요 없다.
+- `free -m`의 available, Docker 통계와 여유 디스크를 확인한다. 웹과 Go 런타임 설정을 확인한다(기본 64 MiB·42 MiB). 전환 중에는 현재·직전·후보 파일과 전송본이 함께 존재할 수 있다. 호스트에 빌드 도구나 두 번째 웹 서버는 필요 없다.
 - 개발 PC에서 아래와 같이 웹 이미지에서 정적 출력물을 꺼낸다. 빈 디렉터리를 사용한다. 이미지 태그와 전송 파일의 SHA-256을 배포 기록에 남긴다.
 
 ```sh
@@ -283,7 +336,7 @@ python3 deploy/api-release.py --origin https://example.org --archive cibo-api.ta
 python3 deploy/api-release.py --origin https://example.org --rollback
 ```
 
-- 최초 Docker 호출 전과 이미지 반입 전후, 후보 실행 전에 가용량 328 MiB 이상을 요구한다. 후보 상한 232 MiB와 예비 96 MiB의 합이다. 가용량이 310 MiB라면 배포와 수동 복구 모두 보류한다. 정상 서비스는 계속 유지한다.
+- 최초 Docker 호출 전에는 가용 메모리가 328 MiB 이상이어야 한다. 두 API의 설정이 일치하는지 확인한 뒤 이미지 반입 전후와 후보 실행 전에 `max(328, API 상한 + 96)` MiB를 요구한다. 기본 상한 232 MiB이면 328 MiB, 512 MiB이면 608 MiB다. 가용량이 부족하면 배포와 수동 복구를 보류하고 기존 API를 유지한다.
 - Linux 메모리 대기 지표 full avg10이 5% 이상이면 가용량과 관계없이 중단한다. 이미지 반입 시 0.25초 간격으로, 후보 준비·전환·이전 API 종료 대기 중에는 단계별로 96 MiB를 확인한다. 반입 취소 후 Docker 데몬 내부 작업이 잠시 계속될 수 있다. 메모리 안정화 전 재시도하지 않는다.
 - 파일 해시와 태그 없는 단일 이미지의 구성 해시를 검증한다. Docker 저장 방식에 따라 같은 구성에 연결된 OCI 매니페스트 ID도 검증한다. 확인된 이미지 ID로 실행하고 Compose의 빌드·자동 다운로드를 금지한다. 전환 후 검사나 메모리 확인 실패 시 기존 경로를 먼저 복원하고 후보를 정지한다.
 - 웹 릴리스와 동일한 잠금을 사용한다. 현재 웹 컨테이너의 설정과 인증서 마운트를 검토한 뒤 최초에만 Caddyfile을 설치한다.

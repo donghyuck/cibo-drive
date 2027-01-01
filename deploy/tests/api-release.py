@@ -31,7 +31,7 @@ services:
     volumes: ["config:/config"]
   api: &api
     image: ${API_IMAGE}
-    mem_limit: 232m
+    mem_limit: 288m
     restart: unless-stopped
   api-green:
     <<: *api
@@ -142,6 +142,8 @@ try:
         watcher = pool.submit(monitor)
         try:
             change('new','old','Insufficient memory',memory=r.ADMISSION-1)
+            # The non-default slot needs 288 MiB plus the 96 MiB reserve.
+            change('new','old','Insufficient memory',memory=383)
             change('new','old','checksum mismatch',corrupt=True)
             change('new','old','image ID mismatch',corrupt='id')
             assert not r.container('api-green')
