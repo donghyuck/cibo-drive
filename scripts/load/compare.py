@@ -170,6 +170,10 @@ def contract(candidate):
             return {t['name']:t for t in client.rpc('tools/list',{})['tools']}
         reference, observed = catalog(node), catalog(rust)
         print('CATALOG',candidate,len(reference),len(observed),'missing',len(reference.keys()-observed.keys()),flush=True)
+        print('MISSING',candidate,sorted(reference.keys()-observed.keys()),flush=True)
+        assert not (observed.keys()-reference.keys())
+        for key in observed:
+            assert reference[key]==observed[key],key
         if candidate=='hybrid':
             assert reference==observed
         oauth_contract(node,rust)
@@ -196,13 +200,35 @@ def contract(candidate):
         for client in (node,rust):
             hits=client.search('web','uniquenotefixture')
             assert len(hits)==1 and hits[0]['note_match']['id']==note['id']
-        for name,args in [('list_document_types',{}),('list_folder',{'folderId':ctx['root'],'limit':1}),
+        subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],saved['id'],ctx['actor']['id']],check=True)
+        errors=[]
+        for path in ('personal-mail','personal-drives','personal-drives/auth-notices','gitlab','document-types','storage-roots',
+                     'upload-policy','files/'+saved['id']+'/versions','files/'+saved['id']+'/text'):
+            try:
+                expected=json.loads(node.call(path))
+                actual=json.loads(rust.call(path))
+                assert expected==actual,(expected,actual)
+                rust.call(path,Cookie='',status=401)
+                print('WEB MATCH',candidate,path.split('/')[-1],flush=True)
+            except Exception as ex:
+                print('WEB MISMATCH',path,str(ex)[:500],flush=True)
+                errors.append(path)
+        file={'fileId':saved['id']}
+        for name,args in [('connection_status',{}),('list_mail_accounts',{}),('list_gitlab_projects',{}),
+                          ('list_google_svn_bindings',{}),('list_file_versions',file),('get_workspace_permissions',{}),
+                          ('get_workspace_permissions',{'itemId':saved['id']}),('get_file_metadata',file),('read_file_text',file),
+                          ('read_file_text',{**file,'limit':1,'offset':1}),('list_document_types',{}),('list_folder',{'folderId':ctx['root'],'limit':1}),
                           ('list_folder',{}),('search_document_notes',{'query':'uniquenotefixture'})]:
             def invoke(client):
                 return client.rpc('tools/call',{'name':name,'arguments':args})['structuredContent']
-            expected,actual=invoke(node),invoke(rust)
-            assert expected==actual,(name,expected.keys(),actual.keys())
-            print('MATCH',candidate,name,flush=True)
+            try:
+                expected,actual=invoke(node),invoke(rust)
+                assert expected==actual,{k:(expected.get(k),actual.get(k)) for k in set(expected)|set(actual) if expected.get(k)!=actual.get(k)}
+                print('MATCH',candidate,name,flush=True)
+            except Exception as ex:
+                print('MISMATCH',name,str(ex)[:500],flush=True)
+                errors.append(name)
+        assert not errors,errors
         rust.call('logout',{},204)
         node.call('me',status=401)
         rust.call('me',status=401)

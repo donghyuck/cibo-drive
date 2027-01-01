@@ -1,0 +1,14 @@
+import pg from 'pg';
+import assert from 'node:assert/strict';
+const [schema,file,user]=process.argv.slice(2);
+assert.equal(process.env.GITHUB_ACTIONS,'true');
+assert.equal(new URL(process.env.DATABASE_URL).hostname,'127.0.0.1');
+assert.match(schema,/^bench_[0-9a-f]{32}$/);
+const db=new pg.Client({connectionString:process.env.DATABASE_URL,options:'-c search_path='+schema});
+await db.connect();
+try {
+  const segments=['프로젝트 시작일은 1월 5일입니다.','The project ends in April.'].map((text,i)=>({text,unit:'line',start:i+1,end:i+1}));
+  assert.equal((await db.query("UPDATE doc_artcl_txt SET prcs_stts_cd='ready',src_sctn_list=$1 WHERE artcl_idntfr=$2",[JSON.stringify(segments),file])).rowCount,1);
+  await db.query("INSERT INTO personal_mail_connection(account_id,provider,address,sealed_password,mcp_enabled) VALUES ($1,'naver','demo@example.invalid','fixture',true),($1,'bizbee','hidden@example.invalid','fixture',false)",[user]);
+  await db.query("INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,root_id,root_name,reauth_required) VALUES (gen_random_uuid(),$1,'google','fixture','demo','자료',true),(gen_random_uuid(),$1,'onedrive','fixture',null,null,false)",[user]);
+}finally{await db.end();}

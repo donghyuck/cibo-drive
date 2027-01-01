@@ -76,12 +76,13 @@ pub async fn mcp(State(app): State<App>, h: HeaderMap, Json(r): Json<Value>) -> 
             json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"cibo-drive-lab","version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
-        "tools/list" => {
-            json!({"tools":[
-            {"name":"list_document_types","description":"List catalog types","inputSchema":{"type":"object","properties":{}}},
-            {"name":"list_folder","description":"List accessible children","inputSchema":{"type":"object","properties":{"folderId":{"type":"string","format":"uuid"},"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0}}}},
-            {"name":"search_document_notes","description":"Search permitted notes","inputSchema":{"type":"object","properties":{"query":{"type":"string","maxLength":200},"folderId":{"type":"string","format":"uuid"},"fileId":{"type":"string","format":"uuid"},"limit":{"type":"integer","minimum":1,"maximum":10}}}},
-            {"name":"search_files","description":"Search permitted team filenames","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","required":["query"],"properties":{"query":{"type":"string","maxLength":200},"folderId":{"type":"string","format":"uuid"},"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0}}}}]})
+        "tools/list" => json!({"tools":records::catalog(&a)}),
+        "tools/call" if records::handles(&a,&r["params"]["name"]) => {
+            match records::call(&app,&mut a,r["params"]["name"].as_str().unwrap(),&r["params"]["arguments"]).await {
+                Ok(data)=>content(data),
+                Err(Error(status)) if status.is_client_error()=>json!({"isError":true,"content":[{"type":"text","text":status.as_str()}]}),
+                Err(e)=>return Err(e),
+            }
         }
         "tools/call" if r["params"]["name"] == "list_document_types" => {
             let types:Vec<Value>=sqlx::query_scalar(include_str!("types.sql")).fetch_all(&mut *a.tx).await?;

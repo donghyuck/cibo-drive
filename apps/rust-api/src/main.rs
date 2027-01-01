@@ -22,6 +22,8 @@ use tokio::{
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 mod discovery;
+mod records;
+mod web;
 mod files;
 mod login;
 mod oauth;
@@ -89,6 +91,9 @@ struct Actor {
     uid: Uuid,
     space: i32,
     tx: Tx,
+    digest: String,
+    scopes: Option<Vec<String>>,
+    originals: bool,
 }
 async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
     let mut tx = app.pool.begin().await?;
@@ -106,7 +111,7 @@ async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
         ("SELECT s.acnt_idntfr,coalesce(s.active_space_idntfr,(SELECT doc_space_idntfr FROM doc_space_acs_authrt m WHERE m.acnt_idntfr=s.acnt_idntfr AND m.default_yn)) FROM lgn_ssn s WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now()",cookie(h)?)
     };
     let (uid, space): (Uuid, Option<i32>) = sqlx::query_as(sql)
-        .bind(key)
+        .bind(&key)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(Error(Code::UNAUTHORIZED))?;
@@ -117,6 +122,10 @@ async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
     }
     let scoped:bool=sqlx::query_scalar("SELECT m.root_acl_enabled FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr) WHERE a.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND a.acnt_stts_cd='active'")
         .bind(uid).bind(space).fetch_optional(&mut *tx).await?.ok_or(Error(Code::FORBIDDEN))?;
+    let (scopes,originals) = if mcp {
+        sqlx::query_as::<_,(Option<Vec<String>>,bool)>("SELECT service_scopes, original_read_yn FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2 AND doc_space_idntfr=$3 AND expry_dt>now() AND pkce_challenge IS NULL")
+          .bind(&key).bind(uid).bind(space).fetch_one(&mut *tx).await?
+    } else {(None,false)};
     if scoped {
         sqlx::query("SET LOCAL ROLE cibo_drive_scoped")
             .execute(&mut *tx)
@@ -129,7 +138,7 @@ async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
         .execute(&mut *tx)
         .await?;
     }
-    Ok(Actor { uid, space, tx })
+    Ok(Actor { uid, space, tx, digest:key, scopes, originals })
 }
 async fn me(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
@@ -220,6 +229,7 @@ async fn main() {
         .route("/.well-known/oauth-protected-resource/api/mcp", get(oauth::discovery))
         .route("/.well-known/oauth-protected-resource/api/knowledge-mcp", get(oauth::discovery))
         .route("/api/oauth/token", post(oauth::token).layer(DefaultBodyLimit::max(8192)))
+        .merge(web::routes())
         .route("/api/me", get(me))
         .route("/api/login", post(login::login))
         .route("/api/logout", post(logout))

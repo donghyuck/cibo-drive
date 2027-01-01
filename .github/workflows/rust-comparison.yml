@@ -1,7 +1,7 @@
 name: Rust and Node transfer comparison
 on:
   push:
-    branches: [rust/phase4-8]
+    branches: [rust/standalone-parity]
 permissions:
   contents: read
 jobs:
