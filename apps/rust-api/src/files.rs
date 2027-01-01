@@ -312,16 +312,40 @@ fn single_ranges() {
 }
 
 // Redeem once, then recheck the current revision, grant and ancestor policies.
-pub async fn redeem(State(app):State<App>,h:HeaderMap)->Result<Response>{
- if h.contains_key("origin")&&header(&h,"origin")!=Some(cloud_auth::origin().as_str()){return Err(cloud_auth::denied())}
- let ticket=header(&h,"authorization").and_then(|s|s.strip_prefix("Bearer ")).filter(|s|s.len()==43&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_".contains(&b))).ok_or(Error(Code::UNAUTHORIZED))?;
- let (uid,space,file,revision,storage,key,token):(Uuid,i32,Uuid,i32,i32,String,Uuid)=sqlx::query_as("DELETE FROM mcp_download_request d USING mcp_acs_tkn t WHERE d.ticket_hash=$1 AND d.expires_at>now() AND d.token_id=t.tkn_idntfr RETURNING t.acnt_idntfr,t.doc_space_idntfr,d.file_id,d.revision,d.storage_id,d.object_key,d.token_id").bind(hash(ticket)).fetch_optional(&app.pool).await?.ok_or_else(cloud_auth::denied)?;
- let (name,size):(String,Option<i64>)=sqlx::query_as(concat!(include_str!("tree.sql"),"SELECT f.artcl_nm,f.file_sz::bigint FROM tree f WHERE f.artcl_idntfr=$4 AND f.cn_ver_no=$5 AND f.storage_id=$6 AND f.s3_objt_key::text=$7 AND EXISTS(SELECT 1 FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr) JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr) WHERE t.tkn_idntfr=$8 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$1 AND t.original_read_yn AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND a.acnt_stts_cd='active')")).bind(space).bind(uid).bind(true).bind(file).bind(revision).bind(storage).bind(&key).bind(token).fetch_optional(&app.pool).await?.ok_or_else(cloud_auth::denied)?;
- let target=storage::resolve(&app,storage).await?;
- let key=Uuid::parse_str(&key).map_err(|_|cloud_auth::denied())?.to_string();
- let url=target.bucket.get_object(Some(&target.credentials),&key).sign(Duration::from_secs(120));
- let r=app.http.get(url).send().await?;
- if !r.status().is_success()||size.is_some_and(|n|r.content_length()!=Some(n as u64)){return Err(Error(Code::BAD_GATEWAY))}
- let encoded:String=name.bytes().map(|b|format!("%{b:02X}")).collect();
- Ok(Response::builder().header("content-type","application/octet-stream").header("content-disposition",format!("attachment; filename*=UTF-8''{encoded}")).header("x-content-type-options","nosniff").body(Body::from_stream(r.bytes_stream())).unwrap())
+pub async fn redeem(State(app): State<App>, h: HeaderMap) -> Result<Response> {
+    if h.contains_key("origin") && header(&h, "origin") != Some(cloud_auth::origin().as_str()) {
+        return Err(cloud_auth::denied());
+    }
+    let ticket = header(&h, "authorization")
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .filter(|s| {
+            s.len() == 43
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        })
+        .ok_or(Error(Code::UNAUTHORIZED))?;
+    let (uid,space,file,revision,storage,key,token):(Uuid,i32,Uuid,i32,i32,String,Uuid)=sqlx::query_as("DELETE FROM mcp_download_request d USING mcp_acs_tkn t WHERE d.ticket_hash=$1 AND d.expires_at>now() AND d.token_id=t.tkn_idntfr RETURNING t.acnt_idntfr,t.doc_space_idntfr,d.file_id,d.revision,d.storage_id,d.object_key,d.token_id").bind(hash(ticket)).fetch_optional(&app.pool).await?.ok_or_else(cloud_auth::denied)?;
+    let (name,size):(String,Option<i64>)=sqlx::query_as(concat!(include_str!("tree.sql"),"SELECT f.artcl_nm,f.file_sz::bigint FROM tree f WHERE f.artcl_idntfr=$4 AND f.cn_ver_no=$5 AND f.storage_id=$6 AND f.s3_objt_key::text=$7 AND EXISTS(SELECT 1 FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr) JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr) WHERE t.tkn_idntfr=$8 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$1 AND t.original_read_yn AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND a.acnt_stts_cd='active')")).bind(space).bind(uid).bind(true).bind(file).bind(revision).bind(storage).bind(&key).bind(token).fetch_optional(&app.pool).await?.ok_or_else(cloud_auth::denied)?;
+    let target = storage::resolve(&app, storage).await?;
+    let key = Uuid::parse_str(&key)
+        .map_err(|_| cloud_auth::denied())?
+        .to_string();
+    let url = target
+        .bucket
+        .get_object(Some(&target.credentials), &key)
+        .sign(Duration::from_secs(120));
+    let r = app.http.get(url).send().await?;
+    if !r.status().is_success() || size.is_some_and(|n| r.content_length() != Some(n as u64)) {
+        return Err(Error(Code::BAD_GATEWAY));
+    }
+    let encoded: String = name.bytes().map(|b| format!("%{b:02X}")).collect();
+    Ok(Response::builder()
+        .header("content-type", "application/octet-stream")
+        .header(
+            "content-disposition",
+            format!("attachment; filename*=UTF-8''{encoded}"),
+        )
+        .header("x-content-type-options", "nosniff")
+        .body(Body::from_stream(r.bytes_stream()))
+        .unwrap())
 }

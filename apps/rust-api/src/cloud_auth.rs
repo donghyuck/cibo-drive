@@ -72,6 +72,7 @@ fn config(p: &str) -> Result<(String, String)> {
     Ok((read("CLIENT_ID")?, read("CLIENT_SECRET")?))
 }
 pub fn enabled(p: &str) -> bool {
+    if p=="mybox"{return mybox::enabled()}
     config(p).is_ok()
 }
 pub fn endpoint(url: &str) -> String {

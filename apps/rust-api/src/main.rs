@@ -41,6 +41,7 @@ mod login;
 mod mailbox;
 mod management;
 mod metadata;
+mod mybox;
 mod oauth;
 mod operations;
 mod rag;
@@ -207,8 +208,10 @@ async fn logout(State(app): State<App>, h: HeaderMap) -> Result<Response> {
 }
 async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     if matches!(req.method().as_str(), "POST" | "PATCH" | "DELETE" | "PUT")
-        && (!matches!(req.uri().path(), "/api/mcp" | "/api/oauth/token" | "/api/oauth/register")
-            || req.headers().contains_key("origin"))
+        && (!matches!(
+            req.uri().path(),
+            "/api/mcp" | "/api/oauth/token" | "/api/oauth/register"
+        ) || req.headers().contains_key("origin"))
         && header(req.headers(), "origin") != Some(cloud_auth::origin().as_str())
     {
         return Code::FORBIDDEN.into_response();
@@ -345,10 +348,13 @@ async fn main() {
             ))
     } else {
         Router::new()
-            .route("/api/oauth/register",post(oauth::register).layer(DefaultBodyLimit::max(4096)))
-            .route("/api/oauth/approve",post(oauth::approve))
-            .route("/api/mcp-downloads",get(files::redeem))
-            .route("/api/oauth/authorize",get(oauth::authorize))
+            .route(
+                "/api/oauth/register",
+                post(oauth::register).layer(DefaultBodyLimit::max(4096)),
+            )
+            .route("/api/oauth/approve", post(oauth::approve))
+            .route("/api/mcp-downloads", get(files::redeem))
+            .route("/api/oauth/authorize", get(oauth::authorize))
             .route("/healthz", get(|| async { "ok" }))
             .route(
                 "/api/config",
@@ -375,6 +381,7 @@ async fn main() {
                 post(oauth::token).layer(DefaultBodyLimit::max(8192)),
             )
             .merge(web::routes())
+            .merge(mybox::routes())
             .merge(entries::routes())
             .merge(ai::routes())
             .merge(backup::routes())

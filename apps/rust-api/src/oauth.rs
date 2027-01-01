@@ -197,98 +197,288 @@ pub async fn token(
     Ok(Json(json!({"access_token":access,"refresh_token":next,"token_type":"Bearer","expires_in":3600,"scope":granted.join(" ")})).into_response())
 }
 
-const PORTAL:&str="https://chatgpt.com/connector/oauth/PlsfTqf2suSu";
-fn callback(client:&str,uri:&str)->bool{
- let Ok(url)=url::Url::parse(uri)else{return false};
- let connector="https://chatgpt.com/connector_platform_oauth_redirect";
- match client{
- "cibo-chatgpt"=>uri==PORTAL||uri==connector,
- "cibo-knowledge"=>uri==connector,
- "cibo-claude"=>uri=="https://claude.ai/api/mcp/auth_callback",
- "cibo-codex"|"cibo-gemini"=>{
- let Some((_,tail))=uri.split_once("://")else{return false};
- let Some((_,addr))=tail.split_once(':')else{return false};
- let Some((port,_))=addr.split_once('/')else{return false};
- if port.starts_with('0')||!port.bytes().all(|b|b.is_ascii_digit())||port.parse::<u16>().is_err(){return false}
- if client=="cibo-gemini"{return uri==format!("http://localhost:{port}/oauth/callback")}
- let legacy=URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{ORIGIN}/api/mcp")));
- let base=format!("http://127.0.0.1:{port}/callback");
- url.host_str()==Some("127.0.0.1")&&(uri==base||uri==format!("{base}/{}",&legacy[..12]))
- }
- _=>false
- }
+const PORTAL: &str = "https://chatgpt.com/connector/oauth/PlsfTqf2suSu";
+fn callback(client: &str, uri: &str) -> bool {
+    let Ok(url) = url::Url::parse(uri) else {
+        return false;
+    };
+    let connector = "https://chatgpt.com/connector_platform_oauth_redirect";
+    match client {
+        "cibo-chatgpt" => uri == PORTAL || uri == connector,
+        "cibo-knowledge" => uri == connector,
+        "cibo-claude" => uri == "https://claude.ai/api/mcp/auth_callback",
+        "cibo-codex" | "cibo-gemini" => {
+            let Some((_, tail)) = uri.split_once("://") else {
+                return false;
+            };
+            let Some((_, addr)) = tail.split_once(':') else {
+                return false;
+            };
+            let Some((port, _)) = addr.split_once('/') else {
+                return false;
+            };
+            if port.starts_with('0')
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || port.parse::<u16>().is_err()
+            {
+                return false;
+            }
+            if client == "cibo-gemini" {
+                return uri == format!("http://localhost:{port}/oauth/callback");
+            }
+            let legacy = URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{ORIGIN}/api/mcp")));
+            let base = format!("http://127.0.0.1:{port}/callback");
+            url.host_str() == Some("127.0.0.1")
+                && (uri == base || uri == format!("{base}/{}", &legacy[..12]))
+        }
+        _ => false,
+    }
 }
-pub async fn register(input:std::result::Result<Json<Value>,axum::extract::rejection::JsonRejection>)->Response{
- let Ok(Json(mut v))=input else{return invalid("invalid_client_metadata")};
- let Some(uri)=v["redirect_uris"][0].as_str()else{return invalid("invalid_client_metadata")};
- if uri.len()>150||v["redirect_uris"]!=json!([uri])||v["client_name"]!="Codex"||v["application_type"]!="native"||v["token_endpoint_auth_method"]!="none"||v["response_types"]!=json!(["code"])||
- ![json!(["authorization_code"]),json!(["authorization_code","refresh_token"]),json!(["refresh_token","authorization_code"])].contains(&v["grant_types"])||
- v.get("scope").is_some_and(|s|s!="documents:read")||v.as_object().unwrap().keys().any(|k|!matches!(k.as_str(),"redirect_uris"|"client_name"|"application_type"|"token_endpoint_auth_method"|"response_types"|"grant_types"|"scope")){
- return invalid("invalid_client_metadata")
- }
- if !callback("cibo-codex",uri)||url::Url::parse(uri).ok().and_then(|u|u.port()).unwrap_or(0)<1024{return invalid("invalid_redirect_uri")}
- v["client_id"]=json!("cibo-codex");v["scope"]=json!("documents:read");
- (Code::CREATED,Json(v)).into_response()
+pub async fn register(
+    input: std::result::Result<Json<Value>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(Json(mut v)) = input else {
+        return invalid("invalid_client_metadata");
+    };
+    let Some(uri) = v["redirect_uris"][0].as_str() else {
+        return invalid("invalid_client_metadata");
+    };
+    if uri.len() > 150
+        || v["redirect_uris"] != json!([uri])
+        || v["client_name"] != "Codex"
+        || v["application_type"] != "native"
+        || v["token_endpoint_auth_method"] != "none"
+        || v["response_types"] != json!(["code"])
+        || ![
+            json!(["authorization_code"]),
+            json!(["authorization_code", "refresh_token"]),
+            json!(["refresh_token", "authorization_code"]),
+        ]
+        .contains(&v["grant_types"])
+        || v.get("scope").is_some_and(|s| s != "documents:read")
+        || v.as_object().unwrap().keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "redirect_uris"
+                    | "client_name"
+                    | "application_type"
+                    | "token_endpoint_auth_method"
+                    | "response_types"
+                    | "grant_types"
+                    | "scope"
+            )
+        })
+    {
+        return invalid("invalid_client_metadata");
+    }
+    if !callback("cibo-codex", uri)
+        || url::Url::parse(uri)
+            .ok()
+            .and_then(|u| u.port())
+            .unwrap_or(0)
+            < 1024
+    {
+        return invalid("invalid_redirect_uri");
+    }
+    v["client_id"] = json!("cibo-codex");
+    v["scope"] = json!("documents:read");
+    (Code::CREATED, Json(v)).into_response()
 }
-#[derive(serde::Serialize,Deserialize)]
-pub struct Consent{
- client_id:String,response_type:String,redirect_uri:String,state:String,code_challenge:String,code_challenge_method:String,
- #[serde(skip_serializing_if="Option::is_none")]resource:Option<String>,
- #[serde(skip_serializing_if="Option::is_none")]scope:Option<String>
+#[derive(serde::Serialize, Deserialize)]
+pub struct Consent {
+    client_id: String,
+    response_type: String,
+    redirect_uri: String,
+    state: String,
+    code_challenge: String,
+    code_challenge_method: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resource: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<String>,
 }
-impl Consent{
- fn resource(&self)->String{format!("{ORIGIN}/api/{}",if self.client_id=="cibo-knowledge"{"knowledge-mcp"}else{"mcp"})}
- fn validate(&self)->Result<()>{
- if self.response_type!="code"||self.code_challenge_method!="S256"||self.code_challenge.len()!=43||!self.code_challenge.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_".contains(&b))||self.state.is_empty()||self.state.encode_utf16().count()>if self.redirect_uri==PORTAL{1024}else{512}||!callback(&self.client_id,&self.redirect_uri)||self.resource.as_ref().is_some_and(|s|s!=&self.resource())||self.scope.as_deref().is_some_and(|s|!valid_scope(s)||self.client_id=="cibo-knowledge"&&s!="documents:read"){return Err(cloud_auth::bad())}
- Ok(())
- }
+impl Consent {
+    fn resource(&self) -> String {
+        format!(
+            "{ORIGIN}/api/{}",
+            if self.client_id == "cibo-knowledge" {
+                "knowledge-mcp"
+            } else {
+                "mcp"
+            }
+        )
+    }
+    fn validate(&self) -> Result<()> {
+        if self.response_type != "code"
+            || self.code_challenge_method != "S256"
+            || self.code_challenge.len() != 43
+            || !self
+                .code_challenge
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            || self.state.is_empty()
+            || self.state.encode_utf16().count()
+                > if self.redirect_uri == PORTAL {
+                    1024
+                } else {
+                    512
+                }
+            || !callback(&self.client_id, &self.redirect_uri)
+            || self
+                .resource
+                .as_ref()
+                .is_some_and(|s| s != &self.resource())
+            || self.scope.as_deref().is_some_and(|s| {
+                !valid_scope(s) || self.client_id == "cibo-knowledge" && s != "documents:read"
+            })
+        {
+            return Err(cloud_auth::bad());
+        }
+        Ok(())
+    }
 }
-pub async fn authorize(Query(c):Query<Consent>)->Result<Response>{
- c.validate()?;
- let mut q=url::form_urlencoded::Serializer::new(String::new());
- q.append_pair("client_id",&c.client_id).append_pair("response_type","code").append_pair("redirect_uri",&c.redirect_uri).append_pair("state",&c.state).append_pair("code_challenge",&c.code_challenge).append_pair("code_challenge_method","S256");
- if let Some(r)=c.resource{q.append_pair("resource",&r);}
- if let Some(s)=c.scope{q.append_pair("scope",&s);}
- q.append_pair("cibo_oauth","1");
- Ok(axum::response::Redirect::to(&format!("{ORIGIN}/#{}",q.finish())).into_response())
+pub async fn authorize(Query(c): Query<Consent>) -> Result<Response> {
+    c.validate()?;
+    let mut q = url::form_urlencoded::Serializer::new(String::new());
+    q.append_pair("client_id", &c.client_id)
+        .append_pair("response_type", "code")
+        .append_pair("redirect_uri", &c.redirect_uri)
+        .append_pair("state", &c.state)
+        .append_pair("code_challenge", &c.code_challenge)
+        .append_pair("code_challenge_method", "S256");
+    if let Some(r) = c.resource {
+        q.append_pair("resource", &r);
+    }
+    if let Some(s) = c.scope {
+        q.append_pair("scope", &s);
+    }
+    q.append_pair("cibo_oauth", "1");
+    Ok(axum::response::Redirect::to(&format!("{ORIGIN}/#{}", q.finish())).into_response())
 }
-pub async fn approve(State(app):State<App>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{
- use cloud_auth::{bad,denied};
- let mut a=management::member(&app,&h,false).await?;
- let c:Consent=serde_json::from_value(v.clone()).map_err(|_|bad())?;
- c.validate()?;
- let mut redirect=url::Url::parse(&c.redirect_uri).map_err(|_|bad())?;
- redirect.query_pairs_mut().append_pair("state",&c.state).append_pair("iss",ORIGIN);
- if v["approve"]==false{
- redirect.query_pairs_mut().append_pair("error","access_denied");
- return Ok(Json(json!({"redirect":redirect.as_str()})))
- }
- let knowledge=c.client_id=="cibo-knowledge";
- let chat=c.client_id=="cibo-chatgpt";
- if a.space.is_none()&&knowledge||v.get("spaceId").is_some_and(|s|*s!=json!(a.space)){return Err(denied())}
- if v["approve"]!=true{return Err(bad())}
- let requested:Vec<_>=c.scope.as_deref().unwrap_or("documents:read").split(' ').collect();
- let selected:Vec<String>=if v["serviceScopes"].is_null(){vec![]}else{serde_json::from_value(v["serviceScopes"].clone()).map_err(|_|bad())?};
- if selected.iter().any(|s|!SCOPES[4..].contains(&s.as_str())||!requested.contains(&s.as_str()))||!selected.is_empty()&&!valid_scope(&format!("documents:read {}",selected.join(" "))){return Err(bad())}
- let grants:Vec<String>=SCOPES[4..].iter().filter(|s|selected.iter().any(|x|x==**s)).map(|s|s.to_string()).collect();
- let has=|s:&str|grants.iter().any(|g|g==s);
- let personal=has("mail:read")&&v["approvePersonalMail"]==true&&(chat||c.client_id=="cibo-codex");
- let team=|s:&str|v["readOnlyTeam"]!=true&&requested.contains(&s);
- let (write,edit,trash,originals)=(team("documents:write"),team("documents:edit"),team("documents:trash"),v["approveOriginals"]==true);
- if a.space.is_none()&&(write||edit||trash||originals||!chat&&(has("storage:write")||has("storage:read"))||has("repository:write")||has("mail:read")&&!personal)||chat&&!write&&originals||write&&v["approveWrite"]!=true||edit&&v["approveEdit"]!=true||trash&&v["approveTrash"]!=true{return Err(denied())}
- let name=match c.client_id.as_str(){"cibo-codex"=>"Codex","cibo-claude"=>"Claude","cibo-gemini"=>"Gemini CLI","cibo-knowledge"=>"Cibo Knowledge","cibo-chatgpt"=>"ChatGPT",_=>return Err(bad())};
- let stable=chat&&(c.redirect_uri==PORTAL||v["webCatalog"]==true);
- let label=format!("{name}{} · {}",if stable{" · Web 0.2.7"}else{""},if trash{"휴지통 관리"}else if edit{"파일 편집"}else if write{"읽기 및 쓰기"}else{"브라우저 로그인"});
- // Serialize token quota checks without upgrading shared account locks.
- sqlx::query("SELECT pg_advisory_xact_lock(73041,hashtext($1))").bind(a.uid.to_string()).execute(&mut *a.tx).await?;
- if let Some(space)=a.space{
- sqlx::query("SELECT 1 FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2 AND (NOT $3 OR team_role_cd IN ('admin','editor')) FOR SHARE").bind(a.uid).bind(space).bind(write).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
- }
- sqlx::query("DELETE FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND coalesce(rfrsh_expry_dt,expry_dt)<=now()").bind(a.uid).execute(&mut *a.tx).await?;
- if sqlx::query_scalar::<_,i64>("SELECT count(*) FROM mcp_acs_tkn WHERE acnt_idntfr=$1").bind(a.uid).fetch_one(&mut *a.tx).await?>=10{return Err(Error(Code::CONFLICT))}
- let code=secret();
- sqlx::query("INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn,edit_aprv_yn,trash_aprv_yn,original_read_yn,personal_mail_yn,service_scopes,personal_naver_yn) VALUES($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9,$10,$11,$12,$13,$14,$15)").bind(a.uid).bind(a.space).bind(hash(&code)).bind(c.resource()).bind(&c.redirect_uri).bind(&c.code_challenge).bind(&c.client_id).bind(label).bind(write).bind(edit).bind(trash).bind(!knowledge&&originals).bind(personal).bind(grants).bind(a.space.is_none()&&personal&&v["approveNaverMail"]==true).execute(&mut *a.tx).await?;
- a.tx.commit().await?;
- redirect.query_pairs_mut().append_pair("code",&code);
- Ok(Json(json!({"redirect":redirect.as_str()})))
+pub async fn approve(
+    State(app): State<App>,
+    h: HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>> {
+    use cloud_auth::{bad, denied};
+    let mut a = management::member(&app, &h, false).await?;
+    let c: Consent = serde_json::from_value(v.clone()).map_err(|_| bad())?;
+    c.validate()?;
+    let mut redirect = url::Url::parse(&c.redirect_uri).map_err(|_| bad())?;
+    redirect
+        .query_pairs_mut()
+        .append_pair("state", &c.state)
+        .append_pair("iss", ORIGIN);
+    if v["approve"] == false {
+        redirect
+            .query_pairs_mut()
+            .append_pair("error", "access_denied");
+        return Ok(Json(json!({"redirect":redirect.as_str()})));
+    }
+    let knowledge = c.client_id == "cibo-knowledge";
+    let chat = c.client_id == "cibo-chatgpt";
+    if a.space.is_none() && knowledge || v.get("spaceId").is_some_and(|s| *s != json!(a.space)) {
+        return Err(denied());
+    }
+    if v["approve"] != true {
+        return Err(bad());
+    }
+    let requested: Vec<_> = c
+        .scope
+        .as_deref()
+        .unwrap_or("documents:read")
+        .split(' ')
+        .collect();
+    let selected: Vec<String> = if v["serviceScopes"].is_null() {
+        vec![]
+    } else {
+        serde_json::from_value(v["serviceScopes"].clone()).map_err(|_| bad())?
+    };
+    if selected
+        .iter()
+        .any(|s| !SCOPES[4..].contains(&s.as_str()) || !requested.contains(&s.as_str()))
+        || !selected.is_empty() && !valid_scope(&format!("documents:read {}", selected.join(" ")))
+    {
+        return Err(bad());
+    }
+    let grants: Vec<String> = SCOPES[4..]
+        .iter()
+        .filter(|s| selected.iter().any(|x| x == **s))
+        .map(|s| s.to_string())
+        .collect();
+    let has = |s: &str| grants.iter().any(|g| g == s);
+    let personal = has("mail:read")
+        && v["approvePersonalMail"] == true
+        && (chat || c.client_id == "cibo-codex");
+    let team = |s: &str| v["readOnlyTeam"] != true && requested.contains(&s);
+    let (write, edit, trash, originals) = (
+        team("documents:write"),
+        team("documents:edit"),
+        team("documents:trash"),
+        v["approveOriginals"] == true,
+    );
+    if a.space.is_none()
+        && (write
+            || edit
+            || trash
+            || originals
+            || !chat && (has("storage:write") || has("storage:read"))
+            || has("repository:write")
+            || has("mail:read") && !personal)
+        || chat && !write && originals
+        || write && v["approveWrite"] != true
+        || edit && v["approveEdit"] != true
+        || trash && v["approveTrash"] != true
+    {
+        return Err(denied());
+    }
+    let name = match c.client_id.as_str() {
+        "cibo-codex" => "Codex",
+        "cibo-claude" => "Claude",
+        "cibo-gemini" => "Gemini CLI",
+        "cibo-knowledge" => "Cibo Knowledge",
+        "cibo-chatgpt" => "ChatGPT",
+        _ => return Err(bad()),
+    };
+    let stable = chat && (c.redirect_uri == PORTAL || v["webCatalog"] == true);
+    let label = format!(
+        "{name}{} · {}",
+        if stable { " · Web 0.2.7" } else { "" },
+        if trash {
+            "휴지통 관리"
+        } else if edit {
+            "파일 편집"
+        } else if write {
+            "읽기 및 쓰기"
+        } else {
+            "브라우저 로그인"
+        }
+    );
+    // Serialize token quota checks without upgrading shared account locks.
+    sqlx::query("SELECT pg_advisory_xact_lock(73041,hashtext($1))")
+        .bind(a.uid.to_string())
+        .execute(&mut *a.tx)
+        .await?;
+    if let Some(space) = a.space {
+        sqlx::query("SELECT 1 FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2 AND (NOT $3 OR team_role_cd IN ('admin','editor')) FOR SHARE").bind(a.uid).bind(space).bind(write).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+    }
+    sqlx::query(
+        "DELETE FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND coalesce(rfrsh_expry_dt,expry_dt)<=now()",
+    )
+    .bind(a.uid)
+    .execute(&mut *a.tx)
+    .await?;
+    if sqlx::query_scalar::<_, i64>("SELECT count(*) FROM mcp_acs_tkn WHERE acnt_idntfr=$1")
+        .bind(a.uid)
+        .fetch_one(&mut *a.tx)
+        .await?
+        >= 10
+    {
+        return Err(Error(Code::CONFLICT));
+    }
+    let code = secret();
+    sqlx::query("INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn,edit_aprv_yn,trash_aprv_yn,original_read_yn,personal_mail_yn,service_scopes,personal_naver_yn) VALUES($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9,$10,$11,$12,$13,$14,$15)").bind(a.uid).bind(a.space).bind(hash(&code)).bind(c.resource()).bind(&c.redirect_uri).bind(&c.code_challenge).bind(&c.client_id).bind(label).bind(write).bind(edit).bind(trash).bind(!knowledge&&originals).bind(personal).bind(grants).bind(a.space.is_none()&&personal&&v["approveNaverMail"]==true).execute(&mut *a.tx).await?;
+    a.tx.commit().await?;
+    redirect.query_pairs_mut().append_pair("code", &code);
+    Ok(Json(json!({"redirect":redirect.as_str()})))
 }

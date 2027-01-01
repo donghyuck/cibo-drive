@@ -45,6 +45,34 @@ class Provider(http.server.BaseHTTPRequestHandler):
         url=u.urlsplit(self.path)
         path=url.path
         body=self.rfile.read(int(self.headers.get("Content-Length","0")))
+        if path.startswith("/open-api.mybox.naver.com/v1/"):
+            assert self.headers["Authorization"]=="Bearer test-token-only"
+            def item(key):
+                return dict(resourceId=key,name=key if key!="child" else "fixture.txt",type="folder" if key=="root" else "file",
+                            parentId={"root":"0","child":"root","outside":"0"}[key],size=len(BINARY))
+            if path.endswith("/drive/storage"):
+                return self.reply(dict(quotaBytes=1024))
+            if path.endswith("/drive/resources"):
+                return self.reply(dict(resources=[item("root")]))
+            if path.endswith("/folders/root/resources"):
+                return self.reply(dict(resources=[item("child")]))
+            if path.endswith("/search/resources/files"):
+                return self.reply(dict(resources=[item("child"),item("outside")]))
+            if path.endswith("/files/child/download"):
+                return self.reply(dict(downloadUrl="https://files.naver.com/download"))
+            if path.endswith("/drive/files"):
+                assert json.loads(body)["fileSize"]==len(BINARY)
+                return self.reply(dict(uploadUrl="https://files.naver.com/upload"))
+            if path.endswith("/drive/folders") or path.endswith("/rename") or self.command=="DELETE":
+                return self.reply({})
+            key=path.split("/")[-1]
+            return self.reply(item(key)) if key in ("root","child","outside") else self.reply({},404)
+        if path.startswith("/files.naver.com/"):
+            assert not self.headers.get("Authorization")
+            if self.command=="POST":
+                assert BINARY in body and b"Filedata" in body
+                return self.reply({})
+            return self.reply(BINARY)
         is_google=path.startswith(("/oauth2.googleapis.com/","/www.googleapis.com/"))
         assert is_google or path.startswith(("/login.microsoftonline.com/","/graph.microsoft.com/"))
         p="google" if is_google else "onedrive"
@@ -193,6 +221,34 @@ def test(server):
         assert json.loads(client.call(path+"/history",{}))["revisions"]==[dict(revision="9",author="reader",date="today",message="a & b")]
         assert json.loads(client.call(path+"/directories"))["directories"]==["docs"]
         client.call(path+"/directories?path=..",status=400)
+        box="personal-drives/mybox"
+        row=json.loads(client.call(box,dict(token="test-token-only"),201))
+        base=box+"/"+row["id"]+"/"
+        listing=json.loads(client.call(base+"folder?select=1"))
+        assert listing["entries"][0]["id"]=="root"
+        selected=json.loads(client.call(base+"root",dict(folder="root")))
+        permit=dict(root="root",read=True,readOriginal=True,create=True,revision=selected["revision"])
+        grant=json.loads(client.call(base+"access",permit))
+        client.call(base+"access",permit,409)
+        assert grant in json.loads(node.call("personal-drives"))["connections"]
+        f=json.loads(client.call(base+"folder?root=root"))["entries"][0]
+        assert [f]==json.loads(client.call(base+"search?root=root&q=test"))["results"]
+        for op in ("open","download","preview"):
+            client.call(base+op+"?root=root&item=outside",status=404)
+            assert client.call(base+op+"?root=root&item=child")==BINARY
+        client.call(base+"upload?root=root&folder=root&name=test.txt",BINARY,201)
+        client.call(base+"folders?root=root",dict(parent="root",name="new"),201)
+        args="?root=root&item=child"
+        client.call(base+"file-change"+args,dict(name="changed.txt"),409)
+        match={"If-Match":f["trashVersion"]}
+        client.call(base+"file-change"+args,dict(name="changed.txt"),**match)
+        client.call(base+"replace"+args+"&name=fixture.txt",BINARY,**match)
+        client.call(base+"file"+args,method="DELETE",**match)
+        client.call(base+"folder?root=root&item=root",status=400,method="DELETE",**match)
+        client.call(base+"expiry",dict(revision=grant["revision"],expiresAt="2090-01-01T00:00:00Z"))
+        client.call(base+"root?root=root",method="DELETE")
+        client.call(base+"folder?root=root",status=404)
+        print("MYBOX PASS scoped grants, search, transfer, revisions, unlink",flush=True)
         print("DAV PASS connection, authentication, history, scoped directories",flush=True)
 
 

@@ -91,6 +91,9 @@ async fn drives(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
             }
         }
     }
+    a.tx.commit().await?;
+    let mut account=management::member(&app,&h,false).await?;
+    items.extend(mybox::list(&mut account).await?);
     Ok(Json(json!({"providers":providers,"connections":items})))
 }
 async fn notices(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>> {
