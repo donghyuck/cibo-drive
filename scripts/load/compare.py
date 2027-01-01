@@ -70,13 +70,13 @@ class Client:
     def __init__(self,base,ctx):
         self.base,self.ctx=base,ctx
 
-    def call(self,path,body=None,status=200,**extra):
+    def call(self,path,body=None,status=200,method=None,**extra):
         headers={'Cookie':self.ctx['member'],'Origin':ORIGIN,'Content-Type':'application/octet-stream'}
         if isinstance(body,dict):
             headers['Content-Type']='application/json'
             body=json.dumps(body).encode()
         headers.update(extra)
-        request=urllib.request.Request(self.base+path,body,headers)
+        request=urllib.request.Request(self.base+path,body,headers,method=method)
         try:
             res=urllib.request.urlopen(request,timeout=95)
         except urllib.error.HTTPError as e:
@@ -259,6 +259,29 @@ def contract(candidate):
                 print('MISMATCH',name,str(ex)[:500],flush=True)
                 errors.append(name)
         assert not errors,errors
+        for writer,reader,label in [(node,rust,'node'),(rust,node,'peer')]:
+            entry=json.loads(writer.call('folders',dict(parent=ctx['root'],name='Folder '+label),201))
+            assert entry['size'] is None and entry['sha256'] is None
+            for path in ['folder','folder?id='+entry['id'],'destinations/'+saved['id'],'notes/'+note['id'],'files/'+saved['id']+'/notes']:
+                expected=json.loads(writer.call(path))
+                actual=json.loads(reader.call(path))
+                assert expected==actual,(path,expected,actual)
+                reader.call(path,status=401,Cookie='')
+            reader.call('files/'+saved['id']+'/thumbnail',status=404)
+            created=json.loads(writer.call('files/'+saved['id']+'/notes',dict(title='created',body='source'),201))
+            path='notes/'+created['id']
+            before=json.loads(reader.call(path))
+            values=dict(title='edited',body='updated',expectedUpdatedAt=before['updatedAt'])
+            reader.call(path,values,403,method='PATCH',Origin='https://other.invalid')
+            reader.call(path,values,204,method='PATCH')
+            assert json.loads(writer.call(path))['body']=='updated'
+            reader.call(path,values,409,method='PATCH')
+            reader.call(path,None,204,method='DELETE')
+            writer.call(path,status=404)
+            reader.call('teams/active',dict(spaceId=999),403)
+            reader.call('teams/active',dict(spaceId=1),204)
+            reader.call('onboarding/seen',{},204)
+        print('DIRECTORY MATCH',candidate,'folder, destinations, notes, stale edit, delete, session and team',flush=True)
         assert mail_contract(node)==mail_contract(rust)
         print('MAIL MATCH',candidate,'draft, review, reject, duplicate addresses',flush=True)
         rust.call('logout',{},204)

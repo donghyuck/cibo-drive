@@ -27,6 +27,7 @@ mod draft;
 mod files;
 mod gitlab;
 mod labels;
+mod library;
 mod login;
 mod mailbox;
 mod oauth;
@@ -187,7 +188,7 @@ async fn logout(State(app): State<App>, h: HeaderMap) -> Result<Response> {
         .into_response())
 }
 async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
-    if req.method() == "POST"
+    if matches!(req.method().as_str(), "POST" | "PATCH" | "DELETE" | "PUT")
         && (!matches!(req.uri().path(), "/api/mcp" | "/api/oauth/token")
             || req.headers().contains_key("origin"))
         && header(req.headers(), "origin") != Some(ORIGIN)
@@ -270,6 +271,7 @@ async fn main() {
         )
         .merge(web::routes())
         .merge(draft::routes())
+        .merge(library::routes())
         .merge(mailbox::routes())
         .merge(svn::routes())
         .route("/api/gitlab/read", post(gitlab::web))

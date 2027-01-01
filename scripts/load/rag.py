@@ -4,7 +4,9 @@ import threading
 import subprocess
 import json
 import os
-from compare import seed, service, RUST
+from compare import seed, service, RUST, summary
+from concurrent.futures import ThreadPoolExecutor
+import time
 
 
 class Vectors(http.server.BaseHTTPRequestHandler):
@@ -79,6 +81,21 @@ def contract(port):
         hints=[dict(fileId=f['id'],expectedRevision=0) for f in [record,other]]
         result=pair('search_comparison_evidence',dict(questions=['April','시작일'],hints=hints,limit=1))
         assert result['distinctDocumentCount']==2 and len(result['citations'])==2
+        # Repeated queries intentionally include any per-runtime query cache.
+        for wave,order in enumerate([(node,rust),(rust,node)]):
+            for client in order:
+                def timed_request(i):
+                    args=dict(question='April' if i%2 else '시작일',fileId=record['id'],limit=1)
+                    t=time.perf_counter()
+                    response=client.rpc('tools/call',dict(name='search_passages',arguments=args))['structuredContent']
+                    ms=(time.perf_counter()-t)*1000
+                    assert response['results'][0]['segment']==i%2
+                    assert response['results'][0]['fileId']==record['id'] and response['citations'][0]['markdown']
+                    return ms
+                with ThreadPoolExecutor(5) as pool:
+                    list(pool.map(timed_request,range(10)))
+                    times=list(pool.map(timed_request,range(100)))
+                print('RAG_LATENCY_MS','node' if client is node else 'rust',wave,json.dumps(summary(times)),flush=True)
         rust.call('search/passages',{'question':'April'},401,Cookie='')
         rust.call('search/passages',{'question':'April'},403,**{'X-Cibo-Team':'999'})
 

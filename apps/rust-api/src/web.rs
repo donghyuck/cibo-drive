@@ -89,13 +89,16 @@ async fn git(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
 }
 async fn roots(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>> {
     let mut a = actor(&app, &h, false).await?;
-    Ok(Json(sqlx::query_scalar("SELECT jsonb_build_object('id',a.artcl_idntfr,'storageId',s.storage_id,'name',s.display_name,'folderName',a.artcl_nm,
+    Ok(Json(root_list(&mut a).await?))
+}
+pub async fn root_list(a: &mut Actor) -> Result<Vec<Value>> {
+    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',a.artcl_idntfr,'storageId',s.storage_id,'name',s.display_name,'folderName',a.artcl_nm,
      'provider',coalesce(s.provider,CASE WHEN s.storage_id=1 THEN 'oci' END),'writesPaused',s.writes_paused)
      || CASE WHEN m.root_acl_enabled THEN jsonb_build_object('permissions',jsonb_build_object('read',drive_root_allowed($2,$1,a.storage_id,'read'),
       'create',drive_root_allowed($2,$1,a.storage_id,'create'),'update',drive_root_allowed($2,$1,a.storage_id,'update'),'delete',drive_root_allowed($2,$1,a.storage_id,'delete'))) ELSE '{}'::jsonb END
      FROM doc_artcl a JOIN object_storage s USING(storage_id) JOIN doc_space_acs_authrt m ON m.acnt_idntfr=$2 AND m.doc_space_idntfr=$1
      WHERE a.doc_space_idntfr=$1 AND s.owner_space_idntfr=$1 AND a.up_artcl_idntfr IS NULL AND a.del_grp_idntfr IS NULL ORDER BY a.storage_id")
-     .bind(a.space).bind(a.uid).fetch_all(&mut *a.tx).await?))
+     .bind(a.space).bind(a.uid).fetch_all(&mut *a.tx).await?)
 }
 
 async fn policy(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
