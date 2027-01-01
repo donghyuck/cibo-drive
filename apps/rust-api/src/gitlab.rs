@@ -1,5 +1,3 @@
-// Lab transport accepts a loopback port only. Never decrypt a user's token or
-// forward a credential to a URL obtained from a tool argument.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::collections::HashSet;
@@ -9,16 +7,23 @@ struct Project {
     id: i64,
     path: String,
     marker: String,
+    origin:String,
+    token:Option<String>,
 }
 async fn resolve(a: &mut Actor, binding: Uuid, ai: bool) -> Result<Project> {
-    let (id,path,marker):(i64,String,String)=sqlx::query_as(
-        "SELECT p.project_id,p.project_path,c.sealed_token FROM gitlab_project p JOIN gitlab_connection c ON p.connection_id=c.id
+    let (id,path,marker,origin,connection,user):(i64,String,String,String,Uuid,i64)=sqlx::query_as(
+        "SELECT p.project_id,p.project_path,c.sealed_token,c.origin,c.id,c.user_id FROM gitlab_project p JOIN gitlab_connection c ON p.connection_id=c.id
          WHERE p.id=$1 AND c.account_id=$2 AND (p.space_id=$3 OR p.space_id IS NULL)
-         AND c.origin='https://gitlab.example.invalid' AND (NOT $4 OR (p.review_enabled AND EXISTS (
+         AND (NOT $4 OR (p.review_enabled AND EXISTS (
            SELECT FROM mcp_acs_tkn t WHERE t.tkn_sha256=$5 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$3
            AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))")
          .bind(binding).bind(a.uid).bind(a.space).bind(ai).bind(&a.digest).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::NOT_FOUND))?;
-    Ok(Project { id, path, marker })
+    let base=repositories::git_base(&origin)?;
+ let token=if base.starts_with("https://"){
+ if env::var("CIBO_STORAGE_BINDING_MODE").as_deref()==Ok("recovery"){return Err(Error(Code::FORBIDDEN))}
+ Some(cloud_auth::open(&repositories::git_aad(a.uid,connection,&origin,user),&marker)?)
+ }else{None};
+ Ok(Project{id,path,marker,origin,token})
 }
 
 fn bad() -> Error {
@@ -34,16 +39,7 @@ impl Project {
         tail: &str,
         params: &[(&str, String)],
     ) -> Result<(Value, Option<u32>)> {
-        let port = env::var("CIBO_GITLAB_PORT")
-            .ok()
-            .and_then(|v| v.parse::<u16>().ok())
-            .filter(|p| *p > 0)
-            .ok_or(Error(Code::SERVICE_UNAVAILABLE))?;
-        let mut url = reqwest::Url::parse(&format!(
-            "http://127.0.0.1:{port}/api/v4/projects/{}/",
-            self.id
-        ))
-        .map_err(|_| bad())?;
+        let mut url=reqwest::Url::parse(&format!("{}projects/{}/",repositories::git_base(&self.origin)?,self.id)).map_err(|_|bad())?;
         {
             let mut path = url.path_segments_mut().map_err(|_| bad())?;
             path.pop_if_empty();
@@ -57,9 +53,9 @@ impl Project {
             url.query_pairs_mut()
                 .extend_pairs(params.iter().map(|(k, v)| (*k, v.as_str())));
         }
-        let mut res = app
-            .http
-            .get(url)
+        let mut b=app.http.get(url);
+        if let Some(t)=&self.token{b=b.header("PRIVATE-TOKEN",t)}
+        let mut res=b
             .timeout(Duration::from_secs(8))
             .send()
             .await?;
@@ -297,7 +293,7 @@ async fn pipeline(project: &Project, app: &Server, id: u64) -> Result<Value> {
     {
         return Ok(invalid("invalid_pipeline_identity"));
     }
-    let mut info = json!({"stage":"pipeline","id":id,"sha":sha,"status":status,"url":format!("https://gitlab.example.invalid/{}/-/pipelines/{id}",project.path)});
+    let mut info = json!({"stage":"pipeline","id":id,"sha":sha,"status":status,"url":format!("{}/{}/-/pipelines/{id}",project.origin,project.path)});
     let (state, reason) = match status {
         "skipped" => ("not_run", "skipped"),
         "created"

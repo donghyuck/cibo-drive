@@ -16,6 +16,18 @@ class GitLab(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path=unquote(urlsplit(self.path).path)
+        if path in ['/api/v4/user','/api/v4/personal_access_tokens/self','/api/v4/projects','/api/v4/projects/7']:
+            token=self.headers.get('PRIVATE-TOKEN')
+            assert token in ('fixture-only','excess-scope',None)
+            project=dict(id=7,path_with_namespace='team/atlas',default_branch='main')
+            data=json.dumps({'/api/v4/user':dict(id=9,username='reader'),
+                '/api/v4/personal_access_tokens/self':dict(scopes=['read_api'] if token=='fixture-only' else ['api']),
+                '/api/v4/projects':[project],'/api/v4/projects/7':project}[path]).encode()
+            self.send_response(200)
+            self.send_header('Content-Length',str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         assert path.startswith('/api/v4/projects/7/')
         tail=path.split('/projects/7/')[1]
         if tail=='repository/files/docs/readme.txt':
@@ -69,6 +81,17 @@ def test(port):
         for path in ['gitlab/projects/'+binding,'gitlab/connections/'+connection]:
             rust.call(path,status=204,method='DELETE')
             node.call(path,status=404,method='DELETE')
+        origin='https://gitlab.example.invalid'
+        assert json.loads(rust.call('gitlab/probe',dict(origin=origin)))['reachable']
+        rust.call('gitlab/probe',dict(origin='https://other.invalid'),403)
+        rust.call('gitlab/connections',dict(origin=origin,token='excess-scope'),403)
+        account=json.loads(rust.call('gitlab/connections',dict(origin=origin,token='fixture-only')))
+        query=dict(connectionId=account['id'])
+        assert json.loads(rust.call('gitlab/discover',query))['items'][0]['path_with_namespace']=='team/atlas'
+        link=json.loads(rust.call('gitlab/projects',dict(**query,projectId=7)))
+        rust.call('gitlab/projects/'+link['id'],dict(labels=[],reviewEnabled=True),method='PUT')
+        args=dict(bindingId=link['id'],kind='issues')
+        assert invoke(node,'read_gitlab_project',args)==invoke(rust,'read_gitlab_project',args)
         print('GITLAB MATCH pipeline identity, totals, pending and revocation',flush=True)
 
 

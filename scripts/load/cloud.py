@@ -1,0 +1,164 @@
+"""Real HTTP protocol with loopback-only test providers and no account credentials."""
+import base64
+import hashlib
+import http.client
+import http.server
+import json
+import os
+import threading
+import urllib.parse as u
+from compare import seed, service, ORIGIN
+
+BINARY = b"fixture\x00\xff" * 6000
+FOLDER = "application/vnd.google-apps.folder"
+
+
+class Provider(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+
+    def reply(self,data,code=200):
+        raw = data if isinstance(data,bytes) else json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header("Content-Type","image/png" if isinstance(data,bytes) else "application/json")
+        self.send_header("Content-Length",str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        url=u.urlsplit(self.path)
+        path=url.path
+        body=self.rfile.read(int(self.headers.get("Content-Length","0")))
+        is_google=path.startswith(("/oauth2.googleapis.com/","/www.googleapis.com/"))
+        assert is_google or path.startswith(("/login.microsoftonline.com/","/graph.microsoft.com/"))
+        p="google" if is_google else "onedrive"
+        if path.endswith("/token"):
+            f=u.parse_qs(body.decode())
+            assert f["client_id"]==["fixture"] and f["client_secret"]==["fixture-secret"]
+            if "code" in f:
+                assert f["code"]==[p]
+                digest=hashlib.sha256(f["code_verifier"][0].encode()).digest()
+                assert base64.urlsafe_b64encode(digest).decode().rstrip("=")==self.server.challenge
+                assert f['redirect_uri']==[self.server.callback]
+                expiry=5
+            else:
+                assert f["refresh_token"]==[p+"-refresh"]
+                self.server.refresh+=1
+                expiry=3600
+            return self.reply(dict(access_token=p+"-token",refresh_token=p+"-refresh",expires_in=expiry,scope=self.server.scope))
+        assert self.headers["Authorization"]=="Bearer "+p+"-token"
+        if path.endswith("/about"):
+            return self.reply({"user":{"permissionId":"google-id"}})
+        if path.endswith("/me/drive"):
+            return self.reply(dict(id="drive",driveType="personal"))
+
+        def item(i):
+            isfile=i in ("file","outside")
+            v=dict(id=i,name=i, size=0 if not isfile else len(BINARY))
+            parent={"file":"selected","outside":"elsewhere","selected":"top","elsewhere":"top"}.get(i)
+            if is_google:
+                v.update(trashed=False,mimeType="image/png" if isfile else FOLDER,
+                    capabilities=dict(canListChildren=True,canAddChildren=True,canRename=True,canTrash=True),
+                    parents=[parent] if parent else [],version="2")
+            else:
+                v["file" if isfile else "folder"]=dict(mimeType="image/png") if isfile else {}
+                v.update(parentReference=dict(id=parent,driveId="drive"),eTag='"2"',webUrl="https://onedrive.live.com/example")
+            return v
+
+        if self.command in ("PUT","POST"):
+            assert BINARY in body if self.command=="PUT" or "/upload/" in path else True
+            if is_google:
+                if "/upload/" in path:
+                    assert b'"parents":["selected"]' in body
+                    return self.reply(dict(id="new",name="test.bin"))
+                assert json.loads(body)["parents"]==["selected"]
+            elif self.command=="PUT":
+                assert body==BINARY and "conflictBehavior=fail" in url.query
+                return self.reply(dict(id="new",name="test.bin",file={}))
+            else:
+                assert json.loads(body)["@microsoft.graph.conflictBehavior"]=="fail"
+            return self.reply(dict(id="newdir",name="folder",folder={}))
+        if self.command in ("PATCH","DELETE"):
+            assert path.endswith("/file")
+            if not is_google:
+                assert self.headers["If-Match"]=='"2"'
+            return self.reply({"id":"file"})
+        if path.endswith("/content"):
+            return self.reply(BINARY)
+        if path.endswith(("/files","/children")):
+            if "name =" in u.parse_qs(url.query).get("q",[""])[0]:
+                return self.reply(dict(files=[]))
+            entries=[item("file"),item("outside"),item("selected")]
+            return self.reply(dict(files=entries,value=entries))
+        i=path.split("/")[-1]
+        self.reply(item("top" if i=="root" else i))
+
+    do_POST=do_PUT=do_PATCH=do_DELETE=do_GET
+
+
+def test(server):
+    ctx=dict(seed(),cloud=server.server_port)
+    with service("rust",ctx) as (client,_,_),service("node",ctx) as (node,_,_):
+        def raw(path,body,cookie):
+            url=u.urlsplit(client.base)
+            c=http.client.HTTPConnection(url.hostname,url.port,timeout=15)
+            c.request("POST" if body else "GET",url.path+path,json.dumps(body) if body else None,
+                      {"Origin":ORIGIN,"Cookie":cookie,"Content-Type":"application/json"})
+            r=c.getresponse()
+            data=r.read()
+            c.close()
+            return r.status,r.headers,data
+
+        for provider in ["google","onedrive"]:
+            google=provider=="google"
+            status,h,data=raw("personal-drives/start",dict(provider=provider,write=True),ctx["member"])
+            assert status==200,status
+            auth=u.urlsplit(json.loads(data)["url"])
+            assert auth.hostname==("accounts.google.com" if google else "login.microsoftonline.com")
+            params=u.parse_qs(auth.query)
+            server.challenge=params["code_challenge"][0]
+            server.callback=params["redirect_uri"][0]
+            server.scope=params["scope"][0]
+            cookie=h["Set-Cookie"].split(";")[0]
+            cb=server.callback.split("/api/")[1]+"?code="+provider+"&state="+params["state"][0]
+            assert raw(cb,None,"")[0]==403
+            status,h,_=raw(cb,None,cookie)
+            assert status==303 and "personalDrive=connected" in h["Location"],h["Location"]
+            assert "personalDrive=failed" in raw(cb,None,cookie)[1]["Location"]
+            def connections(c):
+                return json.loads(c.call("personal-drives"))["connections"]
+            row=next(x for x in connections(client) if x["provider"]==provider)
+            path="personal-drives/"+("google/" if google else "")+row["id"]+"/"
+            def get(op):
+                return json.loads(client.call(path+op))
+            picker=get("picker" if google else "folder?select=1")
+            assert [x["id"] for x in picker["entries"]]==["selected"]
+            linked=json.loads(client.call(path+"root",dict(folder="selected")))
+            assert linked in connections(node) and linked["rootName"]=="selected"
+            assert [x["id"] for x in get("folder")["entries"]]==["file"]
+            client.call(path+"open?item=outside",status=404)
+            client.call(path+"folder?root=elsewhere",status=404)
+            assert raw(path+"open?item=file",None,ctx["member"])[0]==303
+            if not google:
+                assert get("permissions")["canCreateFiles"]
+                for op in ["download","thumbnail","preview"]:
+                    assert client.call(path+op+"?item=file")==BINARY
+            assert json.loads(client.call(path+"folders",dict(parent="selected",name="folder"),201))["id"]=="newdir"
+            assert json.loads(client.call(path+"upload?folder=selected&name=test.bin",BINARY,201))["id"]=="new"
+            client.call(path+"file-change?item=file",dict(name="renamed"),409)
+            client.call(path+"file-change?item=file",dict(name="renamed"),200 if google else 204,**{"If-Match":'"2"'})
+            client.call(path+"file?item=file",status=200 if google else 204,method="DELETE",**{"If-Match":'"2"'})
+            assert not json.loads(client.call(path+"root?root=selected",method="DELETE"))["roots"]
+            print("CLOUD PASS",provider,"PKCE, replay, refresh, folder scope, bytes and version checks",flush=True)
+        assert server.refresh==2
+
+
+if __name__=="__main__":
+    assert os.environ.get("GITHUB_ACTIONS")=="true"
+    with http.server.ThreadingHTTPServer(("127.0.0.1",0),Provider) as server:
+        server.refresh=0
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        try:
+            test(server)
+        finally:
+            server.shutdown()

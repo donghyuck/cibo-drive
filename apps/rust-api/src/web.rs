@@ -84,7 +84,7 @@ async fn git(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let accounts:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'origin',origin,'username',username) FROM gitlab_connection WHERE account_id=$1 ORDER BY origin,username").bind(a.uid).fetch_all(&mut *a.tx).await?;
     let labels:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'color',color,'aliases',aliases) FROM drive_label WHERE space_id=$1 ORDER BY name").bind(a.space).fetch_all(&mut *a.tx).await?;
     Ok(Json(
-        json!({"accounts":accounts,"labels":labels,"projects":projects(&mut a,false).await?,"configured":configured(),"hasTeam":true,"origins":[]}),
+        json!({"accounts":accounts,"labels":labels,"projects":projects(&mut a,false).await?,"configured":configured(),"hasTeam":true,"origins":repositories::origins("GITLAB")}),
     ))
 }
 async fn roots(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>> {

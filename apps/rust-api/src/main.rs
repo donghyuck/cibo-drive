@@ -39,6 +39,7 @@ mod metadata;
 mod oauth;
 mod rag;
 mod records;
+mod repositories;
 mod svn;
 mod web;
 
@@ -282,6 +283,7 @@ async fn main() {
         .merge(cloud_auth::routes())
         .merge(cloud::routes())
         .merge(grants::routes())
+        .merge(repositories::routes())
         .merge(disconnect::routes())
         .merge(metadata::routes())
         .merge(draft::routes())
