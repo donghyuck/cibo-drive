@@ -30,6 +30,7 @@ mod cloud;
 mod cloud_auth;
 mod dav;
 mod disconnect;
+mod delivery;
 mod discovery;
 mod draft;
 mod entries;
@@ -396,11 +397,17 @@ async fn main() {
         }
         return;
     }
-    if !reads{
-        if standalone || env::var("CIBO_EMBED_URL").is_ok_and(|s|s.starts_with("http://127.0.0.1:")){
-            if models::reload(&app).await.is_err(){ eprintln!("embedding configuration unavailable"); }
-        }else{rag::init_fixture();}
-        if standalone || env::var("CIBO_TEXT_INDEXER").as_deref()==Ok("on"){
+    if !reads {
+        if standalone
+            || env::var("CIBO_EMBED_URL").is_ok_and(|s| s.starts_with("http://127.0.0.1:"))
+        {
+            if models::reload(&app).await.is_err() {
+                eprintln!("embedding configuration unavailable");
+            }
+        } else {
+            rag::init_fixture();
+        }
+        if standalone || env::var("CIBO_TEXT_INDEXER").as_deref() == Ok("on") {
             tokio::spawn(indexer::run(app.clone()));
         }
     }

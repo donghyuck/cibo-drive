@@ -1,27 +1,48 @@
 use super::*;
 use std::collections::HashMap;
 
-pub struct Embedding{
-    pub model:String,
-    pub dimensions:usize,
-    pub key:String,
-    pub url:reqwest::Url,
+pub struct Embedding {
+    pub model: String,
+    pub dimensions: usize,
+    pub key: String,
+    pub url: reqwest::Url,
 }
-impl Embedding{
-    pub fn id(&self)->String{format!("{}@{}",self.model,self.dimensions)}
-}
-static ACTIVE:std::sync::RwLock<Option<Arc<Embedding>>>=std::sync::RwLock::new(None);
-pub fn configure(config:Option<Embedding>){
-    *ACTIVE.write().unwrap()=config.map(Arc::new);
-}
-pub fn init_fixture(){
-    if let Some(port)=env::var("CIBO_EMBED_PORT").ok().and_then(|s|s.parse::<u16>().ok()).filter(|p|*p>0){
-        configure(Some(Embedding{model:"fixture".into(),dimensions:3,key:String::new(),url:reqwest::Url::parse(&format!("http://127.0.0.1:{port}/v1/embeddings")).unwrap()}));
+impl Embedding {
+    pub fn id(&self) -> String {
+        format!("{}@{}", self.model, self.dimensions)
     }
 }
-pub fn enabled()->bool{ACTIVE.read().unwrap().is_some()}
-pub fn current()->Result<Arc<Embedding>>{ACTIVE.read().unwrap().clone().ok_or(Error(Code::SERVICE_UNAVAILABLE))}
-pub fn model_id()->String{current().map(|p|p.id()).unwrap_or_default()}
+static ACTIVE: std::sync::RwLock<Option<Arc<Embedding>>> = std::sync::RwLock::new(None);
+pub fn configure(config: Option<Embedding>) {
+    *ACTIVE.write().unwrap() = config.map(Arc::new);
+}
+pub fn init_fixture() {
+    if let Some(port) = env::var("CIBO_EMBED_PORT")
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|p| *p > 0)
+    {
+        configure(Some(Embedding {
+            model: "fixture".into(),
+            dimensions: 3,
+            key: String::new(),
+            url: reqwest::Url::parse(&format!("http://127.0.0.1:{port}/v1/embeddings")).unwrap(),
+        }));
+    }
+}
+pub fn enabled() -> bool {
+    ACTIVE.read().unwrap().is_some()
+}
+pub fn current() -> Result<Arc<Embedding>> {
+    ACTIVE
+        .read()
+        .unwrap()
+        .clone()
+        .ok_or(Error(Code::SERVICE_UNAVAILABLE))
+}
+pub fn model_id() -> String {
+    current().map(|p| p.id()).unwrap_or_default()
+}
 pub fn terms(q: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut word = String::new();
@@ -86,22 +107,30 @@ pub fn terms(q: &str) -> Vec<String> {
     out
 }
 
-pub async fn embedding(app:&Server, q:&str)->Result<Vec<f32>>{
-    let profile=current()?;
-    let mut out=batch(app,&profile,&[q]).await?;
+pub async fn embedding(app: &Server, q: &str) -> Result<Vec<f32>> {
+    let profile = current()?;
+    let mut out = batch(app, &profile, &[q]).await?;
     Ok(out.remove(0))
 }
 
-pub async fn batch(app:&Server,p:&Arc<Embedding>,inputs:&[&str])->Result<Vec<Vec<f32>>>{
-    if inputs.is_empty()||inputs.len()>8{return Err(cloud_auth::bad())}
-    let mut body=json!({"model":p.model,"input":inputs,"encoding_format":"float"});
-    if p.url.host_str()==Some("api.openai.com"){
-        if p.key.is_empty(){return Err(Error(Code::SERVICE_UNAVAILABLE))}
-        if p.model.starts_with("text-embedding-3-"){body["dimensions"]=json!(p.dimensions)}
+pub async fn batch(app: &Server, p: &Arc<Embedding>, inputs: &[&str]) -> Result<Vec<Vec<f32>>> {
+    if inputs.is_empty() || inputs.len() > 8 {
+        return Err(cloud_auth::bad());
     }
-    let mut request=app.http.post(p.url.clone()).json(&body);
-    if !p.key.is_empty(){request=request.bearer_auth(&p.key);}
-    let mut res=request.send().await?.error_for_status()?;
+    let mut body = json!({"model":p.model,"input":inputs,"encoding_format":"float"});
+    if p.url.host_str() == Some("api.openai.com") {
+        if p.key.is_empty() {
+            return Err(Error(Code::SERVICE_UNAVAILABLE));
+        }
+        if p.model.starts_with("text-embedding-3-") {
+            body["dimensions"] = json!(p.dimensions)
+        }
+    }
+    let mut request = app.http.post(p.url.clone()).json(&body);
+    if !p.key.is_empty() {
+        request = request.bearer_auth(&p.key);
+    }
+    let mut res = request.send().await?.error_for_status()?;
     let mut bytes = Vec::new();
     while let Some(b) = res.chunk().await? {
         if bytes.len() + b.len() > 262144 * inputs.len() {
@@ -110,18 +139,32 @@ pub async fn batch(app:&Server,p:&Arc<Embedding>,inputs:&[&str])->Result<Vec<Vec
         bytes.extend_from_slice(&b);
     }
     let v: Value = serde_json::from_slice(&bytes).map_err(|_| Error(Code::BAD_GATEWAY))?;
-    let invalid=||Error(Code::BAD_GATEWAY);
-    let rows=v["data"].as_array().ok_or_else(invalid)?;
-    if v["model"]!=p.model || rows.len()!=inputs.len(){return Err(invalid())}
-    let mut output=vec![None;rows.len()];
-    for row in rows{
-        let n=row["index"].as_u64().filter(|n|*n<rows.len() as u64).ok_or_else(invalid)? as usize;
-        let vector:Vec<f32>=serde_json::from_value(row["embedding"].clone()).map_err(|_|invalid())?;
-        if vector.len()!=p.dimensions||vector.iter().any(|n|!n.is_finite())||vector.iter().all(|n|*n==0.0)||output[n].is_some(){return Err(invalid())}
-        output[n]=Some(vector);
+    let invalid = || Error(Code::BAD_GATEWAY);
+    let rows = v["data"].as_array().ok_or_else(invalid)?;
+    if v["model"] != p.model || rows.len() != inputs.len() {
+        return Err(invalid());
     }
-    if !Arc::ptr_eq(p,&current()?){return Err(Error(Code::CONFLICT))}
-    output.into_iter().map(|v|v.ok_or_else(invalid)).collect()
+    let mut output = vec![None; rows.len()];
+    for row in rows {
+        let n = row["index"]
+            .as_u64()
+            .filter(|n| *n < rows.len() as u64)
+            .ok_or_else(invalid)? as usize;
+        let vector: Vec<f32> =
+            serde_json::from_value(row["embedding"].clone()).map_err(|_| invalid())?;
+        if vector.len() != p.dimensions
+            || vector.iter().any(|n| !n.is_finite())
+            || vector.iter().all(|n| *n == 0.0)
+            || output[n].is_some()
+        {
+            return Err(invalid());
+        }
+        output[n] = Some(vector);
+    }
+    if !Arc::ptr_eq(p, &current()?) {
+        return Err(Error(Code::CONFLICT));
+    }
+    output.into_iter().map(|v| v.ok_or_else(invalid)).collect()
 }
 
 pub async fn web(
@@ -174,7 +217,7 @@ pub async fn scoped(
     if args["compare"] == true || args["fields"].as_array().is_some_and(|a| !a.is_empty()) {
         return Err(Error(Code::NOT_IMPLEMENTED));
     }
-    let model=model_id();
+    let model = model_id();
     let vector = embedding(app, q).await?;
     sqlx::query("SET LOCAL statement_timeout='8s'")
         .execute(&mut *a.tx)

@@ -254,7 +254,7 @@ pub async fn compare(app: &Server, a: &mut Actor, args: &Value, ai: bool) -> Res
     .any(|s| q.to_lowercase().contains(s));
     let include_toc = ai && args["includeToc"].as_bool().unwrap_or(!compact || toc);
     let include_cover = ai && args["includeCover"].as_bool().unwrap_or(!compact);
-    let model=rag::model_id();
+    let model = rag::model_id();
     let vector = rag::embedding(app, q).await?;
     let norm = vector
         .iter()

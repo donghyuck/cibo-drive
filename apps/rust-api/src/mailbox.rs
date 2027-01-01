@@ -1,5 +1,6 @@
 // Read-only IMAP. Live credentials are restricted to the provider TLS endpoints.
 use super::*;
+use mail_parser::{MessageParser,MimeHeaders};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
@@ -107,13 +108,6 @@ fn header_field<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
         .find(|(key, _)| key.eq_ignore_ascii_case(name))
         .map(|(_, v)| v.trim())
 }
-fn param<'a>(s: &'a str, key: &str) -> Option<&'a str> {
-    s.split(';')
-        .skip(1)
-        .filter_map(|v| v.trim().split_once('='))
-        .find(|(k, _)| k.eq_ignore_ascii_case(key))
-        .map(|(_, v)| v.trim_matches('"'))
-}
 fn addresses(raw: &str, k: &str) -> Vec<String> {
     header_field(raw, k)
         .unwrap_or("")
@@ -161,53 +155,16 @@ fn extract(
     folder: &str,
     attachment: bool,
 ) -> Result<Option<Value>> {
-    let (headers, body) = raw.split_once("\r\n\r\n").ok_or_else(unsupported)?;
-    let mime = header_field(headers, "content-type").unwrap_or("text/plain");
-    let mut text = None;
+    let msg=MessageParser::default().parse(raw.as_bytes()).ok_or_else(unsupported)?;
+    if msg.attachments().count()>50{return Err(unsupported())}
+    let text=msg.body_text(0).map(|v|v.trim_end_matches(['\r','\n']).to_owned());
     let mut files = Vec::new();
     let mut names = Vec::new();
     let mut selected = None;
-    let parts: Vec<_> = if mime.starts_with("multipart/mixed") {
-        let boundary = param(mime, "boundary")
-            .filter(|b| !b.is_empty() && b.len() <= 70)
-            .ok_or_else(unsupported)?;
-        body.split(&format!("--{boundary}"))
-            .skip(1)
-            .take_while(|v| !v.starts_with("--"))
-            .take(52)
-            .map(|v| v.trim_matches(['\r', '\n']))
-            .collect()
-    } else {
-        vec![raw]
-    };
-    if parts.len() > 51 {
-        return Err(unsupported());
-    }
-    for part in parts {
-        let (h, value) = part.split_once("\r\n\r\n").ok_or_else(unsupported)?;
-        let kind = header_field(h, "content-type")
-            .unwrap_or("text/plain")
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .to_lowercase();
-        let disposition = header_field(h, "content-disposition").unwrap_or("");
-        let bytes = match header_field(h, "content-transfer-encoding")
-            .unwrap_or("8bit")
-            .to_lowercase()
-            .as_str()
-        {
-            "base64" => STANDARD
-                .decode(value.replace(['\r', '\n'], ""))
-                .map_err(|_| unsupported())?,
-            "8bit" | "7bit" => value.as_bytes().to_vec(),
-            _ => return Err(unsupported()),
-        };
-        if !disposition.starts_with("attachment") && kind == "text/plain" {
-            text = Some(String::from_utf8(bytes).map_err(|_| unsupported())?);
-            continue;
-        }
-        let name = param(disposition, "filename").ok_or_else(unsupported)?;
+    for part in msg.attachments(){
+        let name=part.attachment_name().unwrap_or("attachment");
+        let kind=part.content_type().map(|c|format!("{}/{}",c.ctype(),c.subtype().unwrap_or("octet-stream")).to_lowercase()).unwrap_or_else(||"application/octet-stream".into());
+        let bytes=part.contents();
         let internal = hash(
             &json!([
                 reference,
@@ -452,7 +409,7 @@ pub fn routes() -> Router<App> {
     router
 }
 
-fn context(uid: Uuid, id: Uuid, provider: &str, address: &str) -> String {
+pub(super) fn context(uid: Uuid, id: Uuid, provider: &str, address: &str) -> String {
     json!(["personal-mail", uid, id, provider, address]).to_string()
 }
 fn isolated() -> bool {

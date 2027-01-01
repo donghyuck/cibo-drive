@@ -50,6 +50,22 @@ def test(server):
                 assert invoke('send_approved_mail',send)==dict(id=draft['id'],state='accepted',rejected=[])
                 assert len(server.deliveries)==before+1
             assert invoke('get_mail_draft_status',{'id':draft['id']})['state']=='accepted'
+        uploaded=json.loads(node.upload('review.txt',b'verified bytes'))
+        mail=dict(connectionId=f['mail'],mode='new',to=['nobody@example.invalid'],subject='Pilot',body='Local only',fileIds=[uploaded['id']])
+        previews=[]
+        for client in (node,rust):
+            saved=json.loads(client.call('mail-drafts',mail,201))
+            path='mail-drafts/'+saved['id']
+            d=json.loads(client.call(path))
+            previews.append([saved['files'],d['files']])
+            assert d['files'][0]['id']==uploaded['id']
+            send=dict(nonce=d['nonce'],action='send',confirm=True)
+            before=len(server.deliveries)
+            for _ in range(2):
+                assert json.loads(client.call(path,send))['state']=='accepted'
+                assert len(server.deliveries)==before+1
+        assert previews[0]==previews[1],previews
+        print('MAIL REVIEW MATCH attachment reference, confirmation, replay and local delivery',flush=True)
         print('CAPTURE MATCH invalid confirmation blocked and exactly one local delivery per runtime',flush=True)
         assert node.rpc('tools/call',dict(name='list_google_svn_bindings',arguments={}))['structuredContent']==invoke('list_google_svn_bindings',{})
         args=dict(bindingId=f['input']['bindingId'],focus=['PILOT'])
