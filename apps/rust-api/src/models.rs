@@ -20,7 +20,10 @@ fn setting(key: &str, fallback: &str) -> String {
 fn endpoint(kind: &str) -> Result<reqwest::Url> {
     let url = match kind {
         "embedding" => setting("CIBO_EMBED_URL", "https://api.openai.com/v1/embeddings"),
-        "inference" => setting("CIBO_TOPIC_URL", "https://api.openai.com/v1/chat/completions"),
+        "inference" => setting(
+            "CIBO_TOPIC_URL",
+            "https://api.openai.com/v1/chat/completions",
+        ),
         _ => return Err(bad()),
     };
     let url = reqwest::Url::parse(&url).map_err(|_| conflict())?;
@@ -50,27 +53,32 @@ fn legacy_context() -> Result<String> {
     .to_string())
 }
 async fn stored(tx: &mut Tx) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar(
-        "SELECT sealed_key FROM embedding_secret WHERE singleton AND model=$1",
+    Ok(
+        sqlx::query_scalar("SELECT sealed_key FROM embedding_secret WHERE singleton AND model=$1")
+            .bind(legacy_context()?)
+            .fetch_optional(&mut **tx)
+            .await?,
     )
-    .bind(legacy_context()?)
-    .fetch_optional(&mut **tx)
-    .await?)
 }
 async fn legacy(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let mut a = management::member(&app, &h, true).await?;
     let model = env::var("CIBO_EMBED_MODEL").ok();
     let dimensions = dim()?;
     let editable = model.as_deref() == Some("text-embedding-3-small") && dimensions == 1536;
-    let configured = stored(&mut a.tx).await?.is_some()
-        || !setting("CIBO_EMBED_API_KEY", "").is_empty();
+    let configured =
+        stored(&mut a.tx).await?.is_some() || !setting("CIBO_EMBED_API_KEY", "").is_empty();
     Ok(Json(json!({
         "provider":endpoint("embedding")?.host_str(),"model":model,
         "configured":configured,"editable":editable,"dimensions":dimensions
     })))
 }
 fn rate(name: &str) -> Option<f64> {
-    env::var(name).ok()?.trim().parse::<f64>().ok().filter(|n| n.is_finite())
+    env::var(name)
+        .ok()?
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
 }
 struct Profile {
     public: Value,
@@ -84,16 +92,24 @@ fn context(kind: &str, url: &reqwest::Url) -> String {
 async fn profile(tx: &mut Tx, kind: &str) -> Result<Profile> {
     let url = endpoint(kind)?;
     let embed = kind == "embedding";
-    let row: Option<Value> = sqlx::query_scalar("SELECT to_jsonb(m) FROM model_setting m WHERE kind=$1")
-        .bind(kind)
-        .fetch_optional(&mut **tx)
-        .await?;
+    let row: Option<Value> =
+        sqlx::query_scalar("SELECT to_jsonb(m) FROM model_setting m WHERE kind=$1")
+            .bind(kind)
+            .fetch_optional(&mut **tx)
+            .await?;
     let row = row.unwrap_or(Value::Null);
     if !row.is_null() && row["endpoint"] != url.as_str() {
         return Err(conflict());
     }
     let model = row["model"].as_str().map(str::to_owned).unwrap_or_else(|| {
-        setting(if embed { "CIBO_EMBED_MODEL" } else { "CIBO_TOPIC_MODEL" }, "")
+        setting(
+            if embed {
+                "CIBO_EMBED_MODEL"
+            } else {
+                "CIBO_TOPIC_MODEL"
+            },
+            "",
+        )
     });
     let sealed = row["sealed_key"].as_str().map(str::to_owned);
     let key = if let Some(s) = &sealed {
@@ -128,13 +144,24 @@ async fn profile(tx: &mut Tx, kind: &str) -> Result<Profile> {
     } else {
         0
     };
-    let provider = url.as_str().split_once("://").ok_or_else(conflict)?.1.split('/').next();
+    let provider = url
+        .as_str()
+        .split_once("://")
+        .ok_or_else(conflict)?
+        .1
+        .split('/')
+        .next();
     let public = json!({
         "revision":row["revision"].as_i64().unwrap_or(0),"model":model,"enabled":enabled,
         "provider":provider,"configured":!key.is_empty(),"dimensions":dimensions,
         "inputRate":input,"outputRate":output
     });
-    Ok(Profile { public, key, sealed, url })
+    Ok(Profile {
+        public,
+        key,
+        sealed,
+        url,
+    })
 }
 async fn list(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let mut a = management::member(&app, &h, true).await?;
@@ -143,7 +170,9 @@ async fn list(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let isbn: bool = sqlx::query_scalar("SELECT enabled FROM catalog_isbn_setting WHERE singleton")
         .fetch_one(&mut *a.tx)
         .await?;
-    Ok(Json(json!({"embedding":embedding,"inference":inference,"isbnEnrichment":isbn})))
+    Ok(Json(
+        json!({"embedding":embedding,"inference":inference,"isbnEnrichment":isbn}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -170,7 +199,11 @@ async fn verify(app: &Server, url: &reqwest::Url, model: &str, dim: i32, key: &s
     } else {
         json!({"model":model,"messages":[{"role":"user","content":"Connection test. Return a JSON object with an empty topics array."}]})
     };
-    let mut req = app.http.post(url.clone()).timeout(Duration::from_secs(8)).json(&payload);
+    let mut req = app
+        .http
+        .post(url.clone())
+        .timeout(Duration::from_secs(8))
+        .json(&payload);
     if !key.is_empty() {
         req = req.bearer_auth(key);
     }
@@ -191,14 +224,16 @@ async fn verify(app: &Server, url: &reqwest::Url, model: &str, dim: i32, key: &s
         if result["model"] != model
             || result["data"].as_array().map(Vec::len) != Some(1)
             || v["index"] != 0
-            || !v["embedding"].as_array().is_some_and(|x| {
-                x.len() == dim as usize && x.iter().all(Value::is_number)
-            })
+            || !v["embedding"]
+                .as_array()
+                .is_some_and(|x| x.len() == dim as usize && x.iter().all(Value::is_number))
         {
             return Err(invalid());
         }
     } else {
-        let text = result["choices"][0]["message"]["content"].as_str().ok_or_else(invalid)?;
+        let text = result["choices"][0]["message"]["content"]
+            .as_str()
+            .ok_or_else(invalid)?;
         let parsed: Value = serde_json::from_str(text).map_err(|_| invalid())?;
         if !parsed["topics"].is_array() || !result["usage"]["total_tokens"].is_u64() {
             return Err(invalid());
@@ -208,24 +243,41 @@ async fn verify(app: &Server, url: &reqwest::Url, model: &str, dim: i32, key: &s
 }
 async fn set_key(State(app): State<App>, h: HeaderMap, Json(body): Json<Value>) -> Result<Code> {
     let mut a = management::member(&app, &h, true).await?;
-    let key = body["key"].as_str().filter(|s| !s.trim().is_empty() && s.len() <= 2048).ok_or_else(bad)?;
+    let key = body["key"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= 2048)
+        .ok_or_else(bad)?;
     let aad = legacy_context()?;
     let sealed = seal(&aad, key)?;
     let model = setting("CIBO_EMBED_MODEL", "");
-    sqlx::query("LOCK TABLE model_setting IN SHARE ROW EXCLUSIVE MODE").execute(&mut *a.tx).await?;
-    let managed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM model_setting WHERE kind='embedding')")
-        .fetch_one(&mut *a.tx).await?;
+    sqlx::query("LOCK TABLE model_setting IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *a.tx)
+        .await?;
+    let managed: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT FROM model_setting WHERE kind='embedding')")
+            .fetch_one(&mut *a.tx)
+            .await?;
     if managed || model != "text-embedding-3-small" || dim()? != 1536 {
         return Err(conflict());
     }
     verify(&app, &endpoint("embedding")?, &model, 1536, key).await?;
-    sqlx::query("INSERT INTO embedding_secret(singleton,model,sealed_key) VALUES(true,$1,$2)
-       ON CONFLICT(singleton) DO UPDATE SET model=EXCLUDED.model,sealed_key=EXCLUDED.sealed_key")
-        .bind(aad).bind(sealed).execute(&mut *a.tx).await?;
+    sqlx::query(
+        "INSERT INTO embedding_secret(singleton,model,sealed_key) VALUES(true,$1,$2)
+       ON CONFLICT(singleton) DO UPDATE SET model=EXCLUDED.model,sealed_key=EXCLUDED.sealed_key",
+    )
+    .bind(aad)
+    .bind(sealed)
+    .execute(&mut *a.tx)
+    .await?;
     a.tx.commit().await?;
     Ok(Code::NO_CONTENT)
 }
-async fn save(State(app): State<App>, h: HeaderMap, Path(kind): Path<String>, Json(body): Json<Value>) -> Result<Json<Value>> {
+async fn save(
+    State(app): State<App>,
+    h: HeaderMap,
+    Path(kind): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
     let mut a = management::member(&app, &h, true).await?;
     if body.get("inputRate").is_none() || body.get("outputRate").is_none() {
         return Err(bad());
@@ -233,11 +285,16 @@ async fn save(State(app): State<App>, h: HeaderMap, Path(kind): Path<String>, Js
     let mut v: Update = serde_json::from_value(body).map_err(|_| bad())?;
     v.key = v.key.trim().to_owned();
     v.model = v.model.trim().to_owned();
-    if v.revision < 0 || !(0..=8192).contains(&v.dimensions)
+    if v.revision < 0
+        || !(0..=8192).contains(&v.dimensions)
         || v.model.encode_utf16().count() > 200
         || v.model.chars().any(|c| c.is_whitespace() || c.is_control())
-        || v.key.len() > 2048 || !v.key.bytes().all(|c| c.is_ascii_graphic())
-        || [v.input_rate,v.output_rate].into_iter().flatten().any(|n| !(0.0..=1e6).contains(&n))
+        || v.key.len() > 2048
+        || !v.key.bytes().all(|c| c.is_ascii_graphic())
+        || [v.input_rate, v.output_rate]
+            .into_iter()
+            .flatten()
+            .any(|n| !(0.0..=1e6).contains(&n))
     {
         return Err(bad());
     }
@@ -252,8 +309,10 @@ async fn save(State(app): State<App>, h: HeaderMap, Path(kind): Path<String>, Js
         v.input_rate = old.public["inputRate"].as_f64();
         v.output_rate = old.public["outputRate"].as_f64();
     } else {
-        if kind == "embedding" && !v.confirm_reindex &&
-            (old.public["model"] != v.model || old.public["dimensions"] != v.dimensions) {
+        if kind == "embedding"
+            && !v.confirm_reindex
+            && (old.public["model"] != v.model || old.public["dimensions"] != v.dimensions)
+        {
             return Err(conflict());
         }
         if v.model.is_empty() || (kind == "embedding") != (v.dimensions > 0) {
@@ -263,7 +322,7 @@ async fn save(State(app): State<App>, h: HeaderMap, Path(kind): Path<String>, Js
         if key.is_empty() && old.url.host_str() == Some("api.openai.com") {
             return Err(bad());
         }
-        verify(&app,&old.url,&v.model,v.dimensions,key).await?;
+        verify(&app, &old.url, &v.model, v.dimensions, key).await?;
     }
     let sealed = if v.key.is_empty() {
         old.sealed
@@ -278,10 +337,10 @@ async fn save(State(app): State<App>, h: HeaderMap, Path(kind): Path<String>, Js
         .bind(&kind).bind(old.url.as_str()).bind(v.enabled).bind(v.model).bind(v.dimensions)
         .bind(v.input_rate).bind(v.output_rate).bind(sealed).bind(v.revision)
         .execute(&mut *a.tx).await?;
-    if saved.rows_affected()!=1 {
+    if saved.rows_affected() != 1 {
         return Err(conflict());
     }
-    let result = profile(&mut a.tx,&kind).await?.public;
+    let result = profile(&mut a.tx, &kind).await?.public;
     a.tx.commit().await?;
     Ok(Json(result))
 }

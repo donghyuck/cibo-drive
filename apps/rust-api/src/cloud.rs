@@ -489,6 +489,7 @@ impl Drive {
     async fn file(
         &self,
         app: &Server,
+        a: &mut Actor,
         q: &Args,
         op: &str,
         h: &HeaderMap,
@@ -583,7 +584,25 @@ impl Drive {
             } else {
                 b = b.header("if-match", version)
             }
-            auth::bytes(b.bearer_auth(&self.access).send().await?, 1024 * 1024).await?;
+            if trash && !self.google {
+                let result = sqlx::query(include_str!("remember-trash.sql"))
+                    .bind(self.id)
+                    .bind(id)
+                    .bind(&root)
+                    .bind(string(&item["name"])?)
+                    .bind(false)
+                    .bind(a.uid)
+                    .execute(&mut *a.tx)
+                    .await?;
+                if result.rows_affected() != 1 {
+                    return Err(missing());
+                }
+            }
+            let response = b.bearer_auth(&self.access).send().await?;
+            if trash && !self.google && response.status().is_success() && response.status() != Code::NO_CONTENT {
+                return Err(upstream());
+            }
+            auth::bytes(response, 1024 * 1024).await?;
             return Ok(if self.google {
                 Json(json!({"id":id})).into_response()
             } else {
@@ -725,13 +744,14 @@ async fn handle(
             d.chain(&app, &root, &root).await?;
             Json(json!({"canRead":true,"canCreateFiles":d.write,"canCreateFolders":d.write,"canTrashFiles":d.write,"canEditFiles":d.write})).into_response()
         }
-        _ => d.file(&app, &q, op, &h, &body).await?,
+        _ => d.file(&app, &mut a, &q, op, &h, &body).await?,
     };
     a.tx.commit().await?;
     Ok(response)
 }
 pub fn routes() -> Router<App> {
     Router::new()
+        .route("/api/personal-drives/trash", get(trash))
         .route("/api/personal-drives/google/{id}/folder", get(handle))
         .route("/api/personal-drives/google/{id}/picker", get(handle))
         .route(
@@ -763,4 +783,65 @@ pub fn routes() -> Router<App> {
         .route("/api/personal-drives/{id}/download", get(handle))
         .route("/api/personal-drives/{id}/thumbnail", get(handle))
         .route("/api/personal-drives/{id}/preview", get(handle))
+}
+
+#[derive(Deserialize)]
+struct TrashPage {
+    #[serde(default)]
+    offset: i64,
+}
+async fn trash(
+    State(app): State<App>,
+    h: HeaderMap,
+    Query(page): Query<TrashPage>,
+) -> Result<Json<Value>> {
+    let mut a = actor(&app, &h, false).await?;
+    if !auth::enabled(MS) {
+        return Ok(Json(json!({"items":[],"nextOffset":null,"partial":false})));
+    }
+    if !(0..=100000).contains(&page.offset) {
+        return Err(bad());
+    }
+    type Record = (Uuid, String, String, String, bool, String);
+    let rows: Vec<Record> = sqlx::query_as(include_str!("recent-trash.sql"))
+        .bind(a.uid)
+        .bind(21_i64)
+        .bind(page.offset)
+        .fetch_all(&mut *a.tx)
+        .await?;
+    let next = (rows.len() > 20).then_some(page.offset + 20);
+    a.tx.commit().await?;
+    let mut partial = false;
+    let mut items = vec![];
+    let end = tokio::time::Instant::now() + Duration::from_secs(12);
+    for (id, item, root, name, folder, at) in rows.into_iter().take(20) {
+        let check = async {
+            let mut member = actor(&app, &h, false).await?;
+            if member.uid != a.uid {
+                return Err(denied());
+            }
+            let d = Drive::load(&app, &mut member, id, "/trash").await?;
+            let link = d.roots.iter().find(|r| r["id"] == root).ok_or_else(missing)?;
+            let url = format!("{}?includeDeletedItems=true&$select=id,deleted", d.base(&item)?);
+            let result = request(app.http.get(url).bearer_auth(&d.access)).await?;
+            if result["id"] != item || !(result["deleted"].is_null() || result["deleted"].is_object()) {
+                return Err(upstream());
+            }
+            member.tx.commit().await?;
+            Ok(result["deleted"].is_object().then(|| json!({
+                "id":format!("{id}:{item}"),"name":name,"folder":folder,
+                "rootName":link["name"],"trashedAt":at
+            })))
+        };
+        match tokio::time::timeout_at(end, check).await {
+            Ok(Ok(Some(entry))) => items.push(entry),
+            Ok(Ok(None)) | Ok(Err(Error(Code::NOT_FOUND))) => (),
+            Ok(Err(_)) => partial = true,
+            Err(_) => {
+                partial = true;
+                break;
+            }
+        }
+    }
+    Ok(Json(json!({"items":items,"nextOffset":next,"partial":partial})))
 }

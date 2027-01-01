@@ -124,10 +124,17 @@ class Provider(http.server.BaseHTTPRequestHandler):
             else:
                 assert json.loads(body)["@microsoft.graph.conflictBehavior"]=="fail"
             return self.reply(dict(id="newdir",name="folder",folder={}))
+        if not is_google and "includeDeletedItems=true" in url.query:
+            assert path.endswith("/file")
+            return self.reply(dict(id="file",deleted={}))
         if self.command in ("PATCH","DELETE"):
             assert path.endswith("/file")
             if not is_google:
                 assert self.headers["If-Match"]=='"2"'
+                if self.command=="DELETE":
+                    self.send_response(204)
+                    self.end_headers()
+                    return
             return self.reply({"id":"file"})
         if path.endswith("/content"):
             return self.reply(BINARY)
@@ -209,7 +216,16 @@ def test(server):
             client.call(path+"file-change?item=file",dict(name="renamed"),409)
             client.call(path+"file-change?item=file",dict(name="renamed"),200 if google else 204,**{"If-Match":'"2"'})
             client.call(path+"file?item=file",status=200 if google else 204,method="DELETE",**{"If-Match":'"2"'})
+            if not google:
+                trash_url="personal-drives/trash"
+                trash=json.loads(client.call(trash_url))
+                assert not trash["partial"] and len(trash["items"])==1
+                assert trash["items"][0]["id"]==row["id"]+":file" and trash["items"][0]["rootName"]=="selected"
+                assert json.loads(client.call(trash_url+"?offset=1"))["items"]==[]
+                client.call(trash_url+"?offset=100001",status=400)
             assert not json.loads(client.call(path+"root?root=selected",method="DELETE"))["roots"]
+            if not google:
+                assert json.loads(client.call(trash_url))["items"]==[]
             print("CLOUD PASS",provider,"PKCE, replay, refresh, folder scope, bytes and version checks",flush=True)
         assert server.refresh==2
         login=dict(address="https://svn.example.invalid/repo",username="reader",password="fixture")
