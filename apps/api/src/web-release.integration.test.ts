@@ -29,7 +29,13 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   const admin=new pg.Pool({connectionString});
   const db=new pg.Pool({connectionString,options:'-c search_path='+id});
   const storage=objectStorage({...process.env,CIBO_STORAGE_BINDING_MODE:'managed'},db);
-  const app=express(), server=app.listen(0,'127.0.0.1');
+  // Linux containers cannot reach the host loopback via host-gateway.
+  // Listen only on the disposable bridge and remove it after closing the server.
+  await docker('network','create',id);
+  const host=process.platform==='linux'
+    ? await docker('network','inspect','--format','{{(index .IPAM.Config 0).Gateway}}',id)
+    : '127.0.0.1';
+  const app=express(), server=app.listen(0,host);
   await once(server,'listening');
   const browser=await chromium.launch({channel:'chrome'});
   let running=true;
@@ -37,8 +43,8 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
     running=false;
     await browser.close();
     await docker('rm','-fv',id,id+'api').catch(()=>{});
-    await docker('network','rm',id).catch(()=>{});
     server.closeAllConnections();server.close();
+    await docker('network','rm',id).catch(()=>{});
     await storage.closeStorage();await db.end();
     await admin.query('DROP SCHEMA IF EXISTS '+id+' CASCADE');await admin.end();
     await rm(dir,{recursive:true,force:true});
@@ -49,11 +55,10 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   await cmd('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
     '-addext','subjectAltName=DNS:localhost','-keyout',key,'-out',cert]);
   await writeFile(join(dir,'tls.caddy'),'tls /test/cert.pem /test/key.pem\n');
-  await docker('network','create',id);
   const address=server.address();
   assert.ok(address&&typeof address==='object');
   await docker('run','-d','--name',id+'api','--network',id,'--network-alias','api',
-    '--add-host','host.docker.internal:host-gateway',image,'caddy','reverse-proxy','--from',':4000',
+    '--add-host','host.docker.internal:'+(process.platform==='linux'?host:'host-gateway'),image,'caddy','reverse-proxy','--from',':4000',
     '--to','http://host.docker.internal:'+address.port);
   await docker('run','-d','--name',id,'--network',id,'--memory','64m','-e','GOMEMLIMIT=42MiB',
     '-p','127.0.0.1::443','-e','SITE_ADDRESS=localhost','-v',dir+':/test:ro',
