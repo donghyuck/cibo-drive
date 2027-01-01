@@ -235,7 +235,11 @@ def anonymous_inventory(node, rust):
         # A missing session may be rejected by middleware before method dispatch.
         # Probe once more with an expired fixture cookie to distinguish 405s.
         dispatched=probe(rust,method,path,rust.ctx['expired']) if actual==401 else actual
-        if dispatched not in (404,405):
+        # Both guest handlers conceal invalid links with 404. contract() also
+        # exercises each with valid links issued by the other runtime.
+        invalid_share=(pair in ('POST /api/shared/download','POST /api/shared/view')
+                       and expected==actual==404)
+        if dispatched not in (404,405) or invalid_share:
             present+=1
             if expected==actual:
                 equal+=1
@@ -250,7 +254,8 @@ def anonymous_inventory(node, rust):
     print('UNRESOLVED HTTP',absent,flush=True)
     assert not failures,failures
     assert not differences,differences
-    assert present>=188,present
+    assert not absent,absent
+    assert total==present==equal and total>0,(total,present,equal)
 
 
 def contract(candidate):
