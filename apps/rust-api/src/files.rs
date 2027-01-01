@@ -143,9 +143,7 @@ pub async fn download(
     Path(id): Path<Uuid>,
 ) -> Result<Response> {
     let mut a = actor(&app, &h, false).await?;
-    let (key,size,name):(Uuid,i64,String)=sqlx::query_as("SELECT s3_objt_key,file_sz::bigint,artcl_nm FROM doc_artcl
-        WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND storage_id=1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL AND drive_root_allowed($3,$2,storage_id,'read')")
-        .bind(id).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let (key,size,name)=metadata(&mut a,id).await?;
     a.tx.commit().await?;
     let key = key.to_string();
     let url = app
@@ -174,4 +172,68 @@ fn filenames() {
         assert!(validate(n).is_err())
     }
     assert!(validate("업로드.txt").is_ok())
+}
+
+async fn metadata(a:&mut Actor,id:Uuid)->Result<(Uuid,i64,String)> {
+    let (key,size,name):(Uuid,i64,String)=sqlx::query_as("SELECT s3_objt_key,file_sz::bigint,artcl_nm FROM doc_artcl
+        WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND storage_id=1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL AND drive_root_allowed($3,$2,storage_id,'read')")
+        .bind(id).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    Ok((key,size,name))
+}
+pub async fn retry(State(app):State<App>,h:HeaderMap,Path(id):Path<Uuid>)->Result<Code>{
+    let mut a=actor(&app,&h,false).await?;
+    metadata(&mut a,id).await?;
+    sqlx::query("UPDATE doc_artcl_txt SET prcs_stts_cd='processing',fail_rsn=NULL WHERE artcl_idntfr=$1 AND prcs_stts_cd='failed'").bind(id).execute(&mut *a.tx).await?;
+    a.tx.commit().await?;
+    Ok(Code::NO_CONTENT)
+}
+fn range(header:&str,n:u64)->Option<(u64,u64)>{
+    let (left,right)=header.strip_prefix("bytes=")?.split_once('-')?;
+    if !left.bytes().chain(right.bytes()).all(|b|b.is_ascii_digit()){return None}
+    let last=n.checked_sub(1)?;
+    let start=if left.is_empty(){n.saturating_sub(right.parse().ok()?)}else{left.parse().ok()?};
+    let end=if left.is_empty()||right.is_empty(){last}else{last.min(right.parse().ok()?)};
+    (start<=end).then_some((start,end))
+}
+pub async fn preview(State(app):State<App>,h:HeaderMap,Path(id):Path<Uuid>)->Result<Response>{
+    let mut a=actor(&app,&h,false).await?;
+    let (key,size,name)=metadata(&mut a,id).await?;
+    a.tx.commit().await?;
+    let size=u64::try_from(size).map_err(|_|Error(Code::BAD_GATEWAY))?;
+    let ext=std::path::Path::new(&name).extension().and_then(|e|e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let pdf=ext=="pdf";
+    if !matches!(ext.as_str(),"pdf"|"md"|"txt"|"docx"|"pptx"){return Err(Error(Code::UNSUPPORTED_MEDIA_TYPE))}
+    let key=key.to_string();
+    let url=app.bucket.get_object(Some(&app.credentials),&key).sign(Duration::from_secs(120));
+    if pdf {
+        if size<5{return Err(Error(Code::UNPROCESSABLE_ENTITY))}
+        let prefix=app.http.get(url.clone()).header("range","bytes=0-4").send().await?;
+        if prefix.status()!=Code::PARTIAL_CONTENT||prefix.content_length()!=Some(5){return Err(Error(Code::BAD_GATEWAY))}
+        if &prefix.bytes().await?[..]!=b"%PDF-"{return Err(Error(Code::UNPROCESSABLE_ENTITY))}
+    }
+    let mut builder=Response::builder()
+        .header("accept-ranges","bytes").header("x-content-type-options","nosniff")
+        .header("x-frame-options","SAMEORIGIN")
+        .header("content-security-policy","default-src 'none'; frame-ancestors 'self'; base-uri 'none'");
+    let mut request=app.http.get(url);
+    let (status,length)=if h.contains_key("range"){
+        let Some((start,end))=header(&h,"range").and_then(|s|range(s,size)) else {
+            return Ok(builder.status(416).header("content-range",format!("bytes */{size}")).body(Body::empty()).unwrap())
+        };
+        request=request.header("range",format!("bytes={start}-{end}"));
+        builder=builder.header("content-range",format!("bytes {start}-{end}/{size}"));
+        (Code::PARTIAL_CONTENT,end-start+1)
+    }else{(Code::OK,size)};
+    let r=request.send().await?;
+    if r.status()!=status||r.content_length()!=Some(length){return Err(Error(Code::BAD_GATEWAY))}
+    Ok(builder.status(status).header("content-type",if pdf{"application/pdf"}else{"application/octet-stream"})
+        .header("content-disposition",if pdf{"inline"}else{"attachment"})
+        .header("content-length",length).body(Body::from_stream(r.bytes_stream())).unwrap())
+}
+#[test]
+fn single_ranges(){
+    assert_eq!(range("bytes=-7",5),Some((0,4)));
+    assert_eq!(range("bytes=2-8",5),Some((2,4)));
+    for h in ["bytes=5-","bytes=-0","bytes=3-2","bytes=1-2,3-4","bytes=-","bytes=+1-"]{assert_eq!(range(h,5),None)}
+    assert_eq!(range("bytes=0-",0),None);
 }

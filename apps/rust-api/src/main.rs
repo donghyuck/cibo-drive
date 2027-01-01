@@ -37,6 +37,7 @@ mod library;
 mod login;
 mod mailbox;
 mod management;
+mod team_labels;
 mod metadata;
 mod oauth;
 mod rag;
@@ -286,6 +287,7 @@ async fn main() {
         .merge(cloud::routes())
         .merge(grants::routes())
         .merge(management::routes())
+        .merge(team_labels::routes())
         .merge(dav::routes())
         .merge(repositories::routes())
         .merge(disconnect::routes())
@@ -302,6 +304,8 @@ async fn main() {
         .route("/api/search", get(discovery::search))
         .route("/api/mcp", post(discovery::mcp))
         .route("/api/files", post(files::upload))
+        .route("/api/files/{id}/preview", get(files::preview))
+        .route("/api/files/{id}/text/retry", post(files::retry))
         .route("/api/files/{id}", get(files::download))
         .layer(DefaultBodyLimit::max(32768))
         .layer(axum::middleware::from_fn(guard))

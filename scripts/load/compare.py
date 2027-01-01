@@ -204,7 +204,8 @@ def contract(candidate):
             rust.call(path,status=403)
             assert json.loads(node.call(path,Cookie=ctx['admin']))==json.loads(rust.call(path,Cookie=ctx['admin'])),path
         assert json.loads(node.call('team-invites'))==json.loads(rust.call('team-invites'))
-        rust.call('admin/upload-policy',dict(limitMiB=65),400,Cookie=ctx['admin'])
+        for client in (node,rust):
+            client.call('admin/upload-policy',dict(limitMiB=65),403,Cookie=ctx['admin'])
         rust.call('admin/upload-policy',dict(limitMiB=1),403)
         args=dict(name='Research',description='Synthetic',terms=['Alpha'],active=True)
         row=json.loads(rust.call('admin/document-types',args,201,Cookie=ctx['admin']))
@@ -227,16 +228,38 @@ def contract(candidate):
             assert json.loads(peer.call('me',Cookie=session))['id']==ctx['actor']['id']
             peer.call('logout',{},204,Cookie=session)
             issuer.call('me',Cookie=session,status=401)
+        items=[]
         for name,writer,reader in [('left.txt',node,rust),('right.txt',rust,node)]:
             data=name.encode()+payload
             saved=json.loads(writer.upload(name,data))
+            items.append(saved["id"])
             reader.verify(saved,data)
+            resource='files/'+saved['id']
+            for client in (node,rust):
+                assert client.call(resource+'/preview',Range='bytes=1-8',status=206)==data[1:9]
+                assert client.call(resource+'/preview',Range='bytes=-21',status=206)==data[-21:]
+                client.call(resource+'/preview',Range='bytes=4-2',status=416)
+                client.call(resource+'/text/retry',{},204)
             reader.upload(name,b'conflict',409)
             for mode in ('web','mcp'):
                 for client in (node,rust):
                     hits=client.search(mode,name)
                     assert [(r['id'],r['name'],r['size']) for r in hits]==[(saved['id'],name,len(data))],mode
-        note=json.loads(node.call('files/'+saved['id']+'/notes',{'title':'comparison','body':'uniquenotefixture'},201))
+        fields=dict(name="One",description="label",aliases=["One","A","A"],color="teal",inherit=True)
+        label=json.loads(rust.call('labels',dict(label=fields)))
+        path="labels/"+label['id']
+        updated=json.loads(node.call(path,dict(revision=label['revision'],label=dict(fields,name="Two")),method="PUT"))
+        rust.call(path,dict(revision=label['revision']),409,method="DELETE")
+        q="?provider=team&item="
+        data=dict(items=items,labels=[updated])
+        assert json.loads(rust.call("labels/batch"+q+ctx["root"],data))==dict(items=2,added=2)
+        assert json.loads(node.call("labels/batch"+q+ctx["root"],data))==dict(items=2,added=0)
+        result=json.loads(rust.call("labels/assignment"+q+items[0],dict(updated,assigned=False),method="PUT"))
+        assert result==json.loads(node.call("labels"+q+items[0]))
+        assert json.loads(rust.call("labels"+q+items[1]))==json.loads(node.call("labels"+q+items[1]))
+        rust.call(path,dict(revision=updated["revision"]),method="DELETE")
+        print('LABEL MATCH',candidate,'revision, batch, direct assignment and removal',flush=True)
+        note=json.loads(node.call('files/' +saved['id']+'/notes',{'title':'comparison','body':'uniquenotefixture'},201))
         for client in (node,rust):
             hits=client.search('web','uniquenotefixture')
             assert len(hits)==1 and hits[0]['note_match']['id']==note['id']

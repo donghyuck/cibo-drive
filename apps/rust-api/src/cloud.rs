@@ -685,12 +685,6 @@ async fn handle(
         serde_json::from_slice(&data).map_err(|_| bad())?
     };
     let mut a = actor(&app, &h, false).await?;
-    if op == "root" {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,857129))")
-            .bind(a.uid.to_string())
-            .execute(&mut *a.tx)
-            .await?;
-    }
     let mut d = Drive::load(&app, &mut a, id, path).await?;
     // Persist a rotated refresh token even if the subsequent file operation fails.
     a.tx.commit().await?;
