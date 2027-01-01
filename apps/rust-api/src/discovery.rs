@@ -80,8 +80,14 @@ pub async fn search(
     ))
 }
 
-pub async fn mcp(State(app): State<App>, h: HeaderMap, Json(r): Json<Value>) -> Result<Response> {
-    let mut a = actor(&app, &h, true).await?;
+pub async fn knowledge_get(State(app): State<App>, h: HeaderMap) -> Result<Code> {
+    resource_actor(&app, &h, true, true).await?;
+    Ok(Code::METHOD_NOT_ALLOWED)
+}
+
+pub async fn mcp(State(app): State<App>, h: HeaderMap, path: axum::extract::MatchedPath, Json(r): Json<Value>) -> Result<Response> {
+    let knowledge = path.as_str() == "/api/knowledge-mcp";
+    let mut a = resource_actor(&app, &h, true, knowledge).await?;
     let id = &r["id"];
     let error = |code: i32, message: &str| {
         Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
@@ -93,12 +99,35 @@ pub async fn mcp(State(app): State<App>, h: HeaderMap, Json(r): Json<Value>) -> 
     if r.get("id").is_none() {
         return Ok(Code::ACCEPTED.into_response());
     }
+    let mut tools = if knowledge || r["method"]=="tools/list" {
+        records::catalog(&a).into_iter().cloned().collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    if knowledge {
+        let descriptions: Value = serde_json::from_str(include_str!("knowledge.json")).unwrap();
+        tools.retain_mut(|tool| {
+            let name = tool["name"].as_str().unwrap_or_default();
+            if name == "search_comparison_evidence" {
+                return true;
+            }
+            if let Some(description) = descriptions.get(name) {
+                tool["description"] = description.clone();
+                return true;
+            }
+            false
+        });
+        if r["method"] == "tools/call" && !tools.iter().any(|t| t["name"] == r["params"]["name"]) {
+            return Ok(Json(json!({"jsonrpc":"2.0","id":id,"result":{"isError":true,"content":[{"type":"text","text":"Unknown tool"}]}})).into_response());
+        }
+    }
     let result = match r["method"].as_str().unwrap() {
+        "initialize" if knowledge => json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"cibo-knowledge","title":"Cibo Knowledge","version":"1.0.0"}}),
         "initialize" => {
             json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"cibo-drive-lab","version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
-        "tools/list" => json!({"tools":records::catalog(&a)}),
+        "tools/list" => json!({"tools":tools}),
         "tools/call" if records::handles(&a, &r["params"]["name"]) => {
             match records::call(
                 &app,

@@ -599,7 +599,11 @@ impl Drive {
                 }
             }
             let response = b.bearer_auth(&self.access).send().await?;
-            if trash && !self.google && response.status().is_success() && response.status() != Code::NO_CONTENT {
+            if trash
+                && !self.google
+                && response.status().is_success()
+                && response.status() != Code::NO_CONTENT
+            {
                 return Err(upstream());
             }
             auth::bytes(response, 1024 * 1024).await?;
@@ -821,17 +825,28 @@ async fn trash(
                 return Err(denied());
             }
             let d = Drive::load(&app, &mut member, id, "/trash").await?;
-            let link = d.roots.iter().find(|r| r["id"] == root).ok_or_else(missing)?;
-            let url = format!("{}?includeDeletedItems=true&$select=id,deleted", d.base(&item)?);
+            let link = d
+                .roots
+                .iter()
+                .find(|r| r["id"] == root)
+                .ok_or_else(missing)?;
+            let url = format!(
+                "{}?includeDeletedItems=true&$select=id,deleted",
+                d.base(&item)?
+            );
             let result = request(app.http.get(url).bearer_auth(&d.access)).await?;
-            if result["id"] != item || !(result["deleted"].is_null() || result["deleted"].is_object()) {
+            if result["id"] != item
+                || !(result["deleted"].is_null() || result["deleted"].is_object())
+            {
                 return Err(upstream());
             }
             member.tx.commit().await?;
-            Ok(result["deleted"].is_object().then(|| json!({
-                "id":format!("{id}:{item}"),"name":name,"folder":folder,
-                "rootName":link["name"],"trashedAt":at
-            })))
+            Ok(result["deleted"].is_object().then(|| {
+                json!({
+                    "id":format!("{id}:{item}"),"name":name,"folder":folder,
+                    "rootName":link["name"],"trashedAt":at
+                })
+            }))
         };
         match tokio::time::timeout_at(end, check).await {
             Ok(Ok(Some(entry))) => items.push(entry),
@@ -843,5 +858,7 @@ async fn trash(
             }
         }
     }
-    Ok(Json(json!({"items":items,"nextOffset":next,"partial":partial})))
+    Ok(Json(
+        json!({"items":items,"nextOffset":next,"partial":partial}),
+    ))
 }

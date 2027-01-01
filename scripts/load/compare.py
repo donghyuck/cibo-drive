@@ -152,6 +152,30 @@ def oauth_contract(node, other):
         check(issuer,rotated['access_token'])
         exchange(issuer,form,400)
         check(peer,rotated['access_token'],401)
+        callback='https://chatgpt.com/connector_platform_oauth_redirect'
+        resource=ORIGIN+'/api/knowledge-mcp'
+        consent=dict(consent,client_id='cibo-knowledge',resource=resource,redirect_uri=callback,approveOriginals=True)
+        peer.call('oauth/approve',dict(consent,scope='documents:read documents:write'),400)
+        link=json.loads(peer.call('oauth/approve',consent))['redirect']
+        code=urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)['code'][0]
+        payload=urllib.parse.urlencode(dict(initial,client_id='cibo-knowledge',code=code,resource=resource,redirect_uri=callback)).encode()
+        token=json.loads(issuer.call('oauth/token',payload,Cookie='',
+                         **{'Content-Type':'application/x-www-form-urlencoded'}))['access_token']
+        headers=dict(Cookie='',Authorization='Bearer '+token,Accept='application/json, text/event-stream')
+        msg=dict(jsonrpc='2.0',id=1,method='tools/list',params={})
+        catalogs=[]
+        for client in (issuer,peer):
+            client.call('mcp',msg,401,**headers)
+            client.call('knowledge-mcp',msg,401,**dict(headers,Authorization='Bearer '+client.ctx['token']))
+            tools=json.loads(client.call('knowledge-mcp',msg,**headers))['result']['tools']
+            catalogs.append({t['name']:t for t in tools})
+            assert set(catalogs[-1])=={'read_file_text','search_files'}
+            for name,arguments in [('search_files',{'query':'no-such-knowledge-file'}),('create_folder',{'name':'forbidden'})]:
+                request=dict(msg,method='tools/call',params=dict(name=name,arguments=arguments))
+                result=json.loads(client.call('knowledge-mcp',request,**headers))['result']
+                assert bool(result.get('isError'))==(name=='create_folder')
+        assert catalogs[0]==catalogs[1]
+    print('KNOWLEDGE MATCH read-only catalog, cross-resource rejection and search',flush=True)
     print('OAUTH cross-runtime code, refresh, scope and replay checks passed',flush=True)
 
 

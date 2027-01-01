@@ -126,6 +126,9 @@ struct Actor {
     originals: bool,
 }
 async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
+    resource_actor(app, h, mcp, false).await
+}
+async fn resource_actor(app: &Server, h: &HeaderMap, mcp: bool, knowledge: bool) -> Result<Actor> {
     let mut tx = app.pool.begin().await?;
     let (sql, key) = if mcp {
         let token = header(h, "authorization")
@@ -135,7 +138,12 @@ async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
                     || (s.starts_with("cibo_oauth_") && s.len() == 54)
             })
             .ok_or(Error(Code::UNAUTHORIZED))?;
-        if token.starts_with("cibo_oauth_") {
+        if knowledge {
+            if !token.starts_with("cibo_oauth_") {
+                return Err(Error(Code::UNAUTHORIZED));
+            }
+            ("SELECT acnt_idntfr,doc_space_idntfr FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND expry_dt>now() AND pkce_challenge IS NULL AND oauth_clnt_id='cibo-knowledge' AND oauth_rsrc_url='http://127.0.0.1:3000/api/knowledge-mcp' AND NOT original_read_yn AND NOT wrt_aprv_yn AND NOT edit_aprv_yn AND NOT trash_aprv_yn",hash(&format!("{ORIGIN}/api/knowledge-mcp\n{token}")))
+        } else if token.starts_with("cibo_oauth_") {
             ("SELECT t.acnt_idntfr,t.doc_space_idntfr FROM mcp_acs_tkn t WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND t.oauth_clnt_id IS NOT NULL AND t.oauth_clnt_id<>'cibo-knowledge' AND t.oauth_rsrc_url='http://127.0.0.1:3000/api/mcp'",hash(&format!("{ORIGIN}/api/mcp\n{token}")))
         } else {
             ("SELECT t.acnt_idntfr,t.doc_space_idntfr FROM mcp_acs_tkn t WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND t.oauth_clnt_id IS NULL",hash(token))
@@ -213,7 +221,7 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
     if matches!(req.method().as_str(), "POST" | "PATCH" | "DELETE" | "PUT")
         && (!matches!(
             req.uri().path(),
-            "/api/mcp" | "/api/oauth/token" | "/api/oauth/register"
+            "/api/mcp" | "/api/knowledge-mcp" | "/api/oauth/token" | "/api/oauth/register"
         ) || req.headers().contains_key("origin"))
         && header(req.headers(), "origin") != Some(cloud_auth::origin().as_str())
     {
@@ -228,6 +236,7 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
             | "/api/login"
             | "/api/logout"
             | "/api/mcp"
+            | "/api/knowledge-mcp"
             | "/api/mcp-downloads"
             | "/api/oauth/register"
             | "/api/oauth/authorize"
@@ -414,6 +423,7 @@ async fn main() {
             .route("/api/logout", post(logout))
             .route("/api/search", get(discovery::search))
             .route("/api/mcp", post(discovery::mcp))
+            .route("/api/knowledge-mcp", post(discovery::mcp).get(discovery::knowledge_get))
             .route("/api/files", post(files::upload))
             .route("/api/files/{id}/preview", get(files::preview))
             .route("/api/files/{id}/text/retry", post(files::retry))
