@@ -24,6 +24,8 @@ jobs:
       - run: |
           cd apps/rust-api
           rustc --version
-          echo 'fn main() {}' >src/main.rs
-          cargo build --release -q
-          sha256sum Cargo.lock
+          cargo fmt
+          cargo generate-lockfile -q
+          tar czf - Cargo.lock src/*.rs | base64 -w 160 | sed 's/^/RUSTFMT /'
+          cargo test --release --locked -q
+          cargo build --release --locked -q

@@ -1,1 +1,120 @@
-//! Experimental server for the isolated comparison runner.
+//! Loopback-only feasibility build. No production credentials or deployment target.
+use axum::{body::Body, extract::{Path, Query, State, DefaultBodyLimit}, http::{HeaderMap,StatusCode as Code}, response::{IntoResponse,Response}, routing::{get,post}, Json,Router};
+use futures_util::StreamExt;
+use rusty_s3::{Bucket,Credentials,S3Action,UrlStyle};
+use serde::Deserialize;
+use serde_json::{json,Value};
+use sha2::{Digest,Sha256};
+use sqlx::{postgres::PgPoolOptions,PgPool,Postgres,Transaction};
+use std::{env,sync::Arc,time::Duration};
+use tokio::{io::{AsyncWriteExt,AsyncSeekExt},sync::Semaphore,time::timeout};
+use tokio_util::io::ReaderStream;
+use uuid::Uuid;
+mod files;
+mod discovery;
+
+const ORIGIN:&str="http://127.0.0.1:3000";
+type Tx=Transaction<'static,Postgres>;
+type App=Arc<Server>;
+struct Server{
+    pool:PgPool, http:reqwest::Client, bucket:Bucket, credentials:Credentials,
+    uploads:Semaphore, capacity:Semaphore,
+}
+struct Error(Code);
+type Result<T>=std::result::Result<T,Error>;
+impl IntoResponse for Error{
+    fn into_response(self)->Response{
+        (self.0,Json(json!({"error":self.0.canonical_reason()}))).into_response()
+    }
+}
+impl From<sqlx::Error> for Error{
+    fn from(e:sqlx::Error)->Self{
+        match e {
+            sqlx::Error::RowNotFound=>Error(Code::NOT_FOUND),
+            sqlx::Error::Database(ref d) if d.is_unique_violation()=>Error(Code::CONFLICT),
+            _=>{eprintln!("database operation failed: {e}");Error(Code::INTERNAL_SERVER_ERROR)}
+        }
+    }
+}
+impl From<std::io::Error> for Error{
+    fn from(_:std::io::Error)->Self{Error(Code::INTERNAL_SERVER_ERROR)}
+}
+impl From<reqwest::Error> for Error{
+    fn from(_:reqwest::Error)->Self{Error(Code::BAD_GATEWAY)}
+}
+fn var(k:&str)->String{env::var(k).expect(k)}
+fn header<'a>(h:&'a HeaderMap,k:&str)->Option<&'a str>{h.get(k)?.to_str().ok()}
+fn hash(token:&str)->String{format!("{:x}",Sha256::digest(token.as_bytes()))}
+fn cookie(h:&HeaderMap)->Result<String>{
+    header(h,"cookie").and_then(|v|v.split(';').find_map(|s|s.trim().strip_prefix("cibo_session=")))
+        .filter(|s|!s.is_empty()).map(hash).ok_or(Error(Code::UNAUTHORIZED))
+}
+struct Actor{uid:Uuid,space:i32,tx:Tx}
+async fn actor(app:&Server,h:&HeaderMap,mcp:bool)->Result<Actor>{
+    let mut tx=app.pool.begin().await?;
+    let (sql,key)=if mcp{
+        let token=header(h,"authorization").and_then(|s|s.strip_prefix("Bearer "))
+            .filter(|s|s.starts_with("cibo_mcp_")&&s.len()==52).ok_or(Error(Code::UNAUTHORIZED))?;
+        ("SELECT t.acnt_idntfr,t.doc_space_idntfr FROM mcp_acs_tkn t WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND t.oauth_clnt_id IS NULL",hash(token))
+    }else{
+        ("SELECT s.acnt_idntfr,coalesce(s.active_space_idntfr,(SELECT doc_space_idntfr FROM doc_space_acs_authrt m WHERE m.acnt_idntfr=s.acnt_idntfr AND m.default_yn)) FROM lgn_ssn s WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now()",cookie(h)?)
+    };
+    let (uid,space):(Uuid,Option<i32>)=sqlx::query_as(sql).bind(key).fetch_optional(&mut *tx).await?.ok_or(Error(Code::UNAUTHORIZED))?;
+    let space=space.ok_or(Error(Code::FORBIDDEN))?;
+    if h.contains_key("x-cibo-team") && header(h,"x-cibo-team")!=Some(space.to_string().as_str()){return Err(Error(Code::FORBIDDEN))}
+    let scoped:bool=sqlx::query_scalar("SELECT m.root_acl_enabled FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr) WHERE a.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND a.acnt_stts_cd='active'")
+        .bind(uid).bind(space).fetch_optional(&mut *tx).await?.ok_or(Error(Code::FORBIDDEN))?;
+    if scoped {
+        sqlx::query("SET LOCAL ROLE cibo_drive_scoped").execute(&mut *tx).await?;
+        sqlx::query("SELECT set_config('cibo.drive_actor',$1,true),set_config('cibo.drive_space',$2,true)").bind(uid.to_string()).bind(space.to_string()).execute(&mut *tx).await?;
+    }
+    Ok(Actor{uid,space,tx})
+}
+async fn me(State(app):State<App>,h:HeaderMap)->Result<Json<Value>>{
+    let mut a=actor(&app,&h,false).await?;
+    let info:Value=sqlx::query_scalar(include_str!("me.sql")).bind(a.uid).bind(a.space).bind(cookie(&h)?).fetch_one(&mut *a.tx).await?;
+    a.tx.commit().await?;
+    Ok(Json(info))
+}
+async fn logout(State(app):State<App>,h:HeaderMap)->Result<Response>{
+    sqlx::query("DELETE FROM lgn_ssn WHERE ssn_tkn_sha256=$1").bind(cookie(&h)?).execute(&app.pool).await?;
+    Ok((Code::NO_CONTENT,[("set-cookie","cibo_session=; Path=/api; Max-Age=0; HttpOnly; SameSite=Strict")]).into_response())
+}
+async fn guard(req:axum::extract::Request,next:axum::middleware::Next)->Response{
+    if req.method()=="POST" && (req.uri().path()!="/api/mcp"||req.headers().contains_key("origin")) && header(req.headers(),"origin")!=Some(ORIGIN){
+        return Code::FORBIDDEN.into_response()
+    }
+    let mut r=next.run(req).await;
+    r.headers_mut().insert("cache-control","private, no-store".parse().unwrap());
+    r
+}
+#[tokio::main(worker_threads=1)]
+async fn main(){
+    assert_eq!(var("CIBO_FIXTURE"),"isolated");
+    let schema=var("CIBO_SCHEMA");
+    assert!(schema.starts_with("bench_")&&schema.len()==38&&schema[6..].bytes().all(|b|b.is_ascii_hexdigit()));
+    let url=var("DATABASE_URL");
+    let endpoint=reqwest::Url::parse(&var("S3_ENDPOINT")).unwrap();
+    assert_eq!(reqwest::Url::parse(&url).unwrap().host_str(),Some("127.0.0.1"));
+    assert_eq!(endpoint.host_str(),Some("127.0.0.1"));
+    let pool=PgPoolOptions::new().max_connections(10).after_connect(move |conn,_|{
+        let sql=format!("SET search_path TO {schema}");
+        Box::pin(async move{sqlx::query(&sql).execute(conn).await?;Ok(())})
+    }).connect(&url).await.unwrap();
+    let app=Arc::new(Server{
+        pool,http:reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().timeout(Duration::from_secs(60)).build().unwrap(),
+        bucket:Bucket::new(endpoint,UrlStyle::Path,var("S3_BUCKET"),"us-east-1").unwrap(),
+        credentials:Credentials::new(var("S3_ACCESS_KEY_ID"),var("S3_SECRET_ACCESS_KEY")),
+        uploads:Semaphore::new(1),capacity:Semaphore::new(9),
+    });
+    let router=Router::new()
+        .route("/healthz",get(||async{"ok"}))
+        .route("/api/config",get(||async{Json(json!({"clientId":"test"}))}))
+        .route("/api/me",get(me)).route("/api/logout",post(logout))
+        .route("/api/search",get(discovery::search)).route("/api/mcp",post(discovery::mcp))
+        .route("/api/files",post(files::upload)).route("/api/files/{id}",get(files::download))
+        .layer(DefaultBodyLimit::max(32768)).layer(axum::middleware::from_fn(guard)).with_state(app);
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    println!("READY http://{}/api/",listener.local_addr().unwrap());
+    axum::serve(listener,router).await.unwrap();
+}
