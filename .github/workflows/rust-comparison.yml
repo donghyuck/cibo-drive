@@ -38,6 +38,8 @@ jobs:
           npm run infra:check
       - name: Verify interoperability and measure both services
         run: python3 scripts/load/compare.py
+      - name: Five minute mixed request soak
+        run: python3 scripts/load/soak.py
       - if: always()
         run: test ! -e .env || docker compose down -v
 

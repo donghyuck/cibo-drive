@@ -24,6 +24,7 @@ use uuid::Uuid;
 mod discovery;
 mod files;
 mod login;
+mod oauth;
 
 const ORIGIN: &str = "http://127.0.0.1:3000";
 type Tx = Transaction<'static, Postgres>;
@@ -210,6 +211,10 @@ async fn main() {
             "/api/config",
             get(|| async { Json(json!({"clientId":"test"})) }),
         )
+        .route("/.well-known/oauth-authorization-server", get(oauth::discovery))
+        .route("/.well-known/oauth-protected-resource", get(oauth::discovery))
+        .route("/.well-known/oauth-protected-resource/api/mcp", get(oauth::discovery))
+        .route("/.well-known/oauth-protected-resource/api/knowledge-mcp", get(oauth::discovery))
         .route("/api/me", get(me))
         .route("/api/login", post(login::login))
         .route("/api/logout", post(logout))

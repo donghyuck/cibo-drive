@@ -120,6 +120,18 @@ def contract(candidate):
             init=client.rpc('initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'bench','version':'1'}})
             assert 'tools' in init['capabilities']
             assert 'search_files' in [x['name'] for x in client.rpc('tools/list',{})['tools']]
+        for path in ('oauth-protected-resource','oauth-protected-resource/api/mcp',
+                     'oauth-protected-resource/api/knowledge-mcp','oauth-authorization-server'):
+            def metadata(client):
+                with urllib.request.urlopen(client.base.removesuffix('api/')+'.well-known/'+path,timeout=10) as r:
+                    return json.load(r)
+            assert metadata(node)==metadata(rust),path
+        def catalog(client):
+            return {t['name']:t for t in client.rpc('tools/list',{})['tools']}
+        reference, observed = catalog(node), catalog(rust)
+        print('CATALOG',candidate,len(reference),len(observed),'missing',len(reference.keys()-observed.keys()),flush=True)
+        if candidate=='hybrid':
+            assert reference==observed
         for issuer,peer in [(node,rust),(rust,node)]:
             issuer.call('login',{'credential':'invalid'},401)
             req=urllib.request.Request(issuer.base+'login',json.dumps({'credential':ctx['assertion']}).encode(),
@@ -139,6 +151,17 @@ def contract(candidate):
                 for client in (node,rust):
                     hits=client.search(mode,name)
                     assert [(r['id'],r['name'],r['size']) for r in hits]==[(saved['id'],name,len(data))],mode
+        note=json.loads(node.call('files/'+saved['id']+'/notes',{'title':'comparison','body':'uniquenotefixture'},201))
+        for client in (node,rust):
+            hits=client.search('web','uniquenotefixture')
+            assert len(hits)==1 and hits[0]['note_match']['id']==note['id']
+        for name,args in [('list_document_types',{}),('list_folder',{'folderId':ctx['root'],'limit':1}),
+                          ('list_folder',{}),('search_document_notes',{'query':'uniquenotefixture'})]:
+            def invoke(client):
+                return client.rpc('tools/call',{'name':name,'arguments':args})['structuredContent']
+            expected,actual=invoke(node),invoke(rust)
+            assert expected==actual,(name,expected.keys(),actual.keys())
+            print('MATCH',candidate,name,flush=True)
         rust.call('logout',{},204)
         node.call('me',status=401)
         rust.call('me',status=401)

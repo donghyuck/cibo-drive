@@ -23,3 +23,13 @@ rust/phase1-3 브랜치 푸시 시 .github/workflows/rust-comparison.yml이 일�
 5. TRANSFER 행의 peak는 cgroup v2 memory.peak이며 파일 캐시를 포함한다. peakRSS는 50ms 간격의 프로세스 RSS 표본 중 최댓값이다. idle은 /me 호출 후 시작 시점 RSS다. cpu_s는 API 컨테이너의 누적 CPU 시간이며 DB, 객체 저장소, 부하 발생기는 제외한다. LATENCY_MS는 파일 25개가 들어 있는 각 스키마에서 동시 5건으로 100회 측정한 응답 시간이다.
 
 서버별 지원 기능과 SQL 작업량이 다르므로 관측된 차이는 두 구현의 차이로 해석한다. 외부 네트워크 지연이나 운영 서버 전체의 수용량, 장기 메모리 누수를 측정하는 시험은 아니다.
+
+## rust/phase4-8 비교 방법
+
+이 브랜치에서 독립 서버와 부분 이식의 결과를 구분한다. 두 방식 모두 운영 배포 대상에서 제외한다.
+
+- node는 기존 API 경로를 사용한다.
+- hybrid는 같은 API 프로세스에서 Rust로 작성한 WebAssembly 모듈을 사용한다. OAuth 범위 검사, MCP 도구 접근 판단, 자격 증명 상태, Google 제외 규칙, MYBOX 전송 권한, OneDrive 오류 분류, 메일 초안 수정·승인 주체 확인, 첨부 분류, 본문 분할 경계를 처리한다. 외부 API 호출, 토큰 발급, 발송, 저장, 검색 및 임베딩 처리는 Node.js에 남는다. 격리 시험에서만 CIBO_RUST_CORE=isolated를 지정한다.
+- rust는 독립 실행 파일이다. OAuth 메타데이터, 제목 별칭·노트·한국어 공백 검색, list_folder, list_document_types, search_document_notes를 추가했다. 전체 도구와 인증 프로토콜을 지원하지 않는다. 시험 토큰에 노출된 도구 목록을 매번 비교한다.
+
+GitHub Actions에서 두 Node 기반 구성의 단위·통합·인수 테스트를 각각 실행한다. 별도 이전 웹 이미지가 필요한 web-release 시험은 포함하지 않는다. 세 구성의 공통 기능은 compare.py에서 검증한다. 기존 DB와 저장소를 유지하고 API 컨테이너만 교체한 뒤 원본 해시, 이름 충돌, MCP 검색을 점검한다. soak.py는 5분 동안 각 서버에 초당 세션 조회 1회, 웹·MCP 검색 각 1회, 파일 읽기 2회를 동시에 보낸다. 이 시험은 같은 실행기에서 세 컨테이너를 동시에 돌리므로 순차 전송 시험의 처리량과 분리해 해석한다.
