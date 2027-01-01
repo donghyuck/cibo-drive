@@ -225,7 +225,7 @@ def contract(candidate):
         errors=[]
         subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],saved['id'],ctx['actor']['id'],'catalog'],check=True)
         assert json.loads(node.call('keywords'))==[dict(key='pilot',label='Pilot',count=1)]
-        for path in ('personal-svn','personal-mail/sending','personal-mail/chat-send-connections',
+        for path in ('personal-svn','personal-svn/folders/'+ctx['root']+'/settings','personal-mail/sending','personal-mail/chat-send-connections',
                      'recent-files?ids='+saved['id']+','+saved['id']+',474d2008-6672-455c-8c13-984590b436d6',
                      'files/'+saved['id']+'/info','question-status','question-status?file='+saved['id'],
                      'keywords','search?keyword=PILOT','search?keyword=alias','personal-mail','personal-drives','personal-drives/auth-notices','gitlab','document-types','storage-roots',
@@ -303,6 +303,15 @@ def contract(candidate):
         rust.call(path,None,204,method='DELETE')
         assert [x['address'] for x in json.loads(node.call('personal-mail'))['connections']]==['hidden@example.invalid']
         print('GRANTS MATCH',candidate,'attachment, chat, revoke, refusal and disconnect',flush=True)
+        drives=json.loads(node.call('personal-drives'))['connections']
+        assert len(drives)==2
+        for drive in drives:
+            path='personal-drives/'+drive['id']
+            rust.call(path,status=403,method='DELETE',Origin='https://other.invalid')
+            rust.call(path,status=401,method='DELETE',Cookie='')
+            rust.call(path,status=204,method='DELETE')
+            node.call(path,status=404,method='DELETE')
+        assert not json.loads(node.call('personal-drives'))['connections']
         rust.call('logout',{},204)
         node.call('me',status=401)
         rust.call('me',status=401)

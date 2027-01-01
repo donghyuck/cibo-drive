@@ -47,7 +47,7 @@ def test(port):
     def setup(action):
         return subprocess.check_output(['node','--env-file=.env','scripts/load/gitlab.mjs',
             ctx['schema'],ctx['actor']['id'],action],text=True).strip()
-    binding=setup('create')
+    binding,connection=setup('create').split()
     with service('node',ctx) as (node,_,_), service('rust',ctx) as (rust,_,_):
         def invoke(c,name,args):
             return c.rpc('tools/call',dict(name=name,arguments=args))['structuredContent']
@@ -66,6 +66,9 @@ def test(port):
         setup('revoke')
         for c in [node,rust]:
             assert c.rpc('tools/call',dict(name='read_gitlab_project',arguments=args),expect_error=True)['isError']
+        for path in ['gitlab/projects/'+binding,'gitlab/connections/'+connection]:
+            rust.call(path,status=204,method='DELETE')
+            node.call(path,status=404,method='DELETE')
         print('GITLAB MATCH pipeline identity, totals, pending and revocation',flush=True)
 
 

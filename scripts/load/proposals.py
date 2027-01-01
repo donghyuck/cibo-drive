@@ -72,6 +72,9 @@ def test(server):
         assert stable(invoke('get_google_svn_commit_status',req))==stable(f['rejected'])
         fixture('revoke')
         invoke('get_google_svn_commit_status',req,True)
+        svn,=json.loads(node.call('personal-svn'))['connections']
+        rust.call('personal-svn/'+svn['id'],status=204,method='DELETE')
+        assert not json.loads(node.call('personal-svn'))['connections']
         print('SVN MATCH comparison, snapshot, proposal, approval link, rejection and revocation',flush=True)
 
 

@@ -22,6 +22,7 @@ use tokio::{
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 mod books;
+mod disconnect;
 mod discovery;
 mod draft;
 mod files;
@@ -277,6 +278,7 @@ async fn main() {
         )
         .merge(web::routes())
         .merge(grants::routes())
+        .merge(disconnect::routes())
         .merge(metadata::routes())
         .merge(draft::routes())
         .merge(library::routes())
