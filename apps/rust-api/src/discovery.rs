@@ -112,6 +112,25 @@ pub async fn mcp(
     } else {
         Vec::new()
     };
+    if !knowledge && r["method"]=="tools/list"{
+        let writable:bool=sqlx::query_scalar("SELECT wrt_aprv_yn FROM mcp_acs_tkn WHERE tkn_sha256=$1").bind(&a.digest).fetch_one(&mut *a.tx).await?;
+        let uuid=json!({"type":"string","format":"uuid"});
+        let key=json!({"type":"string","minLength":1,"maxLength":512});
+        let filename=json!({"type":"string","minLength":1,"maxLength":200});
+        let sha=json!({"type":"string","pattern":"^[a-f0-9]{64}$"});
+        let mut add=|name:&str,description:&str,properties:Value,required:&[&str]|{
+            tools.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":false,"idempotentHint":false,"destructiveHint":false}}))
+        };
+        if writable{
+            add("prepare_file_upload","Prepare an exact binary upload to the team drive. PUT bytes to uploadUrl with the private bearer in _meta. Never display the token.",json!({"jobId":uuid,"parentId":uuid,"name":filename,"sha256":sha,"size":{"type":"integer","minimum":0,"maximum":67108864}}),&["name","size","sha256"]);
+        }
+        if mybox::enabled() && a.allows(&["storage:read"]){
+            add("prepare_mybox_download","Prepare a one-time MYBOX download. Use the bearer in _meta without cookies or redirects. Never display it.",json!({"drive":uuid,"root":key,"item":key}),&["drive","root","item"]);
+            if writable&&a.allows(&["storage:write"]){
+                add("prepare_mybox_upload","Prepare one new MYBOX file. PUT exact bytes with the private bearer in _meta. Never display it or follow redirects.",json!({"drive":uuid,"root":key,"parent":key,"name":filename,"sha256":sha,"size":{"type":"integer","minimum":1,"maximum":16777216}}),&["drive","root","parent","name","size","sha256"]);
+            }
+        }
+    }
     if knowledge {
         let descriptions: Value = serde_json::from_str(include_str!("knowledge.json")).unwrap();
         tools.retain_mut(|tool| {
@@ -138,6 +157,25 @@ pub async fn mcp(
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools":tools}),
+        "tools/call" if !knowledge&&matches!(r["params"]["name"].as_str(),Some("prepare_file_upload"|"prepare_mybox_download"|"prepare_mybox_upload"))=>{
+            let args=&r["params"]["arguments"];
+            let (reply,key)=if r["params"]["name"]=="prepare_file_upload"{
+                (files::issue(&mut a,args).await,"uploadToken")
+            }else{
+                (mybox::issue(&app,&mut a,args,r["params"]["name"]=="prepare_mybox_upload").await,"transferToken")
+            };
+            match reply{
+                Ok(mut data)=>{
+                    let token=data.as_object_mut().and_then(|m|m.remove(key)).ok_or(Error(Code::INTERNAL_SERVER_ERROR))?;
+                    a.tx.commit().await?;
+                    let mut result=content(data);
+                    result["_meta"][key]=token;
+                    result
+                }
+                Err(Error(status)) if status.is_client_error()=>json!({"isError":true,"content":[{"type":"text","text":status.as_str()}]}),
+                Err(e)=>return Err(e),
+            }
+        }
         "tools/call" if records::handles(&a, &r["params"]["name"]) => {
             match records::call(
                 &app,

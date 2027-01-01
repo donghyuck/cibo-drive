@@ -116,11 +116,11 @@ async fn change(
     } else {
         serde_json::from_slice(&body).map_err(|_| bad())?
     };
-    apply(&mut a,id,&op,&v).await?;
+    apply(&mut a, id, &op, &v).await?;
     a.tx.commit().await?;
     Ok(Code::NO_CONTENT)
 }
-pub(super) async fn apply(a:&mut Actor,id:Uuid,op:&str,v:&Value)->Result<()>{
+pub(super) async fn apply(a: &mut Actor, id: Uuid, op: &str, v: &Value) -> Result<()> {
     sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
         .bind(a.space)
         .fetch_one(&mut *a.tx)

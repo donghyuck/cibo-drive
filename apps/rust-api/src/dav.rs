@@ -365,7 +365,7 @@ async fn list(
 }
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/api/svn-commit/{folder}",get(history))
+        .route("/api/svn-commit/{folder}", get(history))
         .route("/api/personal-svn/test", post(connect))
         .route("/api/personal-svn/{id}/directories", get(list))
         .route("/api/personal-svn/{id}/history", post(list))
@@ -440,28 +440,65 @@ pub(super) async fn original(
     Ok(response)
 }
 
-pub(super) async fn repository_uuid(app:&Server,a:&mut management::Account,id:Uuid,directory:&str)->Result<Uuid>{
-    let login=credentials(a,id).await?;
-    let mut url=target(&login.address)?;
-    repositories::allowed(&url.origin().ascii_serialization(),"SVN_COMMIT")?;
-    if !web::configured()||env::var("CIBO_STORAGE_BINDING_MODE").as_deref()==Ok("recovery"){return Err(denied())}
-    if !directory.is_empty(){
-        for s in directory.split('/'){if s.is_empty()||s.contains('%'){return Err(bad())}decode(s)?;}
-        url.path_segments_mut().map_err(|_|bad())?.pop_if_empty().extend(directory.split('/')).push("");
+pub(super) async fn repository_uuid(
+    app: &Server,
+    a: &mut management::Account,
+    id: Uuid,
+    directory: &str,
+) -> Result<Uuid> {
+    let login = credentials(a, id).await?;
+    let mut url = target(&login.address)?;
+    repositories::allowed(&url.origin().ascii_serialization(), "SVN_COMMIT")?;
+    if !web::configured() || env::var("CIBO_STORAGE_BINDING_MODE").as_deref() == Ok("recovery") {
+        return Err(denied());
     }
-    let mut req=app.http.request(reqwest::Method::OPTIONS,fixture(&url).unwrap_or_else(||url.to_string())).timeout(Duration::from_secs(8));
-    if !login.username.is_empty(){req=req.basic_auth(&login.username,Some(&login.password))}
-    let response=req.send().await?;
-    if !response.status().is_success(){return Err(upstream())}
-    Uuid::try_parse(header(response.headers(),"svn-repository-uuid").ok_or_else(upstream)?).map_err(|_|upstream())
+    if !directory.is_empty() {
+        for s in directory.split('/') {
+            if s.is_empty() || s.contains('%') {
+                return Err(bad());
+            }
+            decode(s)?;
+        }
+        url.path_segments_mut()
+            .map_err(|_| bad())?
+            .pop_if_empty()
+            .extend(directory.split('/'))
+            .push("");
+    }
+    let mut req = app
+        .http
+        .request(
+            reqwest::Method::OPTIONS,
+            fixture(&url).unwrap_or_else(|| url.to_string()),
+        )
+        .timeout(Duration::from_secs(8));
+    if !login.username.is_empty() {
+        req = req.basic_auth(&login.username, Some(&login.password))
+    }
+    let response = req.send().await?;
+    if !response.status().is_success() {
+        return Err(upstream());
+    }
+    Uuid::try_parse(header(response.headers(), "svn-repository-uuid").ok_or_else(upstream)?)
+        .map_err(|_| upstream())
 }
-async fn history(State(app):State<App>,h:HeaderMap,Path(folder):Path<Uuid>)->Result<Json<Value>>{
-    let mut a=actor(&app,&h,false).await?;
+async fn history(
+    State(app): State<App>,
+    h: HeaderMap,
+    Path(folder): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let mut a = actor(&app, &h, false).await?;
     let rows:Vec<(Uuid,String,String,bool,bool)>=sqlx::query_as("SELECT c.id,c.username,c.address,c.id=p.connection_id,p.push_create OR p.push_update OR p.push_delete FROM personal_svn_connection c JOIN personal_svn_connection s ON s.address=c.address JOIN svn_folder_policy p ON p.connection_id=s.id WHERE p.folder_id=$1 AND p.space_id=$2 AND c.account_id=$3").bind(folder).bind(a.space).bind(a.uid).fetch_all(&mut *a.tx).await?;
-    let accounts=rows.into_iter().map(|(id,username,address,owner,push)|{
-        let enabled=push&&Url::parse(&address).is_ok_and(|url|repositories::allowed(&url.origin().ascii_serialization(),"SVN_COMMIT").is_ok());
-        json!({"id":id,"username":username,"owner":owner,"enabled":enabled})
-    }).collect::<Vec<_>>();
+    let accounts = rows
+        .into_iter()
+        .map(|(id, username, address, owner, push)| {
+            let enabled = push
+                && Url::parse(&address).is_ok_and(|url| {
+                    repositories::allowed(&url.origin().ascii_serialization(), "SVN_COMMIT").is_ok()
+                });
+            json!({"id":id,"username":username,"owner":owner,"enabled":enabled})
+        })
+        .collect::<Vec<_>>();
     let history:Vec<Value>=sqlx::query_scalar(r#"SELECT jsonb_build_object('id',id,'status',status,'message',message,'revision',revision,'created_at',to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) FROM svn_commit_review WHERE folder_id=$1 AND space_id=$2 AND actor=$3 ORDER BY created_at DESC LIMIT 20"#).bind(folder).bind(a.space).bind(a.uid).fetch_all(&mut *a.tx).await?;
     Ok(Json(json!({"accounts":accounts,"history":history})))
 }

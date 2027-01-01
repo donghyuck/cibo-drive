@@ -329,6 +329,28 @@ def test(server):
         grant=json.loads(client.call(base+"access",permit))
         client.call(base+"access",permit,409)
         assert grant in json.loads(node.call("personal-drives"))["connections"]
+        def ticket(name,args,key="transferToken"):
+            r=client.rpc("tools/call",dict(name=name,arguments=args))
+            token=r["_meta"][key]
+            assert token not in json.dumps([r["content"],r["structuredContent"]])
+            return dict(Cookie="",Authorization="Bearer "+token)
+        target=dict(drive=row["id"],root="root")
+        get=ticket("prepare_mybox_download",dict(target,item="child"))
+        assert client.call("mybox-transfer",**get)==BINARY
+        client.call("mybox-transfer",status=403,**get)
+        payload=dict(target,parent="root",name="ticket.txt",size=len(BINARY),sha256=hashlib.sha256(BINARY).hexdigest())
+        client.rpc("tools/call",dict(name="prepare_mybox_upload",arguments=payload),True)
+        subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],ctx['root'],ctx['actor']['id'],'enable-write'],check=True)
+        put=ticket("prepare_mybox_upload",payload)
+        client.call("mybox-transfer",BINARY,201,method="PUT",**put)
+        client.call("mybox-transfer",BINARY,403,method="PUT",**put)
+        data=b"fixture MCP ticket upload"
+        team=ticket("prepare_file_upload",dict(name="ticket.txt",parentId=ctx["root"],size=len(data),sha256=hashlib.sha256(data).hexdigest()),"uploadToken")
+        client.call("mcp-uploads",bytes(len(data)),400,method="PUT",**team)
+        result=json.loads(client.call("mcp-uploads",data,method="PUT",**team))
+        node.verify(result,data)
+        assert json.loads(client.call("mcp-uploads",data,method="PUT",**team))==result
+        print("MCP TRANSFERS MATCH private metadata, scope, exact bytes, replay and retry",flush=True)
         f=json.loads(client.call(base+"folder?root=root"))["entries"][0]
         assert [f]==json.loads(client.call(base+"search?root=root&q=test"))["results"]
         for op in ("open","download","preview"):

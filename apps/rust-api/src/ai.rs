@@ -173,7 +173,7 @@ pub fn routes() -> Router<App> {
         .route("/api/ai-jobs/folder/{id}", get(jobs))
         .route("/api/ai-jobs/conflict/{id}", get(conflict))
         .route("/api/ai-jobs/retention", post(retention))
-        .route("/api/ai-jobs/{id}/restore",post(undo))
+        .route("/api/ai-jobs/{id}/restore", post(undo))
 }
 
 async fn conflict(
@@ -195,88 +195,171 @@ async fn conflict(
     Ok(Json(response))
 }
 
-fn changed()->Error{Error(Code::CONFLICT)}
-async fn writer(app:&Server,h:&HeaderMap)->Result<(Actor,bool)>{
-    let mut a=actor(app,h,false).await?;
-    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE").bind(a.space).fetch_one(&mut *a.tx).await?;
-    match role(&mut a).await?.as_str(){
-        "admin"=>Ok((a,true)),
-        "editor"=>Ok((a,false)),
-        _=>Err(denied())
+fn changed() -> Error {
+    Error(Code::CONFLICT)
+}
+async fn writer(app: &Server, h: &HeaderMap) -> Result<(Actor, bool)> {
+    let mut a = actor(app, h, false).await?;
+    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
+        .bind(a.space)
+        .fetch_one(&mut *a.tx)
+        .await?;
+    match role(&mut a).await?.as_str() {
+        "admin" => Ok((a, true)),
+        "editor" => Ok((a, false)),
+        _ => Err(denied()),
     }
 }
-async fn inverse(a:&mut Actor,id:Uuid,op:&str,before:&Value,parent:&Value)->Result<()>{
-    let ops=match op{
-        "move"=>{
-            let dest=records::id(&before["parent"])?;
-            sqlx::query("SELECT 1 WHERE ai_allowed($1,$2,'create')").bind(a.space).bind(dest).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
-            vec!["update","delete"]
+async fn inverse(a: &mut Actor, id: Uuid, op: &str, before: &Value, parent: &Value) -> Result<()> {
+    let ops = match op {
+        "move" => {
+            let dest = records::id(&before["parent"])?;
+            sqlx::query("SELECT 1 WHERE ai_allowed($1,$2,'create')")
+                .bind(a.space)
+                .bind(dest)
+                .fetch_optional(&mut *a.tx)
+                .await?
+                .ok_or_else(denied)?;
+            vec!["update", "delete"]
         }
-        "trash"=>vec!["delete"],
-        "restore"=>vec!["create"],
-        "rename"=>vec!["update"],
-        _=>return Err(changed())
+        "trash" => vec!["delete"],
+        "restore" => vec!["create"],
+        "rename" => vec!["update"],
+        _ => return Err(changed()),
     };
     let allowed:Option<bool>=sqlx::query_scalar("WITH RECURSIVE items AS (
         SELECT artcl_idntfr,up_artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=$2 AND doc_space_idntfr=$1
         UNION ALL SELECT d.artcl_idntfr,d.up_artcl_idntfr FROM items i JOIN doc_artcl d ON d.up_artcl_idntfr=i.artcl_idntfr WHERE d.doc_space_idntfr=$1 AND d.del_grp_idntfr IS NOT DISTINCT FROM $3::uuid)
         SELECT bool_and(ai_allowed($1,i.artcl_idntfr,op) AND (i.artcl_idntfr<>$2 OR ai_allowed($1,i.up_artcl_idntfr,op)) AND NOT EXISTS(SELECT FROM ai_folder_policy WHERE folder_id=i.artcl_idntfr AND mode='work')) FROM items i CROSS JOIN unnest($4::text[]) AS op").bind(a.space).bind(id).bind((op=="restore").then_some(id)).bind(ops).fetch_one(&mut *a.tx).await?;
-    if allowed!=Some(true){return Err(denied())}
-    entries::apply(a,id,op,&json!({"expectedParent":parent,"parent":before["parent"],"name":before["name"]})).await
+    if allowed != Some(true) {
+        return Err(denied());
+    }
+    entries::apply(
+        a,
+        id,
+        op,
+        &json!({"expectedParent":parent,"parent":before["parent"],"name":before["name"]}),
+    )
+    .await
 }
-async fn rewind(app:&Server,h:&HeaderMap,who:(Uuid,i32),job:Uuid,file:Uuid,ids:&[Uuid])->Result<()>{
-    let (mut a,admin)=writer(app,h).await?;
-    if (a.uid,a.space)!=who{return Err(denied())}
+async fn rewind(
+    app: &Server,
+    h: &HeaderMap,
+    who: (Uuid, i32),
+    job: Uuid,
+    file: Uuid,
+    ids: &[Uuid],
+) -> Result<()> {
+    let (mut a, admin) = writer(app, h).await?;
+    if (a.uid, a.space) != who {
+        return Err(denied());
+    }
     let events:Vec<(Uuid,String,Option<Value>,Value)>=sqlx::query_as("SELECT e.id,e.action,e.before_state,e.after_state FROM ai_event e JOIN ai_job j ON j.id=e.job_id WHERE j.id=$1 AND e.file_id=$2 AND j.space_id=$3 AND (j.actor=$4 OR $5) AND e.restored_at IS NULL ORDER BY e.created_at DESC LIMIT $6 FOR UPDATE OF e").bind(job).bind(file).bind(a.space).bind(a.uid).bind(admin).bind(ids.len() as i64).fetch_all(&mut *a.tx).await?;
-    if events.len()!=ids.len()||events.iter().zip(ids).any(|(e,i)|e.0!=*i){return Err(changed())}
-    for pair in events.windows(2){
-        let mut prev=pair[0].2.clone().filter(Value::is_object).ok_or_else(changed)?;
-        prev["folder"]=pair[1].3["folder"].clone();
-        if prev!=pair[1].3{return Err(changed())}
+    if events.len() != ids.len() || events.iter().zip(ids).any(|(e, i)| e.0 != *i) {
+        return Err(changed());
+    }
+    for pair in events.windows(2) {
+        let mut prev = pair[0]
+            .2
+            .clone()
+            .filter(Value::is_object)
+            .ok_or_else(changed)?;
+        prev["folder"] = pair[1].3["folder"].clone();
+        if prev != pair[1].3 {
+            return Err(changed());
+        }
     }
     let current:Value=sqlx::query_scalar("SELECT jsonb_build_object('parent',up_artcl_idntfr,'name',artcl_nm,'revision',cn_ver_no,'trash',del_grp_idntfr,'sha256',file_sha256,'folder',s3_objt_key IS NULL) FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 FOR UPDATE").bind(file).bind(a.space).fetch_one(&mut *a.tx).await?;
-    if current!=events[0].3{return Err(changed())}
-    if current["folder"]==true&&sqlx::query("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL LIMIT 1").bind(file).fetch_optional(&mut *a.tx).await?.is_some(){return Err(changed())}
-    let first=events.last().ok_or_else(changed)?;
-    sqlx::query("UPDATE ai_event SET restored_at=now(),restored_by=$2 WHERE id=ANY($1)").bind(ids).bind(a.uid).execute(&mut *a.tx).await?;
-    let mut parent=&current["parent"];
-    if first.1=="create"{
-        if current["trash"].is_null(){inverse(&mut a,file,"trash",&Value::Null,parent).await?;}
-    }else{
-        for (_,action,before,_) in &events{
-            let op=match action.as_str(){"update"=>continue,"restore"=>"trash","trash"=>"restore",s=>s};
-            let before=before.as_ref().ok_or_else(changed)?;
-            inverse(&mut a,file,op,before,parent).await?;
-            parent=&before["parent"];
+    if current != events[0].3 {
+        return Err(changed());
+    }
+    if current["folder"] == true
+        && sqlx::query(
+            "SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL LIMIT 1",
+        )
+        .bind(file)
+        .fetch_optional(&mut *a.tx)
+        .await?
+        .is_some()
+    {
+        return Err(changed());
+    }
+    let first = events.last().ok_or_else(changed)?;
+    sqlx::query("UPDATE ai_event SET restored_at=now(),restored_by=$2 WHERE id=ANY($1)")
+        .bind(ids)
+        .bind(a.uid)
+        .execute(&mut *a.tx)
+        .await?;
+    let mut parent = &current["parent"];
+    if first.1 == "create" {
+        if current["trash"].is_null() {
+            inverse(&mut a, file, "trash", &Value::Null, parent).await?;
         }
-        if events.iter().any(|e|e.1=="update"){
-            let old=first.2.as_ref().ok_or_else(changed)?;
-            if !old["trash"].is_null(){return Err(changed())}
-            sqlx::query("SELECT 1 WHERE ai_allowed($1,$2,'update')").bind(a.space).bind(file).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
-            let _=files::restore_in(app,&mut a,file,&json!({"expectedRevision":current["revision"],"sourceRevision":old["revision"]})).await?;
+    } else {
+        for (_, action, before, _) in &events {
+            let op = match action.as_str() {
+                "update" => continue,
+                "restore" => "trash",
+                "trash" => "restore",
+                s => s,
+            };
+            let before = before.as_ref().ok_or_else(changed)?;
+            inverse(&mut a, file, op, before, parent).await?;
+            parent = &before["parent"];
+        }
+        if events.iter().any(|e| e.1 == "update") {
+            let old = first.2.as_ref().ok_or_else(changed)?;
+            if !old["trash"].is_null() {
+                return Err(changed());
+            }
+            sqlx::query("SELECT 1 WHERE ai_allowed($1,$2,'update')")
+                .bind(a.space)
+                .bind(file)
+                .fetch_optional(&mut *a.tx)
+                .await?
+                .ok_or_else(denied)?;
+            let _ = files::restore_in(
+                app,
+                &mut a,
+                file,
+                &json!({"expectedRevision":current["revision"],"sourceRevision":old["revision"]}),
+            )
+            .await?;
         }
     }
     a.tx.commit().await?;
     Ok(())
 }
-async fn undo(State(app):State<App>,h:HeaderMap,Path(job):Path<Uuid>,Json(v):Json<Value>)->Result<Json<Value>>{
-    let (mut a,admin)=writer(&app,&h).await?;
-    let ids:Vec<Uuid>=serde_json::from_value(v["events"].clone()).map_err(|_|bad())?;
-    if ids.is_empty()||ids.len()>200||v["confirmed"]!=true{return Err(bad())}
-    let who=(a.uid,a.space);
+async fn undo(
+    State(app): State<App>,
+    h: HeaderMap,
+    Path(job): Path<Uuid>,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>> {
+    let (mut a, admin) = writer(&app, &h).await?;
+    let ids: Vec<Uuid> = serde_json::from_value(v["events"].clone()).map_err(|_| bad())?;
+    if ids.is_empty() || ids.len() > 200 || v["confirmed"] != true {
+        return Err(bad());
+    }
+    let who = (a.uid, a.space);
     let n=sqlx::query("UPDATE ai_job SET closed_at=coalesce(closed_at,now()) WHERE id=$1 AND space_id=$2 AND (actor=$3 OR $4)").bind(job).bind(a.space).bind(a.uid).bind(admin).execute(&mut *a.tx).await?;
-    if n.rows_affected()!=1{return Err(denied())}
+    if n.rows_affected() != 1 {
+        return Err(denied());
+    }
     let rows:Vec<(Uuid,Uuid)>=sqlx::query_as("SELECT id,file_id FROM ai_event WHERE job_id=$1 AND id=ANY($2) AND restored_at IS NULL ORDER BY created_at DESC").bind(job).bind(&ids).fetch_all(&mut *a.tx).await?;
     a.tx.commit().await?;
-    let mut groups:Vec<(Uuid,Vec<Uuid>)>=Vec::new();
-    for (id,file) in rows{
-        if let Some((_,ids))=groups.iter_mut().find(|(f,_)|*f==file){ids.push(id)}
-        else{groups.push((file,vec![id]))}
+    let mut groups: Vec<(Uuid, Vec<Uuid>)> = Vec::new();
+    for (id, file) in rows {
+        if let Some((_, ids)) = groups.iter_mut().find(|(f, _)| *f == file) {
+            ids.push(id)
+        } else {
+            groups.push((file, vec![id]))
+        }
     }
-    let mut results=Vec::new();
-    for (file,ids) in groups{
-        let status=rewind(&app,&h,who,job,file,&ids).await;
-        for id in ids{
+    let mut results = Vec::new();
+    for (file, ids) in groups {
+        let status = rewind(&app, &h, who, job, file, &ids).await;
+        for id in ids {
             results.push(match &status{
                 Ok(())=>json!({"id":id,"restored":true}),
                 Err(Error(code))=>json!({"id":id,"restored":false,"reason":if *code==Code::FORBIDDEN{"대상 또는 하위 폴더의 AI 작업 권한이 없습니다."}else{"복원할 수 없습니다."}})

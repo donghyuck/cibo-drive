@@ -143,15 +143,19 @@ pub(super) async fn ingest(
     }
     let paused:bool=sqlx::query_scalar("SELECT writes_paused FROM object_storage WHERE storage_id=1 AND owner_space_idntfr=$1 FOR SHARE")
         .bind(a.space).fetch_one(&mut *a.tx).await?;
+    if paused{return Err(Error(Code::CONFLICT))}
+    store_new(&app,a,q,file,size,digest,Code::CREATED).await
+}
+async fn store_new(app:&Server,mut a:Actor,q:Upload,file:tokio::fs::File,size:u64,digest:String,status:Code)->Result<Response>{
     let duplicate:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM doc_artcl WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND ((up_artcl_idntfr=$2 AND artcl_nm=$3) OR (file_sha256=$4 AND file_sz=$5)))")
         .bind(a.space).bind(q.parent).bind(&q.name).bind(&digest).bind(size as i64).fetch_one(&mut *a.tx).await?;
-    if paused || duplicate {
+    if duplicate {
         return Err(Error(Code::CONFLICT));
     }
     let key = Uuid::new_v4();
     let id:Uuid=sqlx::query_scalar("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz,file_sha256,storage_id) VALUES($1,$2,$3,$4,$5,$6,$7,1) RETURNING artcl_idntfr")
         .bind(a.space).bind(q.parent).bind(&q.name).bind(key).bind(a.uid).bind(size as i64).bind(&digest).fetch_one(&mut *a.tx).await?;
-    sqlx::query("INSERT INTO doc_artcl_txt(artcl_idntfr) VALUES ($1)")
+    sqlx::query("INSERT INTO doc_artcl_txt(artcl_idntfr) SELECT artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=$1 AND lower(artcl_nm) ~ '[.](pdf|docx|pptx|txt|md|epub|xlsx|xlsm|csv|hwpx)$'")
         .bind(id)
         .execute(&mut *a.tx)
         .await?;
@@ -177,7 +181,7 @@ pub(super) async fn ingest(
     // Do not delete a possibly committed object if the commit acknowledgement was lost.
     a.tx.commit().await?;
     Ok((
-        Code::CREATED,
+        status,
         Json(json!({"id":id,"size":size,"sha256":digest})),
     )
         .into_response())
@@ -403,12 +407,17 @@ pub async fn restore(
     Json(v): Json<Value>,
 ) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let result=restore_in(&app,&mut a,id,&v).await?;
+    let result = restore_in(&app, &mut a, id, &v).await?;
     a.tx.commit().await?;
     Ok(result)
 }
-pub(super) async fn restore_in(app:&Server,a:&mut Actor,id:Uuid,v:&Value)->Result<Json<Value>>{
-    use cloud_auth::{bad,denied};
+pub(super) async fn restore_in(
+    app: &Server,
+    a: &mut Actor,
+    id: Uuid,
+    v: &Value,
+) -> Result<Json<Value>> {
+    use cloud_auth::{bad, denied};
     let src = v["sourceRevision"].as_u64().ok_or_else(bad)?;
     let expected = v["expectedRevision"].as_u64().ok_or_else(bad)?;
     if src >= expected || expected >= i32::MAX as u64 {
@@ -572,4 +581,65 @@ pub(super) async fn restore_in(app:&Server,a:&mut Actor,id:Uuid,v:&Value)->Resul
     Ok(Json(
         json!({"id":id,"revision":expected+1,"size":size,"sha256":digest}),
     ))
+}
+
+pub(super) async fn issue(a:&mut Actor,v:&Value)->Result<Value>{
+    use cloud_auth::{bad,denied};
+    let ticket=cloud_auth::nonce();
+    let name=v["name"].as_str().map(str::trim).filter(|s|!matches!(*s,""|"."|"..")&&s.encode_utf16().count()<=200&&!s.chars().any(|c|c.is_control()||"/\\".contains(c))).ok_or_else(bad)?;
+    let sha=v["sha256"].as_str().filter(|s|s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())).ok_or_else(bad)?;
+    let n=v["size"].as_u64().ok_or_else(bad)?;
+    let token:Uuid=sqlx::query_scalar("SELECT t.tkn_idntfr FROM mcp_acs_tkn t JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr) WHERE t.tkn_sha256=$1 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$3 AND t.wrt_aprv_yn AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND m.team_role_cd IN ('admin','editor') FOR UPDATE OF t").bind(&a.digest).bind(a.uid).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+    let folder=if let Some(v)=v.get("parentId"){records::id(v)?}else{sqlx::query_scalar("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND up_artcl_idntfr IS NULL AND storage_id=1").bind(a.space).fetch_one(&mut *a.tx).await?};
+    if n>parent(a,folder).await?{return Err(Error(Code::PAYLOAD_TOO_LARGE))}
+    let generation:i32=sqlx::query_scalar("SELECT write_generation FROM object_storage WHERE storage_id=1 AND owner_space_idntfr=$1 AND NOT writes_paused AND ai_allowed($1,$2,'create') FOR SHARE").bind(a.space).bind(folder).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+    if sqlx::query_scalar::<_,i64>("SELECT count(*) FROM mcp_upld_req WHERE tkn_idntfr=$1 AND expry_dt>now() AND write_generation=$2").bind(token).bind(generation).fetch_one(&mut *a.tx).await?>=32{return Err(Error(Code::TOO_MANY_REQUESTS))}
+    let job:Uuid=if let Some(id)=v.get("jobId"){
+        sqlx::query_scalar("SELECT id FROM ai_job WHERE id=$1 AND actor=$2 AND space_id=$3 AND active_until>now() AND closed_at IS NULL FOR SHARE").bind(records::id(id)?).bind(a.uid).bind(a.space).fetch_one(&mut *a.tx).await?
+    }else{
+        sqlx::query_scalar("INSERT INTO ai_job(space_id,actor,client_name,title,active_until,explicit_job) SELECT doc_space_idntfr,acnt_idntfr,coalesce(oauth_clnt_id,tkn_nm),'파일 작업',now()+interval '24 hours',false FROM mcp_acs_tkn WHERE tkn_idntfr=$1 RETURNING id").bind(token).fetch_one(&mut *a.tx).await?
+    };
+    sqlx::query("INSERT INTO mcp_upld_req(req_sha256,tkn_idntfr,up_artcl_idntfr,artcl_nm,file_sz,file_sha256,storage_id,write_generation,job_id) VALUES($1,$2,$3,$4,$5,$6,1,$7,$8)").bind(hash(&ticket)).bind(token).bind(folder).bind(name).bind(n as i32).bind(sha).bind(generation).bind(job).execute(&mut *a.tx).await?;
+    Ok(json!({"jobId":job,"uploadUrl":format!("{}/api/mcp-uploads",cloud_auth::origin()),"method":"PUT","contentType":"application/octet-stream","uploadToken":ticket,"expiresInSeconds":600}))
+}
+pub(super) async fn accept(State(app):State<App>,h:HeaderMap,body:Body)->Result<Response>{
+    use cloud_auth::{bad,denied};
+    let ticket=header(&h,"authorization").and_then(|s|s.strip_prefix("Bearer ")).filter(|s|s.len()==43&&s.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-'||c==b'_')).ok_or(Error(Code::UNAUTHORIZED))?;
+    let key=hash(ticket);
+    let sql="SELECT t.acnt_idntfr,t.doc_space_idntfr,u.up_artcl_idntfr,u.artcl_nm,u.file_sz::bigint,u.file_sha256,j.id,m.root_acl_enabled FROM mcp_upld_req u JOIN mcp_acs_tkn t ON t.tkn_idntfr=u.tkn_idntfr JOIN user_acnt a ON a.acnt_idntfr=t.acnt_idntfr JOIN doc_space_acs_authrt m ON m.acnt_idntfr=t.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr JOIN ai_job j ON j.id=u.job_id AND j.actor=t.acnt_idntfr AND j.space_id=t.doc_space_idntfr JOIN object_storage s ON s.storage_id=u.storage_id AND s.owner_space_idntfr=t.doc_space_idntfr WHERE u.req_sha256=$1 AND u.expry_dt>clock_timestamp() AND t.expry_dt>clock_timestamp() AND t.pkce_challenge IS NULL AND t.wrt_aprv_yn AND a.acnt_stts_cd='active' AND m.team_role_cd IN ('admin','editor') AND s.storage_id=1 AND NOT s.writes_paused AND u.write_generation=s.write_generation AND j.closed_at IS NULL AND j.active_until>clock_timestamp() AND u.repl_artcl_idntfr IS NULL AND u.base_sha256 IS NULL AND drive_root_allowed(t.acnt_idntfr,t.doc_space_idntfr,1,'create') AND ai_allowed(t.doc_space_idntfr,u.up_artcl_idntfr,'create')";
+    type Ticket=(Uuid,i32,Uuid,String,i64,String,Uuid,bool);
+    let row:Ticket=sqlx::query_as(sql).bind(&key).fetch_optional(&app.pool).await?.ok_or_else(denied)?;
+    if header(&h,"content-type")!=Some("application/octet-stream")||header(&h,"content-encoding").unwrap_or("identity")!="identity"||!(0..=64*1024*1024).contains(&row.4){return Err(bad())}
+    let _slot=app.uploads.try_acquire().map_err(|_|Error(Code::TOO_MANY_REQUESTS))?;
+    let mut file=tokio::fs::File::from_std(tempfile::tempfile()?);
+    let mut stream=body.into_data_stream();
+    let mut sum=Sha256::new();
+    let mut n=0;
+    while let Some(chunk)=timeout(Duration::from_secs(30),stream.next()).await.map_err(|_|bad())?{
+        let chunk=chunk.map_err(|_|bad())?;
+        n+=chunk.len() as i64;
+        if n>row.4{return Err(bad())}
+        sum.update(&chunk);
+        file.write_all(&chunk).await?;
+    }
+    if n!=row.4||format!("{:x}",sum.finalize())!=row.5{return Err(bad())}
+    file.flush().await?;
+    file.rewind().await?;
+    let mut tx=app.pool.begin().await?;
+    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE").bind(row.1).fetch_one(&mut *tx).await?;
+    let checked:Ticket=sqlx::query_as(&format!("{sql} FOR UPDATE OF u FOR SHARE OF t,a,m,j,s")).bind(&key).fetch_optional(&mut *tx).await?.ok_or_else(denied)?;
+    if row!=checked{return Err(denied())}
+
+    if row.7{
+        sqlx::query("SET LOCAL ROLE cibo_drive_scoped").execute(&mut *tx).await?;
+        sqlx::query("SELECT set_config('cibo.drive_actor',$1,true),set_config('cibo.drive_space',$2,true)").bind(row.0.to_string()).bind(row.1.to_string()).execute(&mut *tx).await?;
+    }
+    sqlx::query("SELECT set_config('cibo.ai_job',$1,true)").bind(row.6.to_string()).execute(&mut *tx).await?;
+    let mut a=Actor{uid:row.0,space:row.1,tx,digest:key,scopes:Some(vec![]),originals:false};
+    if n as u64>parent(&mut a,row.2).await?{return Err(Error(Code::PAYLOAD_TOO_LARGE))}
+    // A repeated PUT with the same ticket and identical bytes is idempotent.
+    let existing:Option<Uuid>=sqlx::query_scalar("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND up_artcl_idntfr=$2 AND artcl_nm=$3 AND file_sz=$4 AND file_sha256=$5 AND del_grp_idntfr IS NULL AND storage_id=1")
+        .bind(a.space).bind(row.2).bind(&row.3).bind(n).bind(&row.5).fetch_optional(&mut *a.tx).await?;
+    if let Some(id)=existing{return Ok(Json(json!({"id":id,"size":n,"sha256":row.5})).into_response())}
+    store_new(&app,a,Upload{parent:row.2,name:row.3},file,n as u64,row.5,Code::OK).await
 }

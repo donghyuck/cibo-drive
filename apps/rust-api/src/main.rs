@@ -223,7 +223,7 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
     if matches!(req.method().as_str(), "POST" | "PATCH" | "DELETE" | "PUT")
         && (!matches!(
             req.uri().path(),
-            "/api/mcp" | "/api/knowledge-mcp" | "/api/oauth/token" | "/api/oauth/register"
+            "/api/mcp" | "/api/knowledge-mcp" | "/api/mcp-uploads" | "/api/mybox-transfer" | "/api/oauth/token" | "/api/oauth/register"
         ) || req.headers().contains_key("origin"))
         && header(req.headers(), "origin") != Some(cloud_auth::origin().as_str())
     {
@@ -240,6 +240,8 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
             | "/api/mcp"
             | "/api/knowledge-mcp"
             | "/api/mcp-downloads"
+            | "/api/mcp-uploads"
+            | "/api/mybox-transfer"
             | "/api/oauth/register"
             | "/api/oauth/authorize"
             | "/api/oauth/token"
@@ -381,6 +383,8 @@ async fn main() {
                 post(oauth::register).layer(DefaultBodyLimit::max(4096)),
             )
             .route("/api/oauth/approve", post(oauth::approve))
+            .route("/api/mcp-uploads",axum::routing::put(files::accept))
+            .route("/api/mybox-transfer",get(mybox::redeem).put(mybox::redeem))
             .route("/api/mcp-downloads", get(files::redeem))
             .route("/api/oauth/authorize", get(oauth::authorize))
             .route("/healthz", get(|| async { "ok" }))

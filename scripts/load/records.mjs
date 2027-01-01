@@ -7,7 +7,10 @@ assert.match(schema,/^bench_[0-9a-f]{32}$/);
 const db=new pg.Client({connectionString:process.env.DATABASE_URL,options:'-c search_path='+schema});
 await db.connect();
 try {
-  if(process.argv[5]==='rename-job'){
+  if(process.argv[5]==='enable-write'){
+    await db.query("UPDATE mcp_acs_tkn SET wrt_aprv_yn=true WHERE acnt_idntfr=$1",[user]);
+    await db.query("INSERT INTO ai_folder_policy(folder_id,space_id,mode,allow_create,allow_update,allow_delete) SELECT artcl_idntfr,doc_space_idntfr,'work',true,true,true FROM doc_artcl WHERE artcl_idntfr=$1 ON CONFLICT (folder_id) DO UPDATE SET mode='work',allow_create=true",[file]);
+  }else if(process.argv[5]==='rename-job'){
     await db.query('BEGIN');
     const {space,parent}=(await db.query('SELECT doc_space_idntfr AS space,up_artcl_idntfr AS parent FROM doc_artcl WHERE artcl_idntfr=$1',[file])).rows[0];
     await db.query("INSERT INTO ai_folder_policy(folder_id,space_id,mode,allow_create,allow_update,allow_delete) VALUES($1,$2,'work',true,true,true) ON CONFLICT (folder_id) DO UPDATE SET mode='work',allow_update=true",[parent,space]);
