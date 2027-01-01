@@ -80,5 +80,6 @@ pub fn routes() -> Router<App> {
         .route("/api/personal-svn/{id}", delete(disconnect))
         .route("/api/gitlab/connections/{id}", delete(disconnect))
         .route("/api/gitlab/projects/{id}", delete(disconnect))
-        .route("/api/personal-svn/folders/{id}/settings", get(settings))
+        .route("/api/personal-svn/folders/{id}/import",post(dav::save_folder))
+        .route("/api/personal-svn/folders/{id}/settings", get(settings).put(dav::save_folder))
 }

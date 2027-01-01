@@ -393,11 +393,23 @@ pub(super) async fn operation(
     q: HashMap<String, String>,
     data: Bytes,
 ) -> Result<Response> {
-    let a=management::member(&app,&h,false).await?;
-    with_account(app,h,op,method,id,q,data,a,None).await
+    let a = management::member(&app, &h, false).await?;
+    with_account(app, h, op, method, id, q, data, a, None).await
 }
-async fn with_account(app:App,h:HeaderMap,op:&str,method:Method,id:Uuid,q:HashMap<String,String>,data:Bytes,mut a:Account,expected:Option<String>)->Result<Response>{
-    if !enabled(){return Err(missing())}
+async fn with_account(
+    app: App,
+    h: HeaderMap,
+    op: &str,
+    method: Method,
+    id: Uuid,
+    q: HashMap<String, String>,
+    data: Bytes,
+    mut a: Account,
+    expected: Option<String>,
+) -> Result<Response> {
+    if !enabled() {
+        return Err(missing());
+    }
     let binary = matches!(op, "upload" | "replace");
     let v: Value = if binary {
         if data.is_empty()
@@ -562,8 +574,12 @@ async fn with_account(app:App,h:HeaderMap,op:&str,method:Method,id:Uuid,q:HashMa
     if matches!(op, "open" | "download" | "preview" | "copy-meta") {
         let item = arg("item")?;
         let file = remote.trail(root, item).await?;
-        if file["folder"] == true {return Err(missing());}
-        if expected.as_ref().is_some_and(|e|*e!=stamp(&file)){return Err(stale())}
+        if file["folder"] == true {
+            return Err(missing());
+        }
+        if expected.as_ref().is_some_and(|e| *e != stamp(&file)) {
+            return Err(stale());
+        }
         if op == "copy-meta" {
             check(&mut a, id, rev).await?;
             return Ok(Json(file).into_response());
@@ -644,8 +660,10 @@ async fn with_account(app:App,h:HeaderMap,op:&str,method:Method,id:Uuid,q:HashMa
                 (string(&file["parentId"])?, name(string(&file["name"])?)?)
             }
         };
-        let destination=remote.trail(root,parent).await?;
-        if expected.as_ref().is_some_and(|e|*e!=stamp(&destination)){return Err(stale())}
+        let destination = remote.trail(root, parent).await?;
+        if expected.as_ref().is_some_and(|e| *e != stamp(&destination)) {
+            return Err(stale());
+        }
         if destination["folder"] != true {
             return Err(missing());
         }
@@ -781,16 +799,27 @@ pub fn routes() -> Router<App> {
 }
 
 struct Ticket {
-    uid:Uuid,space:i32,digest:String,drive:Uuid,root:String,item:String,
-    upload:Option<(String,usize,String)>,created:Instant,
-    revision:i32,stamp:String,
+    uid: Uuid,
+    space: i32,
+    digest: String,
+    drive: Uuid,
+    root: String,
+    item: String,
+    upload: Option<(String, usize, String)>,
+    created: Instant,
+    revision: i32,
+    stamp: String,
 }
-static TICKETS:LazyLock<Mutex<HashMap<String,Ticket>>>=LazyLock::new(Default::default);
+static TICKETS: LazyLock<Mutex<HashMap<String, Ticket>>> = LazyLock::new(Default::default);
 
 impl Ticket {
-    fn live(&self)->bool{self.created.elapsed()<Duration::from_secs(120)}
-    async fn authorize(&self,tx:&mut Tx)->Result<(i32,String)>{
-        if !enabled(){return Err(missing())}
+    fn live(&self) -> bool {
+        self.created.elapsed() < Duration::from_secs(120)
+    }
+    async fn authorize(&self, tx: &mut Tx) -> Result<(i32, String)> {
+        if !enabled() {
+            return Err(missing());
+        }
         sqlx::query_as("SELECT d.mybox_revision,d.sealed_token FROM personal_drive_connection d
         JOIN mcp_acs_tkn t ON t.acnt_idntfr=d.account_id
         JOIN user_acnt a ON a.acnt_idntfr=t.acnt_idntfr
@@ -804,57 +833,130 @@ impl Ticket {
         FOR SHARE OF d,t,a,m").bind(self.drive).bind(self.uid).bind(self.space).bind(&self.digest).bind(&self.root).bind(self.upload.is_some()).fetch_optional(&mut **tx).await?.ok_or_else(cloud_auth::denied)
     }
 }
-pub(super) async fn issue(app:&App,a:&mut Actor,v:&Value,write:bool)->Result<Value>{
-    let upload=if write{
-        let n=v["size"].as_u64().filter(|n|(1..=MAX as u64).contains(n)).ok_or_else(bad)?;
-        let sha=v["sha256"].as_str().filter(|s|s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())).ok_or_else(bad)?;
-        Some((name(string(&v["name"])?)?.to_owned(),n as usize,sha.to_owned()))
-    }else{None};
-    let mut t=Ticket{uid:a.uid,space:a.space,digest:a.digest.clone(),drive:records::id(&v["drive"])?,
-        root:resource(string(&v["root"])?)?.to_owned(),item:resource(string(&v[if write{"parent"}else{"item"}])?)?.to_owned(),
-        upload,created:Instant::now(),revision:0,stamp:String::new()};
-    let (rev,sealed)=t.authorize(&mut a.tx).await?;
-    let remote=Remote{app,token:open(&context("mybox",a.uid,t.drive),&sealed)?};
-    let f=remote.trail(&t.root,&t.item).await?;
-    if f["folder"]!=write{return Err(missing())}
-    if !write&&f["size"].as_u64().is_none_or(|n|n>MAX as u64){return Err(Error(Code::PAYLOAD_TOO_LARGE))}
-    t.revision=rev;
-    t.stamp=stamp(&f);
-    let mut map=TICKETS.lock().map_err(|_|upstream())?;
-    map.retain(|_,t|t.live());
-    if map.len()>=500||map.values().filter(|x|x.digest==a.digest).count()>=10{return Err(Error(Code::TOO_MANY_REQUESTS))}
-    let token=cloud_auth::nonce();
-    map.insert(hash(&token),t);
-    Ok(json!({"url":format!("{}/api/mybox-transfer",cloud_auth::origin()),"method":if write{"PUT"}else{"GET"},"transferToken":token,"expiresInSeconds":120}))
+pub(super) async fn issue(app: &App, a: &mut Actor, v: &Value, write: bool) -> Result<Value> {
+    let upload = if write {
+        let n = v["size"]
+            .as_u64()
+            .filter(|n| (1..=MAX as u64).contains(n))
+            .ok_or_else(bad)?;
+        let sha = v["sha256"]
+            .as_str()
+            .filter(|s| {
+                s.len() == 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
+            .ok_or_else(bad)?;
+        Some((
+            name(string(&v["name"])?)?.to_owned(),
+            n as usize,
+            sha.to_owned(),
+        ))
+    } else {
+        None
+    };
+    let mut t = Ticket {
+        uid: a.uid,
+        space: a.space,
+        digest: a.digest.clone(),
+        drive: records::id(&v["drive"])?,
+        root: resource(string(&v["root"])?)?.to_owned(),
+        item: resource(string(&v[if write { "parent" } else { "item" }])?)?.to_owned(),
+        upload,
+        created: Instant::now(),
+        revision: 0,
+        stamp: String::new(),
+    };
+    let (rev, sealed) = t.authorize(&mut a.tx).await?;
+    let remote = Remote {
+        app,
+        token: open(&context("mybox", a.uid, t.drive), &sealed)?,
+    };
+    let f = remote.trail(&t.root, &t.item).await?;
+    if f["folder"] != write {
+        return Err(missing());
+    }
+    if !write && f["size"].as_u64().is_none_or(|n| n > MAX as u64) {
+        return Err(Error(Code::PAYLOAD_TOO_LARGE));
+    }
+    t.revision = rev;
+    t.stamp = stamp(&f);
+    let mut map = TICKETS.lock().map_err(|_| upstream())?;
+    map.retain(|_, t| t.live());
+    if map.len() >= 500 || map.values().filter(|x| x.digest == a.digest).count() >= 10 {
+        return Err(Error(Code::TOO_MANY_REQUESTS));
+    }
+    let token = cloud_auth::nonce();
+    map.insert(hash(&token), t);
+    Ok(
+        json!({"url":format!("{}/api/mybox-transfer",cloud_auth::origin()),"method":if write{"PUT"}else{"GET"},"transferToken":token,"expiresInSeconds":120}),
+    )
 }
-pub(super) async fn redeem(State(app):State<App>,h:HeaderMap,method:Method,body:Body)->Result<Response>{
+pub(super) async fn redeem(
+    State(app): State<App>,
+    h: HeaderMap,
+    method: Method,
+    body: Body,
+) -> Result<Response> {
     use cloud_auth::denied;
-    if h.contains_key("origin")&&header(&h,"origin")!=Some(cloud_auth::origin().as_str()){return Err(denied())}
-    let token=header(&h,"authorization").and_then(|s|s.strip_prefix("Bearer ")).filter(|s|s.len()==43).ok_or_else(denied)?;
-    let key=hash(token);
-    let t={
-        let mut map=TICKETS.lock().map_err(|_|upstream())?;
-        let t=map.get(&key).ok_or_else(denied)?;
-        if !t.live()||method!=if t.upload.is_some(){Method::PUT}else{Method::GET}{return Err(denied())}
+    if h.contains_key("origin") && header(&h, "origin") != Some(cloud_auth::origin().as_str()) {
+        return Err(denied());
+    }
+    let token = header(&h, "authorization")
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .filter(|s| s.len() == 43)
+        .ok_or_else(denied)?;
+    let key = hash(token);
+    let t = {
+        let mut map = TICKETS.lock().map_err(|_| upstream())?;
+        let t = map.get(&key).ok_or_else(denied)?;
+        if !t.live()
+            || method
+                != if t.upload.is_some() {
+                    Method::PUT
+                } else {
+                    Method::GET
+                }
+        {
+            return Err(denied());
+        }
         map.remove(&key).ok_or_else(denied)?
     };
-    let limit=app.clone();
-    let _slot=limit.uploads.try_acquire().map_err(|_|Error(Code::TOO_MANY_REQUESTS))?;
-    let mut q=HashMap::from([("root".to_string(),t.root.clone())]);
-    let (op,data)=if let Some((name,n,sha))=&t.upload{
-        if header(&h,"content-type")!=Some("application/octet-stream"){return Err(bad())}
-        let data=timeout(Duration::from_secs(30),axum::body::to_bytes(body,*n)).await.map_err(|_|bad())?.map_err(|_|bad())?;
-        if data.len()!=*n||format!("{:x}",Sha256::digest(&data))!=*sha{return Err(bad())}
-        q.insert("folder".into(),t.item.clone());
-        q.insert("name".into(),name.clone());
-        ("upload",data)
-    }else{
-        q.insert("item".into(),t.item.clone());
-        ("download",Bytes::new())
+    let limit = app.clone();
+    let _slot = limit
+        .uploads
+        .try_acquire()
+        .map_err(|_| Error(Code::TOO_MANY_REQUESTS))?;
+    let mut q = HashMap::from([("root".to_string(), t.root.clone())]);
+    let (op, data) = if let Some((name, n, sha)) = &t.upload {
+        if header(&h, "content-type") != Some("application/octet-stream") {
+            return Err(bad());
+        }
+        let data = timeout(Duration::from_secs(30), axum::body::to_bytes(body, *n))
+            .await
+            .map_err(|_| bad())?
+            .map_err(|_| bad())?;
+        if data.len() != *n || format!("{:x}", Sha256::digest(&data)) != *sha {
+            return Err(bad());
+        }
+        q.insert("folder".into(), t.item.clone());
+        q.insert("name".into(), name.clone());
+        ("upload", data)
+    } else {
+        q.insert("item".into(), t.item.clone());
+        ("download", Bytes::new())
     };
-    let mut a=Account{uid:t.uid,space:Some(t.space),tx:app.pool.begin().await?};
-    if !t.live()||t.authorize(&mut a.tx).await?.0!=t.revision{return Err(denied())}
-    let mut response=with_account(app,h,op,method,t.drive,q,data,a,Some(t.stamp)).await?;
-    response.headers_mut().insert("cache-control","private, no-store".parse().unwrap());
+    let mut a = Account {
+        uid: t.uid,
+        space: Some(t.space),
+        tx: app.pool.begin().await?,
+    };
+    if !t.live() || t.authorize(&mut a.tx).await?.0 != t.revision {
+        return Err(denied());
+    }
+    let mut response = with_account(app, h, op, method, t.drive, q, data, a, Some(t.stamp)).await?;
+    response
+        .headers_mut()
+        .insert("cache-control", "private, no-store".parse().unwrap());
     Ok(response)
 }

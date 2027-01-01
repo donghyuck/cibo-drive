@@ -46,6 +46,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def do_PROPFIND(self):
         rows="".join(f"<D:response><D:href>{s}</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>" for s in ["/repo/","/repo/docs/","/other/","/repo/docs/child/"])
         rows+='<D:response><D:href>/repo/from-svn.txt</D:href><D:propstat><D:prop><D:resourcetype/><D:getetag>"v3"</D:getetag><D:getcontentlength>3</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>'
+        if self.path=="/repo/docs/":
+            rows=rows[rows.index("<D:response><D:href>/repo/docs/"):rows.index("<D:response><D:href>/other/")]
         self.xml(207,('<D:multistatus xmlns:D="DAV:">'+rows+'</D:multistatus>').encode())
 
     def do_GET(self):
@@ -318,6 +320,29 @@ def test(server):
             client.call("repository-import/file",dict(selection,**extra),status)
         imported=json.loads(client.call("repository-import/file",selection,201))
         node.verify(imported,b"svn")
+        policy={"connectionId":saved["id"],"path":"","create":True,"update":False,"delete":False,
+                "push":{"create":False,"update":False,"delete":False}}
+        folders="personal-svn/folders/"
+        dest=folders+ctx["root"]+"/import"
+        client.call(dest,dict(policy,path=".."),400)
+        bound=json.loads(client.call(dest,policy,201))
+        client.call(dest,policy,409)
+        setting=folders+bound["folderId"]+"/settings"
+        assert json.loads(node.call(setting))["settings"]==bound["settings"]
+        client.call(setting,dict(policy,path="docs"),409,method="PUT")
+        updated=json.loads(client.call(setting,dict(policy,update=True),method="PUT"))
+        assert json.loads(node.call(setting))==json.loads(client.call(setting))==dict(settings=updated["settings"])
+        preview="svn-folder-sync/"+bound["folderId"]+"/preview"
+        client.call(preview,dict(includeHidden="yes"),400)
+        # The root response contains out-of-scope entries. Never infer removals.
+        client.call(preview,{},502)
+        docs=json.loads(client.call(dest,dict(policy,path="docs"),201))
+        check="svn-folder-sync/"+docs["folderId"]+"/preview"
+        empty=json.loads(client.call(check,{}))
+        assert empty["changes"]==empty["batch"]==empty["items"]==[]
+        key=[docs["folderId"],False,True,saved["id"],"docs",True,False,False,[],[],[]]
+        assert empty["token"]==hashlib.sha256(json.dumps(key,separators=(",",":")).encode()).hexdigest()
+        print("SVN FOLDER MATCH create, conflict, path lock, update and Node read",flush=True)
         print("SVN IMPORT MATCH paths, ETag, size and content",flush=True)
         box="personal-drives/mybox"
         row=json.loads(client.call(box,dict(token="test-token-only"),201))
