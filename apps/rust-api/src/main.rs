@@ -52,9 +52,9 @@ mod purge;
 mod rag;
 mod records;
 mod repositories;
+mod runtime;
 mod shares;
 mod storage;
-mod runtime;
 mod svn;
 mod team_labels;
 mod web;
@@ -157,8 +157,10 @@ async fn resource_actor(app: &Server, h: &HeaderMap, mcp: bool, knowledge: bool)
     } else {
         ("SELECT s.acnt_idntfr,coalesce(s.active_space_idntfr,(SELECT doc_space_idntfr FROM doc_space_acs_authrt m WHERE m.acnt_idntfr=s.acnt_idntfr AND m.default_yn)) FROM lgn_ssn s WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now()",cookie(h)?)
     };
-    let mut lookup=sqlx::query_as(sql).bind(&key);
-    if let Some(url)=resource{lookup=lookup.bind(url)}
+    let mut lookup = sqlx::query_as(sql).bind(&key);
+    if let Some(url) = resource {
+        lookup = lookup.bind(url)
+    }
     let (uid, space): (Uuid, Option<i32>) = lookup
         .fetch_optional(&mut *tx)
         .await?
@@ -271,13 +273,23 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
 }
 #[tokio::main(worker_threads = 1)]
 async fn main() {
-    let mode=env::args().nth(1);
-    if mode.as_deref()==Some("--healthcheck"){runtime::check().await;return}
-    let standalone=mode.as_deref()==Some("--serve");
-    let probe=mode.as_deref()==Some("--check-google");
-    assert!(matches!(mode.as_deref(),None|Some("--serve"|"--check-google"|"--serve-reads"|"--rehearse")));
-    if standalone{runtime::validate();}
-    if mode.as_deref()==Some("--rehearse"){assert_eq!(var("CIBO_FIXTURE"),"isolated");}
+    let mode = env::args().nth(1);
+    if mode.as_deref() == Some("--healthcheck") {
+        runtime::check().await;
+        return;
+    }
+    let standalone = mode.as_deref() == Some("--serve");
+    let probe = mode.as_deref() == Some("--check-google");
+    assert!(matches!(
+        mode.as_deref(),
+        None | Some("--serve" | "--check-google" | "--serve-reads" | "--rehearse")
+    ));
+    if standalone {
+        runtime::validate();
+    }
+    if mode.as_deref() == Some("--rehearse") {
+        assert_eq!(var("CIBO_FIXTURE"), "isolated");
+    }
     if probe {
         assert!(env::var_os("CIBO_FIXTURE").is_none());
     }
@@ -296,9 +308,13 @@ async fn main() {
             .parse::<PgConnectOptions>()
             .expect("invalid database options")
             .ssl_mode(PgSslMode::VerifyFull)
-            .application_name(if standalone{"cibo-rust-api"}else{"cibo-rust-reads"});
+            .application_name(if standalone {
+                "cibo-rust-api"
+            } else {
+                "cibo-rust-reads"
+            });
         let pool = PgPoolOptions::new()
-            .max_connections(if standalone{8}else{2})
+            .max_connections(if standalone { 8 } else { 2 })
             .acquire_timeout(Duration::from_secs(6))
             .connect_with(options)
             .await
@@ -335,13 +351,25 @@ async fn main() {
             .await
             .unwrap()
     };
-    let (bucket,credentials)=if standalone {
-        let selected=storage::primary(&pool).await.unwrap_or_else(|_|panic!("invalid primary storage binding"));
-        (selected.bucket,selected.credentials)
-    }else{
-        let bucket=Bucket::new(endpoint,UrlStyle::Path,var("S3_BUCKET"),env::var("S3_REGION").unwrap_or_else(|_|"us-east-1".into())).unwrap();
-        let credentials=if reads { Credentials::new("disabled","disabled") }else{Credentials::new(var("S3_ACCESS_KEY_ID"),var("S3_SECRET_ACCESS_KEY"))};
-        (bucket,credentials)
+    let (bucket, credentials) = if standalone {
+        let selected = storage::primary(&pool)
+            .await
+            .unwrap_or_else(|_| panic!("invalid primary storage binding"));
+        (selected.bucket, selected.credentials)
+    } else {
+        let bucket = Bucket::new(
+            endpoint,
+            UrlStyle::Path,
+            var("S3_BUCKET"),
+            env::var("S3_REGION").unwrap_or_else(|_| "us-east-1".into()),
+        )
+        .unwrap();
+        let credentials = if reads {
+            Credentials::new("disabled", "disabled")
+        } else {
+            Credentials::new(var("S3_ACCESS_KEY_ID"), var("S3_SECRET_ACCESS_KEY"))
+        };
+        (bucket, credentials)
     };
     let app = Arc::new(Server {
         drafts: Default::default(),
@@ -368,8 +396,13 @@ async fn main() {
         }
         return;
     }
-    if !reads && env::var("CIBO_TEXT_INDEXER").as_deref() == Ok("on") && rag::port().is_some() {
-        tokio::spawn(indexer::run(app.clone()));
+    if !reads{
+        if standalone || env::var("CIBO_EMBED_URL").is_ok_and(|s|s.starts_with("http://127.0.0.1:")){
+            if models::reload(&app).await.is_err(){ eprintln!("embedding configuration unavailable"); }
+        }else{rag::init_fixture();}
+        if standalone || env::var("CIBO_TEXT_INDEXER").as_deref()==Ok("on"){
+            tokio::spawn(indexer::run(app.clone()));
+        }
     }
     let router = if reads {
         let secret = var("CIBO_READ_SECRET");
@@ -479,11 +512,16 @@ async fn main() {
     .with_state(app);
     let listener = tokio::net::TcpListener::bind(if reads {
         "127.0.0.1:4017"
-    } else if standalone { "0.0.0.0:4000" } else {
+    } else if standalone {
+        "0.0.0.0:4000"
+    } else {
         "127.0.0.1:0"
     })
     .await
     .unwrap();
     println!("READY http://{}/api/", listener.local_addr().unwrap());
-    axum::serve(listener, router).with_graceful_shutdown(runtime::shutdown()).await.unwrap();
+    axum::serve(listener, router)
+        .with_graceful_shutdown(runtime::shutdown())
+        .await
+        .unwrap();
 }

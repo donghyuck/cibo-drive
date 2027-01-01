@@ -30,7 +30,8 @@ fn unavailable() -> Error {
     Error(Code::SERVICE_UNAVAILABLE)
 }
 pub fn origin() -> String {
-    env::var("CIBO_DRIVE_ORIGIN").or_else(|_|env::var("CIBO_WEB_ORIGIN"))
+    env::var("CIBO_DRIVE_ORIGIN")
+        .or_else(|_| env::var("CIBO_WEB_ORIGIN"))
         .ok()
         .filter(|s| {
             Url::parse(s)

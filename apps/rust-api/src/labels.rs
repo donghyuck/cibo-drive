@@ -45,12 +45,12 @@ pub async fn query(app: &Server, a: &mut Actor, args: &Value, evidence: bool) ->
     let mut status = "unavailable";
     if team.is_empty() {
         status = "not_linked";
-        hits["status"] = json!(if rag::port().is_some() {
+        hits["status"] = json!(if rag::enabled() {
             "no_team_items"
         } else {
             "unavailable"
         });
-    } else if rag::port().is_none() {
+    } else if !rag::enabled() {
         hits["status"] = json!("unavailable");
     } else if let Some(text) = question {
         let limit = if evidence {

@@ -20,6 +20,16 @@ try {
     const events=(await db.query('SELECT id FROM ai_event WHERE job_id=$1 ORDER BY created_at DESC',[job])).rows.map(e=>e.id);
     await db.query('COMMIT');
     console.log(JSON.stringify({job,events}));
+  }else if(process.argv[5]==='checkpoint'){
+    const segments=Array.from({length:17},(_,i)=>({text:'April '+i,unit:'line',start:i+1,end:i+1,offset:0,segment:i}));
+    await db.query("UPDATE doc_artcl_txt SET prcs_stts_cd='ready',src_sctn_list=$1,srch_sctn_list=$1 WHERE artcl_idntfr=$2",[JSON.stringify(segments),file]);
+    await db.query("INSERT INTO doc_sctn_idx VALUES($1,0,ARRAY[1,0,0]::real[])",[file]);
+    await db.query("UPDATE doc_artcl_txt SET idx_stts_cd='pending',idx_mdl_nm='fixture@3' WHERE artcl_idntfr=$1",[file]);
+  }else if(process.argv[5]==='check-index'){
+    const rows=(await db.query("SELECT sctn_sn,emb_vctr FROM doc_sctn_idx JOIN doc_artcl_txt USING(artcl_idntfr) WHERE artcl_idntfr=$1 AND idx_stts_cd='ready' ORDER BY sctn_sn",[file])).rows;
+    assert.equal(rows.length,17);
+    rows.forEach((r,i)=>assert.deepEqual(r.emb_vctr,i===0?[1,0,0]:[0,1,0]));
+    console.log('INDEX RESUME MATCH retained checkpoint and 16 new vectors');
   }else if(process.argv[5]==='conflict'){
     const {createHash,randomUUID}=await import("node:crypto");
     const draft=Buffer.from("chosen");

@@ -62,7 +62,7 @@ pub async fn covers(a: &mut Actor, args: &Value) -> Result<Value> {
 }
 
 fn link(id: &str, rev: i64, segment: &Value, offset: u64, len: usize, reader: bool) -> String {
-    let mut url = format!("{}/?file={id}",cloud_auth::origin());
+    let mut url = format!("{}/?file={id}", cloud_auth::origin());
     if segment.is_number() {
         url.push_str(&format!("&segment={segment}&offset={offset}&length={len}"));
         if rev != 0 {
@@ -135,7 +135,10 @@ fn project(book: &Value, args: &Value, work: bool, compact: bool, direct: bool) 
         out["indexStatus"] = json!("different_model");
     }
     if args["includeCover"] == true && book["cover"] == true {
-        out["coverUrl"] = json!(format!("{}/api/files/{id}/thumbnail?revision={rev}",cloud_auth::origin()));
+        out["coverUrl"] = json!(format!(
+            "{}/api/files/{id}/thumbnail?revision={rev}",
+            cloud_auth::origin()
+        ));
     }
     if work {
         out["documentType"] = book["document_type"].clone();
@@ -251,6 +254,7 @@ pub async fn compare(app: &Server, a: &mut Actor, args: &Value, ai: bool) -> Res
     .any(|s| q.to_lowercase().contains(s));
     let include_toc = ai && args["includeToc"].as_bool().unwrap_or(!compact || toc);
     let include_cover = ai && args["includeCover"].as_bool().unwrap_or(!compact);
+    let model=rag::model_id();
     let vector = rag::embedding(app, q).await?;
     let norm = vector
         .iter()
@@ -286,7 +290,7 @@ pub async fn compare(app: &Server, a: &mut Actor, args: &Value, ai: bool) -> Res
         .bind(pattern(&topics))
         .bind(limit)
         .bind(offset)
-        .bind(rag::model_id())
+        .bind(&model)
         .bind(&terms)
         .bind(include_toc)
         .bind(include_cover)

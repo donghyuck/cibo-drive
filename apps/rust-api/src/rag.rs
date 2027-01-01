@@ -1,29 +1,27 @@
 use super::*;
 use std::collections::HashMap;
 
-pub fn port() -> Option<u16> {
-    env::var("CIBO_EMBED_PORT")
-        .ok()?
-        .parse::<u16>()
-        .ok()
-        .filter(|p| *p > 0)
+pub struct Embedding{
+    pub model:String,
+    pub dimensions:usize,
+    pub key:String,
+    pub url:reqwest::Url,
 }
-fn model() -> String {
-    env::var("CIBO_EMBED_MODEL")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "fixture".into())
+impl Embedding{
+    pub fn id(&self)->String{format!("{}@{}",self.model,self.dimensions)}
 }
-fn dim() -> usize {
-    env::var("CIBO_EMBED_DIMENSIONS")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|d| (1..=8192).contains(d))
-        .unwrap_or(3)
+static ACTIVE:std::sync::RwLock<Option<Arc<Embedding>>>=std::sync::RwLock::new(None);
+pub fn configure(config:Option<Embedding>){
+    *ACTIVE.write().unwrap()=config.map(Arc::new);
 }
-pub fn model_id() -> String {
-    format!("{}@{}", model(), dim())
+pub fn init_fixture(){
+    if let Some(port)=env::var("CIBO_EMBED_PORT").ok().and_then(|s|s.parse::<u16>().ok()).filter(|p|*p>0){
+        configure(Some(Embedding{model:"fixture".into(),dimensions:3,key:String::new(),url:reqwest::Url::parse(&format!("http://127.0.0.1:{port}/v1/embeddings")).unwrap()}));
+    }
 }
+pub fn enabled()->bool{ACTIVE.read().unwrap().is_some()}
+pub fn current()->Result<Arc<Embedding>>{ACTIVE.read().unwrap().clone().ok_or(Error(Code::SERVICE_UNAVAILABLE))}
+pub fn model_id()->String{current().map(|p|p.id()).unwrap_or_default()}
 pub fn terms(q: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut word = String::new();
@@ -88,37 +86,42 @@ pub fn terms(q: &str) -> Vec<String> {
     out
 }
 
-pub async fn embedding(app: &Server, q: &str) -> Result<Vec<f32>> {
-    let port = port().ok_or(Error(Code::SERVICE_UNAVAILABLE))?;
-    let url = format!("http://127.0.0.1:{port}/v1/embeddings");
-    let body = json!({"model":model(),"input":[q],"encoding_format":"float"});
-    let mut res = app
-        .http
-        .post(url)
-        .header("content-type", "application/json")
-        .body(body.to_string())
-        .send()
-        .await?
-        .error_for_status()?;
+pub async fn embedding(app:&Server, q:&str)->Result<Vec<f32>>{
+    let profile=current()?;
+    let mut out=batch(app,&profile,&[q]).await?;
+    Ok(out.remove(0))
+}
+
+pub async fn batch(app:&Server,p:&Arc<Embedding>,inputs:&[&str])->Result<Vec<Vec<f32>>>{
+    if inputs.is_empty()||inputs.len()>8{return Err(cloud_auth::bad())}
+    let mut body=json!({"model":p.model,"input":inputs,"encoding_format":"float"});
+    if p.url.host_str()==Some("api.openai.com"){
+        if p.key.is_empty(){return Err(Error(Code::SERVICE_UNAVAILABLE))}
+        if p.model.starts_with("text-embedding-3-"){body["dimensions"]=json!(p.dimensions)}
+    }
+    let mut request=app.http.post(p.url.clone()).json(&body);
+    if !p.key.is_empty(){request=request.bearer_auth(&p.key);}
+    let mut res=request.send().await?.error_for_status()?;
     let mut bytes = Vec::new();
     while let Some(b) = res.chunk().await? {
-        if bytes.len() + b.len() > 262144 {
+        if bytes.len() + b.len() > 262144 * inputs.len() {
             return Err(Error(Code::BAD_GATEWAY));
         }
         bytes.extend_from_slice(&b);
     }
     let v: Value = serde_json::from_slice(&bytes).map_err(|_| Error(Code::BAD_GATEWAY))?;
-    let vector: Vec<f32> = serde_json::from_value(v["data"][0]["embedding"].clone())
-        .map_err(|_| Error(Code::BAD_GATEWAY))?;
-    if v["model"] != model()
-        || v["data"][0]["index"] != 0
-        || vector.len() != dim()
-        || !vector.iter().all(|n| n.is_finite())
-        || vector.iter().all(|n| *n == 0.0)
-    {
-        return Err(Error(Code::BAD_GATEWAY));
+    let invalid=||Error(Code::BAD_GATEWAY);
+    let rows=v["data"].as_array().ok_or_else(invalid)?;
+    if v["model"]!=p.model || rows.len()!=inputs.len(){return Err(invalid())}
+    let mut output=vec![None;rows.len()];
+    for row in rows{
+        let n=row["index"].as_u64().filter(|n|*n<rows.len() as u64).ok_or_else(invalid)? as usize;
+        let vector:Vec<f32>=serde_json::from_value(row["embedding"].clone()).map_err(|_|invalid())?;
+        if vector.len()!=p.dimensions||vector.iter().any(|n|!n.is_finite())||vector.iter().all(|n|*n==0.0)||output[n].is_some(){return Err(invalid())}
+        output[n]=Some(vector);
     }
-    Ok(vector)
+    if !Arc::ptr_eq(p,&current()?){return Err(Error(Code::CONFLICT))}
+    output.into_iter().map(|v|v.ok_or_else(invalid)).collect()
 }
 
 pub async fn web(
@@ -171,6 +174,7 @@ pub async fn scoped(
     if args["compare"] == true || args["fields"].as_array().is_some_and(|a| !a.is_empty()) {
         return Err(Error(Code::NOT_IMPLEMENTED));
     }
+    let model=model_id();
     let vector = embedding(app, q).await?;
     sqlx::query("SET LOCAL statement_timeout='8s'")
         .execute(&mut *a.tx)
@@ -180,7 +184,7 @@ pub async fn scoped(
             .bind(a.space)
             .bind(a.uid)
             .bind(ai)
-            .bind(model_id())
+            .bind(model)
             .bind(file)
             .bind(folder)
             .bind(args["keyword"].as_str())
@@ -207,8 +211,10 @@ pub async fn scoped(
         let name = r["name"].as_str().unwrap_or("").to_lowercase();
         let len = r["text"].as_str().unwrap_or("").chars().count();
         let mut url = format!(
-            "{}/?file={id}&segment={}&offset={}&length={len}",cloud_auth::origin(),
-            r["segment"], r["offset"]
+            "{}/?file={id}&segment={}&offset={}&length={len}",
+            cloud_auth::origin(),
+            r["segment"],
+            r["offset"]
         );
         let reader = name.ends_with(".pdf") || name.ends_with(".md");
         if reader || r["revision"] != 0 {
@@ -222,7 +228,7 @@ pub async fn scoped(
             json!({"resultIndex":i,"location":location,"markdown":format!("[{location}]({url})")}),
         );
         r["previewUrl"] = json!(url);
-        r["downloadUrl"] = json!(format!("{}/api/files/{id}",cloud_auth::origin()));
+        r["downloadUrl"] = json!(format!("{}/api/files/{id}", cloud_auth::origin()));
         let unit = if matches!(r["unit"].as_str(), Some("page" | "chapter")) {
             "start"
         } else {

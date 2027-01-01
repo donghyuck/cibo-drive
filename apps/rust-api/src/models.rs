@@ -1,4 +1,4 @@
-// Model administration in the isolated server. Connection checks only use loopback fixtures.
+// Model configuration and verified connections. Test processes can only contact loopback.
 use super::*;
 use cloud_auth::{bad, open, seal};
 
@@ -191,14 +191,15 @@ struct Update {
 }
 async fn verify(app: &Server, url: &reqwest::Url, model: &str, dim: i32, key: &str) -> Result<()> {
     let invalid = || Error(Code::UNPROCESSABLE_ENTITY);
-    if url.host_str() != Some("127.0.0.1") || url.scheme() != "http" {
+    if !permitted(url) {
         return Err(invalid());
     }
-    let payload = if dim > 0 {
+    let mut payload = if dim > 0 {
         json!({"input":["Cibo Drive embedding connection test"],"model":model,"encoding_format":"float"})
     } else {
         json!({"model":model,"messages":[{"role":"user","content":"Connection test. Return a JSON object with an empty topics array."}]})
     };
+    if dim>0 && url.host_str()==Some("api.openai.com") && model.starts_with("text-embedding-3-"){payload["dimensions"]=json!(dim)}
     let mut req = app
         .http
         .post(url.clone())
@@ -270,6 +271,7 @@ async fn set_key(State(app): State<App>, h: HeaderMap, Json(body): Json<Value>) 
     .execute(&mut *a.tx)
     .await?;
     a.tx.commit().await?;
+    reload(&app).await?;
     Ok(Code::NO_CONTENT)
 }
 async fn save(
@@ -342,5 +344,30 @@ async fn save(
     }
     let result = profile(&mut a.tx, &kind).await?.public;
     a.tx.commit().await?;
+    if kind=="embedding"{reload(&app).await?;}
     Ok(Json(result))
+}
+
+fn permitted(url:&reqwest::Url)->bool{
+    if env::var_os("CIBO_FIXTURE").is_some(){
+        return url.scheme()=="http" && url.host_str()==Some("127.0.0.1");
+    }
+    url.scheme()=="https"
+}
+
+pub async fn reload(app:&Server)->Result<()>{
+    static LOCK:tokio::sync::Mutex<()>=tokio::sync::Mutex::const_new(());
+    let _lock=LOCK.lock().await;
+    let mut tx=app.pool.begin().await?;
+    let p=profile(&mut tx,"embedding").await?;
+    tx.commit().await?;
+    let model=p.public["model"].as_str().ok_or_else(bad)?;
+    let n=p.public["dimensions"].as_u64().filter(|d|(1..=8192).contains(d)).ok_or_else(bad)?;
+    let options=if p.public["enabled"]!=true || model.is_empty() || !permitted(&p.url){
+        None
+    }else{
+        Some(rag::Embedding{model:model.into(),dimensions:n as usize,url:p.url,key:p.key})
+    };
+    rag::configure(options);
+    Ok(())
 }

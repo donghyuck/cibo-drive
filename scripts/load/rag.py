@@ -26,9 +26,9 @@ class Vectors(http.server.BaseHTTPRequestHandler):
         assert self.path == '/v1/embeddings'
         body = json.loads(self.rfile.read(int(self.headers['content-length'])))
         assert body['model']=='fixture'
-        query, = body['input']
-        vector = [0,1,0] if 'April' in query else [1,0,0]
-        data = json.dumps(dict(model='fixture', data=[dict(index=0,embedding=vector)])).encode()
+        assert 1<=len(body['input'])<=8
+        vectors=[dict(index=i,embedding=[0,1,0] if 'April' in q else [1,0,0]) for i,q in enumerate(body['input'])]
+        data = json.dumps(dict(model='fixture', data=vectors[::-1])).encode()
         self.send_response(200)
         self.send_header('Content-Type','application/json')
         self.send_header('Content-Length',str(len(data)))
@@ -144,6 +144,8 @@ def automatic_index(port):
     # New isolated database. No precomputed text or vectors are inserted here.
     ctx=dict(seed(),port=port)
     with service('rust',ctx) as (rust,_,_):
+        resumed=json.loads(rust.upload('resumable.txt',b'checkpoint'))
+        subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],resumed['id'],ctx['actor']['id'],'checkpoint'],check=True)
         pending=json.loads(rust.upload('resume.md','시작일은 5일입니다.\r\nThe project ends in April.'.encode()))
     ctx['indexer']=True
     with service('rust',ctx) as (rust,_,_),service('node',ctx) as (node,_,_):
@@ -167,6 +169,7 @@ def automatic_index(port):
                     return client.rpc('tools/call',dict(name='search_passages',arguments=args))['structuredContent']
                 a,b=search(rust),search(node)
                 assert a==b and a['results'][0]['segment']==segment and a['citations'][0]['markdown'],(a,b)
+        subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],resumed['id'],ctx['actor']['id'],'check-index'],check=True)
         print('AUTO INDEX MATCH upload, restart, Korean, English, citations, blank and invalid text',flush=True)
 
 

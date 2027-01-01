@@ -5,6 +5,9 @@ edition = "2021"
 publish = false
 
 [dependencies]
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
+mail-parser = "0.11"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
 unicode-normalization = "0.1"
 base64 = "0.22"
 aes-gcm = "0.10"

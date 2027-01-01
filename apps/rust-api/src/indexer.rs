@@ -101,10 +101,11 @@ async fn next(app: &Server, cursor: &mut Option<Uuid>) -> Result<bool> {
         _ => "ready",
     };
     let (source, passages) = result.unwrap_or_default();
+    let profile=rag::current()?;
     let mut vectors = Vec::new();
-    for section in &passages {
-        let vec = rag::embedding(app, section["text"].as_str().unwrap()).await?;
-        vectors.push(vec);
+    for chunk in passages.chunks(8){
+        let input:Vec<_>=chunk.iter().map(|s|s["text"].as_str().unwrap()).collect();
+        vectors.extend(rag::batch(app,&profile,&input).await?);
     }
     let mut tx = app.pool.begin().await?;
     // Revalidate the source and folder policy before publishing all passages atomically.
@@ -141,7 +142,7 @@ async fn next(app: &Server, cursor: &mut Option<Uuid>) -> Result<bool> {
             "UPDATE doc_artcl_txt SET idx_stts_cd='ready',idx_mdl_nm=$2 WHERE artcl_idntfr=$1",
         )
         .bind(id)
-        .bind(rag::model_id())
+        .bind(profile.id())
         .execute(&mut *tx)
         .await?;
     }
@@ -149,10 +150,66 @@ async fn next(app: &Server, cursor: &mut Option<Uuid>) -> Result<bool> {
     Ok(true)
 }
 
-pub async fn run(app: App) {
+// Use the same eight-passage checkpoints as the original worker. Another
+// worker can pick up an incomplete file without duplicating previous rows.
+async fn index_ready(app:&Server)->Result<bool>{
+    let profile=rag::current()?;
+    let model=profile.id();
+    let mut tx=app.pool.begin().await?;
+    let job:Option<(Uuid,Option<String>,i32)>=sqlx::query_as(
+        "SELECT t.artcl_idntfr,t.idx_mdl_nm,jsonb_array_length(t.srch_sctn_list)
+         FROM doc_artcl_txt t JOIN doc_artcl a USING(artcl_idntfr)
+         WHERE t.prcs_stts_cd='ready' AND t.srch_sctn_list IS NOT NULL AND a.del_grp_idntfr IS NULL
+         AND (t.idx_stts_cd='pending' OR t.idx_mdl_nm IS DISTINCT FROM $1)
+         AND ai_allowed(a.doc_space_idntfr,a.artcl_idntfr,'read')
+         ORDER BY t.artcl_idntfr LIMIT 1 FOR UPDATE OF t SKIP LOCKED"
+    ).bind(&model).fetch_optional(&mut *tx).await?;
+    let Some((id,old,total))=job else{return Ok(false)};
+    if old.as_deref()!=Some(model.as_str()){
+        sqlx::query("DELETE FROM doc_sctn_idx WHERE artcl_idntfr=$1").bind(id).execute(&mut *tx).await?;
+    }
+    let next:i32=sqlx::query_scalar("SELECT COALESCE(MAX(sctn_sn)+1,0) FROM doc_sctn_idx WHERE artcl_idntfr=$1").bind(id).fetch_one(&mut *tx).await?;
+    let rows:Vec<String>=sqlx::query_scalar(
+        "SELECT srch_sctn_list->i->>'text' FROM doc_artcl_txt,generate_series($2::int,least($2::int+7,$3::int-1)) i WHERE artcl_idntfr=$1 ORDER BY i"
+    ).bind(id).bind(next).bind(total).fetch_all(&mut *tx).await?;
+    if !rows.is_empty(){
+        let inputs:Vec<_>=rows.iter().map(String::as_str).collect();
+        let vectors=match rag::batch(app,&profile,&inputs).await{
+            Ok(v)=>v,
+            Err(e) if matches!(e.0,Code::SERVICE_UNAVAILABLE|Code::CONFLICT)=>return Err(e),
+            Err(_)=>{
+                sqlx::query("UPDATE doc_artcl_txt SET idx_stts_cd='failed',idx_mdl_nm=$2,idx_fail_rsn='임베딩 요청 또는 응답 검증 실패' WHERE artcl_idntfr=$1").bind(id).bind(&model).execute(&mut *tx).await?;
+                tx.commit().await?;
+                return Ok(true);
+            }
+        };
+        for (i,v) in vectors.into_iter().enumerate(){
+            sqlx::query("INSERT INTO doc_sctn_idx(artcl_idntfr,sctn_sn,emb_vctr) VALUES($1,$2,$3)").bind(id).bind(next+i as i32).bind(v).execute(&mut *tx).await?;
+        }
+    }
+    let state=if next+rows.len() as i32==total{"ready"}else{"pending"};
+    sqlx::query("UPDATE doc_artcl_txt SET idx_stts_cd=$2,idx_mdl_nm=$3,idx_fail_rsn=NULL WHERE artcl_idntfr=$1").bind(id).bind(state).bind(&model).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+async fn tick(app:&Server,cursor:&mut Option<Uuid>)->Result<bool>{
+    if !rag::enabled(){return Ok(false)}
+    if index_ready(app).await?{return Ok(true)}
+    if env::var("CIBO_INLINE_EXTRACTION").as_deref()==Ok("false"){return Ok(false)}
+    next(app,cursor).await
+}
+
+pub async fn run(app:App){
+    loop{
+        match tokio::fs::metadata("/app/.cibo-background-hold").await{
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>break,
+            _=>tokio::time::sleep(Duration::from_secs(1)).await,
+        }
+    }
     let mut cursor = None;
     loop {
-        let delay = match next(&app, &mut cursor).await {
+        let delay = match tick(&app, &mut cursor).await {
             Ok(true) => continue,
             Ok(false) => 500,
             Err(Error(code)) => {

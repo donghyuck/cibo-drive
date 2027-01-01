@@ -170,7 +170,7 @@ async fn related(
     .bind(false)
     .bind(q.folder)
     .bind(&term)
-    .bind(rag::port().map(|_| rag::model_id()))
+    .bind(rag::enabled().then(rag::model_id))
     .fetch_all(&mut *a.tx)
     .await?;
     let Some(center) = rows.iter().find(|r| r["key"] == term) else {

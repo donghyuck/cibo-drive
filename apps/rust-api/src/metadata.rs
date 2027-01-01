@@ -38,7 +38,7 @@ async fn status(
         .bind(a.uid)
         .bind(false)
         .bind(id)
-        .bind(rag::port().map(|_| rag::model_id()))
+        .bind(rag::enabled().then(rag::model_id))
         .fetch_one(&mut *a.tx)
         .await?
     } else {
@@ -57,7 +57,7 @@ async fn info(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Res
     .bind(a.uid)
     .bind(false)
     .bind(id)
-    .bind(rag::port().map(|_| rag::model_id()))
+    .bind(rag::enabled().then(rag::model_id))
     .fetch_one(&mut *a.tx)
     .await?;
     Ok(Json(data))

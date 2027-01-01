@@ -21,7 +21,7 @@ fn visible(a: &Actor, name: &str) -> bool {
         "get_comparison_covers"
         | "compare_documents"
         | "search_comparison_evidence"
-        | "search_passages" => rag::port().is_some(),
+        | "search_passages" => rag::enabled(),
         "list_mail_folders"
         | "search_mail"
         | "read_mail"
@@ -151,7 +151,7 @@ pub async fn call(app: &Server, a: &mut Actor, n: &str, args: &Value) -> Result<
                 count(*) FILTER(WHERE t.prcs_stts_cd IS NULL OR t.prcs_stts_cd='processing' OR (t.prcs_stts_cd='ready' AND (t.idx_stts_cd='pending' OR t.idx_mdl_nm IS DISTINCT FROM $4))),
                 count(*) FILTER(WHERE t.idx_stts_cd='failed' OR t.prcs_stts_cd='failed') FROM tree LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE s3_objt_key IS NOT NULL"))
                 .bind(a.space).bind(a.uid).bind(true).bind(rag::model_id()).fetch_one(&mut *a.tx).await?;
-            let (state, action) = if rag::port().is_none() {
+            let (state, action) = if !rag::enabled() {
                 ("disabled", "서버에 임베딩 모델을 설정하세요.")
             } else if ready > 0 {
                 ("ready", "search_passages에 질문을 입력하세요.")
@@ -168,7 +168,7 @@ pub async fn call(app: &Server, a: &mut Actor, n: &str, args: &Value) -> Result<
               "services":{"mailDraft":a.allows(&["mail:read","mail:draft"]),"mailSend":a.allows(&["mail:read","mail:draft","mail:send"]),
               "storageRead":a.allows(&["storage:read"]),"svnReview":a.allows(&["repository:read","storage:read"]),
               "svnProposal":a.allows(&["repository:read","repository:write","storage:read"])},
-              "files":files,"readyFiles":if rag::port().is_some(){ready}else{0},"searchStatus":state,"nextAction":action}),
+              "files":files,"readyFiles":if rag::enabled(){ready}else{0},"searchStatus":state,"nextAction":action}),
             )
         }
         "get_workspace_permissions" => {
@@ -226,7 +226,7 @@ async fn metadata(app: &Server, a: &mut Actor, file: Uuid) -> Result<Value> {
         .and_then(|v| v.parse::<u64>().ok())
         .ok_or(Error(Code::BAD_GATEWAY))?;
     v["size"] = json!(size);
-    v["downloadUrl"] = json!(format!("{}/api/files/{file}",cloud_auth::origin()));
+    v["downloadUrl"] = json!(format!("{}/api/files/{file}", cloud_auth::origin()));
     Ok(v)
 }
 
@@ -306,7 +306,8 @@ pub async fn text(a: &mut Actor, file: Uuid, args: &Value, ai: bool) -> Result<V
     for (i, s) in segments.iter().enumerate() {
         let len = s["text"].as_str().unwrap_or("").chars().count();
         let mut url = format!(
-            "{}/?file={file}&segment={}&offset=0&length={len}",cloud_auth::origin(),
+            "{}/?file={file}&segment={}&offset=0&length={len}",
+            cloud_auth::origin(),
             first + i as i64
         );
         if rev != 0 || reader {

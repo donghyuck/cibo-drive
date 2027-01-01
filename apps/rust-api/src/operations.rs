@@ -87,7 +87,7 @@ async fn list(
     {
         return Err(bad());
     }
-    let model = rag::port().map(|_| rag::model_id());
+    let model = rag::enabled().then(rag::model_id);
     let mut v: Value = sqlx::query_scalar(include_str!("index-list.sql"))
         .bind(space)
         .bind(&model)
@@ -142,7 +142,7 @@ async fn retry(
     let (mut a, s) = admin(&app, &h).await?;
     let (update,cond)=match v["stage"].as_str(){
  Some("extraction")=>("prcs_stts_cd='processing',fail_rsn=NULL","t.prcs_stts_cd='failed' AND coalesce(t.fail_rsn,'') NOT IN ('암호화된 문서입니다.','암호화된 PDF입니다.')"),
- Some("index") if rag::port().is_some()=>("idx_stts_cd='pending',idx_fail_rsn=NULL","t.idx_stts_cd='failed'"),
+ Some("index") if rag::enabled()=>("idx_stts_cd='pending',idx_fail_rsn=NULL","t.idx_stts_cd='failed'"),
  Some("index")=>return Err(Error(Code::SERVICE_UNAVAILABLE)),
  _=>return Err(bad())};
     let count=sqlx::query(&format!("UPDATE doc_artcl_txt t SET {update} FROM doc_artcl a JOIN object_storage o ON o.storage_id=a.storage_id AND o.owner_space_idntfr=a.doc_space_idntfr
@@ -307,7 +307,7 @@ async fn batch(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Re
  retried AS (UPDATE doc_artcl_txt SET prcs_stts_cd='processing',fail_rsn=NULL WHERE artcl_idntfr IN (SELECT id FROM chosen WHERE status='extraction_failed') AND prcs_stts_cd='failed'
  AND coalesce(fail_rsn,'') NOT IN ('암호화된 문서입니다.','암호화된 PDF입니다.') RETURNING 1),
  indexed AS (UPDATE doc_artcl_txt SET idx_stts_cd='pending',idx_fail_rsn=NULL WHERE $4 AND artcl_idntfr IN (SELECT id FROM chosen WHERE status='failed') AND prcs_stts_cd='ready' AND srch_sctn_list IS NOT NULL AND idx_stts_cd='failed' RETURNING 1)
- SELECT (SELECT count(*) FROM added)+(SELECT count(*) FROM retried)+(SELECT count(*) FROM indexed)").bind(s).bind(b.root).bind(&v["items"]).bind(rag::port().is_some()).fetch_one(&mut *a.tx).await?;
+ SELECT (SELECT count(*) FROM added)+(SELECT count(*) FROM retried)+(SELECT count(*) FROM indexed)").bind(s).bind(b.root).bind(&v["items"]).bind(rag::enabled()).fetch_one(&mut *a.tx).await?;
     a.tx.commit().await?;
     Ok(Json(
         json!({"queued":queued,"skipped":b.items.len() as i64-queued}),

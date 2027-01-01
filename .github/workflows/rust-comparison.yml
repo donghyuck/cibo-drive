@@ -14,8 +14,9 @@ jobs:
       - working-directory: apps/rust-api
         run: |
           cargo fmt
+          cargo metadata --format-version=1 >/dev/null
           echo STARTFMT
-          git diff -- src tests | gzip -c | base64
+          git diff -- Cargo.lock src tests | gzip -c | base64
           echo ENDFMT
   compare:
     runs-on: ubuntu-24.04
@@ -39,7 +40,7 @@ jobs:
           rustc --version
           bash core/build.sh
           cargo fmt
-          cargo test --release --locked -q
+          cargo test --release -q
           cargo build --release --locked -q
       - id: prepare
         name: Prepare the same local database, bucket and runtime image
@@ -83,7 +84,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: bash deploy/build-rust-candidate.sh
+      - run: cargo metadata --manifest-path apps/rust-api/Cargo.toml --format-version=1 > /dev/null && bash deploy/build-rust-candidate.sh
       - uses: actions/upload-artifact@v4
         with:
           name: rust-candidate

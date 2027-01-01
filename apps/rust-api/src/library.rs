@@ -19,7 +19,7 @@ pub(super) async fn directory(
     .bind(a.uid)
     .bind(false)
     .bind(q.id)
-    .bind(rag::port().map(|_| rag::model_id()))
+    .bind(rag::enabled().then(rag::model_id))
     .fetch_one(&mut *a.tx)
     .await?;
     if q.id.is_none() {

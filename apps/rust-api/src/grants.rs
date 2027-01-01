@@ -55,7 +55,7 @@ async fn toggle(
         query
             .bind(token)
             .bind(a.space)
-            .bind(format!("{}/api/mcp",cloud_auth::origin()))
+            .bind(format!("{}/api/mcp", cloud_auth::origin()))
     } else {
         query.bind(args["enabled"].as_bool().ok_or(Error(Code::BAD_REQUEST))?)
     };
