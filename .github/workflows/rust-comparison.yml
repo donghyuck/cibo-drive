@@ -50,6 +50,8 @@ jobs:
           docker compose up -d --wait
           docker pull node:24-trixie-slim
           npm run infra:check
+      - name: Check native reads, authorization and automatic fallback
+        run: python3 scripts/load/reads.py
       - name: Inventory web API paths
         run: node scripts/load/surface.mjs
       - name: Compare indexed Korean and English evidence and citation URLs
@@ -72,3 +74,67 @@ jobs:
       - if: always()
         run: test ! -e .env || docker compose down -v
 
+  package:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash deploy/build-rust-candidate.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-candidate
+          path: candidate.tar
+          retention-days: 3
+          compression-level: 1
+
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CIBO_RUST_CORE: ${{ matrix.mode == 'hybrid' && 'isolated' || 'off' }}
+      CIBO_TEST_WEB_IMAGE: cibo-previous-web:local
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [node, hybrid]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: |
+          cd apps/rust-api
+          bash core/build.sh
+      - run: |
+          python3 -m venv apps/api/extraction/.venv
+          apps/api/extraction/.venv/bin/pip install -r apps/api/extraction/requirements.txt
+          npm ci
+          npm ci --prefix scripts/recovery/oci
+      - name: Build static web assets and run repository checks
+        run: npm run test:checks
+      - name: Start isolated database and object storage
+        run: |
+          cp .env.example .env
+          docker compose up -d --wait
+          command -v svnmucc || (sudo apt-get update && sudo apt-get install -y subversion)
+          npm run infra:check
+      - name: All integration and acceptance suites
+        run: npm run test:integration
+      - uses: actions/checkout@v4
+        with:
+          ref: 154d14f9de07a8206764e78c2e58562e771a2c49
+          path: previous-web
+          persist-credentials: false
+      - name: Test HTTPS web replacement and rollback with the prior release
+        run: |
+          docker build --target web -t "$CIBO_TEST_WEB_IMAGE" -f previous-web/deploy/Dockerfile previous-web
+          for trial in 1 2 3; do
+            echo "HTTPS switch and rollback trial $trial"
+            npm run test:web-release
+          done
+      - if: always()
+        run: test ! -e .env || docker compose down -v

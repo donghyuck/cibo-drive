@@ -21,9 +21,8 @@ use tokio::{
 };
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
+mod ai;
 mod backup;
-mod shares;
-mod storage;
 mod books;
 mod cloud;
 mod cloud_auth;
@@ -46,6 +45,8 @@ mod operations;
 mod rag;
 mod records;
 mod repositories;
+mod shares;
+mod storage;
 mod svn;
 mod team_labels;
 mod web;
@@ -237,46 +238,59 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
 }
 #[tokio::main(worker_threads = 1)]
 async fn main() {
-    let reads=env::args().nth(1).as_deref()==Some("--serve-reads");
-    let url=var("DATABASE_URL");
-    let endpoint=reqwest::Url::parse(&var("S3_ENDPOINT")).unwrap();
-    let pool=if reads && env::var_os("CIBO_FIXTURE").is_none(){
-      use sqlx::postgres::{PgConnectOptions,PgSslMode};
-      assert!(cloud_auth::origin().starts_with("https://")&&!login::client_id().is_empty());
-      assert!(env::var_os("CIBO_SCHEMA").is_none());
-      let parsed=reqwest::Url::parse(&url).expect("invalid database configuration");
-      assert!(parsed.query_pairs().any(|(k,v)|k=="sslmode"&&v=="verify-full"));
-      let options=url.parse::<PgConnectOptions>().expect("invalid database options").ssl_mode(PgSslMode::VerifyFull).application_name("cibo-rust-reads");
-      let pool=PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(6)).connect_with(options).await.expect("database unavailable");
-      sqlx::query("SELECT storage_id FROM object_storage LIMIT 1").execute(&pool).await.expect("missing schema");
-      pool
-    }else{
-    assert_eq!(var("CIBO_FIXTURE"), "isolated");
-    let schema = var("CIBO_SCHEMA");
-    assert!(
-        schema.starts_with("bench_")
-            && schema.len() == 38
-            && schema[6..].bytes().all(|b| b.is_ascii_hexdigit())
-    );
+    let reads = env::args().nth(1).as_deref() == Some("--serve-reads");
+    let url = var("DATABASE_URL");
+    let endpoint = reqwest::Url::parse(&var("S3_ENDPOINT")).unwrap();
+    let pool = if reads && env::var_os("CIBO_FIXTURE").is_none() {
+        use sqlx::postgres::{PgConnectOptions, PgSslMode};
+        assert!(cloud_auth::origin().starts_with("https://") && !login::client_id().is_empty());
+        assert!(env::var_os("CIBO_SCHEMA").is_none());
+        let parsed = reqwest::Url::parse(&url).expect("invalid database configuration");
+        assert!(parsed
+            .query_pairs()
+            .any(|(k, v)| k == "sslmode" && v == "verify-full"));
+        let options = url
+            .parse::<PgConnectOptions>()
+            .expect("invalid database options")
+            .ssl_mode(PgSslMode::VerifyFull)
+            .application_name("cibo-rust-reads");
+        let pool = PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(6))
+            .connect_with(options)
+            .await
+            .expect("database unavailable");
+        sqlx::query("SELECT storage_id FROM object_storage LIMIT 1")
+            .execute(&pool)
+            .await
+            .expect("missing schema");
+        pool
+    } else {
+        assert_eq!(var("CIBO_FIXTURE"), "isolated");
+        let schema = var("CIBO_SCHEMA");
+        assert!(
+            schema.starts_with("bench_")
+                && schema.len() == 38
+                && schema[6..].bytes().all(|b| b.is_ascii_hexdigit())
+        );
 
-
-    assert_eq!(
-        reqwest::Url::parse(&url).unwrap().host_str(),
-        Some("127.0.0.1")
-    );
-    assert_eq!(endpoint.host_str(), Some("127.0.0.1"));
-    PgPoolOptions::new()
-        .max_connections(10)
-        .after_connect(move |conn, _| {
-            let sql = format!("SET search_path TO {schema}");
-            Box::pin(async move {
-                sqlx::query(&sql).execute(conn).await?;
-                Ok(())
+        assert_eq!(
+            reqwest::Url::parse(&url).unwrap().host_str(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(endpoint.host_str(), Some("127.0.0.1"));
+        PgPoolOptions::new()
+            .max_connections(10)
+            .after_connect(move |conn, _| {
+                let sql = format!("SET search_path TO {schema}");
+                Box::pin(async move {
+                    sqlx::query(&sql).execute(conn).await?;
+                    Ok(())
+                })
             })
-        })
-        .connect(&url)
-        .await
-        .unwrap()
+            .connect(&url)
+            .await
+            .unwrap()
     };
     let app = Arc::new(Server {
         drafts: Default::default(),
@@ -289,83 +303,110 @@ async fn main() {
             .build()
             .unwrap(),
         bucket: Bucket::new(endpoint, UrlStyle::Path, var("S3_BUCKET"), "us-east-1").unwrap(),
-        credentials: if reads {Credentials::new("disabled","disabled")}else{Credentials::new(var("S3_ACCESS_KEY_ID"), var("S3_SECRET_ACCESS_KEY"))},
+        credentials: if reads {
+            Credentials::new("disabled", "disabled")
+        } else {
+            Credentials::new(var("S3_ACCESS_KEY_ID"), var("S3_SECRET_ACCESS_KEY"))
+        },
         uploads: Semaphore::new(1),
         capacity: Semaphore::new(9),
     });
     if !reads && env::var("CIBO_TEXT_INDEXER").as_deref() == Ok("on") && rag::port().is_some() {
         tokio::spawn(indexer::run(app.clone()));
     }
-    let router = if reads{
-     let secret=var("CIBO_READ_SECRET");
-     assert_eq!(secret.len(),64);
-     Router::new()
-     .route("/api/config",get(||async{Json(json!({"clientId":login::client_id()}))}))
-     .merge(storage::reads())
-     .route("/api/admin/backup",get(backup::handle))
-     .layer(axum::middleware::from_fn(move |req:axum::extract::Request,next:axum::middleware::Next|{
-     let allowed=header(req.headers(),"x-cibo-read-secret")==Some(secret.as_str())&&req.method()=="GET";
-     async move{if allowed{next.run(req).await}else{Code::NOT_FOUND.into_response()}}
-     }))
-    }else{Router::new()
-        .route("/healthz", get(|| async { "ok" }))
-        .route(
-            "/api/config",
-            get(|| async { Json(json!({"clientId":login::client_id()})) }),
-        )
-        .route(
-            "/.well-known/oauth-authorization-server",
-            get(oauth::discovery),
-        )
-        .route(
-            "/.well-known/oauth-protected-resource",
-            get(oauth::discovery),
-        )
-        .route(
-            "/.well-known/oauth-protected-resource/api/mcp",
-            get(oauth::discovery),
-        )
-        .route(
-            "/.well-known/oauth-protected-resource/api/knowledge-mcp",
-            get(oauth::discovery),
-        )
-        .route(
-            "/api/oauth/token",
-            post(oauth::token).layer(DefaultBodyLimit::max(8192)),
-        )
-        .merge(web::routes())
-        .merge(backup::routes())
-        .merge(shares::routes())
-        .merge(storage::routes())
-        .merge(cloud_auth::routes())
-        .merge(cloud::routes())
-        .merge(grants::routes())
-        .merge(management::routes())
-        .merge(operations::routes())
-        .merge(team_labels::routes())
-        .merge(dav::routes())
-        .merge(repositories::routes())
-        .merge(disconnect::routes())
-        .merge(metadata::routes())
-        .merge(draft::routes())
-        .merge(library::routes())
-        .merge(mailbox::routes())
-        .merge(svn::routes())
-        .route("/api/gitlab/read", post(gitlab::web))
-        .route("/api/search/passages", post(rag::web))
-        .route("/api/me", get(me))
-        .route("/api/login", post(login::login))
-        .route("/api/logout", post(logout))
-        .route("/api/search", get(discovery::search))
-        .route("/api/mcp", post(discovery::mcp))
-        .route("/api/files", post(files::upload))
-        .route("/api/files/{id}/preview", get(files::preview))
-        .route("/api/files/{id}/text/retry", post(files::retry))
-        .route("/api/files/{id}", get(files::download))}
-        .layer(DefaultBodyLimit::max(32768))
-        .layer(axum::middleware::from_fn(guard))
-        .with_state(app);
-    let listener = tokio::net::TcpListener::bind(if reads{"127.0.0.1:4017"}else{"127.0.0.1:0"}).await.unwrap();
+    let router = if reads {
+        let secret = var("CIBO_READ_SECRET");
+        assert_eq!(secret.len(), 64);
+        Router::new()
+            .route(
+                "/api/config",
+                get(|| async { Json(json!({"clientId":login::client_id()})) }),
+            )
+            .merge(storage::reads())
+            .merge(web::reads())
+            .route("/api/admin/backup", get(backup::handle))
+            .layer(axum::middleware::from_fn(
+                move |req: axum::extract::Request, next: axum::middleware::Next| {
+                    let allowed = header(req.headers(), "x-cibo-read-secret")
+                        == Some(secret.as_str())
+                        && req.method() == "GET";
+                    async move {
+                        if allowed {
+                            next.run(req).await
+                        } else {
+                            Code::NOT_FOUND.into_response()
+                        }
+                    }
+                },
+            ))
+    } else {
+        Router::new()
+            .route("/healthz", get(|| async { "ok" }))
+            .route(
+                "/api/config",
+                get(|| async { Json(json!({"clientId":login::client_id()})) }),
+            )
+            .route(
+                "/.well-known/oauth-authorization-server",
+                get(oauth::discovery),
+            )
+            .route(
+                "/.well-known/oauth-protected-resource",
+                get(oauth::discovery),
+            )
+            .route(
+                "/.well-known/oauth-protected-resource/api/mcp",
+                get(oauth::discovery),
+            )
+            .route(
+                "/.well-known/oauth-protected-resource/api/knowledge-mcp",
+                get(oauth::discovery),
+            )
+            .route(
+                "/api/oauth/token",
+                post(oauth::token).layer(DefaultBodyLimit::max(8192)),
+            )
+            .merge(web::routes())
+            .merge(ai::routes())
+            .merge(backup::routes())
+            .merge(shares::routes())
+            .merge(storage::routes())
+            .merge(cloud_auth::routes())
+            .merge(cloud::routes())
+            .merge(grants::routes())
+            .merge(management::routes())
+            .merge(operations::routes())
+            .merge(team_labels::routes())
+            .merge(dav::routes())
+            .merge(repositories::routes())
+            .merge(disconnect::routes())
+            .merge(metadata::routes())
+            .merge(draft::routes())
+            .merge(library::routes())
+            .merge(mailbox::routes())
+            .merge(svn::routes())
+            .route("/api/gitlab/read", post(gitlab::web))
+            .route("/api/search/passages", post(rag::web))
+            .route("/api/me", get(me))
+            .route("/api/login", post(login::login))
+            .route("/api/logout", post(logout))
+            .route("/api/search", get(discovery::search))
+            .route("/api/mcp", post(discovery::mcp))
+            .route("/api/files", post(files::upload))
+            .route("/api/files/{id}/preview", get(files::preview))
+            .route("/api/files/{id}/text/retry", post(files::retry))
+            .route("/api/files/{id}", get(files::download))
+    }
+    .layer(DefaultBodyLimit::max(32768))
+    .layer(axum::middleware::from_fn(guard))
+    .with_state(app);
+    let listener = tokio::net::TcpListener::bind(if reads {
+        "127.0.0.1:4017"
+    } else {
+        "127.0.0.1:0"
+    })
+    .await
+    .unwrap();
     println!("READY http://{}/api/", listener.local_addr().unwrap());
     axum::serve(listener, router).await.unwrap();
 }

@@ -1,6 +1,13 @@
 use super::*;
 use records::{mail, projects, text, versions};
 
+pub fn reads() -> Router<App> {
+    Router::new()
+        .route("/api/keywords", get(keywords))
+        .route("/api/upload-policy", get(policy))
+        .route("/api/document-types", get(types))
+        .route("/api/storage-roots", get(roots))
+}
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/keywords", get(keywords))

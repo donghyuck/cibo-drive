@@ -97,9 +97,9 @@ fn cipher() -> Result<Aes256Gcm> {
 }
 // Node stores IV || tag || ciphertext, authenticating the JSON tuple of owner and resource.
 pub fn seal(aad: &str, s: &str) -> Result<String> {
-    seal_json(aad,&json!(s))
+    seal_json(aad, &json!(s))
 }
-pub fn seal_json(aad:&str,s:&Value)->Result<String>{
+pub fn seal_json(aad: &str, s: &Value) -> Result<String> {
     let mut bytes = serde_json::to_vec(s).map_err(|_| bad())?;
     let mut iv = [0; 12];
     OsRng.fill_bytes(&mut iv);
@@ -109,9 +109,12 @@ pub fn seal_json(aad:&str,s:&Value)->Result<String>{
     Ok(STANDARD.encode([&iv[..], &tag[..], &bytes].concat()))
 }
 pub fn open(aad: &str, s: &str) -> Result<String> {
-    open_json(aad,s)?.as_str().map(str::to_owned).ok_or_else(denied)
+    open_json(aad, s)?
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(denied)
 }
-pub fn open_json(aad:&str,s:&str)->Result<Value>{
+pub fn open_json(aad: &str, s: &str) -> Result<Value> {
     let b = STANDARD.decode(s).map_err(|_| denied())?;
     if b.len() < 28 {
         return Err(denied());

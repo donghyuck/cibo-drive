@@ -24,6 +24,7 @@ apps/api/extraction/**
 !apps/api/extraction/ebook.py
 !apps/api/extraction/thumbnail.py
 !apps/api/extraction/rework.py
+!apps/api/extraction/hwpx_copy.py
 
 !scripts/
 !scripts/package-chatgpt-plugin.py

@@ -40,9 +40,9 @@ def seed():
 @contextlib.contextmanager
 def service(kind, ctx):
     # Same filesystem and kernel accounting for both processes. No sidecar in either cgroup.
-    cmd = ['node','--max-old-space-size=112','scripts/load/server.mjs'] if kind in ('node','hybrid') else ['/app/apps/rust-api/target/release/cibo-rust-api']
+    cmd = ['node','--max-old-space-size=112','scripts/load/server.mjs'] if kind in ('node','hybrid','reads') else ['/app/apps/rust-api/target/release/cibo-rust-api']
     cid = docker('run','-d','--network','host','--user','node','--cpus','1','--memory','232m','--memory-swap','232m',
-        '--env-file','.env','-e','CIBO_EMBED_MODEL=fixture','-e','CIBO_EMBED_DIMENSIONS=3','-e','CIBO_CAPTURE_PORT='+str(ctx.get('capture','')),'-e','CIBO_SVN_PORT='+str(ctx.get('capture','')),'-e','CIBO_IMAP_PORT='+str(ctx.get('imap','')),'-e','CIBO_MAIL_SOURCE='+str(ctx.get('source','')),'-e','CIBO_GITLAB_PORT='+str(ctx.get('gitlab','')),'-e','CIBO_EMBED_PORT='+str(ctx.get('port','')),'-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
+        '--env-file','.env','-e','CIBO_NATIVE_READS='+('on' if kind=='reads' else 'off'),'-e','CIBO_EMBED_MODEL=fixture','-e','CIBO_EMBED_DIMENSIONS=3','-e','CIBO_CAPTURE_PORT='+str(ctx.get('capture','')),'-e','CIBO_SVN_PORT='+str(ctx.get('capture','')),'-e','CIBO_IMAP_PORT='+str(ctx.get('imap','')),'-e','CIBO_MAIL_SOURCE='+str(ctx.get('source','')),'-e','CIBO_GITLAB_PORT='+str(ctx.get('gitlab','')),'-e','CIBO_EMBED_PORT='+str(ctx.get('port','')),'-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
         *(['-e','CIBO_GITLAB_ORIGINS=https://gitlab.example.invalid','-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('gitlab') else []),
         *(['-e','CIBO_SVN_ORIGINS=https://svn.example.invalid','-e','CIBO_DAV_TEST_PORT='+str(ctx['cloud']),'-e','CIBO_DRIVE_TEST_PORT='+str(ctx['cloud']),'-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('cloud') else []),
         '-e','CIBO_TEXT_INDEXER='+('on' if ctx.get('indexer') and kind=='rust' else 'off'),
@@ -61,7 +61,9 @@ def service(kind, ctx):
         group = Path('/sys/fs/cgroup') / Path('/proc/'+pid+'/cgroup').read_text().split('0::/')[1].strip()
         assert int((group/'memory.max').read_text())==232*MIB
         assert (group/'cpu.max').read_text().split()==['100000','100000']
-        yield Client(base,ctx),group,Path('/proc/'+pid+'/status')
+        client=Client(base,ctx)
+        client.cid=cid
+        yield client,group,Path('/proc/'+pid+'/status')
     except Exception:
         print('Failure in',kind,'OOM',docker('inspect','-f','{{.State.OOMKilled}}',cid),flush=True)
         docker('logs','--tail','8',cid)
@@ -432,6 +434,21 @@ def contract(candidate):
             reader.call(path+'/'+share['id'],status=204,method='DELETE',Cookie=admin)
             writer.call('shared/view',body,404,Cookie='')
         print("SHARE MATCH",candidate,flush=True)
+        policy='ai-folders/'+ctx['root']
+        jobs='ai-jobs/folder/'+ctx['root']
+        for path in (policy,jobs):
+            assert json.loads(node.call(path,Cookie=admin))==json.loads(rust.call(path,Cookie=admin)),path
+        before=json.loads(node.call(policy,Cookie=admin))['policy']
+        rust.call('ai-jobs/retention',dict(keep=0),400,Cookie=admin)
+        rust.call('ai-jobs/retention',dict(keep=12),204,Cookie=admin)
+        assert json.loads(node.call(jobs,Cookie=admin))['keep']==12
+        updated=dict(before,mode='blocked',managerId=None,chatgptOriginals=False)
+        rust.call(policy,updated,Cookie=admin)
+        rust.call(policy,updated,409,Cookie=admin)
+        current=json.loads(node.call(policy,Cookie=admin))['policy']
+        assert current['mode']=='blocked'
+        node.call(policy,dict(before,version=current['version']),Cookie=admin)
+        print("AI POLICY MATCH",candidate,flush=True)
         print("INDEX ADMIN MATCH",candidate,"scoped lists, usage, stale revisions, ISBN setting and catalog queue",flush=True)
         rust.call('logout',{},204)
         node.call('me',status=401)
