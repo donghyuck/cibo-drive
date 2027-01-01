@@ -1,5 +1,6 @@
 """Exercise the deployed read router and its fallback against an isolated schema."""
 import json
+import subprocess
 import time
 import urllib.request
 from compare import seed, service, docker
@@ -17,7 +18,10 @@ with service('node',ctx) as (node,_,_),service('reads',ctx) as (client,group,_):
                 break
         time.sleep(.1)
     check('config','','rust')
+    client.call('team/storage',Cookie=ctx['admin'],status=403)
+    subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],ctx['root'],ctx['actor']['id'],'membership'],check=True)
     for path in ['admin/storage','team/storage','document-types','storage-roots','upload-policy','keywords']:
+        print("READ CHECK",path,flush=True)
         check(path,ctx['admin'],'rust')
         client.call(path,Cookie='',status=401)
     client.call('admin/storage',status=403)

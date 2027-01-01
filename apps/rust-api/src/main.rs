@@ -30,6 +30,7 @@ mod dav;
 mod disconnect;
 mod discovery;
 mod draft;
+mod entries;
 mod files;
 mod gitlab;
 mod grants;
@@ -206,7 +207,7 @@ async fn logout(State(app): State<App>, h: HeaderMap) -> Result<Response> {
 }
 async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     if matches!(req.method().as_str(), "POST" | "PATCH" | "DELETE" | "PUT")
-        && (!matches!(req.uri().path(), "/api/mcp" | "/api/oauth/token")
+        && (!matches!(req.uri().path(), "/api/mcp" | "/api/oauth/token" | "/api/oauth/register")
             || req.headers().contains_key("origin"))
         && header(req.headers(), "origin") != Some(cloud_auth::origin().as_str())
     {
@@ -221,6 +222,9 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
             | "/api/login"
             | "/api/logout"
             | "/api/mcp"
+            | "/api/mcp-downloads"
+            | "/api/oauth/register"
+            | "/api/oauth/authorize"
             | "/api/oauth/token"
             | "/api/shared/view"
             | "/api/shared/download"
@@ -341,6 +345,10 @@ async fn main() {
             ))
     } else {
         Router::new()
+            .route("/api/oauth/register",post(oauth::register).layer(DefaultBodyLimit::max(4096)))
+            .route("/api/oauth/approve",post(oauth::approve))
+            .route("/api/mcp-downloads",get(files::redeem))
+            .route("/api/oauth/authorize",get(oauth::authorize))
             .route("/healthz", get(|| async { "ok" }))
             .route(
                 "/api/config",
@@ -367,6 +375,7 @@ async fn main() {
                 post(oauth::token).layer(DefaultBodyLimit::max(8192)),
             )
             .merge(web::routes())
+            .merge(entries::routes())
             .merge(ai::routes())
             .merge(backup::routes())
             .merge(shares::routes())

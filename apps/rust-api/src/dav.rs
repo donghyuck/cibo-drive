@@ -64,7 +64,7 @@ struct Resource {
     collection: Option<()>,
 }
 
-fn decode(s: &str) -> Result<String> {
+pub(super) fn decode(s: &str) -> Result<String> {
     let mut out = Vec::new();
     let mut it = s.bytes();
     while let Some(c) = it.next() {

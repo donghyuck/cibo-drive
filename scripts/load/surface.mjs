@@ -72,5 +72,5 @@ if (process.argv.includes('--probe')) {
 } else {
   console.log('API PATHS', JSON.stringify({node: node.size, rust: rust.size, shared, missing: missing.length, extra}));
   console.log('Missing Rust paths (methods and behavior not evaluated):\n' + missing.join('\n'));
-  if (extra.length || shared < 139) process.exitCode = 1;
+  if (extra.length || shared < 146) process.exitCode = 1;
 }

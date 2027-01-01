@@ -121,7 +121,9 @@ def oauth_contract(node, other):
         consent=dict(client_id='cibo-codex',response_type='code',redirect_uri=callback,
                      state=uuid.uuid4().hex,code_challenge=challenge,code_challenge_method='S256',
                      scope='documents:read',approve=True)
-        link=json.loads(node.call('oauth/approve',consent))['redirect']
+        assert 'access_denied' in json.loads(peer.call('oauth/approve',dict(consent,approve=False)))['redirect']
+        peer.call('oauth/approve',dict(consent,serviceScopes=['mail:read']),400)
+        link=json.loads(peer.call('oauth/approve',consent))['redirect']
         code=urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)['code'][0]
 
         def exchange(client,form,status=200):
@@ -361,6 +363,18 @@ def contract(candidate):
                 actual=json.loads(reader.call(path))
                 assert expected==actual,(path,expected,actual)
                 reader.call(path,status=401,Cookie='')
+            prefix='entries/'+entry['id']+'/'
+            impact=json.loads(writer.call(prefix+'impact'))
+            assert impact==json.loads(reader.call(prefix+'impact'))
+            reader.call(prefix+'move',dict(parent=entry['id']),400)
+            reader.call(prefix+'rename',dict(name='Updated '+label,expectedName='wrong'),409)
+            reader.call(prefix+'rename',dict(name='Updated '+label),204)
+            writer.call(prefix+'trash',dict(impactToken=impact['token']),409)
+            fresh=json.loads(writer.call(prefix+'impact'))
+            reader.call(prefix+'trash',dict(impactToken=fresh['token']),204)
+            assert json.loads(writer.call('trash'))==json.loads(reader.call('trash'))
+            reader.call(prefix+'restore',{},204)
+            assert not json.loads(writer.call('trash'))
             reader.call('files/'+saved['id']+'/thumbnail',status=404)
             created=json.loads(writer.call('files/'+saved['id']+'/notes',dict(title='created',body='source'),201))
             path='notes/'+created['id']
