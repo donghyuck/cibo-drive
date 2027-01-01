@@ -1,3 +1,4 @@
+import {joinTeam} from './team-invite.fixture.test.js';
 import { catalogTopicModel } from './catalog-topic-model.js';
 import { passages as goldenPassages, questions as goldenQuestions, qualityMetrics, fusionBaseline } from '../fixtures/search-quality.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -133,13 +134,14 @@ test('team approval, space access and original file lifecycle', async (t) => {
     return res.headers.get('set-cookie')!.split(';')[0];
   }
   const initial = await login('master', 'bootstrap/login');
-  const pendingMaster = await (await request('me', initial)).json();
-  assert.equal(pendingMaster.status, 'pending');
-  assert.equal(pendingMaster.role, 'viewer');
+  const personalMaster = await (await request('me', initial)).json();
+  assert.equal(personalMaster.status, 'active');
+  assert.equal(personalMaster.space_id, null);
+  assert.equal(personalMaster.role, 'viewer');
   assert.equal((await request('admin/accounts', initial)).status, 403);
   const master = await login('master');
   const activated = await (await request('me', master)).json();
-  assert.equal(activated.id, pendingMaster.id);
+  assert.equal(activated.id, personalMaster.id);
   assert.equal(activated.status, 'active');
   assert.equal(activated.role, 'admin');
   assert.equal(
@@ -152,7 +154,8 @@ test('team approval, space access and original file lifecycle', async (t) => {
   );
   const member = await login('member');
   const me = await (await request('me', member)).json();
-  assert.equal(me.status, 'pending');
+  assert.equal(me.status, 'active');
+  assert.equal(me.space_id, null);
   assert.equal(me.picture, null);
   assert.equal(
     (await (await request('me', await login('member'))).json()).id,
@@ -169,16 +172,20 @@ test('team approval, space access and original file lifecycle', async (t) => {
     401,
   );
   assert.equal(
-    (await post('mcp-tokens', member, { name: 'pending' })).status,
+    (await post('mcp-tokens', member, { name: 'unjoined team', spaceId: 1 })).status,
     403,
   );
+  const session = (cookie:string) => (path:string, data?:object) =>
+    data ? post(path,cookie,data) : request(path,cookie);
+  assert.equal((await post('admin/accounts/'+me.id,master,
+    {status:'active',role:'editor',access:true})).status,409);
   const grant = async (status: string, role: string, access: boolean) => {
     const current=await db.query('SELECT root_acl_enabled FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND default_yn',[me.id]);
+    if(access&&!current.rowCount) await joinTeam(session(master),session(member),me.id);
     const roots=access&&(!current.rowCount||current.rows[0].root_acl_enabled) ? (await db.query('SELECT storage_id FROM doc_artcl WHERE doc_space_idntfr=1 AND up_artcl_idntfr IS NULL AND del_grp_idntfr IS NULL')).rows : undefined;
     const drivePermissions=roots?.map(root=>({storageId:root.storage_id,read:true,create:role!=='viewer',update:role!=='viewer',delete:role!=='viewer'}));
     assert.equal((await post('admin/accounts/' + me.id, master, {status,role,access,...(drivePermissions&&{drivePermissions})})).status,204);
   };
-  await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) VALUES($1,1,'editor')",[me.id]);
   await grant('active', 'editor', true);
   const verifier = 'a'.repeat(64);
   const legacyCallback = createHash('sha256')
@@ -1282,6 +1289,8 @@ test('team approval, space access and original file lifecycle', async (t) => {
     (await post('admin/upload-policy', master, { limitMiB: 35 })).status,
     403,
   );
+  // Restore the previously provisioned admin membership. A master cannot self-invite.
+  await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd) VALUES($1,1,'admin')",[activated.id]);
   assert.equal(
     (
       await post('admin/accounts/' + activated.id, master, {

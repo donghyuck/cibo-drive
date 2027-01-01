@@ -169,7 +169,7 @@ export function MyboxPermissions({
   return (
     <section className="plugin-settings-section mybox-permissions">
       <h3>
-        {label('현재 팀의 에이전트 권한', 'Agent permissions for this team')}
+        {label('연결 폴더의 에이전트 권한', 'Agent permissions for connected folders')}
       </h3>
       <p>
         {label(

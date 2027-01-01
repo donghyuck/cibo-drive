@@ -334,6 +334,26 @@ export async function migrate(db: pg.Pool) {
       await client.query(await readFile(new URL('../migrations/079-personal-company-mail.sql',import.meta.url),'utf8'));
     if (needsServices)
       await client.query(await readFile(new URL('../migrations/080-oauth-services.sql',import.meta.url),'utf8'));
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.reviewer_drive') AS tab")).rows[0].tab)
+      await client.query(await readFile(new URL('../migrations/081-reviewer-drive.sql',import.meta.url),'utf8'));
+    await client.query('ALTER TABLE user_acnt ADD COLUMN IF NOT EXISTS withdraw_until timestamptz');
+    await client.query(`CREATE TABLE IF NOT EXISTS team_invite (
+        id uuid PRIMARY KEY, recipient uuid NOT NULL REFERENCES user_acnt ON DELETE CASCADE,
+        issuer uuid NOT NULL REFERENCES user_acnt ON DELETE CASCADE,
+        space_id integer NOT NULL REFERENCES doc_space ON DELETE CASCADE,
+        expires_at timestamptz NOT NULL DEFAULT now()+interval '7 days', UNIQUE(recipient,space_id))`);
+    if (!(await client.query("SELECT to_regclass(current_schema() || '.connection_handoff') AS tab")).rows[0].tab) {
+      await client.query(`ALTER TABLE mcp_acs_tkn ADD COLUMN personal_naver_yn boolean NOT NULL DEFAULT false;
+        CREATE TABLE connection_handoff (
+          digest text PRIMARY KEY, grant_id uuid NOT NULL REFERENCES mcp_acs_tkn ON DELETE CASCADE,
+          provider text NOT NULL, action text NOT NULL, expires_at timestamptz NOT NULL);
+        CREATE INDEX handoff_expiry ON connection_handoff(expires_at);
+        CREATE INDEX handoff_grant ON connection_handoff(grant_id)`);
+    }
+    if ((await client.query("SELECT 1 FROM pg_roles WHERE rolname='cibo_drive_scoped'")).rowCount) {
+      await client.query('GRANT SELECT, DELETE ON team_invite TO cibo_drive_scoped');
+      await client.query('GRANT SELECT, INSERT, DELETE ON connection_handoff TO cibo_drive_scoped');
+    }
     await client.query(`UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
       WHERE oidc_issuer='https://user_acnt.google.com'`);
     await client.query('COMMIT');

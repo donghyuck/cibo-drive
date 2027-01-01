@@ -84,7 +84,7 @@ async function serial<T>(run: () => Promise<T>) {
     occupied = false;
   }
 }
-async function info(db: DB, space: number, hash: string, id: string) {
+export async function info(db: DB, space: number, hash: string, id: string) {
   const {
     rows: [r],
   } = await db.query(
@@ -136,7 +136,7 @@ export async function permissions(
     notice: '각 대상의 실제 권한은 itemId로 확인하세요.',
   };
 }
-async function raw(settings: Settings, r: any) {
+export async function raw(settings: Settings, r: any) {
   if (!r.key || !r.original_ok) throw denied();
   if (r.size === null || r.size > limit)
     throw new HttpError(413, '직접 원본 작업은 8 MiB까지 지원합니다.');
@@ -245,7 +245,7 @@ export async function original(
     };
   });
 }
-async function persist(
+export async function persist(
   settings: Settings,
   space: number,
   hash: string,
@@ -254,6 +254,7 @@ async function persist(
   bytes: Buffer,
   source?: Ref,
   job?: string,
+  explicitCopy=false,
 ) {
   const copy = !!source && name !== source.name;
   const replace =
@@ -315,7 +316,7 @@ async function persist(
           [jobId, replace.id, replace.revision],
         );
     },
-    replace,
+    replace,undefined,explicitCopy,
   );
   return {
     jobId,
@@ -383,7 +384,8 @@ export async function receiveFile(
   try {
     url = new URL(input.download_url);
   } catch {
-    throw denied();
+    console.warn('attachment_download','invalid_url');
+    throw new HttpError(400,'ChatGPT 원본 첨부 참조가 필요합니다.');
   }
   if (
     !input.file_id ||
@@ -391,14 +393,21 @@ export async function receiveFile(
     url.port ||
     url.username ||
     url.password ||
-    (!/^([a-z0-9-]+.)*oaiusercontent.com$/.test(url.hostname) &&
-      url.hostname !== 'files.openai.com')
-  )
+    (!/^([a-z0-9-]+\.)*oaiusercontent\.com$/.test(url.hostname) &&
+      url.hostname !== 'files.openai.com' &&
+      !/^oaisd(?:mnt|sor)pr[a-z0-9]+\.blob\.core\.windows\.net$/.test(url.hostname) &&
+      !/^oaisdmntpr[a-z0-9-]+aws\.s3\.[a-z0-9-]+\.amazonaws\.com$/.test(url.hostname))
+  ){
+    console.warn('attachment_download','rejected_origin');
     throw new HttpError(400, 'ChatGPT 파일 첨부를 다시 선택하세요.');
+  }
   const response = await request(url, {
     redirect: 'error',
     credentials: 'omit',
     signal: AbortSignal.timeout(30000),
+  }).catch(()=>{
+    console.warn('attachment_download','network_error');
+    throw new HttpError(502,'ChatGPT 원본 다운로드에 실패했습니다.');
   });
   if (
     !response.ok ||
@@ -406,6 +415,7 @@ export async function receiveFile(
     Number(response.headers.get('content-length')) > limit ||
     response.headers.get('content-type')?.includes('text/html')
   ) {
+    console.warn('attachment_download','rejected_response',response.status);
     await response.body?.cancel();
     throw new HttpError(400, '첨부 파일의 크기 또는 유효 시간을 확인하세요.');
   }
@@ -423,9 +433,13 @@ export async function receiveFile(
         throw new HttpError(413, '첨부 파일은 8 MiB까지 가능합니다.');
       parts.push(part.value);
     }
+  } catch(error){
+    console.warn('attachment_download','stream_failed');
+    throw error;
   } finally {
     await reader.cancel().catch(() => {});
   }
+  console.info('attachment_download','complete');
   return Buffer.concat(parts, size);
 }
 export async function generated(

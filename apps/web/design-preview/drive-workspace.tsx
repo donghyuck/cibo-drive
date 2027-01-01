@@ -1,4 +1,4 @@
-import {HomeServices} from '../app/home-services';
+
 import {IconButton, Dropdown, SearchInput, Progress} from '../app/ui-controls';
 import {FileLayoutSwitch} from '../app/workspace-buttons';
 import {ContentSkeleton} from '../app/content-skeleton';
@@ -27,8 +27,8 @@ import {designPreview,locations,makeLocation,markRecent,originFor,pathFor,recent
 export type PersonalHomeRoot = {provider?:'google'|'onedrive'|'mybox';id:string; connectionId:string; folderId:string; name:string};
 type HomeHit = FolderPath & {id:string; name:string; folder?:boolean; href?:string};
 
-export function DriveHome({team,openPlugins,openAgent,roots,onRoot,manageTeam,connectPersonal,writable,personalRoots=[],recentScope,onOpenRecent,guide}:{
-  team?:boolean;openPlugins?:React.ComponentProps<typeof HomeServices>['openPlugins'];openAgent?:()=>void;
+export function DriveHome({team,roots,onRoot,manageTeam,connectPersonal,writable,personalRoots=[],recentScope,onOpenRecent,guide}:{
+  team?:boolean;
   writable:boolean;manageTeam?:()=>void;connectPersonal:()=>void;roots:StorageRoot[];
   onRoot:(id:string, path?:FolderPath)=>void;personalRoots?:PersonalHomeRoot[];recentScope?:string;
   guide?:React.ReactNode;
@@ -161,13 +161,10 @@ export function DriveHome({team,openPlugins,openAgent,roots,onRoot,manageTeam,co
       uploadLock.current=false;setUploading(false);setUploadProgress(undefined);
     }
   }
-  const services = !designPreview && openPlugins && openAgent &&
-    <HomeServices team={!!team} empty={!personalRoots.length} openAgent={openAgent} openPlugins={openPlugins}/>;
   return <WorkspacePage dragHandlers={fileDrop.handlers} title={localizedUi("ui.drive")} scene="driveHome">
     <div className="ux-findbar workspace-action-bar"><label className="icon-search-field"><Search size={17} aria-hidden/><SearchInput aria-label={localizedUi("ui.search-file-or-folder-name")} placeholder={localizedUi("ui.find-by-filename-or-folder")} value={query} onChange={e=>setQuery(e.target.value)}/></label>{canUpload && <UploadProgressButton state={uploading ? 'pending' : 'idle'} onClick={()=>chooseUpload()}/>}</div>
       {fileDrop.active && <FileDropNotice><LocalizedUiText id="ui.drop-files-to-select-an-upload"/></FileDropNotice>}
       {!term && guide}
-      {!term && !team && services}
       {!term && <section className="drive-overview" data-personal-only={!showTeamDrives||undefined} aria-labelledby="drive-overview-title">
         <header><h2 id="drive-overview-title"><LocalizedUiText id="ui.storage-overview"/></h2>{connected.length>0 && <div className="home-tools">
           <Dropdown label={translate('저장소 정렬','Sort drives')} value={sort} onChange={e=>setSort(e.target.value)}>
@@ -194,10 +191,9 @@ export function DriveHome({team,openPlugins,openAgent,roots,onRoot,manageTeam,co
               toggle(row.id);
               notify({tone:'success',message:pins.includes(row.id)?translate('즐겨찾기에서 제거했습니다.','Removed from favorites.'):translate('즐겨찾기에 추가했습니다.','Added to favorites.')});
             }}><Pin size={16}/></IconButton>
-          </li>)}</ul> : <p><LocalizedUiText id="ui.no-connected-storage"/></p>}
+          </li>)}</ul> : <p>{group.personal?translate('선택한 개인 폴더가 없습니다.','No personal folder selected.'):<LocalizedUiText id="ui.no-connected-storage"/>}</p>}
         </section>)}</div>
       </section>}
-      {!term && team && services}
       <header><h2>{term?localizedUi("ui.search-results"):localizedUi("ui.recent-documents")}</h2>{term && designPreview && <small role="status">{visible.length+uploads.length}<LocalizedUiText id="ui.items-2" englishLeadingSpace/></small>}</header>
       {!term ? <RecentDocumentTable
         key={recentScope}

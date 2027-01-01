@@ -1,8 +1,10 @@
 import { chromium } from 'playwright-core';
 import express from 'express';
+import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 
+const {packageVersion} = JSON.parse(readFileSync('apps/web/app/chatgpt-plugin.json', 'utf8'));
 const server = express()
   .use(
     express.static('apps/web/out', { extensions: ['html'], redirect: false }),
@@ -54,12 +56,25 @@ try {
             '/' + path,
           );
           if (path === 'guide') {
-            assert.equal(
-              await page.locator('.policy-sections section').count(),
-              8,
+            const sections = await page.locator('.manual-group section[id]').evaluateAll(
+              nodes => nodes.map(node => node.id),
             );
-            const file = await page.locator('a[download]').getAttribute('href');
-            assert.ok((await page.request.get(origin + file)).ok());
+            assert.deepEqual(sections, [
+              'start', 'install', 'connect', 'storage', 'permissions', 'mail',
+              'try', 'copy', 'project', 'renew', 'faq',
+            ]);
+            for (const id of sections)
+              assert.ok(await page.locator('.manual-layout nav a[href="#' + id + '"]').count(), id);
+            const zip = page.locator('#install a[download][href$=".zip"]');
+            assert.equal(await zip.count(), 1);
+            assert.equal(await zip.isVisible(), false);
+            await page.locator('#install details').filter({has:page.locator('a[href$=".zip"]')}).locator('summary').click();
+            assert.ok(await zip.isVisible());
+            const file = await zip.getAttribute('href');
+            assert.equal(file, '/downloads/cibo-drive-' + packageVersion + '.zip');
+            const response = await page.request.get(origin + file);
+            assert.ok(response.ok());
+            assert.deepEqual(await response.body(), readFileSync('apps/web/public' + file));
           } else {
             for (const q of await page.locator('summary').all())
               await q.click();

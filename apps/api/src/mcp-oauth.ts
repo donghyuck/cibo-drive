@@ -76,6 +76,7 @@ export function oauthDiscovery(origin: string) {
       issuer: origin,
       authorization_response_iss_parameter_supported: true,
       authorization_endpoint: origin + '/api/oauth/authorize',
+      registration_endpoint: origin + '/api/oauth/register',
       token_endpoint: origin + '/api/oauth/token',
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
@@ -116,7 +117,19 @@ function validCallback(id: keyof typeof clients, redirectUri: string, origin: st
   return pathname === '/callback' || pathname === '/callback/' + callbackId;
 }
 
-function authorization(input: unknown, origin: string) {
+// Older connections may replay the full pre-0.2.2 grant at reconnect.
+// Keep this signature for diagnostics and token exchange compatibility only.
+const legacyBundle = new Set([
+  scope, 'mail:read', 'mail:draft', 'mail:send',
+  'repository:read', 'repository:write', 'storage:read',
+]);
+function isLegacyBundle(client: string, requested: string) {
+  if (client !== 'cibo-chatgpt') return false;
+  const values = new Set(requested.split(' '));
+  return values.size === legacyBundle.size && [...values].every(value => legacyBundle.has(value));
+}
+
+export function authorization(input: unknown, origin: string) {
   const request = authorizeRequest.safeParse(input);
   if (
     !request.success ||
@@ -127,8 +140,22 @@ function authorization(input: unknown, origin: string) {
     (request.data.client_id === 'cibo-knowledge' && (request.data.scope ?? scope) !== scope)
   )
     throw new HttpError(400, 'Codex의 OAuth 요청 주소와 설정을 확인하세요.');
+  // Display the validated request intact. Approval grants only selected services.
   return request.data;
 }
+
+// One public native software client shared across installations. A registration
+// cannot add callbacks or grant access. The code remains bound to PKCE and URI.
+const desktopRegistration = z.object({
+  client_name: z.literal('Codex'),
+  application_type: z.literal('native'),
+  token_endpoint_auth_method: z.literal('none'),
+  redirect_uris: z.tuple([z.string().max(150)]),
+  grant_types: z.array(z.enum(['authorization_code', 'refresh_token'])).min(1).max(2)
+    .refine(v => v.includes('authorization_code') && new Set(v).size === v.length),
+  response_types: z.tuple([z.literal('code')]),
+  scope: z.literal('documents:read').optional(),
+}).strict();
 
 export function oauthProtocolRoutes({ db, origin }: Settings) {
   const router = express.Router();
@@ -142,8 +169,27 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
     next();
   });
+  router.post('/register', express.json({limit: '4kb', strict: true}), (req, res) => {
+    const registration = desktopRegistration.safeParse(req.body);
+    if (!registration.success)
+      return res.status(400).json({error: 'invalid_client_metadata'});
+    const uri = registration.data.redirect_uris[0];
+    if (!URL.canParse(uri) || !validCallback('cibo-codex', uri, origin) ||
+        Number(new URL(uri).port) < 1024)
+      return res.status(400).json({error: 'invalid_redirect_uri'});
+    return res.status(201).json({...registration.data, client_id: 'cibo-codex', scope});
+  });
   router.get('/authorize', (req, res) => {
     const request = authorization(req.query, origin);
+    if (request.client_id === 'cibo-chatgpt') {
+      const raw = String(req.query.scope ?? '');
+      console.info(JSON.stringify({
+        event: 'mcp_scope_request', portal: request.redirect_uri === portalCallback,
+        requested: raw ? new Set(raw.split(' ')).size : 0,
+        legacyBundle: isLegacyBundle(request.client_id, raw),
+        presented: new Set((request.scope ?? scope).split(' ')).size,
+      }));
+    }
     const url = new URL('/', origin);
     url.hash = new URLSearchParams({ ...request, cibo_oauth: '1' }).toString();
     res.redirect(303, url.href);
@@ -163,6 +209,10 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
       const refresh = body.grant_type === 'refresh_token';
       if (!refresh && body.grant_type !== 'authorization_code')
         return res.status(400).json({ error: 'unsupported_grant_type' });
+      if (refresh && process.env.CIBO_MCP_TIMING === 'true' && body.client_id === 'cibo-chatgpt') {
+        const legacy = isLegacyBundle(body.client_id, body.scope ?? '');
+        res.once('finish', () => console.info(JSON.stringify({event:'mcp_refresh', legacy, status:res.statusCode})));
+      }
       const proof = refresh ? body.refresh_token : body.code;
       if (typeof proof !== 'string' || !/^[\w-]{43}$/.test(proof))
         return res.status(400).json({ error: 'invalid_grant' });
@@ -208,7 +258,13 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
         );
         if (result.rowCount && body.scope !== undefined) {
           const granted = grantedScopes(result.rows[0]);
-          if (body.scope.split(' ').some((item: string) => !granted.includes(item)) ||
+          // Both code exchange and refresh may echo the legacy request.
+          // An echoed request never expands the stored grant. Keep refresh strict.
+          const exchangeScope = isLegacyBundle(body.client_id, body.scope) &&
+            (!refresh || granted.length === 1) &&
+            granted.every(item => legacyBundle.has(item))
+            ? granted.join(' ') : body.scope;
+          if (exchangeScope.split(' ').some((item: string) => !granted.includes(item)) ||
               (refresh && granted.some(item=>!body.scope.split(' ').includes(item))))
             throw new HttpError(400, '승인된 연결의 권한 범위를 확인하세요.');
         }
@@ -233,6 +289,11 @@ export function oauthProtocolRoutes({ db, origin }: Settings) {
       });
       if (!updated.rowCount)
         return res.status(400).json({ error: 'invalid_grant' });
+      if (body.client_id === 'cibo-chatgpt') {
+        console.info(JSON.stringify({
+          event: 'mcp_scope_grant', refresh, granted: grantedScopes(updated.rows[0]).length,
+        }));
+      }
       return res.json({
         access_token: accessToken,
         refresh_token: refreshToken,
@@ -268,7 +329,7 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
     if (!selected.success || !dependenciesMet(selected.data) || selected.data.some(s=>!requested.includes(s)))
       throw new HttpError(400,'요청된 서비스 권한을 확인하세요.');
     const granted = services.filter(s=>selected.data.includes(s));
-    if (!user.space_id && granted.some(s=>s.startsWith('storage:') || s==='repository:write'))
+    if (!user.space_id && granted.some(s=>((s==='storage:write'||s==='storage:read') && request.client_id!=='cibo-chatgpt') || s==='repository:write'))
       throw new HttpError(403,'이 작업에는 연결된 팀 공간이 필요합니다.');
     if (!user.space_id && granted.includes('mail:read') &&
         (req.body.approvePersonalMail!==true || !['cibo-chatgpt','cibo-codex'].includes(request.client_id)))
@@ -288,6 +349,10 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
     if(edit && req.body.approveEdit !== true) throw new HttpError(403,'기존 항목 편집 승인이 필요합니다.');
     if (write && (req.body.approveWrite !== true || !['editor','admin'].includes(user.role)))
       throw new HttpError(403, '활성 편집자 또는 관리자의 별도 쓰기 승인이 필요합니다.');
+    // A public client can be shared by several installations. Only the assigned
+    // callback or explicit web opt-in selects this display mode. It cannot grant access.
+    const stableCatalog = request.client_id==='cibo-chatgpt' &&
+      (request.redirect_uri===portalCallback || req.body.webCatalog===true);
     const code = secret();
     await transaction(db, async (client) => {
       const locked = user.space_id === null
@@ -311,8 +376,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
       if (result.total >= 10)
         throw new HttpError(409, '기존 연결을 해제한 뒤 다시 승인하세요.');
       await client.query(
-        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn,edit_aprv_yn,trash_aprv_yn,original_read_yn,personal_mail_yn,service_scopes)
-         VALUES ($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9,$10,$11,$12,$13,$14)`,
+        `INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn,edit_aprv_yn,trash_aprv_yn,original_read_yn,personal_mail_yn,service_scopes,personal_naver_yn)
+         VALUES ($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9,$10,$11,$12,$13,$14,$15)`,
         [
           user.id,
           user.space_id,
@@ -321,8 +386,8 @@ export function oauthConsentRoutes({ db, origin }: Settings) {
           request.redirect_uri,
           request.code_challenge,
           request.client_id,
-          clients[request.client_id] + (trash ? ' · 휴지통 관리' : edit ? ' · 파일 편집' : write ? ' · 읽기 및 쓰기' : ' · 브라우저 로그인'),
-          write, edit, trash, request.client_id !== 'cibo-knowledge' && req.body.approveOriginals === true, personalMail, granted,
+          clients[request.client_id] + (stableCatalog ? ' · Web 0.2.7' : '') + (trash ? ' · 휴지통 관리' : edit ? ' · 파일 편집' : write ? ' · 읽기 및 쓰기' : ' · 브라우저 로그인'),
+          write, edit, trash, request.client_id !== 'cibo-knowledge' && req.body.approveOriginals === true, personalMail, granted, !user.space_id && personalMail && req.body.approveNaverMail===true,
         ],
       );
     });

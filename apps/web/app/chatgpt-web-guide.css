@@ -1,0 +1,15 @@
+.web-mcp-help {min-width:0;line-height:1.65;overflow-wrap:anywhere}
+.web-mcp-help summary {cursor:pointer;font-weight:600}
+.web-mcp-help ol {padding-inline-start:1.45em}
+.web-mcp-help li {margin-block:12px}
+.web-mcp-help .mcp-icon-link {display:flex;align-items:center;gap:12px;width:fit-content;max-width:100%;padding:10px 14px;margin-block:12px;border:1px solid var(--line);border-radius:12px}
+.web-mcp-help .mcp-icon-link small {display:block;font-size:12px;color:var(--muted)}
+.web-mcp-help .mcp-icon-link img {border-radius:8px;flex:none}
+.web-mcp-help dl {margin-block:12px;border:1px solid var(--line);border-radius:12px;padding-inline:12px}
+.web-mcp-help .mcp-guide-field {padding-block:10px}
+.web-mcp-help .mcp-guide-field + .mcp-guide-field {border-top:1px solid var(--line)}
+.web-mcp-help .mcp-guide-field dt {font-size:13px;color:var(--muted)}
+.web-mcp-help .mcp-guide-field dd {margin:0;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.web-mcp-help .mcp-guide-field code {min-width:0;white-space:normal;overflow-wrap:anywhere;user-select:all}
+.web-mcp-help .mcp-guide-field button {cursor:pointer;display:inline-flex;align-items:center;gap:5px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 8px;flex:none;font-size:13px}
+.web-mcp-help .mcp-guide-field button:hover {background:var(--hover)}

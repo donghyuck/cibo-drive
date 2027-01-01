@@ -15,9 +15,56 @@ import { storageFor, type StorageTarget } from './object-storage.js';
 import {
   credentialContext,
   legacyStorageId,
+  openSecret,
   sealSecret,
   storageTarget,
 } from '../../../scripts/recovery/storage.mjs';
+
+
+// A registered subpath is never a general team root. Only this adapter resolves it.
+const sharedSamples=z.array(z.object({
+ id:z.uuid(),name:z.string().regex(/^[\p{L}\p{N}_ ().-]{1,90}\.txt$/iu),
+ text:z.string().min(1).refine(t=>!!t.trim()&&!t.includes('\0')&&Buffer.byteLength(t)<=16384)
+}).strict()).max(10);
+type SharedSamples=z.infer<typeof sharedSamples>;
+async function atlasBinding(tx:pg.Pool|pg.PoolClient,lock=false){
+  return (await tx.query(`SELECT d.id,d.display_name AS name,d.prefix,d.principal,s.storage_id,s.display_name AS source,
+    s.writes_paused,s.owner_space_idntfr FROM reviewer_drive d JOIN object_storage s USING(storage_id)
+    WHERE s.provider='naver' AND s.connection_state='active' AND d.principal='atlas-review'
+    AND d.prefix='reviewer/atlas/' AND s.storage_id=2 `+(lock?'FOR UPDATE OF d FOR SHARE OF s':''))).rows[0];
+}
+async function atlasLibrary(settings:Settings,edit?:(files:SharedSamples)=>void){
+  const env=settings.serverEnv??process.env;
+  if(env.CIBO_STORAGE_BINDING_MODE==='recovery')throw new HttpError(409,'복구 중입니다.');
+  return transaction(settings.db,async tx=>{
+    const row=await atlasBinding(tx,!!edit);
+    if(!row||edit&&row.writes_paused)throw new HttpError(409,'Atlas Demo 저장소를 사용할 수 없습니다.');
+    const {s3,bucket:Bucket}=await storageFor(settings,row.storage_id,tx);
+    const Key='reviewer/atlas/shared/'+z.uuid().parse(row.id)+'/documents.bin';
+    const options=()=>({abortSignal:AbortSignal.timeout(8000)});
+    const read=async()=>{
+      const data=await s3.send(new GetObjectCommand({Bucket,Key}),options());
+      if(!data.Body||!data.ContentLength||data.ContentLength>1600000)throw new Error('Invalid Atlas library');
+      return sharedSamples.parse(JSON.parse(z.string().parse(openSecret(env,Key,await data.Body.transformToString()))));
+    };
+    let files:SharedSamples;
+    try{files=await read()}catch(e){
+      if(!(e instanceof Error && e.name==='NoSuchKey'))throw new HttpError(503,'Atlas Demo 자료를 읽을 수 없습니다.');
+      files=[];
+    }
+    if(edit){
+      edit(files);
+      sharedSamples.parse(files);
+      const Body=sealSecret(env,Key,JSON.stringify(files));
+      await s3.send(new PutObjectCommand({Bucket,Key,Body,ContentType:'application/octet-stream'}),options());
+      if(JSON.stringify(await read())!==JSON.stringify(files))throw new HttpError(503,'저장 결과를 확인할 수 없습니다.');
+    }
+    return files;
+  });
+}
+export function reviewerLibrary(settings:Settings){
+  return async()=>atlasLibrary(settings);
+}
 
 const naverRegions: Record<string, string> = {
   'kr-standard': 'kr.object.ncloudstorage.com',
@@ -198,6 +245,32 @@ export function storageAdmin(
     return row;
   }
 
+  const canManageAtlas=(res:Response)=>res.locals.user?.service_role==='admin'&&res.locals.user?.status==='active';
+  router.use('/atlas',async(_req,res,next)=>{
+    if(!canManageAtlas(res))throw new HttpError(403,'서비스 관리자 권한이 필요합니다.');
+    const row=await atlasBinding(db);
+    if(!row||team(res)&&row.owner_space_idntfr!==team(res)?.spaceId)throw new HttpError(404,'등록된 경로가 없습니다.');
+    res.set('Cache-Control','private, no-store');
+    next();
+  });
+  router.get('/atlas',async(_req,res)=>{res.json(await atlasLibrary(settings))});
+  router.post('/atlas/add',async(req,res)=>{
+    const item=sharedSamples.element.safeParse({...req.body,id:randomUUID()});
+    if(!item.success)throw new HttpError(400,'16KB 이하의 UTF-8 TXT 샘플을 선택하세요.');
+    res.json(await atlasLibrary(settings,files=>{
+      if(files.length>=10||files.some(f=>f.name===item.data.name))throw new HttpError(409,'파일 이름이 중복되거나 10개 한도에 도달했습니다.');
+      files.push(item.data);
+    }));
+  });
+  router.post('/atlas/remove',async(req,res)=>{
+    const id=z.uuid().safeParse(req.body?.id);
+    if(!id.success)throw new HttpError(400,'잘못된 파일입니다.');
+    res.json(await atlasLibrary(settings,files=>{
+      const index=files.findIndex(f=>f.id===id.data);
+      if(index<0)throw new HttpError(404,'자료를 찾을 수 없습니다.');
+      files.splice(index,1);
+    }));
+  });
   router.get('/', async (_req, res) => {
     const { rows } = await db.query(
       `SELECT storage_id AS id, display_name AS name,provider,region,bucket,owner_space_idntfr AS "ownerSpaceId",
@@ -206,6 +279,13 @@ export function storageAdmin(
       WHERE ($1::integer IS NULL OR (owner_space_idntfr=$1 AND team_managed)) ORDER BY storage_id`,
       [team(res)?.spaceId ?? null],
     );
+    if(canManageAtlas(res)&&!recovery){
+      const d=await atlasBinding(db);
+      if(d&&(!team(res)||d.owner_space_idntfr===team(res)?.spaceId))rows.push({
+        id:d.id,name:d.name,provider:'naver',atlas:true,prefix:d.prefix,principal:d.principal,
+        source:d.source,writesPaused:d.writes_paused,managed:true,state:'active'
+      });
+    }
     res.json(
       rows.map(({ managed, ...row }) => {
         const coord = environmentCoordinates(env, row.id);

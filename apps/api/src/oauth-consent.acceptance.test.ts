@@ -13,6 +13,14 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 import {driveRouter} from './drive.js';
 import {migrate} from './database.js';
 
+async function readResult(client:Client, name='connection_status'){
+  const result=await client.callTool({name,arguments:{}});
+  assert.ok(!result.isError,name);
+  const data=result.structuredContent;
+  assert.ok(data && typeof data==='object' && !Array.isArray(data),name);
+  return data as Record<string,unknown>;
+}
+
 test('new non-owner accounts approve the same ChatGPT client without prior grants',async t=>{
   const connectionString=process.env.DATABASE_URL!;
   assert.ok(['localhost','127.0.0.1'].includes(new URL(connectionString).hostname));
@@ -27,7 +35,7 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
   await once(server,'listening');
   t.after(()=>{server.close();server.closeAllConnections()});
   const origin='http://127.0.0.1:'+(server.address() as AddressInfo).port;
-  app.use('/api',driveRouter({db,origin,s3,bucket:'fixture',clientId:'fixture',masterSubject:'nobody',
+  app.use('/api',driveRouter({db,origin,s3,serverEnv:{CIBO_STORAGE_MASTER_KEY:'c'.repeat(64)},bucket:'fixture',clientId:'fixture',masterSubject:'nobody',
     verify:async subject=>({subject,email:subject+'@example.invalid'})}));
   app.use(express.static(fileURLToPath(new URL('../../web/out/',import.meta.url))));
   const browser=await chromium.launch({channel:'chrome',headless:true});
@@ -58,7 +66,7 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
       const headers={Origin:origin};
       await page.request.post(origin+'/api/login',{headers,data:{credential:role}});
       await page.route(portal+'?*',route=>route.fulfill({body:'fixture'}));
-      const grant=async(scope:string,approve:boolean)=>{
+      const grant=async(scope:string,approve:boolean,expected=scope)=>{
         const verifier=randomBytes(32).toString('base64url');
         const state=randomUUID();
         const params=new URLSearchParams({client_id,redirect_uri:portal,response_type:'code',state,scope,
@@ -66,10 +74,17 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
         await page.goto(origin+'/api/oauth/authorize?'+params);
         const card=page.locator('.oauth-card');
         await card.waitFor();
-        const services=scope.split(' ').slice(1);
-        if(!services.length){
+        const services=expected.split(' ').slice(1);
+        if(scope==='documents:read'){
           assert.equal(await card.locator('input').count(),0);
           assert.deepEqual(accesses,[]);
+        }
+        assert.equal(await card.locator('input:checked').count(),0);
+        if(scope.includes('storage:write')){
+          const box=card.locator('input[value="storage:write"]');
+          assert.ok(await box.isDisabled());
+          const explanation=await box.locator('xpath=ancestor::label').innerText();
+          for(const term of ['Google Drive','MYBOX','TXT','8 MiB','덮어쓰지'])assert.ok(explanation.includes(term));
         }
         if(approve)for(const k of services)await card.locator('input[value="'+k+'"]').check();
         await card.locator('.oauth-actions button').nth(approve?1:0).click();
@@ -80,42 +95,57 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
           code:query.get('code')!,code_verifier:verifier,grant_type:'authorization_code'}});
         assert.equal(response.status(),200);
         const token=await response.json();
-        assert.equal(token.scope,scope);
+        assert.equal(token.scope,expected);
         const client=new Client({name:'scope-test',version:'1'});
         await client.connect(new StreamableHTTPClientTransport(new URL(origin+'/api/mcp'),{
           requestInit:{headers:{Authorization:'Bearer '+token.access_token}}}));
         return client;
       };
       const minimal=(await grant('documents:read',true))!;
+      const initialStatus=await readResult(minimal);
+      assert.deepEqual(initialStatus.grantedServiceScopes,[]);
       const names=(await minimal.listTools()).tools.map(t=>t.name);
-      for(const name of ['search_mail','send_approved_mail','prepare_mail_draft','list_gitlab_projects','get_label_context','list_mybox_folders'])
-        assert.ok(!names.includes(name));
-      const requests:Record<string,string>={
-        mail_read:'mail:read', mail_draft:'mail:read mail:draft',mail_send:'mail:read mail:draft mail:send',
-        repository_read:'repository:read',
-      };
-      if(team)Object.assign(requests,{
-        storage_create:'documents:write storage:read storage:write',storage_read:'storage:read',project_read:'repository:read storage:read',
-        project_mail:'repository:read storage:read mail:read',
-        svn_proposal:'repository:read storage:read repository:write',
-      });
-      for(const [feature,extra] of Object.entries(requests)){
-        const challenge=await minimal.callTool({name:'request_'+feature+'_access',arguments:{}});
+      // Both web callbacks advertise tools before consent. Exercise read-only calls
+      // to verify dispatch stops at the permission prompt.
+      assert.ok(!names.some(name=>name.startsWith('request_')));
+      for(const [name,extra] of [
+        ['list_mail_accounts','mail:read'],
+        ['list_gitlab_projects','repository:read'],
+        ['list_personal_app_files','storage:read'],
+        ...(team ? [['list_google_svn_bindings','repository:read storage:read']] : []),
+      ]){
+        assert.ok(names.includes(name),name);
+        const challenge=await minimal.callTool({name,arguments:{}});
         assert.equal(challenge.isError,true);
         const auth=challenge._meta?.['mcp/www_authenticate'] as string[];
         assert.ok(auth[0].includes('error="insufficient_scope"'));
         assert.ok(auth[0].endsWith('scope="documents:read '+extra+'"'));
       }
+      const legacy=(await grant('documents:read mail:read mail:draft mail:send repository:read repository:write storage:read',true,'documents:read'))!;
+      assert.deepEqual((await readResult(legacy)).grantedServiceScopes,[]);
+      await legacy.close();
+      if(!team){
+        const storage=(await grant('documents:read storage:read storage:write',true))!;
+        const status=await readResult(storage);
+        assert.deepEqual(status.grantedServiceScopes,['storage:read','storage:write']);
+        assert.deepEqual((await readResult(storage,'list_personal_app_files')).folders,[]);
+        assert.equal((await storage.callTool({name:'list_mail_accounts',arguments:{}})).isError,true);
+        await storage.close();
+      }
       await grant('documents:read mail:read',false);
       assert.ok(!(await minimal.callTool({name:'connection_status',arguments:{}})).isError);
       assert.ok((await minimal.callTool({name:'list_mail_accounts',arguments:{}})).isError);
       const mail=(await grant('documents:read mail:read',true))!;
+      assert.deepEqual((await readResult(mail)).grantedServiceScopes,['mail:read']);
       assert.ok(!(await mail.callTool({name:'list_mail_accounts',arguments:{}})).isError);
-      assert.ok(!(await mail.listTools()).tools.some(t=>t.name==='send_approved_mail'));
+      assert.deepEqual((await mail.listTools()).tools.map(t=>t.name),names);
+      const denied=await mail.callTool({name:'list_personal_app_files',arguments:{}});
+      assert.equal(denied.isError,true);
+      assert.match(String(denied._meta?.['mcp/www_authenticate']),/scope="documents:read mail:read storage:read"/);
       assert.ok((await minimal.callTool({name:'list_mail_accounts',arguments:{}})).isError);
       await minimal.close();await mail.close();
       const tokens=await (await page.request.get(origin+'/api/mcp-tokens')).json();
-      assert.equal(tokens.length,2);
+      assert.equal(tokens.length,team?3:4);
       for(const t of tokens)assert.equal((await page.request.delete(origin+'/api/mcp-tokens/'+t.id,{headers})).status(),204);
       await page.close();
     }
@@ -132,7 +162,7 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
       await page.route(redirect_uri+'?*',route=>route.fulfill({body:'fixture'}));
       const params=new URLSearchParams({client_id,redirect_uri,state,response_type:'code',code_challenge_method:'S256',
         code_challenge:createHash('sha256').update(verifier).digest('base64url'),
-        scope:(edit?'documents:read documents:write documents:edit':'documents:read')+' mail:read mail:draft mail:send repository:read repository:write storage:read'});
+        scope:(edit?'documents:read documents:write documents:edit':'documents:read')+' mail:read mail:draft mail:send repository:read'+(edit?' repository:write':'')+' storage:read'+(team?'':' storage:write')});
       if (!team) {
         await page.route(origin+'/api/personal-mail',route=>route.fulfill({json:{connections:[
           {provider:'bizbee',address:'fixture@example.invalid',mcpEnabled:true,sendEnabled:edit,attachmentEnabled:false},
@@ -162,12 +192,27 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
       const narrowed=edit&&role!=='editor';
       assert.equal(await approve.isDisabled(),edit&&!narrowed);
       assert.equal(await card.locator('input:checked').count(),0);
-      assert.equal(await card.locator('input').count(),(edit&&!narrowed?2:0)+(team?2:0)+(edit&&!narrowed?1:0)+4);
+      const all=card.locator('.oauth-select-all input');
+      const required=card.locator('label:not(.oauth-select-all) input:not([value])');
+      assert.equal(await all.count(),1);
+      assert.equal(await required.count(),edit&&!narrowed?3:0);
+      const serviceKeys=['mail:read','mail:draft','mail:send','repository:read',
+        ...(edit&&team?['repository:write']:[]),'storage:read',...(!team?['storage:write']:[])];
+      assert.deepEqual(await card.locator('input[value]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('value'))),serviceKeys);
+      if(!team){
+        const storage=card.locator('label').filter({has:page.locator('input[value="storage:write"]')});
+        assert.match(await storage.innerText(),/Google Drive[\s\S]*MYBOX[\s\S]*8 MiB/);
+      }
+      await all.check();
+      assert.equal(await card.locator('input[value]:checked').count(),serviceKeys.length);
+      if(edit&&!narrowed)assert.equal(await required.nth(2).isChecked(),false);
+      await all.uncheck();
+      assert.equal(await card.locator('input:checked').count(),0);
       if(process.env.CIBO_CONSENT_PREVIEW) await page.screenshot({path:process.env.CIBO_CONSENT_PREVIEW+'/'+[role,edit,locale,appearance,width].join('-')+'.png',fullPage:true});
       if(edit&&!narrowed){
-        await card.locator('input').nth(0).check();
+        await required.nth(0).check();
         assert.ok(await approve.isDisabled());
-        await card.locator('input').nth(1).check();
+        await required.nth(1).check();
         assert.ok(await approve.isEnabled());
       }
       if(narrowed&&team) assert.ok(await card.locator('.oauth-reduced').innerText());
@@ -178,9 +223,10 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
         await card.locator('input[value="'+key+'"]').check();
       if(team&&!limited){
         const requestCommit=card.locator('input[value="repository:write"]');
-        assert.ok(await requestCommit.isDisabled());
+        if(edit) assert.ok(await requestCommit.isDisabled());
+        else assert.equal(await requestCommit.count(),0);
         await card.locator('input[value="storage:read"]').check();
-        await requestCommit.check();
+        if(edit) await requestCommit.check();
       }
       await approve.click();
       await page.waitForURL(url=>url.searchParams.get('state')===state&&url.origin==='https://chatgpt.com');
@@ -190,7 +236,7 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
           client_id,redirect_uri,code:query.get('code')!,code_verifier:verifier,grant_type:'authorization_code'}});
         assert.equal(response.status(),200);
         const token=await response.json();
-        assert.equal(token.scope,limited?'documents:read mail:read':edit&&!narrowed ? params.get('scope') : 'documents:read mail:read mail:draft mail:send repository:read'+(team?' repository:write storage:read':''));
+        assert.equal(token.scope,limited?'documents:read mail:read':edit&&!narrowed ? params.get('scope') : 'documents:read mail:read mail:draft mail:send repository:read'+(team?(edit?' repository:write storage:read':' storage:read'):''));
         const client=new Client({name:'consent-test',version:'1'});
         await client.connect(new StreamableHTTPClientTransport(new URL(origin+'/api/mcp'),{
           requestInit:{headers:{Authorization:'Bearer '+token.access_token}}}));
@@ -198,20 +244,22 @@ test('new non-owner accounts approve the same ChatGPT client without prior grant
         for(const name of ['list_mail_accounts','search_mail','read_mail'])
           assert.ok(names.includes(name),name);
         for(const name of ['list_gitlab_projects','prepare_mail_draft','send_approved_mail'])
-          assert.equal(names.includes(name),!limited,name);
-        assert.equal(names.includes('prepare_google_svn_commit'),team&&!limited);
-        assert.equal(names.includes('search_label_evidence'),team&&!limited);
+          assert.ok(names.includes(name),name);
+        for(const name of ['prepare_google_svn_commit','search_label_evidence','get_label_context','list_google_svn_bindings'])
+          assert.equal(names.includes(name),team,name);
+        const status=await readResult(client);
+        assert.deepEqual(status.grantedServiceScopes,
+          token.scope.split(' ').filter((item:string)=>!item.startsWith('documents:')));
         if(limited){
-          assert.ok(!names.includes('search_label_evidence'));
-          assert.ok(!names.includes('get_label_context'));
-          assert.ok(!names.includes('list_google_svn_bindings'));
+          const blocked=await client.callTool({name:'list_gitlab_projects',arguments:{}});
+          assert.equal(blocked.isError,true);
+          assert.match(String(blocked._meta?.['mcp/www_authenticate']),/insufficient_scope/);
         }
         assert.equal(names.includes('search_files'),team);
-        if (role!=='editor') assert.ok(!names.includes('create_folder'));
+        assert.equal(names.includes('create_folder'),role==='editor'&&edit);
         {
-          const mail = await client.callTool({name:'list_mail_accounts',arguments:{}});
-          assert.ok(!mail.isError);
-          assert.deepEqual(mail.structuredContent?.connections,[]);
+          const mail=await readResult(client,'list_mail_accounts');
+          assert.deepEqual(mail.connections,[]);
         }
         const grants = await (await page.request.get(origin+'/api/mcp-tokens')).json();
         assert.equal(grants.length,1);

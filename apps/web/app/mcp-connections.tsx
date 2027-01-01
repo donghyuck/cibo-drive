@@ -57,7 +57,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
   return (
     <section className="admin mcp-connections">
       <h1>{label('ChatGPT와 Claude 연결하기','Connect ChatGPT or Claude')}</h1>
-      <p>{spaceId?label('먼저 자료가 있는 곳을 고르세요. 그다음 질문할 앱을 연결하면 돼요.','Choose where your files are, then connect the app you want to use.'):label('팀 공간이 없어도 내가 허용한 회사 메일과 GitLab을 사용할 수 있어요.','Access your enabled Bizbee mail and GitLab connections without a team workspace.')}</p>
+      <p>{spaceId?label('먼저 자료가 있는 곳을 고르세요. 그다음 질문할 앱을 연결하면 돼요.','Choose where your files are, then connect the app you want to use.'):label('팀에 참여하지 않아도 허용한 개인 저장소와 메일, GitLab을 사용할 수 있어요.','Use your allowed personal storage, mail and GitLab without a team.')}</p>
       {spaceId && <ConnectionPath/>}
       <h2>{label('어디에 있는 자료를 찾고 싶나요?','Where are your files?')}</h2>
       <AssistantGuide team={!!spaceId} openPlugins={openPlugins}/>
@@ -65,18 +65,19 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
         <h2 id="chatgpt-first-connection"><LocalizedUiText id="ui.install-and-connect-the-chatgpt-plugin"/></h2>
         <p><LocalizedUiText id="public.connectSteps"/></p>
         <div className="connection-actions">
-        <a className="chatgpt-connect connection-secondary" href={`/downloads/cibo-drive-${chatgptPlugin.packageVersion}.zip`} download><Download size={16}/><LocalizedUiText id="ui.download-plugin-zip"/> {chatgptPlugin.packageVersion}</a>
         <a className="chatgpt-connect primary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">
           <Plug2 size={16} aria-hidden="true" /> <LocalizedUiText id="ui.connect-in-chatgpt"/></a>
         </div>
         <p>{label('이미 연결했다면 ChatGPT에서 해당 계정을 선택하세요. 같은 계정은 ‘다시 연결’을, 다른 계정을 함께 쓰려면 ‘다른 계정 연결’을 선택하세요. 별칭은 연결을 구분하는 이름입니다.', 'If already connected, select the account in ChatGPT. Use Reconnect for the same account or Connect another account to add a second one. A nickname just identifies the connection.')}</p>
         <ChatGPTWebGuide/>
+        <details><summary>{label('데스크톱에서 ZIP으로 시험하기','Test a ZIP on desktop')}</summary>
+        <a className="chatgpt-connect connection-secondary" href={`/downloads/cibo-drive-${chatgptPlugin.packageVersion}.zip`} download><Download size={16}/><LocalizedUiText id="ui.download-plugin-zip"/> {chatgptPlugin.packageVersion}</a>
         <ol className="assistant-steps">
           <li>{label('다운로드한 ZIP은 압축을 풀지 마세요.','Download the plugin ZIP and leave it zipped.')}</li>
           <li>{label('ChatGPT에서 다음 메뉴를 차례로 눌러 받은 파일을 고르세요.','In ChatGPT, follow this path and choose the file you downloaded.')} <strong><LocalizedUiText id="ui.plugins-add-upload-plugin-archive"/></strong></li>
-          <li>{label('웹과 데스크톱에서 같은 계정의 Cibo Drive를 선택하세요. 회사 메일은 내 연결에서 열람을 켜고, 기존 개인 연결에서 도구가 보이지 않으면 다시 연결하세요.', 'Use Cibo Drive with the same account on web and desktop. Enable company mail reading in My connections. Reconnect an older personal connection if its mail tools are missing.')}</li>
+          <li>{label('데스크톱 전용으로 표시되면 데스크톱 앱에서 여세요. 웹에서 재인증해도 실행 환경은 바뀌지 않습니다. 회사 메일은 내 연결에서 열람을 켜세요.', 'If marked Desktop only, open the desktop app. Signing in again on the web will not change platform availability. Enable company mail reading in My connections.')}</li>
           <li>{label('새 채팅에서 Cibo Drive를 선택하고 위의 예시처럼 질문하세요.','Select Cibo Drive in a new chat and try the example above.')}</li>
-        </ol>
+        </ol></details>
       </section>
       <Accordion className="mcp-help" title={label('Claude에서 연결하려면?','How do I connect Claude?')}>
         <p>{label('Claude의 커넥터 설정에서 새 연결을 추가하세요. 이름은 Cibo Drive로 적고, 서버 주소에는 아래 주소를 복사해 넣으세요. 로그인한 뒤 읽기를 허용하세요.','Add a connector named Cibo Drive in Claude. Paste the address below and sign in with the same account to allow reading.')}</p>
@@ -92,7 +93,7 @@ export function McpConnections({ canIssue, spaceId, openPlugins }: { openPlugins
         <summary><LocalizedUiText id="ui.other-ai-apps-or-direct-mcp"/></summary>
         <p><LocalizedUiText id="ui.use-these-values-for-chatgpt-add"/></p>
         {spaceId && <p>{label('Cibo Drive 하나로 팀 문서의 파일명과 본문을 검색하고 원문을 읽을 수 있어요. 검색만 필요하면 읽기 권한만 승인하세요.', 'Use Cibo Drive to search team files by name or content and read the source text. For search only, grant read access only.')}</p>}
-        <p>{label('필요한 항목만 기본 범위 뒤에 공백으로 구분해 추가한 뒤 승인하세요. GitLab 조회는 repository:read, 개인 저장소는 storage:read, 메일 조회는 mail:read입니다. 초안은 mail:draft를, 채팅 승인 발송은 mail:send를 순서대로 추가하세요.','Append only the scopes you need, separated by spaces, then approve them. For GitLab add repository:read, for personal storage add storage:read, and for mail add mail:read. Add mail:draft for drafts, then mail:send for chat-approved sending.')}</p>
+        <p>{label('ChatGPT 웹은 위의 MCP 등록 안내에 따라 문서 읽기로 시작하세요. 다른 앱이 직접 입력을 요구할 때만 필요한 권한을 추가하세요. 메일 읽기는 mail:read, 개인 저장소 읽기는 storage:read, GitLab 읽기는 repository:read입니다.', 'Start with document reading for ChatGPT web. For other apps that require manual scopes, use mail:read for mail, storage:read for personal storage or repository:read for GitLab.')}</p>
         <label className="connection-client"><LocalizedUiText id="ui.app-to-connect"/><Dropdown value={client} onChange={event=>setClient(event.target.value)}>
             <option value="cibo-chatgpt"><LocalizedUiText id="ui.chatgpt-direct-mcp-setup"/></option>
             <option value="cibo-claude">Claude</option>

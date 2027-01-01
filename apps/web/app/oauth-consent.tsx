@@ -9,7 +9,7 @@ const clients: Record<string,string> = {
   'cibo-claude':'Claude', 'cibo-gemini':'Gemini CLI', 'cibo-codex':'Codex',
 };
 type Choice = 'approveWrite' | 'approveEdit' | 'approveTrash' | 'approveOriginals';
-type Decision = Record<Choice, boolean> & {serviceScopes:string[];approve:boolean; approvePersonalMail:boolean; readOnlyTeam:boolean};
+type Decision = Record<Choice, boolean> & {serviceScopes:string[];approve:boolean; approvePersonalMail:boolean; approveNaverMail:boolean; readOnlyTeam:boolean; webCatalog:boolean};
 type Props = {
   request: Record<string,string>;
   email: string;
@@ -45,7 +45,7 @@ function usePersonalAccess(team:boolean, legacy:boolean, companyMail:boolean, ac
     ]).then(([catalog,sending,git])=>{
       if(controller.signal.aborted)return;
       setAccess({
-        mail:catalog.connections.filter((c:Mail)=>c.mcpEnabled&&(team||c.provider==='bizbee')),
+        mail:catalog.connections.filter((c:Mail)=>c.mcpEnabled),
         gitlab:git.projects.some((p:{reviewEnabled:boolean})=>p.reviewEnabled),sending,
       });
     }).catch(()=>{if(!controller.signal.aborted)setFailed(true)});
@@ -62,17 +62,18 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
   const app=Object.hasOwn(clients,request.client_id) ? clients[request.client_id] : t('ui.mcp-app');
   const legacy=request.client_id==='cibo-knowledge';
   const scope=new Set(request.scope?.split(' '));
+  const customWeb=request.client_id==='cibo-chatgpt' && request.redirect_uri==='https://chatgpt.com/connector_platform_oauth_redirect';
   const [services,setServices]=useState<string[]>([]);
   const companyMail=['cibo-chatgpt','cibo-codex'].includes(request.client_id);
   const serviceOptions=[
-    ['mail:read',label('메일 및 허용된 첨부 읽기','Read mail and permitted attachments'),''],
+    ['mail:read',!team?label('허용한 비즈비·네이버 메일 읽기','Read enabled Bizbee and NAVER mail'):label('메일 및 허용된 첨부 읽기','Read mail and permitted attachments'),''],
     ['mail:draft',label('메일 초안 작성 및 웹 승인 요청','Prepare drafts for web approval'),'mail:read'],
     ['mail:send',label('채팅 승인 후 메일 발송','Send mail after chat approval'),'mail:draft'],
     ['repository:read',team?label('GitLab 및 SVN 조회 (SVN은 저장소 읽기도 필요)','Read GitLab and SVN (SVN also needs storage access)'):label('개인 GitLab 조회','Read personal GitLab projects'),''],
     ['repository:write',label('SVN 커밋 승인 요청 (저장소 읽기 필요)','Request SVN commit approval (requires storage access)'),'repository:read'],
     ['storage:read',label('허용된 개인 저장소 자료 조회','Read authorized personal storage'),''],
-    ['storage:write',label('허용된 MYBOX 폴더에 파일 생성','Create files in permitted MYBOX folders'),'storage:read'],
-  ].filter(([key])=>scope.has(key) && (team || key==='repository:read' || (companyMail && key.startsWith('mail:'))));
+    ['storage:write',!team?label('Google Drive·MYBOX에 새 파일 저장','Save new files to Google Drive and MYBOX'):label('허용된 MYBOX 폴더에 파일 생성','Create files in permitted MYBOX folders'),'storage:read'],
+  ].filter(([key])=>scope.has(key) && (team || (request.client_id==='cibo-chatgpt' && (key==='storage:read'||key==='storage:write')) || key==='repository:read' || (companyMail && key.startsWith('mail:'))));
   function toggleService(key:string,on:boolean){
     const next=new Set(services);
     if(on)next.add(key);else next.delete(key);
@@ -97,8 +98,19 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
     : viewer && requested.length ? label('조회자는 쓰기 권한을 승인할 수 없습니다. 읽기 전용으로 다시 연결하세요.','Viewers cannot approve write access. Reconnect with read-only access.') : '';
   const optional=!!team&&!legacy&&(app!=='ChatGPT'||write);
   const hint=reason || (remaining ? label('필수 권한 '+remaining+'개를 선택하면 승인할 수 있습니다.', 'Select '+remaining+' remaining required permission'+(remaining===1?'':'s')+' to continue.') : '');
+  // Only requested permissions count. Original downloads require separate consent.
+  const total = requested.length + serviceOptions.length;
+  const selected = requested.length - remaining + services.length;
+  function toggleAll(on:boolean) {
+    setChoices(previous=>{
+      const next={...previous};
+      for(const item of requested)next[item.key]=on;
+      return next;
+    });
+    setServices(on ? serviceOptions.map(([key])=>key) : []);
+  }
   const respond=(approve:boolean)=>decide({
-    approve,serviceScopes:approve?services:[],approvePersonalMail:approve && companyMail && services.includes('mail:read'),readOnlyTeam,approveOriginals:approve && optional && choices.approveOriginals,
+    approve,approveNaverMail:approve&&!team&&companyMail&&services.includes('mail:read'),webCatalog:customWeb,serviceScopes:approve?services:[],approvePersonalMail:approve && companyMail && services.includes('mail:read'),readOnlyTeam,approveOriginals:approve && optional && choices.approveOriginals,
     approveWrite:approve && write && choices.approveWrite,
     approveEdit:approve && scope.has('documents:edit') && choices.approveEdit,
     approveTrash:approve && scope.has('documents:trash') && choices.approveTrash,
@@ -111,7 +123,7 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
     <p className="oauth-account">{email}<br/><strong>{team || label('개인 계정','Personal account')}</strong></p>
     {app==='ChatGPT' && <p className="oauth-alias">{label('ChatGPT에서 입력한 별칭은 연결을 구분하는 이름입니다. 위 로그인 계정의 권한으로 연결됩니다.', 'A ChatGPT nickname labels this connection. Access comes from the account shown above.')}</p>}
     {readOnlyTeam && team && <p className="oauth-reduced">{label('조회자 계정으로 연결합니다. 팀 파일 생성·수정·삭제는 허용되지 않습니다.','Connecting as a viewer. Team files cannot be created, edited or deleted.')}</p>}
-    {minimal&&<p className="oauth-reduced">{team?label('지금은 팀 문서 검색과 본문 읽기만 허용합니다.','Start with team document search and reading only.'):label('지금은 개인 계정의 연결 상태만 확인할 수 있습니다.','Start by checking your personal connection status only.')} {label('메일, 개인 저장소, 버전 관리는 사용할 때 따로 요청합니다.','Mail, storage and repository access are requested when needed.')}</p>}
+    {minimal&&<p className="oauth-reduced">{team?label('지금은 팀 문서 검색과 본문 읽기만 허용합니다.','Start with team document search and reading only.'):label('서비스 연결과 권한 설정을 시작할 수 있습니다.','Start connecting personal services and managing permissions.')} {label('메일, 개인 저장소, 버전 관리는 사용할 때 따로 요청합니다.','Mail, storage and repository access are requested when needed.')}</p>}
     <div className="oauth-permissions">
       {team && <div><BookOpen size={19} aria-hidden/><span><strong>{label('팀 문서 검색과 본문 읽기','Search and read team documents')}</strong>
         <small>{legacy?t('ui.cibo-knowledge-only-uses-filename-search'):label('이 팀에서 볼 수 있는 문서와 에이전트 사용을 허용한 자료만 이용합니다.','Only documents you can view and sources enabled for agent access are available.')}</small></span>
@@ -131,8 +143,20 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
           {mail.attachmentEnabled && <small>{label('첨부파일 읽기 허용','Attachment reading enabled')}</small>}
         </span><span className="oauth-state">{send?label('승인 후 발송','Approval required'):label('읽기','Read')}</span></div>
       })}
-      {!minimal&&access&&!team&&!access.gitlab&&!access.mail.length&&<p>{label('현재 사용을 허용한 개인 서비스가 없습니다. 연결 후 플러그인 → 내 연결에서 허용할 수 있습니다.','No personal services enabled yet. Enable them in Plugins → My connections.')}</p>}
+      {!minimal&&access&&!team&&!scope.has('storage:read')&&!access.gitlab&&!access.mail.length&&<p>{label('현재 사용을 허용한 개인 서비스가 없습니다. 연결 후 플러그인 → 내 연결에서 허용할 수 있습니다.','No personal services enabled yet. Enable them in Plugins → My connections.')}</p>}
       {!minimal&&access&&<p className="oauth-scope-note">{label('내 연결에서 허용한 서비스만 사용합니다. 나중에 허용하거나 해제한 내용도 반영됩니다.','Only enabled connections are used. Changes in My connections apply after approval too.')}</p>}
+      {app==='ChatGPT' && total>1 && <label className="oauth-select-all">
+        <ShieldCheck size={19} aria-hidden/>
+        <span><strong>{label('요청 권한 모두 선택','Select all requested permissions')}</strong>
+          <small>{label('아래 권한을 확인한 뒤 연결 승인을 누르세요.','Review the permissions below before approving the connection.')}{optional && label(' 원본 다운로드는 따로 선택하세요.',' Choose original downloads separately.')}</small>
+        </span>
+        <span className="oauth-state">{selected} / {total}
+          <input type="checkbox" aria-label={label('요청 권한 모두 선택','Select all requested permissions')}
+            ref={el=>{if(el)el.indeterminate=selected>0 && selected<total}}
+            checked={selected===total} disabled={busy || loading || failed || !!reason}
+            onChange={e=>toggleAll(e.target.checked)}/>
+        </span>
+      </label>}
       {options.map(({key,title,help,icon:Icon})=><label key={key}>
         <Icon size={19} aria-hidden/><span><strong>{title}</strong><small>{help}</small></span>
         <span className="oauth-state">{key==='approveOriginals'?label('선택','Optional'):label('필수','Required')}
@@ -141,7 +165,12 @@ export function OAuthConsent({request,email,team,active,viewer,busy,error,decide
       </label>)}
       {serviceOptions.length>0 && <p className="oauth-step-note">{label('요청한 작업에 필요한 항목만 선택하세요. 승인해도 메일 발송이나 파일 변경이 바로 실행되지 않습니다.','Select only what this task needs. Granting access will not send mail or change files.')}</p>}
       {serviceOptions.map(([key,title,parent])=><label key={key}>
-        <ShieldCheck size={19} aria-hidden/><span><strong>{title}</strong><small>{key}</small></span>
+        <ShieldCheck size={19} aria-hidden/><span><strong>{title}</strong>
+          {!team && key==='storage:write' && <small>{label(
+            'Google Drive 전용 폴더에는 TXT와 첨부파일을, 허용된 MYBOX 폴더에는 첨부파일을 저장합니다. 첨부파일은 개당 최대 8 MiB이며 기존 파일을 덮어쓰지 않습니다.',
+            'Save TXT files and attachments in the dedicated Google Drive folder, or attachments in permitted MYBOX folders. Each attachment can be up to 8 MiB. Existing files are never overwritten.',
+          )}</small>}
+          <small>{key}</small></span>
         <span className="oauth-state">{label('선택','Optional')}
           <input type="checkbox" value={key} checked={services.includes(key)}
             disabled={busy||!!reason||!!parent&&!services.includes(parent)||key==='repository:write'&&!services.includes('storage:read')}

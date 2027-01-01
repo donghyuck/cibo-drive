@@ -1,5 +1,6 @@
 'use client';
 import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../drive-language';
+import {ListTree} from 'lucide-react';
 import type { ReactNode } from 'react';
 
 export function PolicyDocument({ title, introduction, sections, showDate=true }: {

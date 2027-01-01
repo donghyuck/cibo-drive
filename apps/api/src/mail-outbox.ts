@@ -276,8 +276,9 @@ function makeOutbox(settings: Settings) {
        WHERE p.id=$1 AND p.account_id=$2 AND a.acnt_stts_cd='active'
          AND p.mcp_enabled AND p.send_enabled
          AND (
-           (NOT $4 AND p.provider='bizbee' AND ($5::text IS NULL OR EXISTS (
+           (NOT $4 AND (($5::text IS NULL AND p.provider='bizbee') OR EXISTS (
               SELECT 1 FROM mcp_acs_tkn t WHERE t.tkn_sha256=$5 AND t.acnt_idntfr=a.acnt_idntfr
+                AND (p.provider='bizbee' OR (p.provider='naver' AND t.personal_naver_yn AND t.doc_space_idntfr IS NULL))
                 AND t.personal_mail_yn AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))
            OR (EXISTS (SELECT 1 FROM doc_space_acs_authrt m WHERE m.acnt_idntfr=a.acnt_idntfr
                        AND m.doc_space_idntfr=$3)

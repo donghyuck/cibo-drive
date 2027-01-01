@@ -1,5 +1,5 @@
 import express from 'express';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Settings } from './drive.js';
 import { HttpError, transaction, nameOf } from './drive-db.js';
@@ -14,7 +14,7 @@ type Root = { id: string; name: string };
 type Grant = {
   readOriginal?: boolean;
   root: string;
-  space: number;
+  space: number | null;
   create: boolean;
 };
 type Row = PersonalAuth & {
@@ -248,7 +248,7 @@ export function mybox(settings: Settings) {
       })
       .strict()
       .safeParse(req.body);
-    if (!input.success || !u.space_id) throw bad();
+    if (!input.success || u.space_id === undefined) throw bad();
     const v = input.data,
       key = s.root(v.root);
     if (v.revision !== s.row.mybox_revision) throw stale();
@@ -312,6 +312,7 @@ export function mybox(settings: Settings) {
     await s.check();
     res.json({
       ...data,
+      entries:root?data.entries.map(file=>editable(s.row,root,file)):data.entries,
       current,
       parentId: folder === root ? null : current.parentId,
       svnBlocked: true,
@@ -327,7 +328,7 @@ export function mybox(settings: Settings) {
       cursor(req.query.cursor),
     );
     await s.check();
-    res.json({ results: data.entries, failures: [], cursor: data.cursor });
+    res.json({ results: data.entries.map(file=>editable(s.row,s.root(req.query.root),file)), failures: [], cursor: data.cursor });
   });
   const fingerprint = (file: {
     name: string;
@@ -335,6 +336,56 @@ export function mybox(settings: Settings) {
     modifiedAt: string | null;
     parentId: string;
   }) => JSON.stringify([file.name, file.size, file.modifiedAt, file.parentId]);
+  type BoxItem=Awaited<ReturnType<ReturnType<typeof myboxClient>['get']>>;
+  function version(row:Row,root:string,file:BoxItem){
+    return '"'+createHash('sha256').update(JSON.stringify([row.id,row.mybox_revision,root,file.id,file.folder,fingerprint(file)])).digest('hex')+'"';
+  }
+  function editable(row:Row,root:string,file:BoxItem){
+    if(roots(row).some(r=>r.id===file.id))return file;
+    return {...file,trashVersion:version(row,root,file)};
+  }
+  async function change(req:express.Request,res:express.Response,mode:'file'|'folder'|'rename'|'replace'){
+    const s=await session(actor(res),String(req.params.id));
+    const root=s.root(req.query.root),item=resource(req.query.item);
+    if(roots(s.row).some(r=>r.id===item))throw bad();
+    const match=req.get('If-Match');
+    async function current(){
+      const file=(await s.fresh().trail(root,item)).at(-1)!;
+      if(!match||match!==version(s.row,root,file))throw stale();
+      if(mode!=='rename'&&file.folder!==(mode==='folder'))throw bad();
+      await s.check();
+      return file;
+    }
+    const file=await current();
+    if(mode==='replace'){
+      if(!Buffer.isBuffer(req.body)||!req.body.length||req.query.name!==file.name)throw bad();
+      await s.remote.create(file.parentId,file.name,req.body,async()=>{await current();},true);
+    }else if(mode==='rename'){
+      const name=nameOf(req.body?.name);
+      if(file.name!==name)await s.remote.rename(item,name);
+    }else{
+      if(file.folder){
+        // A parent of another authorized root must never go to trash.
+        for(const other of roots(s.row)){
+          if(other.id===root)continue;
+          let parent=other.id;
+          for(let i=0;parent;i++){
+            if(parent===item||i>=64)throw bad();
+            const next=(await s.remote.get(parent)).parentId;
+            if(next===parent||next===root||next==='0')break;
+            parent=next;
+          }
+        }
+        await current();
+      }
+      await s.remote.trash(item);
+    }
+    res.json({id:item});
+  }
+  router.delete('/:id/file',(req,res)=>change(req,res,'file'));
+  router.delete('/:id/folder',(req,res)=>change(req,res,'folder'));
+  router.post('/:id/file-change',(req,res)=>change(req,res,'rename'));
+  router.post('/:id/replace',express.raw({type:'application/octet-stream',limit:'16mb'}),(req,res)=>change(req,res,'replace'));
   async function pin(
     u: Actor,
     v: { drive: string; root: string } & (
@@ -514,14 +565,30 @@ export function mybox(settings: Settings) {
     }
     return results;
   }
-  async function browse(u: Actor, v: z.infer<typeof browseBox>) {
+  async function browse(u: Actor, v: z.infer<typeof browseBox>, web=false) {
     const s = await session(u, v.drive),
-      root = s.root(v.root, 'list'),
+      root = s.root(v.root, web?'web':'list'),
       folder = v.folder ? resource(v.folder) : root;
     if (!(await s.remote.trail(root, folder)).at(-1)!.folder) throw missing();
     const data = v.query
       ? await s.remote.search(folder, v.query, v.cursor)
       : await s.remote.children(folder, v.cursor);
+    // Include partial Hangul syllables (e.g. 수정보 → 수정본) only as suggestions.
+    if (v.query && !v.cursor && !data.cursor && !data.entries.length) {
+      const normalize = (name: string) =>
+        name.normalize('NFD').toLowerCase().replace(/[\s*._-]/g, '');
+      const terms = v.query.split(/[\s*._-]+/).map(normalize).filter(Boolean);
+      if (terms.some(t => t.length >= 3)) {
+        const page = await s.remote.children(folder);
+        const entries = page.entries.filter(e => !e.folder &&
+          terms.every(t => normalize(e.name).includes(t))).slice(0,20);
+        if (entries.length) {
+          await attachLabelIds(db, u.space_id, entries, v.drive);
+          await s.check();
+          return {entries, cursor:null, match:'suggestions_current_folder_first_page'};
+        }
+      }
+    }
     await attachLabelIds(db, u.space_id, data.entries, v.drive);
     await s.check();
     return data;

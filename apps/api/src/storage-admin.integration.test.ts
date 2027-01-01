@@ -285,16 +285,17 @@ test(
       .waitFor();
     assert.equal(await initialStorage.count(), 1);
     assert.match(await initialStorage.innerText(), /활성 루트/);
+    await initialStorage.locator('.storage-row-identity small').filter({hasText:env.S3_BUCKET}).waitFor();
     const management = initialStorage.getByRole('button', {
       name: '연결 관리',
     });
     assert.equal(
-      await initialStorage.getByText(env.S3_BUCKET).isVisible(),
+      await initialStorage.getByText(env.S3_BUCKET, {exact:true}).isVisible(),
       false,
     );
     await management.click();
     assert.equal(
-      await initialStorage.getByText(env.S3_BUCKET).isVisible(),
+      await initialStorage.getByText(env.S3_BUCKET, {exact:true}).isVisible(),
       true,
     );
     await initialStorage.getByText('환경 설정', { exact: true }).waitFor();

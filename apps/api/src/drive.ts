@@ -1,4 +1,4 @@
-import { applyMemberAutoApproval, memberAutoApprovalRoutes } from './member-auto-approval.js';
+import { inviteRoutes } from './member-auto-approval.js';
 import { rootScopedPool, withRootAccess, requireEntryRootPermission } from './root-access.js';
 import {transfers} from './mybox-transfer.js';
 import {outbox,smtpEndpoint,type Transport} from './mail-outbox.js';
@@ -109,6 +109,46 @@ function digest(req: Request) {
 function hash(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }
+const closedIssuer='urn:cibo:closed';
+
+async function disconnectAccount(c:pg.PoolClient,id:string){
+  for(const sql of [
+    'DELETE FROM lgn_ssn WHERE acnt_idntfr=$1',
+    'DELETE FROM mcp_acs_tkn WHERE acnt_idntfr=$1',
+    'DELETE FROM personal_drive_oauth WHERE account_id=$1',
+    'DELETE FROM team_invite WHERE issuer=$1 OR recipient=$1',
+    'UPDATE ai_folder_policy SET chatgpt_reader=NULL WHERE chatgpt_reader=$1',
+    'DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1',
+  ]) await c.query(sql,[id]);
+}
+
+async function purgeAccount(c:pg.PoolClient,id:string){
+  await disconnectAccount(c,id);
+  for(const table of ['personal_drive_connection','personal_mail_connection','personal_svn_connection','gitlab_connection']){
+    await c.query('DELETE FROM '+table+' WHERE account_id=$1',[id]);
+  }
+  // Keep a pseudonymous reference only when team history requires it.
+  await c.query('SAVEPOINT remove_account');
+  try{
+    await c.query('DELETE FROM user_acnt WHERE acnt_idntfr=$1',[id]);
+  }catch(error){
+    if((error as {code?:string}).code!=='23503')throw error;
+    await c.query('ROLLBACK TO SAVEPOINT remove_account');
+    await c.query(`UPDATE user_acnt SET oidc_issuer=$2,oidc_subject=gen_random_uuid()::text,
+      user_eml_addr='deleted-'||gen_random_uuid()::text||'@example.invalid',prfl_img_url=NULL,
+      acnt_stts_cd='suspended',role_cd='viewer',onboarding_seen_at=NULL,withdraw_until=NULL WHERE acnt_idntfr=$1`,[id,closedIssuer]);
+  }
+  await c.query('RELEASE SAVEPOINT remove_account');
+}
+
+async function expireAccounts(db:pg.Pool){
+  await transaction(db,async c=>{
+    const due=await c.query(`SELECT acnt_idntfr FROM user_acnt WHERE withdraw_until<=now()
+      AND acnt_stts_cd='suspended' AND role_cd<>'admin' ORDER BY withdraw_until LIMIT 20 FOR UPDATE SKIP LOCKED`);
+    for(const row of due.rows)await purgeAccount(c,row.acnt_idntfr);
+  });
+}
+
 export function driveRouter(runtime: Settings) {
   // Scope database queries to this router while keeping live model changes shared.
   const settings: Settings = {
@@ -118,6 +158,9 @@ export function driveRouter(runtime: Settings) {
   };
   const { db, origin, masterSubject, clientId } = settings;
   const router = express.Router();
+  const sweep=setInterval(()=>void expireAccounts(runtime.db).catch(()=>console.error('Account expiry cleanup failed')),15*60_000);
+  sweep.unref();
+
   const accessListeners = new Map<string, Set<express.Response>>();
   const personal = personalDriveRoutes(settings, digest);
   router.use('/oauth', oauthProtocolRoutes(settings));
@@ -165,12 +208,25 @@ export function driveRouter(runtime: Settings) {
     const master = Boolean(masterSubject) && identity.subject === masterSubject;
     const picture = googleProfilePicture(identity.picture);
     const token = randomBytes(32).toString('hex');
-    await transaction(db, async (client) => {
+    const recovery=await transaction(db, async (client) => {
+      const {rows:[prior]}=await client.query(`SELECT acnt_idntfr AS id,withdraw_until,withdraw_until<=clock_timestamp() AS expired
+        FROM user_acnt WHERE oidc_issuer='https://accounts.google.com' AND oidc_subject=$1 FOR UPDATE`,[identity.subject]);
+      if(prior?.withdraw_until){
+        if(prior.expired){
+          if(req.body.restoreId) throw new HttpError(409,'복구 기간이 지났습니다. 다시 로그인하세요.');
+          await purgeAccount(client,prior.id);
+        }else{
+          if(req.body.restoreId!==prior.id)return {restoreId:prior.id,until:prior.withdraw_until};
+          const restored=await client.query(`UPDATE user_acnt SET withdraw_until=NULL,acnt_stts_cd='active',role_cd='viewer'
+            WHERE acnt_idntfr=$1 AND withdraw_until>clock_timestamp() AND acnt_stts_cd='suspended'`,[prior.id]);
+          if(!restored.rowCount)throw new HttpError(409,'복구 기간을 확인하세요.');
+        }
+      }else if(req.body.restoreId)throw new HttpError(409,'계정 상태가 변경되었습니다. 다시 로그인하세요.');
       const created = await client.query(
         `INSERT INTO user_acnt(oidc_issuer,oidc_subject,user_eml_addr,acnt_stts_cd,role_cd,prfl_img_url,onboarding_seen_at)
-         VALUES ('https://accounts.google.com',$1,$2,$3,$4,$5,CASE WHEN $3='active' THEN now() ELSE NULL END)
+         VALUES ('https://accounts.google.com',$1,$2,$3,$4,$5,CASE WHEN $4::text='admin' THEN now() ELSE NULL END)
          ON CONFLICT(oidc_issuer,oidc_subject) DO NOTHING RETURNING acnt_idntfr AS id`,
-        [identity.subject,identity.email,master?'active':'pending',master?'admin':'viewer',picture],
+        [identity.subject,identity.email,'active',master?'admin':'viewer',picture],
       );
       const account=created.rowCount ? created : await client.query(
         `UPDATE user_acnt SET user_eml_addr=$2,prfl_img_url=$3,
@@ -179,7 +235,7 @@ export function driveRouter(runtime: Settings) {
          WHERE oidc_issuer='https://accounts.google.com' AND oidc_subject=$1 RETURNING acnt_idntfr AS id`,
         [identity.subject,identity.email,picture,master],
       );
-      if(created.rowCount&&!master) await applyMemberAutoApproval(client,account.rows[0].id);
+
       await client.query(
         `INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,prfl_img_url,active_space_idntfr)
          VALUES ($1,$2,now()+interval '8 hours',$3,
@@ -187,6 +243,7 @@ export function driveRouter(runtime: Settings) {
         [hash(token), account.rows[0].id, picture],
       );
     });
+    if(recovery)return res.json(recovery);
     res
       .cookie(cookieName, token, { ...cookie, maxAge: 8 * 3600_000 })
       .sendStatus(204);
@@ -222,8 +279,10 @@ export function driveRouter(runtime: Settings) {
       throw new HttpError(403, '현재 팀이 변경됐거나 접근 권한이 없습니다. 화면을 새로고침하세요.');
     res.locals.user = rows[0];
     if (req.path.startsWith('/admin/') && !req.path.startsWith('/admin/catalog/')) return next();
+    if(req.path==='/me/withdraw')return next();
     return withRootAccess(rows[0], next);
   });
+  router.use('/team-invites',inviteRoutes(db,false));
   router.use('/oauth', oauthConsentRoutes(settings));
   router.use('/personal-drives', personal.router);
   router.use('/mail-drafts',outbox(settings).router);
@@ -289,6 +348,35 @@ export function driveRouter(runtime: Settings) {
       throw new HttpError(403, '관리 권한이 필요합니다.');
     next();
   });
+  async function closeAccount(req:express.Request,res:express.Response,permanent:boolean){
+    const actor=res.locals.user;
+    const id=permanent?req.params.id:actor.id;
+    if(!z.string().uuid().safeParse(id).success||req.body?.id!==id||req.body?.action!==(permanent?'delete':'withdraw')||
+        (permanent&&actor.id===id)||(!permanent&&actor.status!=='active'))
+      throw new HttpError(403,'대상 계정을 다시 확인하세요.');
+    const result=await transaction(runtime.db,async c=>{
+      const rows=await c.query(`SELECT acnt_idntfr AS id,oidc_subject,oidc_issuer,user_eml_addr,role_cd,acnt_stts_cd,withdraw_until
+        FROM user_acnt WHERE acnt_idntfr IN ($1,$2) ORDER BY acnt_idntfr FOR UPDATE`,[id,actor.id]);
+      const target=rows.rows.find(r=>r.id===id);
+      const caller=rows.rows.find(r=>r.id===actor.id);
+      if(!caller||caller.acnt_stts_cd!=='active'||(permanent&&caller.role_cd!=='admin')||
+        !(await c.query('SELECT 1 FROM lgn_ssn WHERE ssn_tkn_sha256=$1 AND acnt_idntfr=$2 AND expry_dt>now()',[digest(req),actor.id])).rowCount)
+        throw new HttpError(403,'다시 로그인하세요.');
+      if(!target||target.oidc_issuer!=='https://accounts.google.com'||target.user_eml_addr!==req.body.email)
+        throw new HttpError(409,'이메일과 대상 계정을 확인하세요.');
+      if(target.oidc_subject===masterSubject||target.role_cd==='admin'||(await c.query("SELECT 1 FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND team_role_cd='admin'",[id])).rowCount)
+        throw new HttpError(409,'관리자 권한을 먼저 이관하세요. 마스터 계정은 삭제할 수 없습니다.');
+      if(permanent){await purgeAccount(c,id);return {deleted:true}}
+      await disconnectAccount(c,id);
+      return (await c.query(`UPDATE user_acnt SET acnt_stts_cd='suspended',role_cd='viewer',
+        withdraw_until=now()+interval '720 hours' WHERE acnt_idntfr=$1 RETURNING withdraw_until AS until`,[id])).rows[0];
+    });
+    for(const stream of accessListeners.get(id)??[])stream.end();
+    if(!permanent)res.clearCookie(cookieName,cookie);
+    res.json(result);
+  }
+  router.post('/me/withdraw',(req,res)=>closeAccount(req,res,false));
+  router.post('/admin/accounts/:id/delete',(req,res)=>closeAccount(req,res,true));
   router.get('/document-types',async (_req,res) => {
     if (res.locals.user.status !== 'active' || (!res.locals.user.space_id && res.locals.user.service_role!=='admin')) throw new HttpError(403,'문서 공간 권한이 필요합니다.');
     const definitions = await listCatalogTypes(db);
@@ -373,7 +461,7 @@ export function driveRouter(runtime: Settings) {
   router.use('/admin/backup', backupAdmin(settings.backupDirectory));
   router.use('/admin/indexing', indexOperations(settings));
   router.use('/team/indexing', indexOperations(settings, digest));
-  router.use('/admin/member-auto-approval',memberAutoApprovalRoutes(db));
+  router.use('/admin/team-invites',inviteRoutes(db,true));
   router.get('/admin/accounts/pending-count',async(_req,res)=>{
     const {rows:[row]}=await db.query("SELECT count(*)::int AS count FROM user_acnt WHERE acnt_stts_cd='pending'");
     res.json(row);
@@ -381,7 +469,7 @@ export function driveRouter(runtime: Settings) {
   router.get('/admin/accounts', async (_req, res) => {
     const { rows } = await db.query(
       `SELECT a.acnt_idntfr AS id,user_eml_addr AS email,acnt_stts_cd AS status,role_cd AS role,
-        m.doc_space_idntfr AS space_id,m.team_role_cd AS "teamRole",m.trash_purge_yn AS purge,oidc_subject=$1 AS master,
+        m.doc_space_idntfr AS space_id,m.team_role_cd AS "teamRole",m.trash_purge_yn AS purge,oidc_subject=$1 AS master,a.withdraw_until AS "withdrawUntil",
         coalesce(m.root_acl_enabled,false) AS "rootAclEnabled",
         coalesce((SELECT jsonb_agg(jsonb_build_object('storageId',s.storage_id,'name',s.display_name,'provider',s.provider,
           'read',CASE WHEN m.root_acl_enabled THEN coalesce(p.can_read,false) ELSE m.acnt_idntfr IS NOT NULL END,
@@ -408,7 +496,7 @@ export function driveRouter(runtime: Settings) {
         ) ORDER BY sp.doc_space_idntfr) FROM doc_space sp
           LEFT JOIN doc_space_acs_authrt other ON other.doc_space_idntfr=sp.doc_space_idntfr AND other.acnt_idntfr=a.acnt_idntfr
           WHERE sp.doc_space_idntfr<>coalesce(m.doc_space_idntfr,1)),'[]'::jsonb) AS "otherSpaces"
-        FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.default_yn ORDER BY user_eml_addr`,
+        FROM user_acnt a LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND m.default_yn WHERE a.oidc_issuer<>'urn:cibo:closed' ORDER BY user_eml_addr`,
       [masterSubject],
     );
     res.json(rows);
@@ -437,7 +525,7 @@ export function driveRouter(runtime: Settings) {
       if(other.data?.some(space=>space.spaceId===team)) throw new HttpError(400,'기본 팀 공간 권한을 중복 지정할 수 없습니다.');
       for(const spaceId of [team,...(other.data??[]).map(s=>s.spaceId)].sort((a,b)=>a-b)) await lockSpace(client,spaceId);
       const account = await client.query(
-        'SELECT oidc_subject AS subject,acnt_stts_cd AS status FROM user_acnt WHERE acnt_idntfr=$1 FOR UPDATE',
+        "SELECT oidc_subject AS subject,acnt_stts_cd AS status FROM user_acnt WHERE acnt_idntfr=$1 AND withdraw_until IS NULL AND oidc_issuer<>'urn:cibo:closed' FOR UPDATE",
         [req.params.id],
       );
       if (!account.rowCount)
@@ -469,15 +557,7 @@ export function driveRouter(runtime: Settings) {
            WHERE acnt_idntfr=$1 AND default_yn`,
           [req.params.id, purge ?? null, teamRole, requestedTeamRole!==undefined],
         );
-        if (!previous.rowCount)
-          await client.query(
-            `INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,trash_purge_yn,team_role_cd)
-             VALUES ($1,1,coalesce($2,false),$3)
-             ON CONFLICT (acnt_idntfr,doc_space_idntfr) DO UPDATE
-             SET default_yn=true,team_role_cd=excluded.team_role_cd,
-                 trash_purge_yn=coalesce($2,doc_space_acs_authrt.trash_purge_yn)`,
-            [req.params.id, purge ?? null, teamRole],
-          );
+        if (!previous.rowCount) throw new HttpError(409,'팀 초대를 먼저 수락해야 합니다.');
         if (explicit) {
           for (const grant of explicit) {
             const active = await client.query(`SELECT 1 FROM object_storage s JOIN doc_artcl root ON root.storage_id=s.storage_id
@@ -511,10 +591,9 @@ export function driveRouter(runtime: Settings) {
               WHERE s.storage_id=$1 AND s.owner_space_idntfr=$2`,[grant.storageId,selected.spaceId]);
             if(!active.rowCount) throw new HttpError(400,'소속 팀의 활성 드라이브만 지정할 수 있습니다.');
           }
-          await client.query(`INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd,trash_purge_yn,default_yn,root_acl_enabled)
-            VALUES($1,$2,$3,$4,false,true) ON CONFLICT(acnt_idntfr,doc_space_idntfr) DO UPDATE SET
-            team_role_cd=excluded.team_role_cd,trash_purge_yn=excluded.trash_purge_yn,root_acl_enabled=true`,
-            [req.params.id,selected.spaceId,selected.role,selected.purge]);
+          const updated=await client.query(`UPDATE doc_space_acs_authrt SET team_role_cd=$3,trash_purge_yn=$4,root_acl_enabled=true
+            WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2`,[req.params.id,selected.spaceId,selected.role,selected.purge]);
+          if(!updated.rowCount) throw new HttpError(409,'팀 초대를 먼저 수락해야 합니다.');
           await client.query('DELETE FROM team_drive_permission WHERE account_id=$1 AND space_id=$2',[req.params.id,selected.spaceId]);
           for(const grant of selected.drivePermissions.filter(g=>g.read))
             await client.query(`INSERT INTO team_drive_permission(account_id,space_id,storage_id,can_read,can_create,can_update,can_delete)
@@ -651,6 +730,18 @@ export function driveRouter(runtime: Settings) {
     const name = nameOf(req.body?.name);
     const parent = await folder(db, req.body?.parent, res.locals.user.space_id);
     res.status(201).json(await createEntry(settings,res.locals.user,parent.id,name,null));
+  });
+  router.post('/copy-group',async(req,res)=>{
+    const {group,copyGroup}=await import('./drive-copy.js');
+    const args=group.safeParse(req.body);
+    if(!args.success)throw new HttpError(400,'복사할 파일과 폴더를 다시 선택하세요.');
+    res.json(await copyGroup(settings,res.locals.user,args.data));
+  });
+  router.post('/copy-file',async(req,res)=>{
+    const {input,copyFile}=await import('./drive-copy.js');
+    const args=input.safeParse(req.body);
+    if(!args.success)throw new HttpError(400,'복사할 파일과 폴더를 다시 선택하세요.');
+    res.json(await copyFile(settings,res.locals.user,args.data));
   });
   router.use('/repository-import',repositoryImport(settings));
   router.post('/files', uploadBody(db), async(req,res)=>{

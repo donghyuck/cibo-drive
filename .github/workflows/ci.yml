@@ -20,15 +20,10 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: python3 -m venv apps/api/extraction/.venv && apps/api/extraction/.venv/bin/pip install -r apps/api/extraction/requirements.txt
-      - run: apps/api/extraction/.venv/bin/python apps/api/extraction/test_extract.py
-      - run: apps/api/extraction/.venv/bin/python apps/api/extraction/test_rework.py
-      - run: python3 scripts/package-chatgpt-plugin.py --output "$RUNNER_TEMP/plugin.zip" && unzip -t "$RUNNER_TEMP/plugin.zip"
-      - run: python3 scripts/test-public-plugin.py
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: node --test scripts/recovery/*.test.mjs
-      - run: npm ci --prefix scripts/recovery/oci && node --test scripts/recovery/oci/offsite.test.mjs
+      - run: npm ci --prefix scripts/recovery/oci
+      - name: Check API, extraction, recovery, build, package, OAuth, reviewer and UI
+        run: npm run test:checks
       - name: Start development storage
         run: |
           cp .env.example .env
@@ -38,40 +33,11 @@ jobs:
             sleep 2
           done
           exit 1
-      - run: node --env-file=.env --import tsx --test apps/api/src/ai-folders.integration.test.ts
-      - run: npm run test:drive
-      - run: npm run build
-        env:
-          NEXT_TELEMETRY_DISABLED: 1
-          CIBO_STATIC_EXPORT: 'true'
-      - run: npm run test:acceptance
-      - name: Verify personal and team OAuth consent, narrowing and revocation
-        run: node --env-file=.env --import tsx --test apps/api/src/oauth-consent.acceptance.test.ts
-      - name: Verify delegated chat mail approval and web mail fallback
-        run: node --env-file=.env --import tsx --test apps/api/src/mail-outbox.integration.test.ts
-      - run: node --env-file=.env --import tsx --test apps/api/src/svn-review.integration.test.ts
-      - name: Verify storage registration and root activation
-        run: node --env-file=.env --import tsx --test apps/api/src/storage-admin.integration.test.ts
-      - name: Verify isolated SVN commits, conflicts and lost responses
+      - name: Install local SVN tools if missing
         run: |
           if ! command -v svnmucc >/dev/null; then
             sudo apt-get update
             sudo apt-get install -y subversion
           fi
-          node --env-file=.env --import tsx --test apps/api/src/svn-push.integration.test.ts
-      - name: Verify SVN folder policy ownership and persistence
-        run: node --env-file=.env --import tsx --test apps/api/src/svn-folder-policy.integration.test.ts
-      - name: Verify team membership and legacy OCI access
-        run: node --env-file=.env --import tsx --test apps/api/src/team-membership.integration.test.ts
-      - name: Verify per-drive approval and permission revocation
-        run: node --env-file=.env --import tsx --test apps/api/src/team-drive-permissions.integration.test.ts
-      - name: Verify team storage administrator permissions
-        run: node --env-file=.env --import tsx --test apps/api/src/team-storage.integration.test.ts
-      - name: Verify cross-storage evidence and citations
-        run: node --env-file=.env --import tsx --test apps/api/src/cross-storage-search.integration.test.ts
-      - name: Verify team search scope, cache, and indexing status
-        run: node --env-file=.env --import tsx --test apps/api/src/team-search-scope.integration.test.ts
-      - name: Verify personal drive plugin and cross-storage search
-        run: node --env-file=.env --import tsx --test --test-concurrency=1 apps/api/src/personal-drive.integration.test.ts apps/api/src/google-drive.integration.test.ts apps/api/src/mybox.integration.test.ts
-      - name: Verify personal and team GitLab connections and MCP isolation
-        run: node --env-file=.env --import tsx --test apps/api/src/gitlab.integration.test.ts
+      - name: Run all local integration and acceptance suites serially
+        run: npm run test:integration

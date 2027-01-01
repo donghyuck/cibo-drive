@@ -1,3 +1,4 @@
+import {joinTeam} from './team-invite.fixture.test.js';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -468,6 +469,9 @@ test(
       ).rows,
       [{ doc_space_idntfr: 2 }],
     );
+    assert.equal((await web(owner,'admin/accounts/'+viewer.id,
+      {status:'active',role:'editor',access:true})).status,409);
+    await joinTeam((path,data)=>web(owner,path,data),(path,data)=>web(viewer,path,data),viewer.id);
     assert.equal(
       (
         await web(owner, 'admin/accounts/' + viewer.id, {

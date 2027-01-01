@@ -1,93 +1,65 @@
 import express from 'express';
 import type pg from 'pg';
+import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
-import {HttpError, lockSpace, transaction} from './drive-db.js';
+import {HttpError,lockSpace,transaction} from './drive-db.js';
 
-const grantSchema = z.object({
-  storageId:z.number().int().positive(),
-  read:z.boolean(),create:z.boolean(),update:z.boolean(),delete:z.boolean(),
-}).strict().refine(grant=>grant.read||!(grant.create||grant.update||grant.delete));
-const spaceSchema = z.object({
-  spaceId:z.number().int().positive(),
-  role:z.enum(['viewer','editor','admin']),
-  purge:z.boolean(),
-  drives:z.array(grantSchema).max(256),
-}).strict().refine(space=>new Set(space.drives.map(d=>d.storageId)).size===space.drives.length &&
-  (space.role!=='viewer'||!space.drives.some(d=>d.create||d.update||d.delete)));
-const spacesSchema = z.array(spaceSchema).max(50)
-  .refine(spaces=>new Set(spaces.map(s=>s.spaceId)).size===spaces.length);
-const inputSchema = z.object({enabled:z.boolean(),revision:z.number().int().nonnegative(),spaces:spacesSchema}).strict();
-type SpacePolicy = z.infer<typeof spaceSchema>;
-type Space = {spaceId:number;name:string;drives:{storageId:number;name:string;provider:string|null}[]};
-type Policy = {enabled:boolean;revision:number;spaces:SpacePolicy[]};
-
-async function catalog(db:pg.Pool|pg.PoolClient):Promise<Space[]> {
-  return (await db.query<Space>(`SELECT sp.doc_space_idntfr AS "spaceId",sp.doc_space_nm AS name,
-    coalesce((SELECT jsonb_agg(jsonb_build_object('storageId',s.storage_id,'name',s.display_name,'provider',s.provider) ORDER BY s.storage_id)
-      FROM object_storage s JOIN doc_artcl root ON root.storage_id=s.storage_id
-      AND root.doc_space_idntfr=s.owner_space_idntfr AND root.up_artcl_idntfr IS NULL AND root.del_grp_idntfr IS NULL
-      WHERE s.owner_space_idntfr=sp.doc_space_idntfr),'[]'::jsonb) AS drives
-    FROM doc_space sp ORDER BY sp.doc_space_idntfr`)).rows;
-}
-
-async function policy(db:pg.Pool|pg.PoolClient,lock=false):Promise<Policy> {
-  const {rows:[row]}=await db.query<Policy>('SELECT enabled,revision,spaces FROM member_auto_approval WHERE singleton'+(lock?' FOR SHARE':''));
-  return row;
-}
-
-export function memberAutoApprovalRoutes(db:pg.Pool) {
-  const r=express.Router();
-  r.get('/',async(_req,res)=>res.json({...await policy(db),catalog:await catalog(db)}));
-  r.post('/',async(req,res)=>{
-    const parsed=inputSchema.safeParse(req.body);
-    if(!parsed.success) throw new HttpError(400,'자동 승인 권한을 확인하세요.');
-    const input=parsed.data;
-    const result=await transaction(db,async client=>{
-      const current=await client.query('SELECT revision FROM member_auto_approval WHERE singleton FOR UPDATE');
-      if(current.rows[0].revision!==input.revision) throw new HttpError(409,'자동 승인 설정이 변경됐습니다. 새로고침하세요.');
-      for(const id of input.spaces.map(s=>s.spaceId).sort((a,b)=>a-b)) await lockSpace(client,id);
-      const available=await catalog(client);
-      for(const selected of input.spaces){
-        const space=available.find(s=>s.spaceId===selected.spaceId);
-        if(!space||selected.drives.some(d=>!space.drives.some(root=>root.storageId===d.storageId)))
-          throw new HttpError(400,'등록된 팀 공간과 드라이브만 지정할 수 있습니다.');
-      }
-      if(input.enabled&&!input.spaces.length) throw new HttpError(400,'자동 승인할 팀 공간을 선택하세요.');
-      const {rows:[saved]}=await client.query<Policy>(
-        'UPDATE member_auto_approval SET enabled=$1,spaces=$2::jsonb,revision=revision+1 WHERE singleton RETURNING enabled,revision,spaces',
-        [input.enabled,JSON.stringify(input.spaces)],
-      );
-      const admin=res.locals.user.id;
-      await client.query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'member.auto_approval.update',$1)",[admin]);
-      return {...saved,catalog:available};
-    });
-    res.json(result);
+export function inviteRoutes(db:pg.Pool,admin:boolean){
+  const router=express.Router();
+  router.use((_req,res,next)=>{
+    const user=res.locals.user;
+    if(user.status!=='active'||(admin&&user.service_role!=='admin')) throw new HttpError(403,'접근 권한이 없습니다.');
+    res.set('Cache-Control','no-store');
+    next();
   });
-  return r;
-}
-
-// Called only after the first successful insert of a new Google account.
-// Existing, suspended and manually pending accounts are never re-approved by this policy.
-export async function applyMemberAutoApproval(client:pg.PoolClient,accountId:string) {
-  const current=await policy(client,true);
-  if(!current.enabled) return;
-  const parsed=spacesSchema.safeParse(current.spaces);
-  if(!parsed.success) return;
-  const selected=[...parsed.data].sort((a,b)=>a.spaceId-b.spaceId);
-  for(const space of selected) await lockSpace(client,space.spaceId);
-  const available=await catalog(client);
-  const memberships=selected.filter(space=>available.some(s=>s.spaceId===space.spaceId));
-  if(!memberships.length) return;
-  for(const [index,space] of memberships.entries()){
-    const valid=available.find(s=>s.spaceId===space.spaceId)!;
-    await client.query(`INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd,default_yn,trash_purge_yn,root_acl_enabled)
-      VALUES($1,$2,$3,$4,$5,true)`,[accountId,space.spaceId,space.role,index===0,space.purge]);
-    for(const grant of space.drives.filter(d=>d.read&&valid.drives.some(r=>r.storageId===d.storageId))){
-      await client.query(`INSERT INTO team_drive_permission(account_id,space_id,storage_id,can_read,can_create,can_update,can_delete)
-        VALUES($1,$2,$3,true,$4,$5,$6)`,[accountId,space.spaceId,grant.storageId,grant.create,grant.update,grant.delete]);
-    }
-  }
-  // New members can receive team roles, while service administration remains a separate grant.
-  await client.query("UPDATE user_acnt SET acnt_stts_cd='active' WHERE acnt_idntfr=$1 AND acnt_stts_cd='pending'",[accountId]);
-  await client.query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'member.auto_approved',$1)",[accountId]);
+  router.get('/',async(_req,res)=>{
+    const invites=(await db.query(`SELECT i.id,i.recipient,s.doc_space_nm AS name,i.expires_at
+      FROM team_invite i JOIN doc_space s ON s.doc_space_idntfr=i.space_id
+      JOIN user_acnt a ON a.acnt_idntfr=i.issuer
+      WHERE i.expires_at>now() AND a.role_cd='admin' AND a.acnt_stts_cd='active'
+      AND ($1::boolean OR i.recipient=$2) ORDER BY i.expires_at`,[admin,res.locals.user.id])).rows;
+    const spaces=admin?(await db.query('SELECT doc_space_idntfr AS id,doc_space_nm AS name FROM doc_space ORDER BY 1')).rows:[];
+    res.json({invites,spaces});
+  });
+  if(admin) router.post('/',async(req,res)=>{
+    const input=z.object({recipient:z.string().uuid(),space:z.number().int().positive()}).safeParse(req.body);
+    if(!input.success||input.data.recipient===res.locals.user.id) throw new HttpError(400,'초대 대상을 확인하세요.');
+    const {recipient,space}=input.data;
+    await transaction(db,async c=>{
+      await lockSpace(c,space);
+      const result=await c.query(`INSERT INTO team_invite(id,recipient,issuer,space_id)
+        SELECT $1,$2,$3,$4 WHERE EXISTS(SELECT FROM user_acnt WHERE acnt_idntfr=$2 AND acnt_stts_cd='active')
+        AND EXISTS(SELECT FROM doc_space WHERE doc_space_idntfr=$4)
+        AND NOT EXISTS(SELECT FROM doc_space_acs_authrt WHERE acnt_idntfr=$2 AND doc_space_idntfr=$4)
+        ON CONFLICT(recipient,space_id) DO UPDATE SET id=excluded.id,issuer=excluded.issuer,expires_at=excluded.expires_at`,
+        [randomUUID(),recipient,res.locals.user.id,space]);
+      if(!result.rowCount) throw new HttpError(409,'이미 참여했거나 초대할 수 없는 계정입니다.');
+    });
+    res.json({ok:true});
+  });
+  router.post('/:id',async(req,res)=>{
+    const id=z.string().uuid().safeParse(req.params.id);
+    if(!id.success||typeof req.body?.accept!=='boolean'||(admin&&req.body.accept)) throw new HttpError(400,'잘못된 요청입니다.');
+    const user=res.locals.user.id;
+    const missing=()=>new HttpError(404,'유효한 초대가 없습니다.');
+    await transaction(db,async c=>{
+      const args=[id.data,user,admin];
+      const found=await c.query('SELECT space_id,issuer FROM team_invite WHERE id=$1 AND (recipient=$2 OR $3::boolean)',args);
+      if(!found.rowCount) throw missing();
+      const {space_id,issuer}=found.rows[0];
+      await lockSpace(c,space_id);
+      if(req.body.accept){
+        const active=await c.query(`SELECT acnt_idntfr FROM user_acnt WHERE acnt_stts_cd='active'
+          AND (acnt_idntfr=$1 OR (acnt_idntfr=$2 AND role_cd='admin')) ORDER BY 1 FOR UPDATE`,[user,issuer]);
+        if(active.rowCount!==2) throw missing();
+      }
+      const removed=await c.query('DELETE FROM team_invite WHERE id=$1 AND (recipient=$2 OR $3::boolean) AND expires_at>clock_timestamp()',args);
+      if(!removed.rowCount) throw missing();
+      if(req.body.accept) await c.query(`INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd,trash_purge_yn,root_acl_enabled,default_yn)
+        SELECT $1,$2,'viewer',false,true,NOT EXISTS(SELECT FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND default_yn)
+        ON CONFLICT DO NOTHING`,[user,space_id]);
+    });
+    res.json({ok:true});
+  });
+  return router;
 }

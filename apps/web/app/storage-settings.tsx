@@ -8,6 +8,7 @@ import { StorageUsage } from './storage-usage';
 import { CredentialsFields, StorageRegistration } from './storage-registration';
 
 type Store = {
+  atlas?:boolean;prefix?:string;principal?:string;source?:string;
   id: number;
   name: string;
   provider: string | null;
@@ -203,6 +204,10 @@ export function StorageSettings({
       </div>
       <div className="storage-list">
         {stores.map((row) => {
+          if(row.atlas){
+            const source=stores.find(s=>s.id===2&&s.provider==='naver'&&s.name===row.source);
+            return <AtlasStorage key={row.id} path={path} row={{...row,bucket:row.bucket??source?.bucket??null}}/>;
+          }
           const active = row.id === 1 || row.state === 'active';
           const verified = row.state === 'verified';
           const status = row.writesPaused
@@ -231,6 +236,7 @@ export function StorageSettings({
                   <div className="storage-row-identity">
                     <h3 id={'storage-name-' + row.id}>{row.name}</h3>
                     <small>{provider.name}</small>
+                    <small style={{display:'block',overflowWrap:'anywhere'}}>{label('버킷 이름','Bucket name')} {row.bucket || '—'} · {label('경로','Path')} /</small>
                     <p className="storage-provider-description">{label(provider.ko, provider.en)}</p>
                     <StorageUsage
                       capacity={row.managedBytes == null ? undefined : { usedBytes: Number(row.managedBytes) }}
@@ -354,7 +360,7 @@ export function StorageSettings({
                   </div>
                   <div>
                     <dt>{label('버킷', 'Bucket')}</dt>
-                    <dd>{row.bucket || '—'}</dd>
+                    <dd>{row.bucket || '—'}</dd></div><div><dt>{label('경로','Path')}</dt><dd>/</dd>
                   </div>
                   <div>
                     <dt>{label('리전', 'Region')}</dt>
@@ -512,4 +518,62 @@ export function StorageSettings({
       </div>
     </section>
   );
+}
+
+type AtlasDocument = {id:string;name:string;text:string};
+function AtlasStorage({path,row}:{path:string;row:Store}){
+  const {label}=useDriveLocale();
+  const [expanded,toggle]=useState(false);
+  const [files,setFiles]=useState<AtlasDocument[]>([]);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [ready,setReady]=useState(false);
+  const endpoint=path+'/atlas';
+  async function run(operation:()=>Promise<AtlasDocument[]>){
+    setBusy(true);setError('');
+    try{setFiles(await operation());setReady(true)}
+    catch(e){setError((e as Error).message)}
+    finally{setBusy(false)}
+  }
+  async function upload(file:File){
+    if(!/\.txt$/i.test(file.name)||file.size>16384)throw Error(label('16KB 이하의 TXT 파일을 선택하세요.','Choose a TXT file up to 16 KB.'));
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
+    return post(endpoint+'/add',{name:file.name,text});
+  }
+  return <article className="storage-entry">
+    <div className="storage-row">
+      <div className="storage-row-heading"><StorageProviderIcon provider="naver"/>
+        <div className="storage-row-identity"><h3>{row.name}</h3>
+          <small>NAVER Cloud · {row.source}</small>
+          <small style={{display:'block',overflowWrap:'anywhere'}}>{label('버킷 이름','Bucket name')} {row.bucket || '—'} · {label('경로','Path')} /{row.prefix}</small>
+          <p className="storage-provider-description">{label('리뷰어 전용 · 읽기 권한','Reviewer only · Read access')} · {row.principal}</p>
+        </div>
+      </div>
+      <div className="storage-actions">
+        <button type="button" disabled={busy} aria-expanded={expanded} onClick={()=>{
+          if(!expanded){setReady(false);void run(()=>api(endpoint))}else setFiles([]);
+          toggle(!expanded);
+        }}>{expanded?label('닫기','Close'):label('샘플 관리','Manage samples')}</button>
+      </div>
+    </div>
+    {expanded&&<div className="atlas-library" aria-busy={busy}>
+      <p>{label('등록한 파일은 로그아웃 후에도 유지되며 모든 Atlas 리뷰어에게 공개됩니다. 실제 업무 자료나 개인정보는 올리지 마세요.','Files persist after logout and are visible to all Atlas reviewers. Use fictional data only.')}</p>
+      {error&&<p role="alert">{error}</p>}
+      {busy&&<p role="status">{label('처리 중…','Working…')}</p>}
+      {ready&&<>
+        <label>{label('샘플 등록','Add sample')} · UTF-8 TXT · 16 KB · {files.length}/10
+          <input type="file" accept=".txt" disabled={busy||row.writesPaused||files.length>=10} onChange={e=>{
+            const file=e.target.files?.[0];e.target.value='';if(file)void run(()=>upload(file));
+          }}/>
+        </label>
+        {!files.length&&<p>{label('관리자가 등록한 샘플이 없습니다.','No shared samples yet.')}</p>}
+        {files.map(f=><div key={f.id} className="storage-row">
+          <details><summary>{f.name}</summary><pre>{f.text}</pre></details>
+          <button type="button" disabled={busy||row.writesPaused} onClick={()=>{
+            if(window.confirm(f.name+label(' 파일을 모든 리뷰어의 공유 목록에서 삭제할까요?',' — Remove for all reviewers?')))void run(()=>post(endpoint+'/remove',{id:f.id}));
+          }}>{label('삭제','Remove')}</button>
+        </div>)}
+      </>}
+    </div>}
+  </article>;
 }

@@ -113,6 +113,7 @@ export async function createEntry(
   authorize?: (client: pg.PoolClient) => Promise<void>,
   replacement?: Replacement,
   reservation?: Reservation,
+  explicitCopy=false,
 ) {
   let staged: StoredObject | undefined;
   try {
@@ -120,7 +121,7 @@ export async function createEntry(
       await lockSpace(client, user.space_id);
       await authorize?.(client);
       return writeEntry(client, settings, user, parent, name, bytes,
-        (storageId, key) => { staged = { storageId, key }; }, replacement, reservation, !!authorize);
+        (storageId, key) => { staged = { storageId, key }; }, replacement, reservation, !!authorize&&!explicitCopy, explicitCopy);
     });
   } catch (error) {
     if (staged) await discardUncommittedObject(settings, staged);
