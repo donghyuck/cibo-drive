@@ -5,18 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  formatting:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - working-directory: apps/rust-api
-        run: |
-          cargo fmt
-          echo STARTFMT
-          git diff -- Cargo.lock src tests | gzip -c | base64
-          echo ENDFMT
   compare:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -40,7 +28,6 @@ jobs:
           cd apps/rust-api
           rustc --version
           bash core/build.sh
-          cargo fmt
           cargo fmt --check
           cargo test --release --locked -q
           cargo build --release --locked -q

@@ -100,4 +100,17 @@ def test(seed,service,candidate,settings,db,docker,image):
         assert chapter['label']=='암흑 물질' and chapter['evidence'][0]['segment']==1
         assert 'dark matter' in result['keywordAliases'] and '빅뱅' not in result['topics']
     print('STANDALONE MATCH automatic chapter evidence, aliases and heading-only exclusion',flush=True)
+    setup(ctx,'isbn',items[3][0]['id'])
+    with candidate(ctx,settings,worker=True):
+        for _ in range(70):
+            data=db('psql','-U','cibo','-d','cibo','-At','-v','ON_ERROR_STOP=1','-c',f"""SELECT catalog_json->'bibliography'
+                FROM {schema}.doc_artcl_txt t JOIN {schema}.doc_artcl a USING(artcl_idntfr)
+                WHERE storage_id=91 AND artcl_nm='guide.pdf' AND catalog_rev_no=cn_ver_no""").strip()
+            if data:break
+            time.sleep(.5)
+        assert data,'missing cached ISBN result'
+        info=json.loads(data)
+        assert info['isbnSource']=='imprint' and info['evidence']['segment']==0
+        assert info['external']['provider']=='Open Library' and info['isbn']=='9780306406157'
+    print('STANDALONE MATCH ISBN imprint, verified edition and cached provider record',flush=True)
     personal(seed,service)

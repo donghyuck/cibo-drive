@@ -40,6 +40,17 @@ try{
    const {rowCount}=await db.query(`UPDATE doc_artcl_txt SET src_sctn_list=$2::jsonb,catalog_auto_yn=true,
      catalog_rev_no=NULL,catalog_req_yn=false,catalog_fail_rsn=NULL WHERE artcl_idntfr=$1`,[file,JSON.stringify(parts)]);
    assert.equal(rowCount,1);
+ }else if(action==='isbn'){
+   const parts=[{unit:'page',start:1,end:1,chapterTitle:'판권',documentTitle:'과학',
+     text:'지은이: 홍길동\n출판사: 테스트\nPDF ISBN 978-0-306-40615-7'}];
+   const cached={provider:'Open Library',isbn:'9780306406157',title:'과학',author:'홍길동',
+     publisher:'테스트',subjects:[],url:'https://openlibrary.org/isbn/9780306406157'};
+   await db.query("UPDATE catalog_isbn_setting SET enabled=true WHERE singleton");
+   await db.query(`INSERT INTO catalog_isbn_lookup VALUES('Open Library',$1,$2,now()+interval '1 day')
+     ON CONFLICT(provider,isbn) DO UPDATE SET record=excluded.record,expires_at=excluded.expires_at`,[cached.isbn,cached]);
+   const {rowCount}=await db.query(`UPDATE doc_artcl_txt SET src_sctn_list=$2::jsonb,catalog_auto_yn=true,
+     catalog_rev_no=NULL,catalog_req_yn=false,catalog_fail_rsn=NULL WHERE artcl_idntfr=$1`,[file,JSON.stringify(parts)]);
+   assert.equal(rowCount,1);
  }else if(action==='personal'){
    const token='cibo_oauth_'+randomBytes(32).toString('base64url');
    const resource='http://127.0.0.1:3000/api/mcp';
