@@ -36,6 +36,8 @@ jobs:
           docker compose up -d --wait
           docker pull node:24-trixie-slim
           npm run infra:check
+      - name: Compare indexed Korean and English evidence and citation URLs
+        run: python3 scripts/load/rag.py
       - name: Verify interoperability and measure both services
         run: python3 scripts/load/compare.py
       - name: Five minute mixed request soak

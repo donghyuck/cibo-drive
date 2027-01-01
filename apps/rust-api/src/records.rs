@@ -8,6 +8,8 @@ impl Actor {
 }
 fn visible(a:&Actor,name:&str)->bool{
     match name {
+        "prepare_mail_draft"|"get_mail_draft_status"=>a.allows(&["mail:read","mail:draft"]),
+        "search_passages"=>rag::port().is_some(),
         "list_mail_accounts"=>a.allows(&["mail:read"]),
         "list_gitlab_projects"=>a.allows(&["repository:read"]),
         "list_google_svn_bindings"=>a.allows(&["repository:read","storage:read"]),
@@ -21,7 +23,7 @@ pub fn catalog(a:&Actor)->Vec<&'static Value>{
 }
 pub fn handles(a:&Actor,name:&Value)->bool{
     let Some(n)=name.as_str() else {return false};
-    visible(a,n)&&matches!(n,"connection_status"|"list_mail_accounts"|"list_gitlab_projects"|"list_google_svn_bindings"|"list_file_versions"|"get_file_metadata"|"read_file_text"|"get_workspace_permissions")
+    visible(a,n)&&matches!(n,"prepare_mail_draft"|"get_mail_draft_status"|"search_passages"|"connection_status"|"list_mail_accounts"|"list_gitlab_projects"|"list_google_svn_bindings"|"list_file_versions"|"get_file_metadata"|"read_file_text"|"get_workspace_permissions")
 }
 pub fn id(v:&Value)->Result<Uuid>{
     v.as_str().and_then(|s|Uuid::parse_str(s).ok()).ok_or(Error(Code::BAD_REQUEST))
@@ -41,6 +43,9 @@ pub async fn projects(a:&mut Actor,ai:bool)->Result<Vec<Value>>{
 }
 pub async fn call(app:&Server,a:&mut Actor,n:&str,args:&Value)->Result<Value>{
     match n {
+        "prepare_mail_draft"=>draft::prepare(app,a,args,true).await,
+        "get_mail_draft_status"=>draft::status(app,a,id(&args["id"])?).await,
+        "search_passages"=>rag::search(app,a,args,true).await,
         "list_file_versions"=>versions(a,id(&args["fileId"])?,true).await,
         "list_mail_accounts"=>mail(a,true).await,
         "list_gitlab_projects"=>Ok(json!({"projects":projects(a,true).await?})),
@@ -54,14 +59,22 @@ pub async fn call(app:&Server,a:&mut Actor,n:&str,args:&Value)->Result<Value>{
             Ok(json!({"bindings":rows}))
         }
         "connection_status"=>{
-            let files:i64=sqlx::query_scalar(concat!(include_str!("tree.sql")," SELECT count(*) FROM tree WHERE s3_objt_key IS NOT NULL"))
+            let (files,ready,pending,failed):(i64,i64,i64,i64)=sqlx::query_as(concat!(include_str!("tree.sql")," SELECT count(*),
+                count(*) FILTER(WHERE t.idx_stts_cd='ready' AND t.idx_mdl_nm='fixture@3' AND jsonb_array_length(t.srch_sctn_list)>0),
+                count(*) FILTER(WHERE t.prcs_stts_cd IS NULL OR t.prcs_stts_cd='processing' OR (t.prcs_stts_cd='ready' AND (t.idx_stts_cd='pending' OR t.idx_mdl_nm IS DISTINCT FROM 'fixture@3'))),
+                count(*) FILTER(WHERE t.idx_stts_cd='failed' OR t.prcs_stts_cd='failed') FROM tree LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE s3_objt_key IS NOT NULL"))
                 .bind(a.space).bind(a.uid).bind(true).fetch_one(&mut *a.tx).await?;
+            let (state,action)=if rag::port().is_none(){("disabled","서버에 임베딩 모델을 설정하세요.")}
+             else if ready>0{("ready","search_passages에 질문을 입력하세요.")}
+             else if failed>0{("failed","추출·색인 실패 파일을 확인하세요.")}
+             else if pending>0{("building","색인이 진행 중입니다. 잠시 후 다시 확인하세요.")}
+             else{("empty","읽을 수 있는 문서를 업로드하세요.")};
             Ok(json!({"authenticated":true,"context":"team","originalDownloadGranted":a.originals,"grantedServiceScopes":a.scopes,
               "mailTools":a.allows(&["mail:read"]),"gitlabTools":a.allows(&["repository:read"]),
               "services":{"mailDraft":a.allows(&["mail:read","mail:draft"]),"mailSend":a.allows(&["mail:read","mail:draft","mail:send"]),
               "storageRead":a.allows(&["storage:read"]),"svnReview":a.allows(&["repository:read","storage:read"]),
               "svnProposal":a.allows(&["repository:read","repository:write","storage:read"])},
-              "files":files,"readyFiles":0,"searchStatus":"disabled","nextAction":"서버에 임베딩 모델을 설정하세요."}))
+              "files":files,"readyFiles":if rag::port().is_some(){ready}else{0},"searchStatus":state,"nextAction":action}))
         }
         "get_workspace_permissions"=>{
             if let Some(item)=args.get("itemId"){
@@ -96,7 +109,7 @@ async fn metadata(app:&Server,a:&mut Actor,file:Uuid)->Result<Value>{
     Ok(v)
 }
 
-fn citation(name:&str,s:&Value)->String{
+pub fn citation(name:&str,s:&Value)->String{
     let start=s["start"].as_i64().unwrap_or(0);
     let end=s["end"].as_i64().unwrap_or(0);
     if start<1 {return "원문".into();}

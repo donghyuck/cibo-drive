@@ -41,7 +41,7 @@ def service(kind, ctx):
     # Same filesystem and kernel accounting for both processes. No sidecar in either cgroup.
     cmd = ['node','--max-old-space-size=112','scripts/load/server.mjs'] if kind in ('node','hybrid') else ['/app/apps/rust-api/target/release/cibo-rust-api']
     cid = docker('run','-d','--network','host','--user','node','--cpus','1','--memory','232m','--memory-swap','232m',
-        '--env-file','.env','-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
+        '--env-file','.env','-e','CIBO_EMBED_PORT='+str(ctx.get('port','')),'-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
         '-e','CIBO_TEST_ASSERTION='+ctx['assertion'],'-v',str(ROOT)+':/app:ro','-w','/app',IMAGE,*cmd)
     try:
         for _ in range(150):
@@ -145,6 +145,27 @@ def oauth_contract(node, other):
     print('OAUTH cross-runtime code, refresh, scope and replay checks passed',flush=True)
 
 
+def mail_contract(client):
+    def invoke(name,arguments):
+        return client.rpc('tools/call',dict(name=name,arguments=arguments))['structuredContent']
+    accounts=invoke('list_mail_accounts',{})['connections']
+    assert len(accounts)==1 and accounts[0]['address']=='demo@example.invalid'
+    args=dict(connectionId=accounts[0]['id'],mode='new',to=['reader@example.invalid'],
+              subject='Fixture review',body='Do not send.')
+    preview=invoke('prepare_mail_draft',args)
+    assert preview['state']=='pending' and preview['validMinutes']==30 and 'chatApprovalId' not in preview
+    path='mail-drafts/'+preview['id']
+    details=json.loads(client.call(path))
+    assert details['mail']['text']==args['body'] and details['mail']['to']==args['to']
+    def status():
+        return invoke('get_mail_draft_status',{'id':preview['id']})['state']
+    assert status()=='pending'
+    client.call(path,{'action':'reject','nonce':details['nonce']})
+    assert status()=='rejected'
+    client.call('mail-drafts',{**args,'to':args['to']*2},400)
+    return {k:v for k,v in preview.items() if k not in ('id','expiresAt','expiresAtKst','approvalUrl')}
+
+
 def contract(candidate):
     ctx=seed()
     payload=b'cibo-round-trip'*9001
@@ -229,6 +250,8 @@ def contract(candidate):
                 print('MISMATCH',name,str(ex)[:500],flush=True)
                 errors.append(name)
         assert not errors,errors
+        assert mail_contract(node)==mail_contract(rust)
+        print('MAIL MATCH',candidate,'draft, review, reject, duplicate addresses',flush=True)
         rust.call('logout',{},204)
         node.call('me',status=401)
         rust.call('me',status=401)

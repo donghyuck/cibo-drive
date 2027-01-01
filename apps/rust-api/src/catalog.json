@@ -468,5 +468,463 @@
     "execution": {
       "taskSupport": "forbidden"
     }
+  },
+  {
+    "name": "search_passages",
+    "description": "For compound questions send one fields entry per condition with original-language aliases. Search using the focused source-language concept and conditions. Check documents[].conditionEvidence. Read all returned passages, including cells, before deciding whether anything is missing. Do not repeat for a different result count or query wording. Request officeFormat when known. For Excel cite cellCitations[].previewUrl with sheet and address. Use tableRows and numeric slide text for schedules and SLA. If the requested values and links are present, answer now. Do not reissue the search to confirm, shorten or format a citation. Copy the matching location and Markdown link. segment and resultIndex are never page numbers. Preserve every URL parameter. Single-concept explanations first use verified chapter evidence. Other searches use the configured embedding provider. Results combine semantic and keyword relevance and include a permission-checked citation URL. groups contains zero-based result indexes sharing a source; cite distinct supporting passages separately.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "officeFormat": {
+          "description": "Restrict to a requested Office format. Include project and first row or cell clues in question.",
+          "type": "string",
+          "enum": [
+            "xlsx",
+            "pptx"
+          ]
+        },
+        "fileId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "folderId": {
+          "description": "Limit evidence to a storage root or folder ID",
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "range": {
+          "type": "object",
+          "properties": {
+            "unit": {
+              "type": "string",
+              "enum": [
+                "page",
+                "chapter"
+              ]
+            },
+            "start": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
+            },
+            "end": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "unit",
+            "start",
+            "end"
+          ]
+        },
+        "keyword": {
+          "description": "Exact extracted keyword shown in a file’s metadata",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "documentType": {
+          "description": "Stable document type ID",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "fields": {
+          "default": [],
+          "description": "One field per requested condition, value or version. Give aliases in the source language.",
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "aliases": {
+                "default": [],
+                "maxItems": 4,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                }
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "limit": {
+          "default": 5,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "citations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "resultIndex": {
+                "type": "number"
+              },
+              "location": {
+                "type": "string"
+              },
+              "markdown": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "resultIndex",
+              "location",
+              "markdown"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "nextAction": {
+          "type": "string"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "requestedFields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fileId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "fileId"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fileId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "storageId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "text": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "chapter",
+                  "paragraph",
+                  "line"
+                ]
+              },
+              "start": {
+                "type": "number"
+              },
+              "end": {
+                "type": "number"
+              },
+              "segment": {
+                "type": "number"
+              },
+              "offset": {
+                "type": "number"
+              },
+              "score": {
+                "type": "number"
+              },
+              "previewUrl": {
+                "type": "string",
+                "format": "uri"
+              },
+              "downloadUrl": {
+                "type": "string",
+                "format": "uri"
+              },
+              "rankScore": {
+                "type": "number"
+              },
+              "sourceLabel": {
+                "description": "EPUB or spreadsheet citation location",
+                "type": "string"
+              },
+              "chapterTitle": {
+                "type": "string"
+              },
+              "href": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "fileId",
+              "name",
+              "path",
+              "revision",
+              "storageId",
+              "text",
+              "unit",
+              "start",
+              "end",
+              "segment",
+              "offset",
+              "score",
+              "previewUrl",
+              "downloadUrl",
+              "rankScore"
+            ],
+            "additionalProperties": {}
+          }
+        }
+      },
+      "required": [
+        "results"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "prepare_mail_draft",
+    "description": "Prepare an unsent plain-text Bizbee or Naver email only on explicit request. Show expiresAtKst (30 minutes) with every preview. To replace an expired draft only if canReplace=true, reuse the exact original inputs with replacesExpiredId set to its id. Always obtain fresh approval. Use list_mail_accounts first. Pass fromProvider and fromAddress matching connectionId. If multiple accounts share a provider, ask for the exact sending address unless explicitly specified. For reply/replyAll supply source from read_mail, omit all recipient fields. Forward quotes the original body without its attachments. For fileIds, check driveAttachmentEnabled in list_mail_accounts. Use only explicitly selected team file IDs. This needs no original download permission. Do not read file contents to attach them. Show the returned sender, recipients, subject, full body and attachment metadata to the user. If chatApprovalId is returned, use send_approved_mail only after the user explicitly approves this exact draft. Otherwise show approvalUrl for web approval. Never open or approve the link yourself.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connectionId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "replacesExpiredId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "fromAddress": {
+          "type": "string",
+          "maxLength": 254,
+          "format": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+        },
+        "fromProvider": {
+          "type": "string",
+          "enum": [
+            "naver",
+            "bizbee"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "new",
+            "reply",
+            "replyAll",
+            "forward"
+          ]
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "folder": {
+              "default": "INBOX",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+            },
+            "uid": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "uidValidity": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]{0,13})$"
+            },
+            "messageRef": {
+              "description": "When uidValidity is 0, pass the exact messageRef from this search result.",
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          "required": [
+            "uid",
+            "uidValidity"
+          ],
+          "additionalProperties": false
+        },
+        "to": {
+          "default": [],
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          }
+        },
+        "cc": {
+          "default": [],
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          }
+        },
+        "bcc": {
+          "default": [],
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          }
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000,
+          "pattern": "^[^\\0]+$"
+        },
+        "fileIds": {
+          "default": [],
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        }
+      },
+      "required": [
+        "connectionId",
+        "mode",
+        "body"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_mail_draft_status",
+    "description": "Check an email approval request. Show expiresAtKst and reason. Only canReplace=true allows an identical new draft using replacesExpiredId. Never reuse approval. accepted means accepted by the outgoing server, not delivery. Never retry unknown or partial results automatically.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
   }
 ]

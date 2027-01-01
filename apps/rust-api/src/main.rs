@@ -24,6 +24,8 @@ use uuid::Uuid;
 mod discovery;
 mod records;
 mod web;
+mod rag;
+mod draft;
 mod files;
 mod login;
 mod oauth;
@@ -32,6 +34,7 @@ const ORIGIN: &str = "http://127.0.0.1:3000";
 type Tx = Transaction<'static, Postgres>;
 type App = Arc<Server>;
 struct Server {
+    drafts:draft::Store,
     pool: PgPool,
     http: reqwest::Client,
     bucket: Bucket,
@@ -206,6 +209,7 @@ async fn main() {
         .await
         .unwrap();
     let app = Arc::new(Server {
+        drafts:Default::default(),
         pool,
         http: reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -229,7 +233,8 @@ async fn main() {
         .route("/.well-known/oauth-protected-resource/api/mcp", get(oauth::discovery))
         .route("/.well-known/oauth-protected-resource/api/knowledge-mcp", get(oauth::discovery))
         .route("/api/oauth/token", post(oauth::token).layer(DefaultBodyLimit::max(8192)))
-        .merge(web::routes())
+        .merge(web::routes()).merge(draft::routes())
+        .route("/api/search/passages",post(rag::web))
         .route("/api/me", get(me))
         .route("/api/login", post(login::login))
         .route("/api/logout", post(logout))

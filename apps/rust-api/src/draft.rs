@@ -1,0 +1,104 @@
+// Test-only mail review. No production secrets, mail transport or background sends.
+use super::*;
+use std::{collections::{HashMap,HashSet},time::Instant};
+use tokio::sync::Mutex;
+
+pub type Store=Mutex<HashMap<Uuid,Draft>>;
+#[derive(Clone)]
+pub struct Draft{
+    owner:Uuid,grant:Option<Uuid>,connection:Uuid,version:Uuid,expires:Instant,
+    nonce:Uuid,preview:Value,rejected:bool
+}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct New {
+    connection_id:Uuid,mode:String,subject:String,body:String,to:Vec<String>,
+    #[serde(default)]cc:Vec<String>,#[serde(default)]bcc:Vec<String>,
+    #[serde(default)]file_ids:Vec<Uuid>,from_address:Option<String>,from_provider:Option<String>
+}
+fn valid_address(s:&str)->bool{
+    let Some((name,domain))=s.split_once('@') else{return false};
+    s.len()<=254&&!name.is_empty()&&!name.starts_with('.')&&!name.ends_with('.')&&!name.contains("..")
+      &&name.bytes().all(|c|c.is_ascii_alphanumeric()||b"._+-".contains(&c))
+      &&domain.contains('.')&&domain.split('.').all(|p|!p.is_empty()&&!p.starts_with('-')&&!p.ends_with('-')
+      &&p.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-'))
+}
+async fn grant(a:&mut Actor)->Result<Uuid>{
+    Ok(sqlx::query_scalar("SELECT tkn_idntfr FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2 AND doc_space_idntfr=$3 AND expry_dt>now() AND pkce_challenge IS NULL")
+        .bind(&a.digest).bind(a.uid).bind(a.space).fetch_one(&mut *a.tx).await?)
+}
+async fn account(a:&mut Actor,id:Uuid)->Result<(String,String,Uuid,bool)>{
+    sqlx::query_as("SELECT p.provider,p.address,p.send_version,EXISTS(SELECT FROM personal_mail_connection o WHERE o.account_id=p.account_id AND o.id<>p.id AND o.provider=p.provider AND o.mcp_enabled)
+     FROM personal_mail_connection p WHERE p.account_id=$1 AND p.id=$2 AND p.mcp_enabled AND p.send_enabled")
+       .bind(a.uid).bind(id).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::FORBIDDEN))
+}
+pub async fn prepare(app:&Server,a:&mut Actor,args:&Value,ai:bool)->Result<Value>{
+    let input:New=serde_json::from_value(args.clone()).map_err(|_|Error(Code::BAD_REQUEST))?;
+    let subject=input.subject.trim();
+    let body=input.body.trim();
+    let mut seen=HashSet::new();
+    if input.mode!="new"||!input.file_ids.is_empty()||input.to.is_empty()||body.is_empty()||body.contains('\0')||
+        body.encode_utf16().count()>8000||subject.is_empty()||subject.encode_utf16().count()>500||
+        subject.chars().any(|c|c.is_ascii_control())||input.to.len()+input.cc.len()+input.bcc.len()>30||
+        input.to.iter().chain(&input.cc).chain(&input.bcc).any(|s|!valid_address(s)||!seen.insert(s.to_ascii_lowercase())){
+        return Err(Error(Code::BAD_REQUEST));
+    }
+    let connection=input.connection_id;
+    let (provider,from,version,multiple)=account(a,connection).await?;
+    if (multiple&&input.from_address.is_none())||input.from_address.is_some_and(|s|!s.eq_ignore_ascii_case(&from))||
+       input.from_provider.is_some_and(|s|s!=provider){return Err(Error(Code::BAD_REQUEST));}
+    let owner_grant=if ai{Some(grant(a).await?)}else{None};
+    let (utc,kst):(String,String)=sqlx::query_as("SELECT to_char(t AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),to_char(t AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD HH24:MI:SS')||' KST' FROM (SELECT clock_timestamp()+interval '30 min' t) d").fetch_one(&mut *a.tx).await?;
+    let id=Uuid::new_v4();
+    let preview=json!({"id":id,"state":"pending","approvalUrl":format!("{ORIGIN}/?mailReview={id}"),
+        "expiresAt":utc,"expiresAtKst":kst,"validMinutes":30,"to":input.to,"cc":input.cc,"bcc":input.bcc,
+        "subject":subject,"provider":provider,"from":from,"mode":"new","body":body,"files":[]});
+    let mut drafts=app.drafts.lock().await;
+    let now=Instant::now();
+    drafts.retain(|_,d|d.expires>now);
+    if drafts.len()>=100||drafts.values().filter(|d|d.owner==a.uid&&!d.rejected).count()>=10{
+        return Err(Error(Code::TOO_MANY_REQUESTS));
+    }
+    drafts.insert(id,Draft{owner:a.uid,grant:owner_grant,connection,version,expires:now+Duration::from_secs(1800),
+      nonce:Uuid::new_v4(),preview:preview.clone(),rejected:false});
+    Ok(preview)
+}
+async fn find(app:&Server,a:&mut Actor,id:Uuid,ai:bool)->Result<Draft>{
+    let d=app.drafts.lock().await.get(&id).cloned().ok_or(Error(Code::NOT_FOUND))?;
+    if d.owner!=a.uid||d.expires<=Instant::now()||(ai&&d.grant!=Some(grant(a).await?)){
+        return Err(Error(Code::NOT_FOUND));
+    }
+    let (_,_,version,_)=account(a,d.connection).await?;
+    if version!=d.version{return Err(Error(Code::CONFLICT));}
+    Ok(d)
+}
+pub async fn status(app:&Server,a:&mut Actor,id:Uuid)->Result<Value>{
+    let d=find(app,a,id,true).await?;
+    Ok(json!({"id":id,"state":if d.rejected{"rejected"}else{"pending"},"expiresAt":d.preview["expiresAt"],
+      "expiresAtKst":d.preview["expiresAtKst"],"validMinutes":30,"edited":false}))
+}
+async fn create(State(app):State<App>,h:HeaderMap,Json(input):Json<Value>)->Result<Response>{
+    let mut a=actor(&app,&h,false).await?;
+    Ok((Code::CREATED,Json(prepare(&app,&mut a,&input,false).await?)).into_response())
+}
+async fn review(State(app):State<App>,h:HeaderMap,Path(id):Path<Uuid>)->Result<Json<Value>>{
+    let mut a=actor(&app,&h,false).await?;
+    let d=find(&app,&mut a,id,false).await?;
+    if d.rejected{return Ok(Json(json!({"id":id,"state":"rejected"})));}
+    let p=d.preview;
+    Ok(Json(json!({"id":id,"state":"pending","mode":"new","nonce":d.nonce,"provider":p["provider"],"edited":false,
+      "expiresAt":p["expiresAt"],"files":[],"mail":{"from":p["from"],"to":p["to"],"cc":p["cc"],"bcc":p["bcc"],"subject":p["subject"],"text":p["body"]}})))
+}
+async fn reject(State(app):State<App>,h:HeaderMap,Path(id):Path<Uuid>,Json(args):Json<Value>)->Result<Json<Value>>{
+    let mut a=actor(&app,&h,false).await?;
+    let draft=find(&app,&mut a,id,false).await?;
+    if args["action"]!="reject"||args["nonce"]!=json!(draft.nonce){return Err(Error(Code::FORBIDDEN));}
+    let mut drafts=app.drafts.lock().await;
+    let current=drafts.get_mut(&id).ok_or(Error(Code::NOT_FOUND))?;
+    if current.expires<=Instant::now(){return Err(Error(Code::NOT_FOUND));}
+    current.rejected=true;
+    Ok(Json(json!({"id":id,"state":"rejected"})))
+}
+pub fn routes()->Router<App>{
+    Router::new().route("/api/mail-drafts",post(create)).route("/api/mail-drafts/{id}",get(review).post(reject))
+}

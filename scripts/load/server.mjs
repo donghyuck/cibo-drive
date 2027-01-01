@@ -1,5 +1,6 @@
 // Disposable GitHub runner only. No public listener or production credentials.
 import { oauthDiscovery } from '../../apps/api/dist/mcp-oauth.js';
+import {embeddingProvider} from '../../apps/api/dist/embeddings.js';
 import express from 'express';
 import pg from 'pg';
 import { S3Client } from '@aws-sdk/client-s3';
@@ -18,7 +19,9 @@ const app=express(), origin='http://127.0.0.1:3000';
 const s3=new S3Client({endpoint:process.env.S3_ENDPOINT,region:'us-east-1',forcePathStyle:true,
   requestChecksumCalculation:'WHEN_REQUIRED',credentials:{accessKeyId:process.env.S3_ACCESS_KEY_ID,secretAccessKey:process.env.S3_SECRET_ACCESS_KEY}});
 app.use('/.well-known',oauthDiscovery(origin));
-app.use('/api',driveRouter({db,s3,bucket:process.env.S3_BUCKET,origin,clientId:'test',masterSubject:'admin',
+const port=Number(process.env.CIBO_EMBED_PORT);
+const embeddings=port?embeddingProvider({CIBO_EMBED_URL:'http://127.0.0.1:'+port+'/v1/embeddings',CIBO_EMBED_MODEL:'fixture',CIBO_EMBED_DIMENSIONS:'3'}):undefined;
+app.use('/api',driveRouter({db,embeddings,s3,bucket:process.env.S3_BUCKET,origin,clientId:'test',masterSubject:'admin',
   verify:async subject=>{
     if(serve){
       if(!process.env.CIBO_TEST_ASSERTION || subject!==process.env.CIBO_TEST_ASSERTION) throw Error('invalid assertion');
