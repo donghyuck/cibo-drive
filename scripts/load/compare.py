@@ -41,7 +41,7 @@ def service(kind, ctx):
     # Same filesystem and kernel accounting for both processes. No sidecar in either cgroup.
     cmd = ['node','--max-old-space-size=112','scripts/load/server.mjs'] if kind in ('node','hybrid') else ['/app/apps/rust-api/target/release/cibo-rust-api']
     cid = docker('run','-d','--network','host','--user','node','--cpus','1','--memory','232m','--memory-swap','232m',
-        '--env-file','.env','-e','CIBO_CAPTURE_PORT='+str(ctx.get('capture','')),'-e','CIBO_SVN_PORT='+str(ctx.get('capture','')),'-e','CIBO_IMAP_PORT='+str(ctx.get('imap','')),'-e','CIBO_MAIL_SOURCE='+str(ctx.get('source','')),'-e','CIBO_GITLAB_PORT='+str(ctx.get('gitlab','')),'-e','CIBO_EMBED_PORT='+str(ctx.get('port','')),'-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
+        '--env-file','.env','-e','CIBO_EMBED_MODEL=fixture','-e','CIBO_EMBED_DIMENSIONS=3','-e','CIBO_CAPTURE_PORT='+str(ctx.get('capture','')),'-e','CIBO_SVN_PORT='+str(ctx.get('capture','')),'-e','CIBO_IMAP_PORT='+str(ctx.get('imap','')),'-e','CIBO_MAIL_SOURCE='+str(ctx.get('source','')),'-e','CIBO_GITLAB_PORT='+str(ctx.get('gitlab','')),'-e','CIBO_EMBED_PORT='+str(ctx.get('port','')),'-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
         '-e','CIBO_TEST_ASSERTION='+ctx['assertion'],'-v',str(ROOT)+':/app:ro','-w','/app',IMAGE,*cmd)
     try:
         for _ in range(150):

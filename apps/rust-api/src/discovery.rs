@@ -88,6 +88,11 @@ pub async fn mcp(State(app): State<App>, h: HeaderMap, Json(r): Json<Value>) -> 
         "tools/list" => json!({"tools":records::catalog(&a)}),
         "tools/call" if records::handles(&a,&r["params"]["name"]) => {
             match records::call(&app,&mut a,r["params"]["name"].as_str().unwrap(),&r["params"]["arguments"]).await {
+                Ok(data) if r["params"]["name"]=="get_comparison_covers"=>{
+                    let mut result=content(json!({"available":data.as_object().map_or(0,|v|v.len())}));
+                    result["_meta"]=json!({"covers":data});
+                    result
+                },
                 Ok(mut data) if r["params"]["name"]=="read_mail_attachment" && data["image"].is_object()=>{
                     let image=data.as_object_mut().unwrap().remove("image").unwrap();
                     let mut result=content(data);

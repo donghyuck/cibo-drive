@@ -29,6 +29,7 @@ mod labels;
 mod gitlab;
 mod mailbox;
 mod svn;
+mod books;
 mod draft;
 mod files;
 mod login;

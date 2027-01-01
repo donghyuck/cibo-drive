@@ -34,7 +34,7 @@ def contract(port):
         def catalog(c):
             return {t['name']:t for t in c.rpc('tools/list',{})['tools']}
         a,b=catalog(node),catalog(rust)
-        assert b['search_passages']==a['search_passages']
+        assert a==b,sorted(k for k in a.keys()|b.keys() if a.get(k)!=b.get(k))
         print('RAG CATALOG',len(a),len(b),sorted(a.keys()-b.keys()),flush=True)
         for mode in ('web','mcp'):
             for q,expected in [('시작일',0),('April',1)]:
@@ -56,6 +56,29 @@ def contract(port):
             left,right=labeled(node),labeled(rust)
             assert left==right and 'The project ends in April.' in json.dumps(left),(left,right)
             print('RAG MATCH',name,flush=True)
+        def pair(name,args):
+            def invoke(c):
+                return c.rpc('tools/call',dict(name=name,arguments=args))
+            left,right=invoke(node),invoke(rust)
+            for key in ['structuredContent','_meta']:
+                if left.get(key)!=right.get(key):
+                    l,r=left.get(key,{}),right.get(key,{})
+                    raise AssertionError((name,key,{k:(l.get(k),r.get(k)) for k in set(l)|set(r) if l.get(k)!=r.get(k)}))
+            print('RAG MATCH',name,flush=True)
+            return left['structuredContent']
+        items=[dict(fileId=record['id'],revision=0)]
+        assert pair('get_comparison_covers',dict(items=items))['available']==1
+        assert pair('get_comparison_covers',dict(items=[dict(fileId=record['id'],revision=1)]))['available']==0
+        args=dict(question='April',fileIds=[record['id']],includeWorkDocuments=True)
+        assert pair('compare_documents',args)['books'][0]['evidence']
+        assert pair('compare_documents',dict(args,responseMode='compact'))['books']
+        web=dict(question='April',compare=True,folderId=ctx['root'])
+        assert json.loads(node.call('search/passages',web))==json.loads(rust.call('search/passages',web))
+        other=json.loads(node.upload('second.txt',b'second'))
+        subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],other['id'],ctx['actor']['id'],'second'],check=True)
+        hints=[dict(fileId=f['id'],expectedRevision=0) for f in [record,other]]
+        result=pair('search_comparison_evidence',dict(questions=['April','시작일'],hints=hints,limit=1))
+        assert result['distinctDocumentCount']==2 and len(result['citations'])==2
         rust.call('search/passages',{'question':'April'},401,Cookie='')
         rust.call('search/passages',{'question':'April'},403,**{'X-Cibo-Team':'999'})
 

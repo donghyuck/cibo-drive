@@ -12,7 +12,7 @@ fn visible(a:&Actor,name:&str)->bool{
         "prepare_google_svn_commit"|"approve_google_svn_commit"=>a.allows(&["repository:read","repository:write","storage:read"]),
         "review_google_svn_changes"|"get_google_svn_commit_status"=>a.allows(&["repository:read","storage:read"]),
         "prepare_mail_draft"|"get_mail_draft_status"=>a.allows(&["mail:read","mail:draft"]),
-        "search_passages"=>rag::port().is_some(),
+        "get_comparison_covers"|"compare_documents"|"search_comparison_evidence"|"search_passages"=>rag::port().is_some(),
         "list_mail_folders"|"search_mail"|"read_mail"|"read_mail_attachment"|"list_mail_accounts"=>a.allows(&["mail:read"]),
         "read_gitlab_project"|"inspect_gitlab_ci"|"list_gitlab_projects"=>a.allows(&["repository:read"]),
         "search_label_evidence"|"get_label_context"|"list_google_svn_bindings"=>a.allows(&["repository:read","storage:read"]),
@@ -26,7 +26,7 @@ pub fn catalog(a:&Actor)->Vec<&'static Value>{
 }
 pub fn handles(a:&Actor,name:&Value)->bool{
     let Some(n)=name.as_str() else {return false};
-    visible(a,n)&&matches!(n,"send_approved_mail"|"review_google_svn_changes"|"prepare_google_svn_commit"|"approve_google_svn_commit"|"get_google_svn_commit_status"|"list_mail_folders"|"search_mail"|"read_mail"|"read_mail_attachment"|"read_gitlab_project"|"inspect_gitlab_ci"|"get_label_context"|"search_label_evidence"|"prepare_mail_draft"|"get_mail_draft_status"|"search_passages"|"connection_status"|"list_mail_accounts"|"list_gitlab_projects"|"list_google_svn_bindings"|"list_file_versions"|"get_file_metadata"|"read_file_text"|"get_workspace_permissions")
+    visible(a,n)&&matches!(n,"get_comparison_covers"|"compare_documents"|"search_comparison_evidence"|"send_approved_mail"|"review_google_svn_changes"|"prepare_google_svn_commit"|"approve_google_svn_commit"|"get_google_svn_commit_status"|"list_mail_folders"|"search_mail"|"read_mail"|"read_mail_attachment"|"read_gitlab_project"|"inspect_gitlab_ci"|"get_label_context"|"search_label_evidence"|"prepare_mail_draft"|"get_mail_draft_status"|"search_passages"|"connection_status"|"list_mail_accounts"|"list_gitlab_projects"|"list_google_svn_bindings"|"list_file_versions"|"get_file_metadata"|"read_file_text"|"get_workspace_permissions")
 }
 pub fn id(v:&Value)->Result<Uuid>{
     v.as_str().and_then(|s|Uuid::parse_str(s).ok()).ok_or(Error(Code::BAD_REQUEST))
@@ -49,6 +49,9 @@ pub async fn call(app:&Server,a:&mut Actor,n:&str,args:&Value)->Result<Value>{
         "get_label_context"|"search_label_evidence"=>labels::query(app,a,args,n=="search_label_evidence").await,
         "prepare_mail_draft"=>draft::prepare(app,a,args,true).await,
         "get_mail_draft_status"=>draft::status(app,a,id(&args["id"])?).await,
+        "compare_documents"=>books::compare(app,a,args,true).await,
+        "get_comparison_covers"=>books::covers(a,args).await,
+        "search_comparison_evidence"=>books::evidence(app,a,args).await,
         "search_passages"=>rag::search(app,a,args,true).await,
         "list_file_versions"=>versions(a,id(&args["fileId"])?,true).await,
         "list_mail_accounts"=>mail(a,true).await,
@@ -69,10 +72,10 @@ pub async fn call(app:&Server,a:&mut Actor,n:&str,args:&Value)->Result<Value>{
         }
         "connection_status"=>{
             let (files,ready,pending,failed):(i64,i64,i64,i64)=sqlx::query_as(concat!(include_str!("tree.sql")," SELECT count(*),
-                count(*) FILTER(WHERE t.idx_stts_cd='ready' AND t.idx_mdl_nm='fixture@3' AND jsonb_array_length(t.srch_sctn_list)>0),
-                count(*) FILTER(WHERE t.prcs_stts_cd IS NULL OR t.prcs_stts_cd='processing' OR (t.prcs_stts_cd='ready' AND (t.idx_stts_cd='pending' OR t.idx_mdl_nm IS DISTINCT FROM 'fixture@3'))),
+                count(*) FILTER(WHERE t.idx_stts_cd='ready' AND t.idx_mdl_nm=$4 AND jsonb_array_length(t.srch_sctn_list)>0),
+                count(*) FILTER(WHERE t.prcs_stts_cd IS NULL OR t.prcs_stts_cd='processing' OR (t.prcs_stts_cd='ready' AND (t.idx_stts_cd='pending' OR t.idx_mdl_nm IS DISTINCT FROM $4))),
                 count(*) FILTER(WHERE t.idx_stts_cd='failed' OR t.prcs_stts_cd='failed') FROM tree LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE s3_objt_key IS NOT NULL"))
-                .bind(a.space).bind(a.uid).bind(true).fetch_one(&mut *a.tx).await?;
+                .bind(a.space).bind(a.uid).bind(true).bind(rag::model_id()).fetch_one(&mut *a.tx).await?;
             let (state,action)=if rag::port().is_none(){("disabled","서버에 임베딩 모델을 설정하세요.")}
              else if ready>0{("ready","search_passages에 질문을 입력하세요.")}
              else if failed>0{("failed","추출·색인 실패 파일을 확인하세요.")}

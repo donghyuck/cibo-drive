@@ -4,7 +4,10 @@ use std::collections::HashMap;
 pub fn port()->Option<u16>{
     env::var("CIBO_EMBED_PORT").ok()?.parse::<u16>().ok().filter(|p|*p>0)
 }
-fn terms(q:&str)->Vec<String>{
+fn model()->String{env::var("CIBO_EMBED_MODEL").ok().filter(|s|!s.is_empty()).unwrap_or_else(||"fixture".into())}
+fn dim()->usize{env::var("CIBO_EMBED_DIMENSIONS").ok().and_then(|s|s.parse::<usize>().ok()).filter(|d|(1..=8192).contains(d)).unwrap_or(3)}
+pub fn model_id()->String{format!("{}@{}",model(),dim())}
+pub fn terms(q:&str)->Vec<String>{
     let mut out=Vec::new();
     let mut word=String::new();
     let mut korean=false;
@@ -30,10 +33,10 @@ fn terms(q:&str)->Vec<String>{
     out
 }
 
-async fn embedding(app:&Server,q:&str)->Result<Vec<f32>>{
+pub async fn embedding(app:&Server,q:&str)->Result<Vec<f32>>{
     let port=port().ok_or(Error(Code::SERVICE_UNAVAILABLE))?;
     let url=format!("http://127.0.0.1:{port}/v1/embeddings");
-    let body=json!({"model":"fixture","input":[q],"encoding_format":"float"});
+    let body=json!({"model":model(),"input":[q],"encoding_format":"float"});
     let mut res=app.http.post(url).header("content-type","application/json").body(body.to_string()).send().await?.error_for_status()?;
     let mut bytes=Vec::new();
     while let Some(b)=res.chunk().await?{
@@ -42,7 +45,7 @@ async fn embedding(app:&Server,q:&str)->Result<Vec<f32>>{
     }
     let v:Value=serde_json::from_slice(&bytes).map_err(|_|Error(Code::BAD_GATEWAY))?;
     let vector:Vec<f32>=serde_json::from_value(v["data"][0]["embedding"].clone()).map_err(|_|Error(Code::BAD_GATEWAY))?;
-    if v["model"]!="fixture"||v["data"][0]["index"]!=0||vector.len()!=3||!vector.iter().all(|n|n.is_finite())||vector.iter().all(|n|*n==0.0){
+    if v["model"]!=model()||v["data"][0]["index"]!=0||vector.len()!=dim()||!vector.iter().all(|n|n.is_finite())||vector.iter().all(|n|*n==0.0){
         return Err(Error(Code::BAD_GATEWAY));
     }
     Ok(vector)
@@ -50,6 +53,7 @@ async fn embedding(app:&Server,q:&str)->Result<Vec<f32>>{
 
 pub async fn web(State(app):State<App>,h:HeaderMap,Json(args):Json<Value>)->Result<Json<Value>>{
     let mut a=actor(&app,&h,false).await?;
+    if args["compare"]==true{return Ok(Json(books::compare(&app,&mut a,&args,false).await?));}
     Ok(Json(search(&app,&mut a,&args,false).await?))
 }
 pub async fn search(app:&Server,a:&mut Actor,args:&Value,ai:bool)->Result<Value>{
@@ -74,7 +78,7 @@ pub async fn scoped(app:&Server,a:&mut Actor,args:&Value,ai:bool,label:Option<Uu
     let vector=embedding(app,q).await?;
     sqlx::query("SET LOCAL statement_timeout='8s'").execute(&mut *a.tx).await?;
     let mut rows:Vec<Value>=sqlx::query_scalar(concat!(include_str!("tree.sql"),include_str!("rag.sql")))
-      .bind(a.space).bind(a.uid).bind(ai).bind("fixture@3").bind(file).bind(folder)
+      .bind(a.space).bind(a.uid).bind(ai).bind(model_id()).bind(file).bind(folder)
       .bind(args["keyword"].as_str()).bind(args["documentType"].as_str()).bind(args["officeFormat"].as_str())
       .bind(&a.digest).bind(vector).bind(terms(q)).bind(unit).bind(start).bind(end).bind(limit).bind(label)
       .fetch_all(&mut *a.tx).await?;

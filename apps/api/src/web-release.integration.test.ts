@@ -101,6 +101,12 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   await docker('exec',id,'dd','if=/dev/zero','of=/tmp/warm-cache','bs=1M','count=24');
   const initialMax=await memory('baseline');
   const failures:string[]=[];
+  const started=Date.now();
+  let phase='baseline';
+  watcher.on('requestfailed',request=>{
+    t.diagnostic(JSON.stringify({phase,ms:Date.now()-started,path:new URL(request.url()).pathname,
+      networkError:request.failure()?.errorText}));
+  });
   let count=0;
   const monitor=(async()=>{
     while(running){
@@ -132,7 +138,9 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   await assert.rejects(cmd('python3',[badScript,'--origin',origin,'--container',id,'--bootstrap','--site',site]),/wget/);
   assert.equal(await docker('exec',id,'cat','/etc/caddy/Caddyfile'),installed);
   assert.equal(await get('/'),baseline);
+  phase='bootstrap';
   await release('--bootstrap','--site',site);
+  phase='after-switch';
   await checkChallenge('after-switch');
   await memory('deployed');
   assert.equal(await get('/'),html);
@@ -154,6 +162,7 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   assert.equal(await tab.evaluate(async path=>(await fetch(path,{cache:'reload'})).text(),fresh),freshChunk);
   await tab.reload({waitUntil:'domcontentloaded'});
   await tab.locator('.drive-shell').waitFor({timeout:10000});
+  phase='rollback';
   await release('--site',site,'--check','/usr/bin/false').then(()=>assert.fail('expected rollback'),e=>assert.match(e.stdout,/Restored/));
   assert.equal(await get('/'),baseline);
   await checkChallenge('after-restore');
@@ -162,6 +171,7 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   assert.equal(await get('/'),html);
   await release('--rollback');
   assert.equal(await get('/'),baseline);
+  phase='regular';
   await release('--site',site);
   assert.equal(await get('/'),html);
   await memory('regular');

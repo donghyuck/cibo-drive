@@ -1718,5 +1718,324 @@
     "execution": {
       "taskSupport": "forbidden"
     }
+  },
+  {
+    "name": "get_comparison_covers",
+    "description": "Revalidate comparison cards and load their covers together for the user interface.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "includeImages": {
+          "type": "boolean"
+        },
+        "items": {
+          "minItems": 1,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fileId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "fileId",
+              "revision"
+            ]
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "compare_documents",
+    "description": "Request responseMode=compact for ordinary ChatGPT book discovery and cited summaries in one call. Compare accessible materials with one question embedding per page. For work documents including DOCX, PPTX, Markdown and text, use includeWorkDocuments=true or filter by documentType or project. The default is EPUB and PDF. Omit folderId to compare across storage roots, or pass a root from list_folder. For proposal-versus-meeting questions use the full question, with a project filter if known. For subject discovery pass a short topic. Title and contents matches help identify documents. Cite the first question-focused evidence excerpt. Contents excerpts are prioritized only for contents questions. Documents can also qualify through semantically related evidence in multiple sections. Explain which passages justify each suggestion. For a selected set pass fileIds. Report every candidate, sampled coverage, missing evidence and nextOffset. Use excerpts to make a cited comparison table. For full-book requests continue read_file_text for every file until nextOffset is null.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "documentType": {
+          "description": "Stable document type ID",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "keyword": {
+          "description": "Exact extracted keyword shown in a file’s metadata",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "includeWorkDocuments": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "responseMode": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "detailed"
+          ]
+        },
+        "includeCover": {
+          "type": "boolean"
+        },
+        "includeToc": {
+          "type": "boolean"
+        },
+        "evidencePerBook": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "topicAliases": {
+          "description": "Alternative spellings or translations of the topic",
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "folderId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "fileIds": {
+          "minItems": 1,
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "limit": {
+          "default": 8,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483547
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://cibo-drive/book-comparison-v1.html"
+      }
+    }
+  },
+  {
+    "name": "search_comparison_evidence",
+    "description": "Use FIRST for comparisons, even for named books. Include project and original full date in each relevant question. Check primaryEvidence against targets before answering. Never repeat a complete comparison or search again for existing citations. Copy citations[].markdown verbatim by targetIndex and resultIndex. Do not reconstruct, shorten or change any URL parameter. When answerPlan.action is answer_now and the returned passages support every requested claim, answer immediately with their previewUrls. Never refetch for formatting. For verify_gaps inspect the supplied text first; fetch only unresolved facts. verifiedEnd proves the extracted text ends here, not full coverage. Always honor explicit full reads. Send two to four focused questions together. Put an explicitly requested title in hints[i].requiredTitle. Use filenameTerms for topic or date clues only. Supply focused questions, requested fields with literal aliases, and optional per-target filenameTerms based only on explicit project/date/model/document-type clues or previously verified fileId. Use original or translated title terms, including known aliases. Up to six ambiguous authorized candidates are compared by body evidence. Missing or broader matches use general retrieval. Never infer confirmed identity from an ambiguous title. primaryResultIndexes points into each target’s results. Null means no distinct supporting passage. Weak targets are automatically searched once more inside this call. Check missingEvidence and weakEvidence before answering. Do not treat partial evidence as proof. Documents group passages by exact file ID and revision. For compound requests verify each documents[].conditionEvidence candidate in its target and revision. Cite each supported condition using the exact targetIndex and resultIndex. Mark unsupported conditions unconfirmed. Field coverage contains literal excerpts and result indexes; unmatched fields are not proof of document-wide absence. Verify every requested field, preserve values, units and conditions, cite its result previewUrl, and retrieve only missing evidence.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "questions": {
+          "minItems": 2,
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "hints": {
+          "description": "One entry per question. Include target-specific concepts even if no filename is known. Use null for automatic concept extraction.",
+          "minItems": 2,
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "verification": {
+                    "description": "Use end to confirm a rule at the end of the source, full for an explicitly requested complete reading.",
+                    "type": "string",
+                    "enum": [
+                      "facts",
+                      "end",
+                      "full"
+                    ]
+                  },
+                  "concepts": {
+                    "description": "Core body concepts for this target only, including synonyms in source languages. Omit names used solely to identify the document.",
+                    "default": [],
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 60
+                        },
+                        "aliases": {
+                          "default": [],
+                          "maxItems": 4,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 60
+                          }
+                        }
+                      },
+                      "required": [
+                        "label"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "fileId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "requiredTitle": {
+                    "description": "Only a document or book title explicitly named by the user. Do not supply a topic.",
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 180,
+                    "pattern": "[a-zA-Z가-힣]"
+                  },
+                  "filenameTerms": {
+                    "minItems": 2,
+                    "maxItems": 4,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 60
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "fields": {
+          "default": [],
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "aliases": {
+                "default": [],
+                "maxItems": 4,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                }
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "limit": {
+          "default": 5,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        }
+      },
+      "required": [
+        "questions"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
   }
 ]
