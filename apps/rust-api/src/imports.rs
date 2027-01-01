@@ -89,7 +89,7 @@ async fn file(State(app): State<App>, mut h: HeaderMap, Json(v): Json<Value>) ->
     let _slot = SLOTS
         .try_acquire()
         .map_err(|_| Error(Code::TOO_MANY_REQUESTS))?;
-    sqlx::query("SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL AND storage_id=1 AND drive_root_allowed($3,$2,storage_id,'create')").bind(q.parent).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    sqlx::query("SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL AND drive_root_allowed($3,$2,storage_id,'create')").bind(q.parent).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
     let mut user = management::member(&app, &h, false).await?;
     if user.uid != a.uid || user.space != Some(a.space) {
         return Err(denied());

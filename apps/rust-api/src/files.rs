@@ -26,13 +26,13 @@ fn validate(name: &str) -> Result<()> {
     }
     Ok(())
 }
-async fn parent(a: &mut Actor, id: Uuid) -> Result<u64> {
-    // Only the single default test bucket is supported. Never route another storage to it.
-    let limit:i32=sqlx::query_scalar("SELECT s.file_upld_lmt_mib::int FROM doc_artcl d JOIN doc_space s USING(doc_space_idntfr)
-        WHERE d.artcl_idntfr=$1 AND d.doc_space_idntfr=$2 AND d.del_grp_idntfr IS NULL AND d.s3_objt_key IS NULL AND d.storage_id=1
-        AND drive_root_allowed($3,$2,d.storage_id,'create')")
+async fn parent(a: &mut Actor, id: Uuid) -> Result<(u64, i32, i32)> {
+    let (limit,store,generation):(i32,i32,i32)=sqlx::query_as("SELECT s.file_upld_lmt_mib::int,d.storage_id,o.write_generation FROM doc_artcl d JOIN doc_space s USING(doc_space_idntfr)
+        JOIN object_storage o ON o.storage_id=d.storage_id AND o.owner_space_idntfr=d.doc_space_idntfr
+        WHERE d.artcl_idntfr=$1 AND d.doc_space_idntfr=$2 AND d.del_grp_idntfr IS NULL AND d.s3_objt_key IS NULL AND (d.storage_id=1 OR o.connection_state='active')
+        AND drive_root_allowed($3,$2,d.storage_id,'create') FOR SHARE OF d,o")
         .bind(id).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
-    Ok(limit.clamp(0, 64) as u64 * 1024 * 1024)
+    Ok((limit.clamp(0, 64) as u64 * 1024 * 1024, store, generation))
 }
 pub async fn upload(
     State(app): State<App>,
@@ -61,7 +61,7 @@ pub(super) async fn ingest(
     if header(&h, "content-encoding").unwrap_or("identity") != "identity" {
         return Err(Error(Code::UNSUPPORTED_MEDIA_TYPE));
     }
-    let limit = parent(&mut a, q.parent).await?;
+    let (limit, store, generation) = parent(&mut a, q.parent).await?;
     let original = (a.uid, a.space);
     a.tx.commit().await?;
     if header(&h, "content-length")
@@ -138,42 +138,48 @@ pub(super) async fn ingest(
         .bind(a.space)
         .fetch_one(&mut *a.tx)
         .await?;
-    if size > parent(&mut a, q.parent).await? {
+    let (current, id, epoch) = parent(&mut a, q.parent).await?;
+    if (store, generation) != (id, epoch) {
+        return Err(Error(Code::CONFLICT));
+    }
+    if size > current {
         return Err(Error(Code::PAYLOAD_TOO_LARGE));
     }
-    let paused:bool=sqlx::query_scalar("SELECT writes_paused FROM object_storage WHERE storage_id=1 AND owner_space_idntfr=$1 FOR SHARE")
-        .bind(a.space).fetch_one(&mut *a.tx).await?;
+    let paused:bool=sqlx::query_scalar("SELECT writes_paused FROM object_storage WHERE storage_id=$2 AND owner_space_idntfr=$1 FOR SHARE")
+        .bind(a.space).bind(store).fetch_one(&mut *a.tx).await?;
     if paused {
         return Err(Error(Code::CONFLICT));
     }
-    store_new(&app, a, q, file, size, digest, Code::CREATED).await
+    store_new(&app, a, store, q, file, size, digest, Code::CREATED).await
 }
 async fn store_new(
     app: &Server,
     mut a: Actor,
+    store: i32,
     q: Upload,
     file: tokio::fs::File,
     size: u64,
     digest: String,
     status: Code,
 ) -> Result<Response> {
+    let target = storage::route(app, &mut a, store).await?;
     let duplicate:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM doc_artcl WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND ((up_artcl_idntfr=$2 AND artcl_nm=$3) OR (file_sha256=$4 AND file_sz=$5)))")
         .bind(a.space).bind(q.parent).bind(&q.name).bind(&digest).bind(size as i64).fetch_one(&mut *a.tx).await?;
     if duplicate {
         return Err(Error(Code::CONFLICT));
     }
     let key = Uuid::new_v4();
-    let id:Uuid=sqlx::query_scalar("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz,file_sha256,storage_id) VALUES($1,$2,$3,$4,$5,$6,$7,1) RETURNING artcl_idntfr")
-        .bind(a.space).bind(q.parent).bind(&q.name).bind(key).bind(a.uid).bind(size as i64).bind(&digest).fetch_one(&mut *a.tx).await?;
+    let id:Uuid=sqlx::query_scalar("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz,file_sha256,storage_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING artcl_idntfr")
+        .bind(a.space).bind(q.parent).bind(&q.name).bind(key).bind(a.uid).bind(size as i64).bind(&digest).bind(store).fetch_one(&mut *a.tx).await?;
     sqlx::query("INSERT INTO doc_artcl_txt(artcl_idntfr) SELECT artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=$1 AND lower(artcl_nm) ~ '[.](pdf|docx|pptx|txt|md|epub|xlsx|xlsm|csv|hwpx)$'")
         .bind(id)
         .execute(&mut *a.tx)
         .await?;
     sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'file.upload',$2)").bind(a.uid).bind(id).execute(&mut *a.tx).await?;
     let key = key.to_string();
-    let url = app
+    let url = target
         .bucket
-        .put_object(Some(&app.credentials), &key)
+        .put_object(Some(&target.credentials), &key)
         .sign(Duration::from_secs(120));
     let r = app
         .http
@@ -199,12 +205,13 @@ pub async fn download(
     Path(id): Path<Uuid>,
 ) -> Result<Response> {
     let mut a = actor(&app, &h, false).await?;
-    let (key, size, name) = metadata(&mut a, id).await?;
+    let (key, size, name, store) = metadata(&mut a, id).await?;
+    let target = storage::route(&app, &mut a, store).await?;
     a.tx.commit().await?;
     let key = key.to_string();
-    let url = app
+    let url = target
         .bucket
-        .get_object(Some(&app.credentials), &key)
+        .get_object(Some(&target.credentials), &key)
         .sign(Duration::from_secs(120));
     let r = app.http.get(url).send().await?;
     if !r.status().is_success() || r.content_length() != Some(size as u64) {
@@ -230,11 +237,11 @@ fn filenames() {
     assert!(validate("업로드.txt").is_ok())
 }
 
-async fn metadata(a: &mut Actor, id: Uuid) -> Result<(Uuid, i64, String)> {
-    let (key,size,name):(Uuid,i64,String)=sqlx::query_as("SELECT s3_objt_key,file_sz::bigint,artcl_nm FROM doc_artcl
-        WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND storage_id=1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL AND drive_root_allowed($3,$2,storage_id,'read')")
+async fn metadata(a: &mut Actor, id: Uuid) -> Result<(Uuid, i64, String, i32)> {
+    let (key,size,name,store):(Uuid,i64,String,i32)=sqlx::query_as("SELECT s3_objt_key,file_sz::bigint,artcl_nm,storage_id FROM doc_artcl
+        WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL AND drive_root_allowed($3,$2,storage_id,'read')")
         .bind(id).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
-    Ok((key, size, name))
+    Ok((key, size, name, store))
 }
 pub async fn retry(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Code> {
     let mut a = actor(&app, &h, false).await?;
@@ -271,7 +278,8 @@ pub async fn preview(
     Path(id): Path<Uuid>,
 ) -> Result<Response> {
     let mut a = actor(&app, &h, false).await?;
-    let (key, size, name) = metadata(&mut a, id).await?;
+    let (key, size, name, store) = metadata(&mut a, id).await?;
+    let target = storage::route(&app, &mut a, store).await?;
     a.tx.commit().await?;
     let size = u64::try_from(size).map_err(|_| Error(Code::BAD_GATEWAY))?;
     let ext = std::path::Path::new(&name)
@@ -284,9 +292,9 @@ pub async fn preview(
         return Err(Error(Code::UNSUPPORTED_MEDIA_TYPE));
     }
     let key = key.to_string();
-    let url = app
+    let url = target
         .bucket
-        .get_object(Some(&app.credentials), &key)
+        .get_object(Some(&target.credentials), &key)
         .sign(Duration::from_secs(120));
     if pdf {
         if size < 5 {
@@ -444,7 +452,7 @@ pub(super) async fn restore_in(
          WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND u.acnt_idntfr=$2
          AND m.doc_space_idntfr=$3 AND s.active_space_idntfr=$3 AND u.acnt_stts_cd='active'
          AND m.team_role_cd IN ('admin','editor')
-         AND drive_root_allowed($2,$3,1,'update') FOR SHARE OF s,u,m",
+         FOR SHARE OF s,u,m",
     )
     .bind(&a.digest)
     .bind(a.uid)
@@ -452,24 +460,26 @@ pub(super) async fn restore_in(
     .fetch_optional(&mut *a.tx)
     .await?
     .ok_or_else(denied)?;
-    let (rev, previous, current_size, current_hash): (i32, Option<i32>, i64, String) =
+    let (rev, previous, current_size, current_hash,store): (i32, Option<i32>, i64, String,i32) =
         sqlx::query_as(
-            "SELECT f.cn_ver_no,f.rstr_src_ver_no,f.file_sz::bigint,f.file_sha256
+            "SELECT f.cn_ver_no,f.rstr_src_ver_no,f.file_sz::bigint,f.file_sha256,f.storage_id
              FROM doc_artcl f JOIN doc_artcl p ON p.artcl_idntfr=f.up_artcl_idntfr
              WHERE f.artcl_idntfr=$1 AND f.doc_space_idntfr=$2 AND f.del_grp_idntfr IS NULL
              AND p.doc_space_idntfr=$2 AND p.del_grp_idntfr IS NULL AND p.s3_objt_key IS NULL
-             AND p.storage_id=1 AND f.storage_id=1 AND f.s3_objt_key IS NOT NULL
+             AND p.storage_id=f.storage_id AND drive_root_allowed($3,$2,f.storage_id,'update') AND f.s3_objt_key IS NOT NULL
              AND f.file_sz IS NOT NULL AND f.file_sha256 IS NOT NULL FOR UPDATE OF f",
         )
         .bind(id)
-        .bind(a.space)
+        .bind(a.space).bind(a.uid)
         .fetch_one(&mut *a.tx)
         .await?;
+    let target = storage::route(app, a, store).await?;
     sqlx::query(
-        "SELECT 1 FROM object_storage WHERE storage_id=1 AND owner_space_idntfr=$1
+        "SELECT 1 FROM object_storage WHERE storage_id=$2 AND owner_space_idntfr=$1
          AND NOT writes_paused FOR SHARE",
     )
     .bind(a.space)
+    .bind(store)
     .fetch_optional(&mut *a.tx)
     .await?
     .ok_or(Error(Code::CONFLICT))?;
@@ -486,18 +496,19 @@ pub(super) async fn restore_in(
         .await?;
     let (key, size, digest): (String, i64, String) = sqlx::query_as(
         "SELECT s3_objt_key::text,file_sz::bigint,file_sha256 FROM doc_artcl_ver
-         WHERE artcl_idntfr=$1 AND cn_ver_no=$2 AND storage_id=1",
+         WHERE artcl_idntfr=$1 AND cn_ver_no=$2 AND storage_id=$3",
     )
     .bind(id)
     .bind(src)
+    .bind(store)
     .fetch_one(&mut *a.tx)
     .await?;
     if !(0..=64 * 1024 * 1024).contains(&size) {
         return Err(Error(Code::BAD_GATEWAY));
     }
-    let url = app
+    let url = target
         .bucket
-        .get_object(Some(&app.credentials), &key)
+        .get_object(Some(&target.credentials), &key)
         .sign(Duration::from_secs(120));
     let mut r = app
         .http
@@ -550,9 +561,9 @@ pub(super) async fn restore_in(
         .bind(id)
         .execute(&mut *a.tx)
         .await?;
-    let url = app
+    let url = target
         .bucket
-        .put_object(Some(&app.credentials), &new_key.to_string())
+        .put_object(Some(&target.credentials), &new_key.to_string())
         .sign(Duration::from_secs(120));
     let result = app
         .http
@@ -598,17 +609,18 @@ pub(super) async fn issue(a: &mut Actor, v: &Value) -> Result<Value> {
     } else {
         sqlx::query_scalar("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND up_artcl_idntfr IS NULL AND storage_id=1").bind(a.space).fetch_one(&mut *a.tx).await?
     };
-    if n > parent(a, folder).await? {
+    let (max, store, _) = parent(a, folder).await?;
+    if n > max {
         return Err(Error(Code::PAYLOAD_TOO_LARGE));
     }
-    let generation:i32=sqlx::query_scalar("SELECT write_generation FROM object_storage WHERE storage_id=1 AND owner_space_idntfr=$1 AND NOT writes_paused AND ai_allowed($1,$2,'create') FOR SHARE").bind(a.space).bind(folder).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+    let generation:i32=sqlx::query_scalar("SELECT write_generation FROM object_storage WHERE storage_id=$3 AND owner_space_idntfr=$1 AND NOT writes_paused AND ai_allowed($1,$2,'create') FOR SHARE").bind(a.space).bind(folder).bind(store).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
     if sqlx::query_scalar::<_,i64>("SELECT count(*) FROM mcp_upld_req WHERE tkn_idntfr=$1 AND expry_dt>now() AND write_generation=$2").bind(token).bind(generation).fetch_one(&mut *a.tx).await?>=32{return Err(Error(Code::TOO_MANY_REQUESTS))}
     let job: Uuid = if let Some(id) = v.get("jobId") {
         sqlx::query_scalar("SELECT id FROM ai_job WHERE id=$1 AND actor=$2 AND space_id=$3 AND active_until>now() AND closed_at IS NULL FOR SHARE").bind(records::id(id)?).bind(a.uid).bind(a.space).fetch_one(&mut *a.tx).await?
     } else {
         sqlx::query_scalar("INSERT INTO ai_job(space_id,actor,client_name,title,active_until,explicit_job) SELECT doc_space_idntfr,acnt_idntfr,coalesce(oauth_clnt_id,tkn_nm),'파일 작업',now()+interval '24 hours',false FROM mcp_acs_tkn WHERE tkn_idntfr=$1 RETURNING id").bind(token).fetch_one(&mut *a.tx).await?
     };
-    sqlx::query("INSERT INTO mcp_upld_req(req_sha256,tkn_idntfr,up_artcl_idntfr,artcl_nm,file_sz,file_sha256,storage_id,write_generation,job_id) VALUES($1,$2,$3,$4,$5,$6,1,$7,$8)").bind(hash(&ticket)).bind(token).bind(folder).bind(name).bind(n as i32).bind(sha).bind(generation).bind(job).execute(&mut *a.tx).await?;
+    sqlx::query("INSERT INTO mcp_upld_req(req_sha256,tkn_idntfr,up_artcl_idntfr,artcl_nm,file_sz,file_sha256,storage_id,write_generation,job_id) VALUES($1,$2,$3,$4,$5,$6,$9,$7,$8)").bind(hash(&ticket)).bind(token).bind(folder).bind(name).bind(n as i32).bind(sha).bind(generation).bind(job).bind(store).execute(&mut *a.tx).await?;
     Ok(
         json!({"jobId":job,"uploadUrl":format!("{}/api/mcp-uploads",cloud_auth::origin()),"method":"PUT","contentType":"application/octet-stream","uploadToken":ticket,"expiresInSeconds":600}),
     )
@@ -624,8 +636,8 @@ pub(super) async fn accept(State(app): State<App>, h: HeaderMap, body: Body) -> 
         })
         .ok_or(Error(Code::UNAUTHORIZED))?;
     let key = hash(ticket);
-    let sql="SELECT t.acnt_idntfr,t.doc_space_idntfr,u.up_artcl_idntfr,u.artcl_nm,u.file_sz::bigint,u.file_sha256,j.id,m.root_acl_enabled FROM mcp_upld_req u JOIN mcp_acs_tkn t ON t.tkn_idntfr=u.tkn_idntfr JOIN user_acnt a ON a.acnt_idntfr=t.acnt_idntfr JOIN doc_space_acs_authrt m ON m.acnt_idntfr=t.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr JOIN ai_job j ON j.id=u.job_id AND j.actor=t.acnt_idntfr AND j.space_id=t.doc_space_idntfr JOIN object_storage s ON s.storage_id=u.storage_id AND s.owner_space_idntfr=t.doc_space_idntfr WHERE u.req_sha256=$1 AND u.expry_dt>clock_timestamp() AND t.expry_dt>clock_timestamp() AND t.pkce_challenge IS NULL AND t.wrt_aprv_yn AND a.acnt_stts_cd='active' AND m.team_role_cd IN ('admin','editor') AND s.storage_id=1 AND NOT s.writes_paused AND u.write_generation=s.write_generation AND j.closed_at IS NULL AND j.active_until>clock_timestamp() AND u.repl_artcl_idntfr IS NULL AND u.base_sha256 IS NULL AND drive_root_allowed(t.acnt_idntfr,t.doc_space_idntfr,1,'create') AND ai_allowed(t.doc_space_idntfr,u.up_artcl_idntfr,'create')";
-    type Ticket = (Uuid, i32, Uuid, String, i64, String, Uuid, bool);
+    let sql="SELECT t.acnt_idntfr,t.doc_space_idntfr,u.up_artcl_idntfr,u.artcl_nm,u.file_sz::bigint,u.file_sha256,j.id,m.root_acl_enabled,u.storage_id FROM mcp_upld_req u JOIN mcp_acs_tkn t ON t.tkn_idntfr=u.tkn_idntfr JOIN user_acnt a ON a.acnt_idntfr=t.acnt_idntfr JOIN doc_space_acs_authrt m ON m.acnt_idntfr=t.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr JOIN ai_job j ON j.id=u.job_id AND j.actor=t.acnt_idntfr AND j.space_id=t.doc_space_idntfr JOIN object_storage s ON s.storage_id=u.storage_id AND s.owner_space_idntfr=t.doc_space_idntfr WHERE u.req_sha256=$1 AND u.expry_dt>clock_timestamp() AND t.expry_dt>clock_timestamp() AND t.pkce_challenge IS NULL AND t.wrt_aprv_yn AND a.acnt_stts_cd='active' AND m.team_role_cd IN ('admin','editor') AND NOT s.writes_paused AND u.write_generation=s.write_generation AND j.closed_at IS NULL AND j.active_until>clock_timestamp() AND u.repl_artcl_idntfr IS NULL AND u.base_sha256 IS NULL AND drive_root_allowed(t.acnt_idntfr,t.doc_space_idntfr,u.storage_id,'create') AND ai_allowed(t.doc_space_idntfr,u.up_artcl_idntfr,'create')";
+    type Ticket = (Uuid, i32, Uuid, String, i64, String, Uuid, bool, i32);
     let row: Ticket = sqlx::query_as(sql)
         .bind(&key)
         .fetch_optional(&app.pool)
@@ -700,18 +712,23 @@ pub(super) async fn accept(State(app): State<App>, h: HeaderMap, body: Body) -> 
         scopes: Some(vec![]),
         originals: false,
     };
-    if n as u64 > parent(&mut a, row.2).await? {
+    let (max, store, _) = parent(&mut a, row.2).await?;
+    if store != row.8 {
+        return Err(denied());
+    }
+    if n as u64 > max {
         return Err(Error(Code::PAYLOAD_TOO_LARGE));
     }
     // A repeated PUT with the same ticket and identical bytes is idempotent.
-    let existing:Option<Uuid>=sqlx::query_scalar("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND up_artcl_idntfr=$2 AND artcl_nm=$3 AND file_sz=$4 AND file_sha256=$5 AND del_grp_idntfr IS NULL AND storage_id=1")
-        .bind(a.space).bind(row.2).bind(&row.3).bind(n).bind(&row.5).fetch_optional(&mut *a.tx).await?;
+    let existing:Option<Uuid>=sqlx::query_scalar("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND up_artcl_idntfr=$2 AND artcl_nm=$3 AND file_sz=$4 AND file_sha256=$5 AND del_grp_idntfr IS NULL AND storage_id=$6")
+        .bind(a.space).bind(row.2).bind(&row.3).bind(n).bind(&row.5).bind(store).fetch_optional(&mut *a.tx).await?;
     if let Some(id) = existing {
         return Ok(Json(json!({"id":id,"size":n,"sha256":row.5})).into_response());
     }
     store_new(
         &app,
         a,
+        store,
         Upload {
             parent: row.2,
             name: row.3,

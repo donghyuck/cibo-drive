@@ -63,7 +63,7 @@ pub(super) fn valid_address(s: &str) -> bool {
         })
 }
 async fn grant(a: &mut Actor) -> Result<Uuid> {
-    Ok(sqlx::query_scalar("SELECT tkn_idntfr FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2 AND doc_space_idntfr=$3 AND expry_dt>now() AND pkce_challenge IS NULL")
+    Ok(sqlx::query_scalar("SELECT tkn_idntfr FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2 AND doc_space_idntfr IS NOT DISTINCT FROM NULLIF($3,0) AND expry_dt>now() AND pkce_challenge IS NULL")
         .bind(&a.digest).bind(a.uid).bind(a.space).fetch_one(&mut *a.tx).await?)
 }
 async fn account(a: &mut Actor, id: Uuid) -> Result<(String, String, Uuid, bool)> {
@@ -325,7 +325,7 @@ pub fn routes() -> Router<App> {
 
 async fn chat_enabled(a: &mut Actor, connection: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_mail_connection p JOIN mcp_acs_tkn t ON t.tkn_idntfr=p.chat_send_token_id
-       WHERE p.id=$1 AND p.account_id=$2 AND p.send_enabled AND p.mcp_enabled AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$3
+       WHERE p.id=$1 AND p.account_id=$2 AND p.send_enabled AND p.mcp_enabled AND t.acnt_idntfr=$2 AND t.doc_space_idntfr IS NOT DISTINCT FROM NULLIF($3,0)
        AND t.tkn_sha256=$4 AND t.oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND t.oauth_rsrc_url=$5
        AND (t.service_scopes IS NULL OR 'mail:send'=ANY(t.service_scopes)) AND t.expry_dt>now() AND t.pkce_challenge IS NULL)")
       .bind(connection).bind(a.uid).bind(a.space).bind(&a.digest).bind(format!("{}/api/mcp",cloud_auth::origin())).fetch_one(&mut *a.tx).await?)

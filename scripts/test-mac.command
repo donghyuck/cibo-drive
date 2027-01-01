@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 if [[ ${1:-} != --snapshot ]]; then
-  case ${1:-all} in all|--no-sockets|--node|--rust) ;; *) echo 'Usage: test-mac.command [--node|--rust|--no-sockets]'; exit 2;; esac
+  case ${1:-all} in all|--review|--no-sockets|--node|--rust) ;; *) echo 'Usage: test-mac.command [--node|--rust|--no-sockets|--review]'; exit 2;; esac
   tmp=$(mktemp -d /tmp/cibo-mac.XXXXXXXX)
   echo "Log $tmp/test.log"
   env -i HOME="$HOME" PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
@@ -57,6 +57,13 @@ WORKDIR /work
 COPY Cargo.lock Cargo.toml ./
 RUN mkdir src && touch src/main.rs && cargo fetch --locked
 BUILD
+  if [[ $mode == --review ]]; then
+    # Generate a reviewable patch from the disposable copy only.
+    cp -R src original
+    docker run --rm --network none --mount "type=bind,source=$PWD,target=/work" cibo-rust-mac:local cargo fmt
+    diff -ru original src > "$dir/rustfmt.patch" || [[ $? == 1 ]]
+    echo "Review patch $dir/rustfmt.patch"
+  fi
   docker run --rm --network none --mount "type=bind,source=$PWD,target=/work" \
     --mount type=volume,source=cibo-mac-debug-v1,target=/cache \
     -e CARGO_TARGET_DIR=/cache -e CARGO_PROFILE_TEST_DEBUG=0 -e CARGO_NET_OFFLINE=true \
@@ -69,7 +76,7 @@ BUILD
     '
   node core/check.mjs
 )
-if [[ $mode == all ]]; then
+if [[ $mode == all || $mode == --review ]]; then
   rust_tests & pid=$!
   rc=0
   node_tests & node_pid=$!

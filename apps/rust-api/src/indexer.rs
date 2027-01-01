@@ -55,11 +55,12 @@ fn split(bytes: &[u8]) -> Option<(Vec<Value>, Vec<Value>)> {
     Some((source, passages))
 }
 
-async fn fetch(app: &Server, key: Uuid, size: i64, digest: &str) -> Result<Vec<u8>> {
+async fn fetch(app: &Server, store: i32, key: Uuid, size: i64, digest: &str) -> Result<Vec<u8>> {
     let key = key.to_string();
-    let url = app
+    let target = storage::resolve(app, store).await?;
+    let url = target
         .bucket
-        .get_object(Some(&app.credentials), &key)
+        .get_object(Some(&target.credentials), &key)
         .sign(Duration::from_secs(60));
     let mut res = app.http.get(url).send().await?.error_for_status()?;
     let mut data = Vec::new();
@@ -76,10 +77,10 @@ async fn fetch(app: &Server, key: Uuid, size: i64, digest: &str) -> Result<Vec<u
 }
 
 async fn next(app: &Server, cursor: &mut Option<Uuid>) -> Result<bool> {
-    let row: Option<(Uuid, Uuid, i64, String)> = sqlx::query_as(
-        "SELECT f.artcl_idntfr,f.s3_objt_key,f.file_sz::bigint,f.file_sha256
+    let row: Option<(Uuid, Uuid, i64, String,i32)> = sqlx::query_as(
+        "SELECT f.artcl_idntfr,f.s3_objt_key,f.file_sz::bigint,f.file_sha256,f.storage_id
          FROM doc_artcl_txt t JOIN doc_artcl f USING(artcl_idntfr)
-         WHERE t.prcs_stts_cd='processing' AND f.storage_id=1 AND f.del_grp_idntfr IS NULL
+         WHERE t.prcs_stts_cd='processing' AND f.del_grp_idntfr IS NULL
          AND f.file_sz BETWEEN 0 AND $1 AND f.file_sha256 IS NOT NULL AND f.s3_objt_key IS NOT NULL
          AND lower(f.artcl_nm) ~ '[.](txt|md)$' AND ai_allowed(f.doc_space_idntfr,f.artcl_idntfr,'read')
          ORDER BY (f.artcl_idntfr > $2::uuid) DESC,f.artcl_idntfr LIMIT 1",
@@ -88,12 +89,12 @@ async fn next(app: &Server, cursor: &mut Option<Uuid>) -> Result<bool> {
     .bind(*cursor)
     .fetch_optional(&app.pool)
     .await?;
-    let Some((id, key, size, digest)) = row else {
+    let Some((id, key, size, digest, store)) = row else {
         return Ok(false);
     };
     // A permanently unreadable object must not starve the rest of the queue.
     *cursor = Some(id);
-    let bytes = fetch(app, key, size, &digest).await?;
+    let bytes = fetch(app, store, key, size, &digest).await?;
     let result = split(&bytes);
     let status = match &result {
         None => "failed",
@@ -113,7 +114,7 @@ async fn next(app: &Server, cursor: &mut Option<Uuid>) -> Result<bool> {
         "UPDATE doc_artcl_txt t SET prcs_stts_cd=$3,src_sctn_list=$4,srch_sctn_list=$5,
          fail_rsn=CASE WHEN $3='failed' THEN 'Unsupported text encoding or too many passages' END
          FROM doc_artcl f WHERE f.artcl_idntfr=t.artcl_idntfr AND f.artcl_idntfr=$1
-         AND f.s3_objt_key=$2 AND f.storage_id=1 AND f.file_sha256=$6 AND f.del_grp_idntfr IS NULL
+         AND f.s3_objt_key=$2 AND f.storage_id=$7 AND f.file_sha256=$6 AND f.del_grp_idntfr IS NULL
          AND t.prcs_stts_cd='processing' AND ai_allowed(f.doc_space_idntfr,f.artcl_idntfr,'read')",
     )
     .bind(id)
@@ -122,6 +123,7 @@ async fn next(app: &Server, cursor: &mut Option<Uuid>) -> Result<bool> {
     .bind(Value::Array(source))
     .bind(Value::Array(passages))
     .bind(digest)
+    .bind(store)
     .execute(&mut *tx)
     .await?;
     if current.rows_affected() == 0 {
@@ -228,15 +230,17 @@ async fn tick(app: &Server, cursor: &mut Option<Uuid>) -> Result<bool> {
     next(app, cursor).await
 }
 
+pub async fn held() -> bool {
+    !matches!(tokio::fs::metadata("/app/.cibo-background-hold").await,Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+}
+
 pub async fn run(app: App) {
-    loop {
-        match tokio::fs::metadata("/app/.cibo-background-hold").await {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-            _ => tokio::time::sleep(Duration::from_secs(1)).await,
-        }
-    }
     let mut cursor = None;
     loop {
+        if held().await {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        }
         let delay = match tick(&app, &mut cursor).await {
             Ok(true) => continue,
             Ok(false) => 500,

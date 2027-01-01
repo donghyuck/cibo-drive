@@ -14,9 +14,9 @@ struct Project {
 async fn resolve(a: &mut Actor, binding: Uuid, ai: bool) -> Result<Project> {
     let (id,path,marker,origin,connection,user):(i64,String,String,String,Uuid,i64)=sqlx::query_as(
         "SELECT p.project_id,p.project_path,c.sealed_token,c.origin,c.id,c.user_id FROM gitlab_project p JOIN gitlab_connection c ON p.connection_id=c.id
-         WHERE p.id=$1 AND c.account_id=$2 AND (p.space_id=$3 OR p.space_id IS NULL)
+         WHERE p.id=$1 AND c.account_id=$2 AND (p.space_id=NULLIF($3,0) OR p.space_id IS NULL)
          AND (NOT $4 OR (p.review_enabled AND EXISTS (
-           SELECT FROM mcp_acs_tkn t WHERE t.tkn_sha256=$5 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$3
+           SELECT FROM mcp_acs_tkn t WHERE t.tkn_sha256=$5 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr IS NOT DISTINCT FROM NULLIF($3,0)
            AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))")
          .bind(binding).bind(a.uid).bind(a.space).bind(ai).bind(&a.digest).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::NOT_FOUND))?;
     let base = repositories::git_base(&origin)?;
@@ -431,7 +431,7 @@ pub(super) async fn original(
     path: &str,
 ) -> Result<reqwest::Response> {
     let project = resolve(a, id, false).await?;
-    sqlx::query("SELECT 1 FROM gitlab_project p JOIN gitlab_connection c ON p.connection_id=c.id WHERE p.id=$1 AND c.account_id=$2 AND (p.space_id=$3 OR p.space_id IS NULL) AND p.project_id=$4 AND c.sealed_token=$5 AND c.origin=$6 FOR SHARE OF c,p").bind(id).bind(a.uid).bind(a.space).bind(project.id).bind(&project.marker).bind(&project.origin).fetch_one(&mut *a.tx).await?;
+    sqlx::query("SELECT 1 FROM gitlab_project p JOIN gitlab_connection c ON p.connection_id=c.id WHERE p.id=$1 AND c.account_id=$2 AND (p.space_id=NULLIF($3,0) OR p.space_id IS NULL) AND p.project_id=$4 AND c.sealed_token=$5 AND c.origin=$6 FOR SHARE OF c,p").bind(id).bind(a.uid).bind(a.space).bind(project.id).bind(&project.marker).bind(&project.origin).fetch_one(&mut *a.tx).await?;
     let mut url = reqwest::Url::parse(&format!(
         "{}projects/{}/repository/files/",
         repositories::git_base(&project.origin)?,

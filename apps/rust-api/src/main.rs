@@ -23,6 +23,7 @@ use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 mod accounts;
 mod ai;
+mod app_files;
 mod backup;
 mod books;
 mod catalog;
@@ -35,6 +36,7 @@ mod discovery;
 mod draft;
 mod entries;
 mod evidence;
+mod extraction;
 mod files;
 mod gitlab;
 mod grants;
@@ -50,6 +52,7 @@ mod models;
 mod mybox;
 mod oauth;
 mod operations;
+mod personal;
 mod purge;
 mod rag;
 mod records;
@@ -72,11 +75,11 @@ struct Server {
     proposals: svn::Store,
     pool: PgPool,
     http: reqwest::Client,
-    bucket: Bucket,
-    credentials: Credentials,
+    primary: Arc<storage::Target>,
     uploads: Semaphore,
     capacity: Semaphore,
 }
+#[derive(Debug)]
 struct Error(Code);
 type Result<T> = std::result::Result<T, Error>;
 impl IntoResponse for Error {
@@ -286,16 +289,24 @@ async fn main() {
         runtime::check().await;
         return;
     }
-    let standalone = mode.as_deref() == Some("--serve");
+    let worker = matches!(mode.as_deref(), Some("--extract" | "--rehearse-extract"));
+    let standalone = matches!(mode.as_deref(), Some("--serve" | "--extract"));
     let probe = mode.as_deref() == Some("--check-google");
     assert!(matches!(
         mode.as_deref(),
-        None | Some("--serve" | "--check-google" | "--serve-reads" | "--rehearse")
+        None | Some(
+            "--extract"
+                | "--rehearse-extract"
+                | "--serve"
+                | "--check-google"
+                | "--serve-reads"
+                | "--rehearse"
+        )
     ));
     if standalone {
         runtime::validate();
     }
-    if mode.as_deref() == Some("--rehearse") {
+    if matches!(mode.as_deref(), Some("--rehearse" | "--rehearse-extract")) {
         assert_eq!(var("CIBO_FIXTURE"), "isolated");
     }
     if probe {
@@ -322,7 +333,7 @@ async fn main() {
                 "cibo-rust-reads"
             });
         let pool = PgPoolOptions::new()
-            .max_connections(if standalone { 8 } else { 2 })
+            .max_connections(if standalone && !worker { 8 } else { 2 })
             .acquire_timeout(Duration::from_secs(6))
             .connect_with(options)
             .await
@@ -390,11 +401,21 @@ async fn main() {
             .timeout(Duration::from_secs(60))
             .build()
             .unwrap(),
-        bucket,
-        credentials,
+        primary: Arc::new(storage::Target {
+            bucket,
+            credentials,
+        }),
         uploads: Semaphore::new(1),
         capacity: Semaphore::new(9),
     });
+    if worker {
+        assert!(
+            std::path::Path::new("/opt/codec/extract.py").is_file(),
+            "document codecs unavailable"
+        );
+        tokio::select! { _=runtime::shutdown()=>(),_=extraction::run(app)=>() }
+        return;
+    }
     if probe {
         match cloud_auth::probe_google(&app, &env::args().nth(2).unwrap_or_default()).await {
             Ok(root) => println!("Google identity matches; selected root: {root}"),

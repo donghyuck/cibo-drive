@@ -1,0 +1,35 @@
+// A second real bucket in the disposable local object store, never production.
+import {S3Client,CreateBucketCommand,HeadObjectCommand} from '@aws-sdk/client-s3';
+import {createHash,randomUUID,randomBytes} from 'node:crypto';
+import assert from 'node:assert/strict';
+import pg from 'pg';
+const [schema,owner,action,file]=process.argv.slice(2);
+assert.equal(process.env.GITHUB_ACTIONS,'true');
+assert.match(schema,/^bench_[a-f0-9]{32}$/);
+for(const k of ['DATABASE_URL','S3_ENDPOINT'])assert.equal(new URL(process.env[k]).hostname,'127.0.0.1');
+const db=new pg.Client({connectionString:process.env.DATABASE_URL,options:'-c search_path='+schema});
+const s3=new S3Client({endpoint:process.env.S3_ENDPOINT,region:'us-east-1',forcePathStyle:true,requestChecksumCalculation:'WHEN_REQUIRED',credentials:{accessKeyId:process.env.S3_ACCESS_KEY_ID,secretAccessKey:process.env.S3_SECRET_ACCESS_KEY}});
+const bucket='second-'+schema.slice(6);
+await db.connect();
+try{
+ if(action==='create'){
+   await s3.send(new CreateBucketCommand({Bucket:bucket}));
+   const root=randomUUID();
+   await db.query("INSERT INTO object_storage(storage_id,display_name,owner_space_idntfr,connection_state) VALUES(91,'Second',1,'active')");
+   await db.query("INSERT INTO doc_artcl(artcl_idntfr,doc_space_idntfr,artcl_nm,storage_id) VALUES ($1,1,'Second',91)",[root]);
+   await db.query('INSERT INTO team_drive_permission(account_id,space_id,storage_id,can_read,can_create,can_update,can_delete) VALUES($1,1,91,true,true,true,true)',[owner]);
+   console.log(JSON.stringify({root,bucket}));
+ }else if(action==='verify'){
+   const {rows:[f]}=await db.query("SELECT storage_id,s3_objt_key FROM doc_artcl WHERE artcl_idntfr=$1",[file]);
+   assert.equal(f.storage_id,91);
+   await s3.send(new HeadObjectCommand({Bucket:bucket,Key:f.s3_objt_key}));
+   await assert.rejects(s3.send(new HeadObjectCommand({Bucket:process.env.S3_BUCKET,Key:f.s3_objt_key})),e=>e.$metadata.httpStatusCode===404);
+   await db.query('UPDATE object_storage SET writes_paused=true WHERE storage_id=91');
+ }else if(action==='personal'){
+   const token='cibo_oauth_'+randomBytes(32).toString('base64url');
+   const resource='http://127.0.0.1:3000/api/mcp';
+   const digest=createHash('sha256').update(resource+'\n'+token).digest('hex');
+   await db.query("INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_clnt_id,service_scopes) VALUES ($1,NULL,'personal review',$2,now()+interval '5 minutes',$3,'cibo-chatgpt',ARRAY['storage:read'])",[owner,digest,resource]);
+   console.log(JSON.stringify({token}));
+ }else throw Error('invalid test');
+}finally{await db.end();s3.destroy()}

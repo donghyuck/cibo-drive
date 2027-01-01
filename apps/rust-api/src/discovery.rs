@@ -100,6 +100,11 @@ pub async fn mcp(
             return reviewer::mcp(&app, key, r).await;
         }
     }
+    if !knowledge {
+        if let Some(response) = personal::dispatch(&app, &h, &r).await? {
+            return Ok(response);
+        }
+    }
     let mut a = resource_actor(&app, &h, true, knowledge).await?;
     let id = &r["id"];
     let error = |code: i32, message: &str| {
@@ -121,6 +126,7 @@ pub async fn mcp(
         Vec::new()
     };
     if !knowledge && r["method"] == "tools/list" {
+        personal::team(&mut a, &mut tools).await?;
         let writable: bool =
             sqlx::query_scalar("SELECT wrt_aprv_yn FROM mcp_acs_tkn WHERE tkn_sha256=$1")
                 .bind(&a.digest)

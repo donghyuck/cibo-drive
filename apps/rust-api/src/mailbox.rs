@@ -375,9 +375,9 @@ async fn grant(a: &mut Actor, id: Uuid, ai: bool, attachment: bool) -> Result<St
     sqlx::query_scalar("SELECT p.xmin::text FROM personal_mail_connection p JOIN user_acnt u ON u.acnt_idntfr=p.account_id
       WHERE p.id=$1 AND p.account_id=$2 AND u.acnt_stts_cd='active'
       AND (NOT $3 OR p.attachment_enabled) AND (NOT $4 OR (p.mcp_enabled AND EXISTS (
-       SELECT FROM mcp_acs_tkn t JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr) WHERE t.acnt_idntfr=$2
+       SELECT FROM mcp_acs_tkn t LEFT JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr) WHERE t.acnt_idntfr=$2
        AND (t.service_scopes IS NULL OR 'mail:read'=ANY(t.service_scopes))
-       AND t.tkn_sha256=$5 AND t.doc_space_idntfr=$6 AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))")
+       AND t.tkn_sha256=$5 AND ((t.doc_space_idntfr=$6 AND m.acnt_idntfr IS NOT NULL AND $6<>0) OR ($6=0 AND t.personal_mail_yn AND (p.provider='bizbee' OR (t.personal_naver_yn AND t.doc_space_idntfr IS NULL AND p.provider='naver')))) AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))")
         .bind(id).bind(a.uid).bind(attachment).bind(ai).bind(&a.digest).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::NOT_FOUND))
 }
 pub async fn call(a: &mut Actor, args: &Value, op: &str, ai: bool) -> Result<Value> {

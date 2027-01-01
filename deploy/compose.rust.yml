@@ -1,0 +1,23 @@
+# Optional overlay. Keep the existing image and all memory/CPU settings in
+# compose.yml. During rollback the previous Node image retains its own probe.
+x-standalone: &standalone
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - >-
+        if [ -x /usr/local/bin/cibo-rust-api ]; then exec /usr/local/bin/cibo-rust-api --healthcheck; else exec node -e "fetch('http://127.0.0.1:4000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; fi
+  environment:
+    CIBO_INLINE_EXTRACTION: "false"
+    CIBO_SVN_ORIGINS: ${CIBO_SVN_ORIGINS:-}
+services:
+  api: *standalone
+  api-green: *standalone
+  extraction:
+    image: ${CIBO_EXTRACTION_IMAGE:?Pin the compatible worker image}
+    command: ["--extract"]
+    healthcheck:
+      disable: true
+    environment:
+      CIBO_WEB_ORIGIN: https://${SITE_DOMAIN:?Set SITE_DOMAIN}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID}
+      CIBO_MASTER_GOOGLE_SUB: ${CIBO_MASTER_GOOGLE_SUB:?Set CIBO_MASTER_GOOGLE_SUB}

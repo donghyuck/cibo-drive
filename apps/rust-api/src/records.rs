@@ -206,7 +206,7 @@ pub async fn call(app: &Server, a: &mut Actor, n: &str, args: &Value) -> Result<
 }
 
 async fn metadata(app: &Server, a: &mut Actor, file: Uuid) -> Result<Value> {
-    let (mut v, key): (Value, Uuid) = sqlx::query_as(concat!(
+    let (mut v, key, store): (Value, Uuid, i32) = sqlx::query_as(concat!(
         include_str!("tree.sql"),
         include_str!("metadata.sql")
     ))
@@ -217,9 +217,10 @@ async fn metadata(app: &Server, a: &mut Actor, file: Uuid) -> Result<Value> {
     .fetch_one(&mut *a.tx)
     .await?;
     let key = key.to_string();
-    let url = app
+    let target = storage::route(app, a, store).await?;
+    let url = target
         .bucket
-        .head_object(Some(&app.credentials), &key)
+        .head_object(Some(&target.credentials), &key)
         .sign(Duration::from_secs(60));
     let head = app.http.head(url).send().await?.error_for_status()?;
     let size = header(head.headers(), "content-length")

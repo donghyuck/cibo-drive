@@ -134,12 +134,28 @@ fn from_row(id: i32, row: &Value) -> Result<Target> {
     target(&c, &c)
 }
 pub async fn primary(pool: &PgPool) -> Result<Target> {
-    let row:Value=sqlx::query_scalar("SELECT to_jsonb(s) FROM object_storage s WHERE storage_id=1 AND NOT EXISTS(SELECT FROM doc_artcl WHERE storage_id<>1 AND s3_objt_key IS NOT NULL)").fetch_one(pool).await?;
+    let row: Value =
+        sqlx::query_scalar("SELECT to_jsonb(s) FROM object_storage s WHERE storage_id=1")
+            .fetch_one(pool)
+            .await?;
     from_row(1, &row)
 }
-pub async fn resolve(app: &Server, id: i32) -> Result<Target> {
+// A non-default storage never falls back to the primary credentials. Reads on a
+// transaction use its own connection so concurrent uploads cannot starve the pool.
+pub async fn route(app: &Server, a: &mut Actor, id: i32) -> Result<Arc<Target>> {
+    if id == 1 {
+        return Ok(app.primary.clone());
+    }
+    let row:Value=sqlx::query_scalar("SELECT to_jsonb(s) FROM object_storage s WHERE storage_id=$1 AND owner_space_idntfr=$2 AND connection_state='active' FOR SHARE")
+        .bind(id).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(conflict)?;
+    Ok(Arc::new(from_row(id, &row)?))
+}
+pub async fn resolve(app: &Server, id: i32) -> Result<Arc<Target>> {
+    if id == 1 {
+        return Ok(app.primary.clone());
+    }
     let row:Value=sqlx::query_scalar("SELECT to_jsonb(s) FROM object_storage s WHERE storage_id=$1 AND (storage_id=1 OR connection_state='active')").bind(id).fetch_one(&app.pool).await?;
-    from_row(id, &row)
+    Ok(Arc::new(from_row(id, &row)?))
 }
 async fn probe(app: &Server, t: &Target) -> Result<()> {
     let ttl = Duration::from_secs(60);

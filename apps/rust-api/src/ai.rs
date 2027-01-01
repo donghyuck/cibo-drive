@@ -433,10 +433,15 @@ fn reconcile(
     }
     Ok(text)
 }
-async fn original_bytes(app: &Server, key: Uuid, digest: &str) -> Result<Vec<u8>> {
-    let url = app
+async fn original_bytes(
+    app: &Server,
+    target: &storage::Target,
+    key: Uuid,
+    digest: &str,
+) -> Result<Vec<u8>> {
+    let url = target
         .bucket
-        .get_object(Some(&app.credentials), &key.to_string())
+        .get_object(Some(&target.credentials), &key.to_string())
         .sign(Duration::from_secs(60));
     let bytes = cloud_auth::bytes(
         app.http
@@ -494,14 +499,19 @@ async fn resolve(
         AND d.cn_ver_no=(u.conflict->>'revision')::int AND d.cn_ver_no-u.prev_ver_no BETWEEN 1 AND 3
         AND d.up_artcl_idntfr=u.up_artcl_idntfr AND d.artcl_nm=u.artcl_nm AND lower(d.artcl_nm) ~ '[.](txt|md|csv|xlsx)$'
         AND length(u.conflict_bytes)=u.file_sz AND u.file_sz<=2097152 AND j.closed_at IS NULL AND j.active_until>now()
-        AND u.storage_id=1 AND u.write_generation=s.write_generation AND NOT s.writes_paused
-        AND drive_root_allowed($2,$3,1,'update') AND ai_allowed($3,d.artcl_idntfr,'update')
+        AND u.write_generation=s.write_generation AND NOT s.writes_paused
+        AND drive_root_allowed($2,$3,u.storage_id,'update') AND ai_allowed($3,d.artcl_idntfr,'update')
         FOR UPDATE OF u,d FOR SHARE OF t,j,m,b,s").bind(id).bind(a.uid).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(changed)?;
     if v["revision"] != current || format!("{:x}", Sha256::digest(&draft)) != draft_hash {
         return Err(changed());
     }
-    let base = original_bytes(&app, old_key, &old_hash).await?;
-    let team = original_bytes(&app, key, &digest).await?;
+    let store: i32 = sqlx::query_scalar("SELECT storage_id FROM doc_artcl WHERE artcl_idntfr=$1")
+        .bind(file)
+        .fetch_one(&mut *a.tx)
+        .await?;
+    let target = storage::route(&app, &mut a, store).await?;
+    let base = original_bytes(&app, &target, old_key, &old_hash).await?;
+    let team = original_bytes(&app, &target, key, &digest).await?;
     let output = if xlsx {
         let choices = v["choices"].clone();
         tokio::task::spawn_blocking(move || workbook::merge(&base, &draft, &team, &issue, &choices))
@@ -538,9 +548,9 @@ async fn resolve(
             .execute(&mut *a.tx)
             .await?;
         sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'file.replace',$2)").bind(a.uid).bind(file).execute(&mut *a.tx).await?;
-        let url = app
+        let url = target
             .bucket
-            .put_object(Some(&app.credentials), &key.to_string())
+            .put_object(Some(&target.credentials), &key.to_string())
             .sign(Duration::from_secs(60));
         if !app
             .http

@@ -270,7 +270,7 @@ impl Context {
             a.tx.commit().await?;
             self.read(personal).await?
         } else {
-            let (filename,n,digest):(String,i64,String)=sqlx::query_as("SELECT artcl_nm,file_sz::bigint,file_sha256 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND storage_id=1 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL AND drive_root_allowed($3,$2,storage_id,'read') FOR SHARE").bind(team).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
+            let (filename,n,digest):(String,i64,String)=sqlx::query_as("SELECT artcl_nm,file_sz::bigint,file_sha256 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL AND drive_root_allowed($3,$2,storage_id,'read') FOR SHARE").bind(team).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
             size(n as usize)?;
             let res = files::download(State(self.app.clone()), self.h.clone(), Path(team)).await?;
             let data = to_bytes(res.into_body(), LIMIT)

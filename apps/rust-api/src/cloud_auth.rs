@@ -15,6 +15,7 @@ pub const MS: &str = "onedrive";
 const CALLBACK: &str = "/api/personal-drives/callback";
 const COOKIE: &str = "cibo_personal_drive_state";
 const GOOGLE_READ: &str = "https://www.googleapis.com/auth/drive.readonly";
+pub const GOOGLE_APP: &str = "https://www.googleapis.com/auth/drive.file";
 pub const GOOGLE_WRITE: &str = "https://www.googleapis.com/auth/drive";
 const MS_AUTH: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
 pub fn bad() -> Error {
@@ -211,6 +212,7 @@ async fn exchange(
     w: bool,
     grant: &str,
     verifier: Option<&str>,
+    app_files: bool,
 ) -> Result<Value> {
     let (client, secret) = config(p)?;
     let url = if p == GOOGLE {
@@ -243,8 +245,9 @@ async fn exchange(
             .body(body),
     )
     .await?;
-    let granted = v["scope"].as_str().unwrap_or(scope(p, w));
-    if (p == GOOGLE && granted != scope(p, w)) || (p == MS && !graph_scope(granted, w)) {
+    let expected = if app_files { GOOGLE_APP } else { scope(p, w) };
+    let granted = v["scope"].as_str().unwrap_or(expected);
+    if (p == GOOGLE && granted != expected) || (p == MS && !graph_scope(granted, w)) {
         return Err(denied());
     }
     let refresh = v["refresh_token"]
@@ -274,12 +277,25 @@ struct Start {
     provider: String,
     #[serde(default)]
     write: bool,
+    #[serde(default, rename = "appFiles")]
+    app_files: bool,
 }
 async fn start(State(app): State<App>, h: HeaderMap, Json(input): Json<Start>) -> Result<Response> {
     let mut a = management::member(&app, &h, false).await?;
     let p = input.provider.as_str();
     let (client, _) = config(p)?;
-    let state = nonce();
+    if input.app_files && (p != GOOGLE || input.write) {
+        return Err(bad());
+    }
+    let state = format!(
+        "{}{}",
+        if input.app_files {
+            "app031_"
+        } else {
+            "regular"
+        },
+        &nonce()[7..]
+    );
     let verifier = nonce();
     let mut url = Url::parse(&if p == GOOGLE {
         "https://accounts.google.com/o/oauth2/v2/auth".into()
@@ -291,7 +307,14 @@ async fn start(State(app): State<App>, h: HeaderMap, Json(input): Json<Start>) -
         .append_pair("client_id", &client)
         .append_pair("redirect_uri", &redirect(p))
         .append_pair("state", &state)
-        .append_pair("scope", scope(p, input.write))
+        .append_pair(
+            "scope",
+            if input.app_files {
+                GOOGLE_APP
+            } else {
+                scope(p, input.write)
+            },
+        )
         .append_pair("response_type", "code")
         .append_pair("code_challenge_method", "S256")
         .append_pair(
@@ -344,7 +367,8 @@ async fn finish(app: &Server, p: &str, q: Callback) -> Result<&'static str> {
         .bind(uid)
         .fetch_one(&app.pool)
         .await?;
-    let t = exchange(app, p, w, &code, Some(&v)).await?;
+    let app_files = p == GOOGLE && q.state.starts_with("app031_");
+    let mut t = exchange(app, p, w, &code, Some(&v), app_files).await?;
     let identity = request(
         app.http
             .get(endpoint(if p == GOOGLE {
@@ -369,9 +393,16 @@ async fn finish(app: &Server, p: &str, q: Callback) -> Result<&'static str> {
         .bind(uid)
         .fetch_one(&mut *tx)
         .await?;
+    if app_files {
+        let root=request(app.http.post(endpoint("https://www.googleapis.com/drive/v3/files?fields=id")).bearer_auth(string(&t["access"])?).header("content-type","application/json").body(json!({"name":"Cibo Drive · ChatGPT","mimeType":"application/vnd.google-apps.folder","appProperties":{"cibo":id}}).to_string())).await?;
+        t["appRoot"] = json!(string(&root["id"])?);
+    }
     sqlx::query("INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,provider_identity_hash,credential_expires_at,auth_checked_at)
  SELECT $1,$2,$3,$4,$5,to_timestamp($6::float8/1000),now() WHERE (SELECT count(*) FROM personal_drive_connection WHERE account_id=$2)<8 RETURNING id")
  .bind(id).bind(uid).bind(p).bind(seal(&context(p,uid,id),&t.to_string())?).bind(hash(key)).bind(t["refreshExpiresAt"].as_f64()).fetch_one(&mut *tx).await?;
+    if app_files {
+        sqlx::query("UPDATE personal_drive_connection SET root_id=$2,root_name='Cibo Drive · ChatGPT' WHERE id=$1").bind(id).bind(string(&t["appRoot"])?).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
     Ok("connected")
 }
@@ -433,7 +464,7 @@ pub async fn token(
         return Err(denied());
     }
     if t["expiresAt"].as_i64().unwrap_or(0) <= now() + 60000 {
-        t = exchange(app, p, writable(p, &t), string(&t["refresh"])?, None).await?;
+        t = exchange(app, p, writable(p, &t), string(&t["refresh"])?, None, false).await?;
         sealed = seal(&aad, &t.to_string())?;
         sqlx::query("UPDATE personal_drive_connection SET sealed_token=$2,credential_expires_at=coalesce(to_timestamp($3::float8/1000),credential_expires_at) WHERE id=$1").bind(id).bind(sealed).bind(t["refreshExpiresAt"].as_f64()).execute(&mut *a.tx).await?;
     }
@@ -519,6 +550,7 @@ pub(super) async fn probe_google(app: &Server, email: &str) -> Result<bool> {
             writable(GOOGLE, &token),
             string(&token["refresh"])?,
             None,
+            false,
         )
         .await?;
     }
@@ -532,4 +564,20 @@ pub(super) async fn probe_google(app: &Server, email: &str) -> Result<bool> {
         return Err(denied());
     }
     Ok(*root)
+}
+
+pub(super) async fn app_token(app: &Server, a: &mut Actor, id: Uuid) -> Result<(String, String)> {
+    let (sealed,root):(String,String)=sqlx::query_as("SELECT sealed_token,root_id FROM personal_drive_connection WHERE account_id=$1 AND id=$2 AND provider='google' AND root_id IS NOT NULL AND NOT reauth_required AND (credential_expires_at IS NULL OR credential_expires_at>now()) FOR UPDATE")
+        .bind(a.uid).bind(id).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+    let aad = context(GOOGLE, a.uid, id);
+    let mut token: Value = serde_json::from_str(&open(&aad, &sealed)?).map_err(|_| denied())?;
+    if token["scope"] != GOOGLE_APP || token["appRoot"] != root {
+        return Err(denied());
+    }
+    if token["expiresAt"].as_i64().unwrap_or(0) <= now() + 60000 {
+        token = exchange(app, GOOGLE, false, string(&token["refresh"])?, None, true).await?;
+        token["appRoot"] = json!(root);
+        sqlx::query("UPDATE personal_drive_connection SET sealed_token=$2,credential_expires_at=coalesce(to_timestamp($3::float8/1000),credential_expires_at) WHERE id=$1").bind(id).bind(seal(&aad,&token.to_string())?).bind(token["refreshExpiresAt"].as_f64()).execute(&mut *a.tx).await?;
+    }
+    Ok((root, string(&token["access"])?.into()))
 }

@@ -23,7 +23,7 @@ class Candidate(Client):
         return super().call(path,*args,**kwargs)
 
 @contextlib.contextmanager
-def candidate(ctx, settings, database='cibo'):
+def candidate(ctx, settings, database='cibo',worker=False):
     assert re.fullmatch('bench_[0-9a-f]{32}',ctx['schema'])
     assert database=='cibo' or database==ctx['schema']
     database_url=next(x.split('=',1)[1] for x in Path('.env').read_text().splitlines() if x.startswith('DATABASE_URL='))
@@ -31,13 +31,25 @@ def candidate(ctx, settings, database='cibo'):
     assert url.hostname=='127.0.0.1' and url.path=='/cibo'
     with tempfile.NamedTemporaryFile(mode='w') as env:
         env.write('DATABASE_URL='+url._replace(path='/'+database).geturl()+'\n')
+        if ctx.get('secondary'):
+            for line in Path('.env').read_text().splitlines():
+                if line.startswith('S3_') and not line.startswith('S3_BUCKET='):
+                    env.write('CIBO_STORAGE_91_'+line+'\n')
+            env.write('CIBO_STORAGE_91_S3_BUCKET='+ctx['secondary']+'\n')
         env.flush()
+        memory='256m' if worker else '232m'
         cid=docker('run','--detach','--network','host','--read-only','--tmpfs','/tmp:rw,nosuid,nodev,size=64m',
-            '--memory','232m','--memory-swap','232m','--cpus','1','--cap-drop','ALL','--security-opt','no-new-privileges',
+            '--memory',memory,'--memory-swap',memory,'--cpus','1','--cap-drop','ALL','--security-opt','no-new-privileges',
             '--env-file','.env','--env-file',env.name,'-e','CIBO_WEB_ORIGIN='+SITE,'-e','GOOGLE_CLIENT_ID=rehearsal',
             '-e','CIBO_MASTER_GOOGLE_SUB=admin','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
-            '-e','CIBO_BACKUP_SETTINGS_DIR=/settings','-v',settings+':/settings',IMAGE,'--rehearse')
+            '-e','CIBO_BACKUP_SETTINGS_DIR=/settings','-v',settings+':/settings',IMAGE,'--rehearse-extract' if worker else '--rehearse')
     try:
+        if worker:
+            assert docker('inspect','-f','{{.HostConfig.Memory}}',cid)==str(256*MIB)
+            yield cid
+            docker('stop','-t','12',cid)
+            assert docker('inspect','-f','{{.State.ExitCode}} {{.State.OOMKilled}}',cid)=='0 false'
+            return
         for _ in range(120):
             base=next((x[6:] for x in docker('logs',cid).splitlines() if x.startswith('READY ')),None)
             if base:
@@ -86,7 +98,7 @@ def files(client,items):
 
 def run():
     assert os.environ.get('GITHUB_ACTIONS')=='true'
-    docker('build','-f','deploy/standalone.Dockerfile','-t',IMAGE,'apps/rust-api/target/release')
+    subprocess.run(['bash','deploy/build-standalone.sh',IMAGE],check=True)
     blocked=subprocess.run(['docker','run','--rm','--network','none','-e','CIBO_FIXTURE=isolated',IMAGE],
                            stderr=subprocess.PIPE,timeout=10)
     assert blocked.returncode!=0 and b'test configuration in standalone mode' in blocked.stderr
@@ -125,6 +137,9 @@ def run():
         with candidate(ctx,settings,restored) as rust:
             files(rust,items)
         print('STANDALONE RESTORE new PostgreSQL database, retained bucket, all six file hashes',flush=True)
+
+        import standalone
+        standalone.test(seed,service,candidate,settings,db,docker,IMAGE)
 
 if __name__=='__main__':
     run()

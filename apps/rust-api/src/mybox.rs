@@ -960,3 +960,205 @@ pub(super) async fn redeem(
         .insert("cache-control", "private, no-store".parse().unwrap());
     Ok(response)
 }
+
+pub(super) async fn folders(a: &mut Actor, label: Option<Uuid>) -> Result<Vec<Value>> {
+    if !enabled() {
+        return Ok(vec![]);
+    }
+    let space = label.map(|_| a.space);
+    Ok(sqlx::query_scalar("SELECT jsonb_build_object('drive',d.id,'root',r->>'id','name',r->>'name','create',g->'create','readOriginal',coalesce(g->'readOriginal','false'::jsonb))
+        FROM personal_drive_connection d CROSS JOIN LATERAL jsonb_array_elements(d.mybox_grants) g
+        CROSS JOIN LATERAL jsonb_array_elements(jsonb_build_array(jsonb_build_object('id',root_id,'name',root_name))||additional_roots) r
+        WHERE d.account_id=$1 AND d.provider='mybox' AND d.root_id IS NOT NULL AND NOT d.reauth_required
+          AND (d.credential_expires_at IS NULL OR d.credential_expires_at>clock_timestamp())
+          AND (g->>'space')::int IS NOT DISTINCT FROM $2 AND g->>'root'=r->>'id'
+          AND ($3::uuid IS NULL OR EXISTS(SELECT FROM personal_item_label l JOIN drive_label b ON b.id=l.label_id WHERE b.space_id=$2 AND l.drive_id=d.id AND l.item_id=r->>'id' AND b.id=$3))
+        ORDER BY d.created_at,d.id").bind(a.uid).bind(space).bind(label).fetch_all(&mut *a.tx).await?)
+}
+
+async fn reader<'a>(app: &'a Server, a: &mut Actor, id: Uuid) -> Result<Remote<'a>> {
+    let sealed:String=sqlx::query_scalar("SELECT sealed_token FROM personal_drive_connection WHERE id=$1 AND account_id=$2 AND provider='mybox' AND NOT reauth_required AND (credential_expires_at IS NULL OR credential_expires_at>now()) FOR SHARE")
+        .bind(id).bind(a.uid).fetch_optional(&mut *a.tx).await?.ok_or_else(missing)?;
+    Ok(Remote {
+        app,
+        token: open(&context("mybox", a.uid, id), &sealed)?,
+    })
+}
+impl Remote<'_> {
+    async fn original(&self, root: &str, id: &str, max: usize) -> Result<(String, Vec<u8>)> {
+        let f = self.trail(root, id).await?;
+        let n = f["size"]
+            .as_u64()
+            .filter(|n| *n <= max as u64 && f["folder"] == false)
+            .ok_or_else(bad)? as usize;
+        let url = request(self.req(
+            &format!("drive/files/{}/download", segment(id)?),
+            Method::GET,
+        ))
+        .await?;
+        let raw = bytes(
+            self.app
+                .http
+                .get(transfer(string(&url["downloadUrl"])?)?)
+                .send()
+                .await?,
+            n,
+        )
+        .await?;
+        if n != raw.len() || stamp(&self.trail(root, id).await?) != stamp(&f) {
+            return Err(stale());
+        }
+        Ok((string(&f["name"])?.into(), raw))
+    }
+    async fn named(&self, root: &str, name: &str) -> Result<Option<Value>> {
+        use unicode_normalization::UnicodeNormalization;
+        let mut cursor = Value::Null;
+        for _ in 0..10 {
+            let (rows, next) = self.list(Some(root), cursor.as_str()).await?;
+            for row in rows {
+                if string(&row["name"])?.nfc().eq(name.nfc()) {
+                    return Ok(Some(row));
+                }
+            }
+            if !next.is_string() {
+                return Ok(None);
+            }
+            cursor = next;
+        }
+        Err(stale())
+    }
+}
+
+pub(super) async fn personal(
+    app: &Server,
+    a: &mut Actor,
+    id: Uuid,
+    root: &str,
+    op: &str,
+    args: &Value,
+    filename: &str,
+) -> Result<Value> {
+    let remote = reader(app, a, id).await?;
+    let grant = folders(a, None)
+        .await?
+        .into_iter()
+        .find(|g| g["drive"] == json!(id) && g["root"] == root)
+        .ok_or_else(missing)?;
+    if remote.trail(root, root).await?["folder"] != true {
+        return Err(missing());
+    }
+    if op == "list_personal_app_files" {
+        let (items, cursor) = remote.list(Some(root), None).await?;
+        let files: Vec<_> = items
+            .iter()
+            .filter(|v| v["folder"] == false)
+            .map(|v| json!({"id":v["id"],"name":v["name"],"size":v["size"]}))
+            .collect();
+        app_files::check(a, false).await?;
+        return Ok(json!({"files":files,"more":cursor.is_string()}));
+    }
+    if grant["readOriginal"] != true {
+        return Err(missing());
+    }
+    if op == "read_personal_app_file" {
+        let file = string(&args["file"])?;
+        let (name, raw) = remote.original(root, file, 8 * 1024 * 1024).await?;
+        app_files::check(a, false).await?;
+        return Ok(app_files::digest(
+            file,
+            &name,
+            &raw,
+            args["expectedSha256"].as_str(),
+        ));
+    }
+    if grant["create"] != true || op != "save_personal_attachment" {
+        return Err(missing());
+    }
+    let filename = name(filename)?;
+    if remote.named(root, filename).await?.is_some() {
+        return Err(stale());
+    }
+    let data = app_files::attachment(app, args, filename).await?;
+    let sha = format!("{:x}", Sha256::digest(&data));
+    let result = request(remote.req("drive/files", Method::POST).json(
+        &json!({"parentId":root,"fileName":filename,"fileSize":data.len(),"isOverwrite":false}),
+    ))
+    .await?;
+    let url = transfer(string(&result["uploadUrl"])?)?;
+    let boundary = cloud_auth::nonce();
+    let safe = filename.replace('"', "%22");
+    let mut body=format!("--{boundary}\r\nContent-Disposition: form-data; name=\"Filedata\"; filename=\"{safe}\"\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
+    body.extend_from_slice(&data);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    app_files::check(a, true).await?;
+    bytes(
+        app.http
+            .post(url)
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(body)
+            .send()
+            .await?,
+        1048576,
+    )
+    .await?;
+    let verify: Result<Value> = async {
+        app_files::check(a, false).await?;
+        let row = remote.named(root, filename).await?.ok_or_else(missing)?;
+        let item = string(&row["id"])?;
+        let (name, data) = remote.original(root, item, 8 * 1024 * 1024).await?;
+        let mut v = app_files::digest(item, &name, &data, Some(&sha));
+        v["created"] = json!(true);
+        v["sourceSha256"] = json!(sha);
+        Ok(v)
+    }
+    .await;
+    Ok(verify.unwrap_or_else(|_|json!({"name":filename,"created":true,"verified":false,"sourceSha256":sha,"next":"List and verify by ID. Do not create again."})))
+}
+
+pub(super) async fn evidence(
+    app: &Server,
+    a: &mut Actor,
+    label: Uuid,
+    query: &str,
+) -> Result<(Vec<Value>, bool, bool)> {
+    let links = folders(a, Some(label)).await?;
+    let mut limited = links.len() > 3;
+    let mut hits = vec![];
+    for f in links.iter().take(3) {
+        let drive = records::id(&f["drive"])?;
+        let root = string(&f["root"])?;
+        let remote = reader(app, a, drive).await?;
+        reserve(drive)?;
+        let (items, cursor) = remote.search(root, query, None).await?;
+        limited |= items.len() > 2 || cursor.is_string();
+        for file in items.iter().take(2) {
+            let name = string(&file["name"])?;
+            let id = string(&file["id"])?;
+            let read = f["readOriginal"] == true
+                && file["size"].as_u64().is_some_and(|n| n <= 64000)
+                && [".txt", ".md", ".csv"]
+                    .iter()
+                    .any(|ext| name.to_lowercase().ends_with(ext));
+            let text = if read {
+                let (fresh, raw) = remote.original(root, id, 64000).await?;
+                if fresh != name {
+                    return Err(stale());
+                }
+                String::from_utf8_lossy(&raw)
+                    .chars()
+                    .take(1200)
+                    .collect::<String>()
+            } else {
+                name.to_owned()
+            };
+            hits.push(json!({"id":format!("{drive}/{root}/{id}"),"citation":format!("{}/{}",string(&f["name"])?,name),"text":text,"metadataOnly":!read}));
+        }
+    }
+    if links != folders(a, Some(label)).await? {
+        return Err(stale());
+    }
+    Ok((hits, limited, links.is_empty()))
+}
