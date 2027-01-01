@@ -485,3 +485,23 @@ fn graph_grants() {
         assert!(!graph_scope(value, false))
     }
 }
+
+// Operator-only diagnostic. No listener, account mutation, file query, or token output.
+pub(super) async fn probe_google(app:&Server,email:&str)->Result<bool>{
+    if mock().is_some() || origin()==ORIGIN || env::var_os("CIBO_FIXTURE").is_some() || email.is_empty(){return Err(denied())}
+    config(GOOGLE)?;
+    let mut tx=app.pool.begin().await?;
+    sqlx::query("SET TRANSACTION READ ONLY").execute(&mut *tx).await?;
+    let rows:Vec<(Uuid,Uuid,String,Option<String>,bool)>=sqlx::query_as("SELECT a.acnt_idntfr,d.id,d.sealed_token,d.provider_identity_hash,d.root_id IS NOT NULL FROM user_acnt a JOIN personal_drive_connection d ON d.account_id=a.acnt_idntfr WHERE lower(a.user_eml_addr)=lower($1) AND a.acnt_stts_cd='active' AND d.provider='google' AND NOT d.reauth_required AND (d.credential_expires_at IS NULL OR d.credential_expires_at>now()) LIMIT 2").bind(email).fetch_all(&mut *tx).await?;
+    tx.rollback().await?;
+    let [(uid,id,sealed,identity,root)]=rows.as_slice() else{return Err(Error(Code::CONFLICT))};
+    let identity=identity.as_ref().ok_or_else(denied)?;
+    let mut token:Value=serde_json::from_str(&open(&context(GOOGLE,*uid,*id),sealed)?).map_err(|_|denied())?;
+    if !matches!(token["scope"].as_str(),Some(GOOGLE_READ|GOOGLE_WRITE)){return Err(denied())}
+    if token["expiresAt"].as_i64().unwrap_or(0)<=now()+60000{
+        token=exchange(app,GOOGLE,writable(GOOGLE,&token),string(&token["refresh"])?,None).await?;
+    }
+    let about=request(app.http.get("https://www.googleapis.com/drive/v3/about?fields=user(permissionId)").bearer_auth(string(&token["access"])?)).await?;
+    if hash(string(&about["user"]["permissionId"])?)!=*identity{return Err(denied())}
+    Ok(*root)
+}

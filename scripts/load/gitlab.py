@@ -30,6 +30,13 @@ class GitLab(http.server.BaseHTTPRequestHandler):
             return
         assert path.startswith('/api/v4/projects/7/')
         tail=path.split('/projects/7/')[1]
+        if tail=='repository/files/docs/import.txt/raw':
+            data=b"verified git import"
+            self.send_response(200)
+            self.send_header("Content-Length",str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if tail=='repository/files/docs/readme.txt':
             data='파일 내용'.encode()
             body=dict(file_path='docs/readme.txt',size=len(data),encoding='base64',
@@ -71,6 +78,15 @@ def test(port):
                 assert ref['items'][0]['text']=='파일 내용'
             assert ref==invoke(rust,'read_gitlab_project',args)==json.loads(node.call('gitlab/read',args))==json.loads(rust.call('gitlab/read',args))
             print('GITLAB MATCH',kind,flush=True)
+        browse=dict(provider="gitlab",id=binding,page=1,directory="")
+        assert json.loads(rust.call("repository-import/list",browse))["items"][0]["folder"]
+        data=b"verified git import"
+        blob=hashlib.sha1(b"blob "+str(len(data)).encode()+bytes([0])+data).hexdigest()
+        selection=dict(provider="gitlab",id=binding,path="docs/import.txt",parent=ctx["root"],version=blob,size=None)
+        rust.call("repository-import/file",dict(selection,version="0"*40),409)
+        imported=json.loads(rust.call("repository-import/file",selection,201))
+        node.verify(imported,data)
+        print("GITLAB IMPORT MATCH stale blob and binary integrity",flush=True)
         ci=dict(project='atlas',pipelineIds=[7,8,9,7])
         ref=invoke(node,'inspect_gitlab_ci',ci)
         assert [p['ci']['state'] for p in ref['pipelines']]==['reported','lookup_failed','pending'],ref

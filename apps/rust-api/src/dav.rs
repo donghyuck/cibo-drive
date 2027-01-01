@@ -58,6 +58,8 @@ struct Propstat {
 #[derive(Deserialize)]
 struct Props {
     resourcetype: Option<Resource>,
+    getetag:Option<String>,
+    getcontentlength:Option<u64>,
 }
 #[derive(Deserialize)]
 struct Resource {
@@ -116,6 +118,9 @@ fn fixture(url: &Url) -> Option<String> {
     Some(format!("http://127.0.0.1:{port}{}", url.path()))
 }
 async fn read(app: &Server, login: &Login, path: Option<&str>, limit: usize) -> Result<Value> {
+    read_page(app,login,path,limit,false).await
+}
+async fn read_page(app:&Server,login:&Login,path:Option<&str>,limit:usize,listing:bool)->Result<Value>{
     if !web::configured() || env::var("CIBO_STORAGE_BINDING_MODE").as_deref() == Ok("recovery") {
         return Err(denied());
     }
@@ -151,7 +156,7 @@ async fn read(app: &Server, login: &Login, path: Option<&str>, limit: usize) -> 
     }
     b = if path.is_some() {
         b.header("depth", "1")
-            .body(r#"<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>"#)
+            .body(r#"<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getetag/><D:getcontentlength/></D:prop></D:propfind>"#)
     } else {
         b.body(format!(r#"<S:log-report xmlns:S="svn:"><S:end-revision>0</S:end-revision><S:limit>{limit}</S:limit><S:strict-node-history/><S:path/></S:log-report>"#))
     };
@@ -209,19 +214,12 @@ async fn read(app: &Server, login: &Login, path: Option<&str>, limit: usize) -> 
         let result: Directory = quick_xml::de::from_str(&xml).map_err(|_| upstream())?;
         let mut folders = BTreeSet::new();
         let mut found = false;
+        let mut items=Vec::new();
+        let mut paths=BTreeSet::new();
         for row in result.rows {
-            if !row.propstat.iter().any(|p| {
-                p.status
-                    .split_whitespace()
-                    .nth(1)
-                    .is_some_and(|s| s.starts_with('2'))
-                    && p.prop
-                        .resourcetype
-                        .as_ref()
-                        .is_some_and(|r| r.collection.is_some())
-            }) {
-                continue;
-            }
+            let Some(prop)=row.propstat.iter().find(|p|p.status.split_whitespace().nth(1)==Some("200")).map(|p|&p.prop) else{continue};
+            let folder=prop.resourcetype.as_ref().is_some_and(|r|r.collection.is_some());
+            if !listing&&!folder{continue}
             let child = url.join(row.href.trim()).map_err(|_| upstream())?;
             if child.origin() != url.origin()
                 || child.query().is_some()
@@ -230,17 +228,27 @@ async fn read(app: &Server, login: &Login, path: Option<&str>, limit: usize) -> 
                 continue;
             }
             if child.path().trim_end_matches('/') == url.path().trim_end_matches('/') {
-                found = true
+                found = folder
             } else if let Some(s) = child.path().strip_prefix(url.path()) {
                 let s = s.trim_end_matches('/');
                 if !s.is_empty() && !s.contains('/') {
-                    folders.insert(decode(s)?);
+                    let part=decode(s)?;
+                    if listing{
+                        if !paths.insert(part.clone())||paths.len()>5000{return Err(upstream())}
+                        let full=if path.is_empty(){part}else{format!("{path}/{part}")};
+                        let (version,n)=if folder{("",0)}else{
+                            (prop.getetag.as_deref().map(str::trim).filter(|s|!s.is_empty()).ok_or_else(upstream)?,prop.getcontentlength.ok_or_else(upstream)?)
+                        };
+                        items.push(json!({"path":full,"folder":folder,"version":version,"size":n}))
+                    }else{folders.insert(part);}
+
                 }
             }
         }
         if !found {
             return Err(upstream());
         }
+        if listing{return Ok(json!({"items":items}))}
         Ok(json!({"path":path,"directories":folders}))
     } else {
         let result: History = quick_xml::de::from_str(&xml).map_err(|_| upstream())?;
@@ -336,8 +344,31 @@ async fn credentials(a: &mut management::Account, id: Uuid) -> Result<Login> {
     login.password = open(&context(a.uid, id, &login), &encrypted)?;
     Ok(login)
 }
-pub(super) async fn check_dir(app: &Server, a: &mut management::Account, id: Uuid, path: &str) -> Result<()> {
+pub(super) async fn check_dir(
+    app: &Server,
+    a: &mut management::Account,
+    id: Uuid,
+    path: &str,
+) -> Result<()> {
     let login = credentials(a, id).await?;
     read(app, &login, Some(path), 20).await?;
     Ok(())
+}
+pub(super) async fn import_list(app:&Server,a:&mut management::Account,id:Uuid,path:&str)->Result<Value>{
+    let login=credentials(a,id).await?;
+    read_page(app,&login,Some(path),20,true).await
+}
+pub(super) async fn original(app:&Server,a:&mut management::Account,id:Uuid,path:&str,version:&str)->Result<reqwest::Response>{
+    if !web::configured()||env::var("CIBO_STORAGE_BINDING_MODE").as_deref()==Ok("recovery"){return Err(denied())}
+    let login=credentials(a,id).await?;
+    let mut url=target(&login.address)?;
+    url.path_segments_mut().map_err(|_|bad())?.pop_if_empty().extend(path.split('/'));
+    let mut req=app.http.get(fixture(&url).unwrap_or_else(||url.to_string()));
+    if !login.username.is_empty(){req=req.basic_auth(&login.username,Some(&login.password))}
+    let response=req.send().await?;
+    let etag=response.headers().get("etag").ok_or(Error(Code::CONFLICT))?.as_bytes();
+    let tag=etag.strip_prefix(b"W/").unwrap_or(etag);
+    let expected=version.strip_prefix("W/").unwrap_or(version);
+    if response.status()!=Code::OK||tag.is_empty()||(tag!=expected.as_bytes()&&tag.iter().map(|c|char::from(*c)).collect::<String>()!=expected){return Err(Error(Code::CONFLICT))}
+    Ok(response)
 }

@@ -410,3 +410,14 @@ pub async fn inspect(app: &Server, a: &mut Actor, args: &Value) -> Result<Value>
         "rule":"Keep MR-reported counts separate from verified CI tests. pipeline_not_found means no visible pipeline for this exact SHA. report_missing means no published test results. Neither proves tests never ran. Never substitute a branch pipeline."}),
     )
 }
+pub(super) async fn original(app:&Server,a:&mut Actor,id:Uuid,path:&str)->Result<reqwest::Response>{
+    let project=resolve(a,id,false).await?;
+    sqlx::query("SELECT 1 FROM gitlab_project p JOIN gitlab_connection c ON p.connection_id=c.id WHERE p.id=$1 AND c.account_id=$2 AND (p.space_id=$3 OR p.space_id IS NULL) AND p.project_id=$4 AND c.sealed_token=$5 AND c.origin=$6 FOR SHARE OF c,p").bind(id).bind(a.uid).bind(a.space).bind(project.id).bind(&project.marker).bind(&project.origin).fetch_one(&mut *a.tx).await?;
+    let mut url=reqwest::Url::parse(&format!("{}projects/{}/repository/files/",repositories::git_base(&project.origin)?,project.id)).map_err(|_|bad())?;
+    url.path_segments_mut().map_err(|_|bad())?.pop_if_empty().push(path).push("raw");
+    let mut request=app.http.get(url).query(&[("ref","HEAD")]);
+    if let Some(token)=project.token{request=request.header("PRIVATE-TOKEN",token)}
+    let r=request.send().await?;
+    if r.status()!=Code::OK{return Err(upstream())}
+    Ok(r)
+}

@@ -39,12 +39,21 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
     def do_PROPFIND(self):
         rows="".join(f"<D:response><D:href>{s}</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>" for s in ["/repo/","/repo/docs/","/other/","/repo/docs/child/"])
+        rows+='<D:response><D:href>/repo/from-svn.txt</D:href><D:propstat><D:prop><D:resourcetype/><D:getetag>"v3"</D:getetag><D:getcontentlength>3</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>'
         self.xml(207,('<D:multistatus xmlns:D="DAV:">'+rows+'</D:multistatus>').encode())
 
     def do_GET(self):
         url=u.urlsplit(self.path)
         path=url.path
         body=self.rfile.read(int(self.headers.get("Content-Length","0")))
+        if path=="/repo/from-svn.txt":
+            assert self.headers.get("Authorization","").startswith("Basic ")
+            self.send_response(200)
+            self.send_header("ETag",'W/"v3"')
+            self.send_header("Content-Length","3")
+            self.end_headers()
+            self.wfile.write(b"svn")
+            return
         if path.startswith("/open-api.mybox.naver.com/v1/"):
             assert self.headers["Authorization"]=="Bearer test-token-only"
             def item(key):
@@ -285,6 +294,15 @@ def test(server):
         assert json.loads(client.call(path+"/history",{}))["revisions"]==[dict(revision="9",author="reader",date="today",message="a & b")]
         assert json.loads(client.call(path+"/directories"))["directories"]==["docs"]
         client.call(path+"/directories?path=..",status=400)
+        repo=dict(provider="svn",id=saved["id"])
+        items=json.loads(client.call("repository-import/list",dict(repo,page=1,directory="")))["items"]
+        assert len(items)==2,items
+        selection=dict(repo,path="from-svn.txt",parent=ctx["root"],version='"v3"',size=3)
+        for extra,status in [(dict(path="../file.txt"),400),(dict(size=2),409),(dict(version='"v2"'),409)]:
+            client.call("repository-import/file",dict(selection,**extra),status)
+        imported=json.loads(client.call("repository-import/file",selection,201))
+        node.verify(imported,b"svn")
+        print("SVN IMPORT MATCH paths, ETag, size and content",flush=True)
         box="personal-drives/mybox"
         row=json.loads(client.call(box,dict(token="test-token-only"),201))
         base=box+"/"+row["id"]+"/"

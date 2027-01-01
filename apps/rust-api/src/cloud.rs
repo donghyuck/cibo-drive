@@ -7,10 +7,10 @@ use url::Url;
 
 #[path = "bindings.rs"]
 mod bindings;
-#[path="personal_search.rs"]
-mod personal_search;
-#[path="copy.rs"]
+#[path = "copy.rs"]
 mod copy;
+#[path = "personal_search.rs"]
+mod personal_search;
 const FOLDER: &str = "application/vnd.google-apps.folder";
 const FIELDS: &str =
     "id,name,parents,mimeType,trashed,capabilities,size,version,createdTime,modifiedTime";
@@ -742,14 +742,16 @@ async fn handle(
         )
         .into_response(),
         "folders" | "upload" => {
-            let mut saved=d.create(&app,&q,&body,(op=="upload").then_some(data)).await?;
-            if op=="upload" && !d.google{
-                let root=d.root(&q)?;
-                let parent=q.folder.as_deref().unwrap_or(&root);
-                personal_search::remember(&mut a,id,&root,parent,&saved).await?;
-                saved["immediatelySearchable"]=json!(true);
+            let mut saved = d
+                .create(&app, &q, &body, (op == "upload").then_some(data))
+                .await?;
+            if op == "upload" && !d.google {
+                let root = d.root(&q)?;
+                let parent = q.folder.as_deref().unwrap_or(&root);
+                personal_search::remember(&mut a, id, &root, parent, &saved).await?;
+                saved["immediatelySearchable"] = json!(true);
             }
-            (Code::CREATED,Json(saved)).into_response()
+            (Code::CREATED, Json(saved)).into_response()
         }
         "permissions" => {
             let root = d.root(&q)?;

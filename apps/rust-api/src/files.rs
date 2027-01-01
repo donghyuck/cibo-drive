@@ -40,6 +40,10 @@ pub async fn upload(
     Query(q): Query<Upload>,
     body: Body,
 ) -> Result<Response> {
+    ingest(app,h,q,body,None).await
+}
+pub(super) enum Expected { Blob(String), Size(u64) }
+pub(super) async fn ingest(app:App,h:HeaderMap,q:Upload,body:Body,expected:Option<Expected>)->Result<Response>{
     let mut a = actor(&app, &h, false).await?;
     validate(&q.name)?;
     if header(&h, "content-type") != Some("application/octet-stream") {
@@ -83,6 +87,26 @@ pub async fn upload(
     }
     file.flush().await?;
     file.rewind().await?;
+    match expected{
+        Some(Expected::Blob(blob))=>{
+            use ring::digest;
+            use tokio::io::AsyncReadExt;
+            let alg=if blob.len()==40{&digest::SHA1_FOR_LEGACY_USE_ONLY}else{&digest::SHA256};
+            let mut hash=digest::Context::new(alg);
+            hash.update(format!("blob {size}\0").as_bytes());
+            let mut buf=vec![0;65536];
+            loop{
+                let n=file.read(&mut buf).await?;
+                if n==0{break}
+                hash.update(&buf[..n]);
+            }
+            let actual:String=hash.finish().as_ref().iter().map(|b|format!("{b:02x}")).collect();
+            if actual!=blob{return Err(Error(Code::CONFLICT))}
+            file.rewind().await?;
+        }
+        Some(Expected::Size(n)) if n!=size=>return Err(Error(Code::CONFLICT)),
+        _=>()
+    }
     let digest = format!("{:x}", sum.finalize());
     let mut a = actor(&app, &h, false).await?;
     if original != (a.uid, a.space) {

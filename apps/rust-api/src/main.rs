@@ -51,6 +51,7 @@ mod purge;
 mod rag;
 mod records;
 mod repositories;
+mod imports;
 mod shares;
 mod storage;
 mod svn;
@@ -258,7 +259,9 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
 }
 #[tokio::main(worker_threads = 1)]
 async fn main() {
-    let reads = env::args().nth(1).as_deref() == Some("--serve-reads");
+    let probe=env::args().nth(1).as_deref()==Some("--check-google");
+    if probe {assert!(env::var_os("CIBO_FIXTURE").is_none());}
+    let reads = probe || env::args().nth(1).as_deref() == Some("--serve-reads");
     let url = var("DATABASE_URL");
     let endpoint = reqwest::Url::parse(&var("S3_ENDPOINT")).unwrap();
     let pool = if reads && env::var_os("CIBO_FIXTURE").is_none() {
@@ -331,6 +334,13 @@ async fn main() {
         uploads: Semaphore::new(1),
         capacity: Semaphore::new(9),
     });
+    if probe{
+        match cloud_auth::probe_google(&app,&env::args().nth(2).unwrap_or_default()).await{
+            Ok(root)=>println!("Google identity matches; selected root: {root}"),
+            Err(Error(code))=>{eprintln!("Google verification unavailable ({code})");std::process::exit(1)}
+        }
+        return;
+    }
     if !reads && env::var("CIBO_TEXT_INDEXER").as_deref() == Ok("on") && rag::port().is_some() {
         tokio::spawn(indexer::run(app.clone()));
     }
@@ -407,6 +417,7 @@ async fn main() {
             .merge(grants::routes())
             .merge(management::routes())
             .merge(purge::routes())
+            .merge(imports::routes())
             .merge(models::routes())
             .merge(operations::routes())
             .merge(team_labels::routes())

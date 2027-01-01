@@ -33,7 +33,11 @@ pub(super) struct Create {
     pub(super) parent: Uuid,
     pub(super) name: String,
 }
-pub(super) async fn create(State(app): State<App>, h: HeaderMap, Json(q): Json<Create>) -> Result<Response> {
+pub(super) async fn create(
+    State(app): State<App>,
+    h: HeaderMap,
+    Json(q): Json<Create>,
+) -> Result<Response> {
     let mut a = actor(&app, &h, false).await?;
     let name = q.name.trim();
     if matches!(name, "" | "." | "..")
