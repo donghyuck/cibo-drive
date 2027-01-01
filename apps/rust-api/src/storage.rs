@@ -478,7 +478,7 @@ async fn atlas(
             .await?;
     let t = from_row(2, &raw)?;
     let ttl = Duration::from_secs(60);
-    let read = || read_library(&app,&t,&key,ttl);
+    let read = || read_library(&app, &t, &key, ttl);
     let unavailable = || Error(Code::SERVICE_UNAVAILABLE);
     let mut files = read().await.map_err(|_| unavailable())?.unwrap_or_default();
     if edit {
@@ -623,34 +623,45 @@ pub fn routes() -> Router<App> {
         .route("/api/team/storage/{id}/write-state", post(change))
 }
 
-async fn read_library(app:&Server,t:&Target,key:&str,ttl:Duration)->Result<Option<Vec<Value>>> {
-        let r = app
-            .http
-            .get(t.bucket.get_object(Some(&t.credentials), &key).sign(ttl))
-            .timeout(Duration::from_secs(8))
-            .send()
-            .await?;
-        if r.status() == Code::NOT_FOUND {
-            return Ok::<_, Error>(None);
-        }
-        let body = bytes(r.error_for_status()?, 1600000).await?;
-        let files: Vec<Value> = serde_json::from_str(&cloud_auth::open(
-            &key,
-            std::str::from_utf8(&body).map_err(|_| upstream())?,
-        )?)
-        .map_err(|_| upstream())?;
-        if files.len() > 10 || !files.iter().all(valid_item) {
-            return Err(upstream());
-        }
-        Ok(Some(files))
+async fn read_library(
+    app: &Server,
+    t: &Target,
+    key: &str,
+    ttl: Duration,
+) -> Result<Option<Vec<Value>>> {
+    let r = app
+        .http
+        .get(t.bucket.get_object(Some(&t.credentials), &key).sign(ttl))
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await?;
+    if r.status() == Code::NOT_FOUND {
+        return Ok::<_, Error>(None);
     }
+    let body = bytes(r.error_for_status()?, 1600000).await?;
+    let files: Vec<Value> = serde_json::from_str(&cloud_auth::open(
+        &key,
+        std::str::from_utf8(&body).map_err(|_| upstream())?,
+    )?)
+    .map_err(|_| upstream())?;
+    if files.len() > 10 || !files.iter().all(valid_item) {
+        return Err(upstream());
+    }
+    Ok(Some(files))
+}
 
-pub async fn reviewer_library(app:&Server)->Result<Vec<Value>>{
-    if recovery(){ return Err(conflict()); }
-    if env::var_os("CIBO_FIXTURE").is_some(){ return Ok(vec![]); }
+pub async fn reviewer_library(app: &Server) -> Result<Vec<Value>> {
+    if recovery() {
+        return Err(conflict());
+    }
+    if env::var_os("CIBO_FIXTURE").is_some() {
+        return Ok(vec![]);
+    }
     let row:Option<(Uuid,Value)>=sqlx::query_as("SELECT d.id,to_jsonb(s) FROM reviewer_drive d JOIN object_storage s USING(storage_id) WHERE s.storage_id=2 AND s.provider='naver' AND s.connection_state='active' AND d.principal='atlas-review' AND d.prefix='reviewer/atlas/'").fetch_optional(&app.pool).await?;
-    let (id,raw)=row.ok_or_else(missing)?;
-    let target=from_row(2,&raw)?;
-    let key=format!("reviewer/atlas/shared/{id}/documents.bin");
-    Ok(read_library(app,&target,&key,Duration::from_secs(60)).await?.unwrap_or_default())
+    let (id, raw) = row.ok_or_else(missing)?;
+    let target = from_row(2, &raw)?;
+    let key = format!("reviewer/atlas/shared/{id}/documents.bin");
+    Ok(read_library(app, &target, &key, Duration::from_secs(60))
+        .await?
+        .unwrap_or_default())
 }

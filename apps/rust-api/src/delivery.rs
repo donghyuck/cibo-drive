@@ -283,27 +283,72 @@ fn blind_recipients_are_envelope_only() {
 }
 
 // Atlas has one fixed recipient and no access to the ordinary mail draft pipeline.
-pub async fn review_code(app:&Server,code:&str)->Result<()>{
-    let unavailable=||Error(Code::SERVICE_UNAVAILABLE);
-    if env::var_os("CIBO_FIXTURE").is_some()||code.len()!=8||!code.bytes().all(|c|c.is_ascii_digit()){
+pub async fn review_code(app: &Server, code: &str) -> Result<()> {
+    let unavailable = || Error(Code::SERVICE_UNAVAILABLE);
+    if env::var_os("CIBO_FIXTURE").is_some()
+        || code.len() != 8
+        || !code.bytes().all(|c| c.is_ascii_digit())
+    {
         return Err(unavailable());
     }
-    let dedicated=["USER","PASSWORD","HOST","PORT"].iter().any(|x|env::var(format!("CIBO_REVIEW_{x}")).is_ok_and(|s|!s.is_empty()));
-    let (address,pass,prefix)=if dedicated{
-        (env::var("CIBO_REVIEW_USER").map_err(|_|unavailable())?,env::var("CIBO_REVIEW_PASSWORD").map_err(|_|unavailable())?,"CIBO_REVIEW")
-    }else{
-        if cloud_auth::origin()!="https://cibo-drive.duckdns.org"||login::master().is_empty(){return Err(unavailable());}
+    let dedicated = ["USER", "PASSWORD", "HOST", "PORT"]
+        .iter()
+        .any(|x| env::var(format!("CIBO_REVIEW_{x}")).is_ok_and(|s| !s.is_empty()));
+    let (address, pass, prefix) = if dedicated {
+        (
+            env::var("CIBO_REVIEW_USER").map_err(|_| unavailable())?,
+            env::var("CIBO_REVIEW_PASSWORD").map_err(|_| unavailable())?,
+            "CIBO_REVIEW",
+        )
+    } else {
+        if cloud_auth::origin() != "https://cibo-drive.duckdns.org" || login::master().is_empty() {
+            return Err(unavailable());
+        }
         let rows:Vec<(Uuid,Uuid,String,String)>=sqlx::query_as("SELECT m.account_id,m.id,m.address,m.sealed_password FROM personal_mail_connection m JOIN user_acnt a ON a.acnt_idntfr=m.account_id WHERE a.oidc_subject=$1 AND a.acnt_stts_cd='active' AND m.address='dhson@podosw.com' AND m.provider='bizbee' AND m.send_enabled AND m.mcp_enabled LIMIT 2").bind(login::master()).fetch_all(&app.pool).await?;
-        let [(uid,id,address,sealed)]=rows.as_slice() else{return Err(unavailable());};
-        (address.clone(),cloud_auth::open(&mailbox::context(*uid,*id,"bizbee",address),sealed)?,"CIBO_BIZBEE_SMTP")
+        let [(uid, id, address, sealed)] = rows.as_slice() else {
+            return Err(unavailable());
+        };
+        (
+            address.clone(),
+            cloud_auth::open(&mailbox::context(*uid, *id, "bizbee", address), sealed)?,
+            "CIBO_BIZBEE_SMTP",
+        )
     };
-    let host=env::var(format!("{prefix}_HOST")).map_err(|_|unavailable())?;
-    let port=env::var(format!("{prefix}_PORT")).ok().filter(|s|!s.is_empty()).unwrap_or_else(||"587".into());
-    if address.is_empty()||pass.is_empty()||host.is_empty()||!host.bytes().all(|c|c.is_ascii_alphanumeric()||b".-".contains(&c)){return Err(unavailable());}
-    let message=Message::builder().from(address.parse().map_err(|_|unavailable())?).to("mcp-review@theaicompany.org".parse().map_err(|_|unavailable())?)
-        .subject("Cibo Drive demo verification").body(format!("Your demo code is {code}. Expires in 5 minutes.")).map_err(|_|unavailable())?;
-    type Smtp=AsyncSmtpTransport<Tokio1Executor>;
-    let builder=match port.as_str(){"465"=>Smtp::relay(&host),"587"=>Smtp::starttls_relay(&host),_=>return Err(unavailable())}.map_err(|_|unavailable())?;
-    builder.timeout(Some(Duration::from_secs(20))).credentials(Password::new(address,pass)).build().send(message).await.map_err(|_|unavailable())?;
+    let host = env::var(format!("{prefix}_HOST")).map_err(|_| unavailable())?;
+    let port = env::var(format!("{prefix}_PORT"))
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "587".into());
+    if address.is_empty()
+        || pass.is_empty()
+        || host.is_empty()
+        || !host
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
+    {
+        return Err(unavailable());
+    }
+    let message = Message::builder()
+        .from(address.parse().map_err(|_| unavailable())?)
+        .to("mcp-review@theaicompany.org"
+            .parse()
+            .map_err(|_| unavailable())?)
+        .subject("Cibo Drive demo verification")
+        .body(format!("Your demo code is {code}. Expires in 5 minutes."))
+        .map_err(|_| unavailable())?;
+    type Smtp = AsyncSmtpTransport<Tokio1Executor>;
+    let builder = match port.as_str() {
+        "465" => Smtp::relay(&host),
+        "587" => Smtp::starttls_relay(&host),
+        _ => return Err(unavailable()),
+    }
+    .map_err(|_| unavailable())?;
+    builder
+        .timeout(Some(Duration::from_secs(20)))
+        .credentials(Password::new(address, pass))
+        .build()
+        .send(message)
+        .await
+        .map_err(|_| unavailable())?;
     Ok(())
 }

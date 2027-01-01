@@ -43,6 +43,27 @@ class GitLab(http.server.BaseHTTPRequestHandler):
                       content=base64.b64encode(data).decode(),content_sha256=hashlib.sha256(data).hexdigest())
         elif tail=='issues':
             body=[dict(iid=1,title='Pilot',description='Issue text',author=dict(name='tester',email='private@example.invalid'))]
+        elif tail=='issues/42':
+            body=dict(iid=42,project_id=7,description="## Acceptance criteria\n- AC-1 Atlas dashboard\n- AC-2 Verify email")
+        elif tail=='issues/42/closed_by':
+            body=[dict(iid=65,project_id=7,state='merged'),dict(iid=66,project_id=900,state='merged')]
+        elif tail=='merge_requests/65':
+            body=dict(iid=65,project_id=7,state='merged',sha='b'*40,target_branch='main',
+                      merged_at='2026-12-19T00:00:00Z',
+                      head_pipeline=dict(id=7,project_id=7,sha='a'*40,status='success'),
+                      description='## Acceptance criteria\n|AC-1 Atlas dashboard|partial|pending|\n|AC-2 Verify email|passed|manual pass|')
+        elif tail=='repository/branches/main':
+            body=dict(commit=dict(id='d'*40))
+        elif tail=='merge_requests/65/diffs':
+            body=[dict(new_path='src/ui.ts',diff='+// AC-1 dashboard'),dict(new_path='tests/mail.ts',diff='+expect("AC-2")')]
+        elif tail in ('repository/files/src/ui.ts','repository/files/tests/mail.ts'):
+            data=b'// AC-1 dashboard' if tail.endswith('ui.ts') else b'expect("AC-2")'
+            body=dict(file_path=tail[17:],encoding='base64',content=base64.b64encode(data).decode())
+        elif tail=='pipelines':
+            body=[dict(id=8,project_id=7,sha='c'*40,status='success'),dict(id=7,project_id=7,sha='b'*40,status='failed')]
+        elif tail=='pipelines/7/test_report':
+            body=dict(test_suites=[dict(test_cases=[dict(name=n,status=t) for n,t in [
+                ('AC-1 dashboard','failed'),('AC-2 verification','success'),('AC-20 unrelated','success'),('unrelated','skipped')]])])
         elif tail=='repository/tree':
             body=[dict(path='docs',type='tree',name='docs')]
         elif tail.endswith('/test_report_summary'):
@@ -91,6 +112,19 @@ def test(port):
         ref=invoke(node,'inspect_gitlab_ci',ci)
         assert [p['ci']['state'] for p in ref['pipelines']]==['reported','lookup_failed','pending'],ref
         assert ref==invoke(rust,'inspect_gitlab_ci',ci)
+        for include in (False,True):
+            q=dict(project='atlas',issueNumbers=[42,42],includeAcceptance=include)
+            ref=invoke(node,'inspect_gitlab_ci',q)
+            result=invoke(rust,'inspect_gitlab_ci',q)
+            assert len(ref['issues'])==1 and ref['issues'][0]['ci']['id']==7
+            assert result==ref,(ref,result)
+            if include:
+                items=ref['issues'][0]['acceptance']['criteria']
+                assert [i['decision'] for i in items]==['failed_or_gap','reported_met']
+                assert [i['automation']['matched'] for i in items]==[1,1]
+                assert items[0]['source'][0]['url'].endswith('ui.ts#L1')
+                assert items[1]['automation']['scripts'][0]['url'].endswith('mail.ts#L1')
+        print('GITLAB ISSUE MATCH exact SHA, project identity, acceptance and CI case results',flush=True)
         setup('revoke')
         for c in [node,rust]:
             assert c.rpc('tools/call',dict(name='read_gitlab_project',arguments=args),expect_error=True)['isError']

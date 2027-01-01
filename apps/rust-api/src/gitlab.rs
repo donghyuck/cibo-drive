@@ -1,4 +1,5 @@
 use super::*;
+mod issue;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::collections::HashSet;
 
@@ -300,6 +301,11 @@ async fn pipeline(project: &Project, app: &Server, id: u64) -> Result<Value> {
     if row["id"] != json!(id) {
         return Ok(invalid("identity_mismatch"));
     }
+    report(project,app,id,&row).await
+}
+async fn report(project:&Project,app:&Server,id:u64,row:&Value)->Result<Value>{
+    let tail=format!("pipelines/{id}");
+    let invalid=|reason:&str|json!({"stage":"pipeline","state":"lookup_failed","reason":reason});
     let sha = row["sha"].as_str().unwrap_or("");
     let status = row["status"].as_str().unwrap_or("");
     if !(row["project_id"] == json!(project.id)
@@ -363,18 +369,11 @@ async fn pipeline(project: &Project, app: &Server, id: u64) -> Result<Value> {
     Ok(info)
 }
 pub async fn inspect(app: &Server, a: &mut Actor, args: &Value) -> Result<Value> {
-    if args["issueNumbers"]
-        .as_array()
-        .is_some_and(|x| !x.is_empty())
-        || args["includeAcceptance"] == true
-    {
-        return Err(Error(Code::NOT_IMPLEMENTED));
-    }
     let target = args["project"].as_str().ok_or_else(bad)?.trim();
-    let ids = args["pipelineIds"]
-        .as_array()
-        .filter(|v| (1..=5).contains(&v.len()))
-        .ok_or_else(bad)?;
+    let ids=issue::numbers(args,"pipelineIds",5)?;
+    let numbers=issue::numbers(args,"issueNumbers",3)?;
+    if ids.is_empty()&&numbers.is_empty(){return Err(bad());}
+    if args.get("includeAcceptance").is_some_and(|v|!v.is_boolean()){return Err(bad());}
     let enabled = records::projects(a, true).await?;
     let mut matches = enabled.iter().filter(|x| {
         x["path"]
@@ -390,23 +389,23 @@ pub async fn inspect(app: &Server, a: &mut Actor, args: &Value) -> Result<Value>
     if found["path"] != project.path || found["projectId"] != project.id.to_string() {
         return Err(Error(Code::NOT_FOUND));
     }
-    let mut pipelines = Vec::new();
-    let mut seen = HashSet::new();
-    for raw in ids {
-        let id = raw
-            .as_u64()
-            .filter(|n| (1..=9007199254740991).contains(n))
-            .ok_or_else(bad)?;
-        if seen.insert(id) {
-            let ci = pipeline(&project, app, id).await?;
-            pipelines.push(json!({"pipelineId":id,"ci":ci}));
-        }
+    let mut issues=Vec::new();
+    for iid in numbers{
+        let mut entry=issue::inspect(&project,app,iid,args["includeAcceptance"]==true).await.unwrap_or_else(|_| json!({"ci":issue::failure("merge_request")}));
+        entry["iid"]=json!(iid);
+        entry["issue"]=json!(format!("{}/{}/-/issues/{iid}",project.origin,project.path));
+        issues.push(entry);
+    }
+    let mut pipelines=Vec::new();
+    for id in ids{
+        let ci=pipeline(&project,app,id).await.unwrap_or_else(|_|issue::failure("pipeline"));
+        pipelines.push(json!({"pipelineId":id,"ci":ci}));
     }
     if resolve(a, binding, true).await? != project {
         return Err(Error(Code::NOT_FOUND));
     }
     Ok(
-        json!({"project":project.path,"issues":[],"pipelines":pipelines,
+        json!({"project":project.path,"issues":issues,"pipelines":pipelines,
         "rule":"Keep MR-reported counts separate from verified CI tests. pipeline_not_found means no visible pipeline for this exact SHA. report_missing means no published test results. Neither proves tests never ran. Never substitute a branch pipeline."}),
     )
 }

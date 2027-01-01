@@ -82,8 +82,15 @@ pub async fn token(
     let Ok(Form(body)) = input else {
         return Ok(invalid("invalid_client"));
     };
-    if body.code.iter().chain(body.refresh_token.iter()).any(|s|s.starts_with("demo_")) {
-        return Ok(reviewer::exchange(&app, json!(body)).unwrap_or_else(||invalid("invalid_grant")));
+    if body
+        .code
+        .iter()
+        .chain(body.refresh_token.iter())
+        .any(|s| s.starts_with("demo_"))
+    {
+        return Ok(
+            reviewer::exchange(&app, json!(body)).unwrap_or_else(|| invalid("invalid_grant"))
+        );
     }
     let client = body.client_id.as_deref().unwrap_or("");
     if !matches!(
@@ -343,10 +350,14 @@ impl Consent {
         Ok(())
     }
 }
-pub async fn authorize(State(app):State<App>, h:HeaderMap, Query(c): Query<Consent>) -> Result<Response> {
+pub async fn authorize(
+    State(app): State<App>,
+    h: HeaderMap,
+    Query(c): Query<Consent>,
+) -> Result<Response> {
     c.validate()?;
-    if let Some(session)=reviewer::owner(&h) {
-        return reviewer::authorize(&app,session,json!(c));
+    if let Some(session) = reviewer::owner(&h) {
+        return reviewer::authorize(&app, session, json!(c));
     }
     let mut q = url::form_urlencoded::Serializer::new(String::new());
     q.append_pair("client_id", &c.client_id)

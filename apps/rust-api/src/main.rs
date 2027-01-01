@@ -48,12 +48,12 @@ mod metadata;
 mod models;
 mod mybox;
 mod oauth;
-mod reviewer;
 mod operations;
 mod purge;
 mod rag;
 mod records;
 mod repositories;
+mod reviewer;
 mod runtime;
 mod shares;
 mod storage;
@@ -248,24 +248,27 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
     // Reject missing web sessions before parsing bodies or query parameters.
     // The handler still validates expiry, user status and resource permissions.
     let path = req.uri().path();
-    let public = path == "/api/oauth/reviewer" || path.starts_with("/api/oauth/reviewer/") || path.starts_with("/api/reviewer/atlas/") || matches!(
-        path,
-        "/api/config"
-            | "/api/login"
-            | "/api/logout"
-            | "/api/mcp"
-            | "/api/knowledge-mcp"
-            | "/api/mcp-downloads"
-            | "/api/mcp-uploads"
-            | "/api/mybox-transfer"
-            | "/api/oauth/register"
-            | "/api/oauth/authorize"
-            | "/api/oauth/token"
-            | "/api/shared/view"
-            | "/api/shared/download"
-            | "/api/personal-drives/callback"
-            | "/api/personal-drives/callback/google"
-    );
+    let public = path == "/api/oauth/reviewer"
+        || path.starts_with("/api/oauth/reviewer/")
+        || path.starts_with("/api/reviewer/atlas/")
+        || matches!(
+            path,
+            "/api/config"
+                | "/api/login"
+                | "/api/logout"
+                | "/api/mcp"
+                | "/api/knowledge-mcp"
+                | "/api/mcp-downloads"
+                | "/api/mcp-uploads"
+                | "/api/mybox-transfer"
+                | "/api/oauth/register"
+                | "/api/oauth/authorize"
+                | "/api/oauth/token"
+                | "/api/shared/view"
+                | "/api/shared/download"
+                | "/api/personal-drives/callback"
+                | "/api/personal-drives/callback/google"
+        );
     let mut r = if path.starts_with("/api/") && !public && cookie(req.headers()).is_err() {
         Error(Code::UNAUTHORIZED).into_response()
     } else {
