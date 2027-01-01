@@ -185,10 +185,12 @@ async fn me(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     Ok(Json(info))
 }
 async fn logout(State(app): State<App>, h: HeaderMap) -> Result<Response> {
-    sqlx::query("DELETE FROM lgn_ssn WHERE ssn_tkn_sha256=$1")
-        .bind(cookie(&h)?)
-        .execute(&app.pool)
-        .await?;
+    if let Ok(digest) = cookie(&h) {
+        sqlx::query("DELETE FROM lgn_ssn WHERE ssn_tkn_sha256=$1")
+            .bind(digest)
+            .execute(&app.pool)
+            .await?;
+    }
     Ok((
         Code::NO_CONTENT,
         [(
@@ -206,7 +208,24 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
     {
         return Code::FORBIDDEN.into_response();
     }
-    let mut r = next.run(req).await;
+    // Reject missing web sessions before parsing bodies or query parameters.
+    // The handler still validates expiry, user status and resource permissions.
+    let path = req.uri().path();
+    let public = matches!(
+        path,
+        "/api/config"
+            | "/api/login"
+            | "/api/logout"
+            | "/api/mcp"
+            | "/api/oauth/token"
+            | "/api/personal-drives/callback"
+            | "/api/personal-drives/callback/google"
+    );
+    let mut r = if path.starts_with("/api/") && !public && cookie(req.headers()).is_err() {
+        Error(Code::UNAUTHORIZED).into_response()
+    } else {
+        next.run(req).await
+    };
     r.headers_mut()
         .insert("cache-control", "private, no-store".parse().unwrap());
     r

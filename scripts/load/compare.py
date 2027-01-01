@@ -173,12 +173,12 @@ def mail_contract(client):
 def anonymous_inventory(node, rust):
     """Compare every explicit Express verb against the running isolated servers."""
     inventory=json.loads(subprocess.check_output(['node','scripts/load/surface.mjs','--probe']))
-    def probe(client,method,path):
+    def probe(client,method,path,cookie=""):
         url=urllib.parse.urlsplit(client.base)
         assert url.hostname=='127.0.0.1'
         with contextlib.closing(http.client.HTTPConnection(url.hostname,url.port,timeout=10)) as c:
             c.request(method,path,None if method=='GET' else b'{}',
-                      {'Origin':ORIGIN,'Content-Type':'application/json'})
+                      {'Origin':ORIGIN,'Content-Type':'application/json','Cookie':cookie})
             response=c.getresponse()
             response.read()
             return response.status
@@ -192,7 +192,12 @@ def anonymous_inventory(node, rust):
         path=pattern.replace('{}','474d2008-6672-455c-8c13-984590b436d6')
         expected=probe(node,method,path)
         actual=probe(rust,method,path)
-        if pattern in inventory['paths'] and actual not in (404,405):
+        if pattern not in inventory['paths']:
+            continue
+        # A missing session may be rejected by middleware before method dispatch.
+        # Probe once more with an expired fixture cookie to distinguish 405s.
+        dispatched=probe(rust,method,path,rust.ctx['expired']) if actual==401 else actual
+        if dispatched not in (404,405):
             present+=1
             if expected==actual:
                 equal+=1
@@ -203,6 +208,8 @@ def anonymous_inventory(node, rust):
     print('ANONYMOUS HTTP',dict(explicit=total,responded=present,status_match=equal,missing_or_404=total-present),flush=True)
     print('ANONYMOUS DIFFERENCES',differences,flush=True)
     assert not failures,failures
+    assert not differences,differences
+    assert present>=122,present
 
 
 def contract(candidate):

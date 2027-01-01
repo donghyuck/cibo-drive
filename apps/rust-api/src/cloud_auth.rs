@@ -310,6 +310,7 @@ async fn start(State(app): State<App>, h: HeaderMap, Json(input): Json<Start>) -
 }
 #[derive(Deserialize)]
 struct Callback {
+    #[serde(default)]
     state: String,
     code: Option<String>,
     error: Option<String>,
@@ -372,6 +373,11 @@ async fn callback(
     } else {
         MS
     };
+    let suffix = if p == GOOGLE {
+        "&driveProvider=google"
+    } else {
+        ""
+    };
     if q.state.len() != 43
         || !header(&h, "cookie").is_some_and(|s| {
             s.split(';').any(|c| {
@@ -379,14 +385,10 @@ async fn callback(
             })
         })
     {
-        return Err(denied());
+        let url = format!("{}/?personalDrive=failed{suffix}", origin());
+        return Ok(axum::response::Redirect::to(&url).into_response());
     }
     let result = finish(&app, p, q).await.unwrap_or("failed");
-    let suffix = if p == GOOGLE {
-        "&driveProvider=google"
-    } else {
-        ""
-    };
     Ok((
         Code::SEE_OTHER,
         [

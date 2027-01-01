@@ -75,7 +75,13 @@ fn valid_scope(request: &str) -> bool {
         && (!has("storage:write") || has("storage:read"))
 }
 
-pub async fn token(State(app): State<App>, Form(body): Form<Exchange>) -> Result<Response> {
+pub async fn token(
+    State(app): State<App>,
+    input: std::result::Result<Form<Exchange>, axum::extract::rejection::FormRejection>,
+) -> Result<Response> {
+    let Ok(Form(body)) = input else {
+        return Ok(invalid("invalid_client"));
+    };
     let client = body.client_id.as_deref().unwrap_or("");
     if !matches!(
         client,

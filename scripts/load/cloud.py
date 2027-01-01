@@ -151,7 +151,8 @@ def test(server):
             server.scope=params["scope"][0]
             cookie=h["Set-Cookie"].split(";")[0]
             cb=server.callback.split("/api/")[1]+"?code="+provider+"&state="+params["state"][0]
-            assert raw(cb,None,"")[0]==403
+            status,h,_=raw(cb,None,"")
+            assert status==303 and h["Location"].startswith(ORIGIN+"/?personalDrive=failed")
             status,h,_=raw(cb,None,cookie)
             assert status==303 and "personalDrive=connected" in h["Location"],h["Location"]
             assert "personalDrive=failed" in raw(cb,None,cookie)[1]["Location"]

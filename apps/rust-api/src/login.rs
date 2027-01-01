@@ -6,7 +6,8 @@ use ring::signature::{RsaPublicKeyComponents, RSA_PKCS1_2048_8192_SHA256};
 
 #[derive(Deserialize)]
 pub struct Login {
-    credential: String,
+    #[serde(default)]
+    credential: Value,
 }
 
 fn local() -> bool {
@@ -129,7 +130,8 @@ async fn verify(app: &Server, token: &str) -> Result<String> {
     Ok(c.sub)
 }
 pub async fn login(State(app): State<App>, Json(input): Json<Login>) -> Result<Response> {
-    let subject = verify(&app, &input.credential).await?;
+    let credential = input.credential.as_str().ok_or_else(cloud_auth::bad)?;
+    let subject = verify(&app, credential).await?;
     let token = cloud_auth::nonce();
     let inserted=sqlx::query("INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,active_space_idntfr,prfl_img_url)
  SELECT $1,a.acnt_idntfr,now()+interval '8 hours',m.doc_space_idntfr,a.prfl_img_url FROM user_acnt a
