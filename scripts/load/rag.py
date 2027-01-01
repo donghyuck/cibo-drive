@@ -14,6 +14,15 @@ class Vectors(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
+        if self.path == '/v1/chat/completions':
+            self.rfile.read(int(self.headers['content-length']))
+            assert self.headers.get('authorization')=='Bearer fixture-key'
+            self.send_response(200)
+            self.send_header('Content-Type','application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps(dict(choices=[dict(message=dict(content='{"topics":[]}'))],
+                                               usage=dict(total_tokens=15))).encode())
+            return
         assert self.path == '/v1/embeddings'
         body = json.loads(self.rfile.read(int(self.headers['content-length'])))
         assert body['model']=='fixture'
@@ -25,6 +34,37 @@ class Vectors(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length',str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+
+def models(port):
+    ctx = dict(seed(),models=port)
+    admin = ctx['admin']
+    with service('node',ctx) as (node,_,_), service('rust',ctx) as (rust,_,_):
+        def read(path):
+            expected = json.loads(node.call(path,Cookie=admin))
+            assert 'fixture-key' not in json.dumps(expected)
+            assert json.loads(rust.call(path,Cookie=admin)) == expected, path
+            return expected
+        path = 'admin/models'
+        for url in (path,'admin/embedding-key'):
+            rust.call(url,status=403)
+            read(url)
+        rust.call('admin/embedding-key',dict(key='fixture-key'),409,Cookie=admin)
+        args = dict(model='fixture',enabled=True,revision=0,dimensions=3,key='fixture-key',
+                    inputRate=.25,outputRate=None)
+        rust.call(path+'/embedding',args,403)
+        rust.call(path+'/embedding',dict(args,dimensions=2),409,Cookie=admin)
+        rust.call(path+'/embedding',dict(args,dimensions=2,confirmReindex=True),422,Cookie=admin)
+        assert read(path)['embedding']['revision']==0
+        for kind,dims in [('embedding',3),('inference',0)]:
+            url=path+'/'+kind
+            body=dict(args,dimensions=dims)
+            value=json.loads(rust.call(url,body,Cookie=admin))
+            assert value['configured'] and value['revision']==1 and read(path)[kind]==value
+            rust.call(url,body,409,Cookie=admin)
+            node.call(url,dict(body,revision=1,enabled=False),Cookie=admin)
+            assert not read(path)[kind]['enabled']
+        print('MODEL MATCH roles, configuration, verified updates, sealed keys, stale revisions and disabling',flush=True)
 
 
 def contract(port):
@@ -135,6 +175,7 @@ if __name__=='__main__':
     with http.server.ThreadingHTTPServer(('127.0.0.1',0),Vectors) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         try:
+            models(server.server_port)
             contract(server.server_port)
             automatic_index(server.server_port)
         finally:

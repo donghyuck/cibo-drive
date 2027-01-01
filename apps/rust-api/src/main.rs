@@ -44,6 +44,7 @@ mod mailbox;
 mod management;
 mod metadata;
 mod mybox;
+mod models;
 mod oauth;
 mod operations;
 mod rag;
@@ -395,6 +396,7 @@ async fn main() {
             .merge(cloud::routes())
             .merge(grants::routes())
             .merge(management::routes())
+            .merge(models::routes())
             .merge(operations::routes())
             .merge(team_labels::routes())
             .merge(dav::routes())
