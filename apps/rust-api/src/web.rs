@@ -69,14 +69,14 @@ async fn accounts(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     v["configured"] = json!(configured());
     Ok(Json(v))
 }
-async fn connections(a: &mut Actor) -> Result<Vec<Value>> {
+async fn connections(a: &mut management::Account) -> Result<Vec<Value>> {
     Ok(sqlx::query_scalar(include_str!("connections.sql"))
         .bind(a.uid)
         .fetch_all(&mut *a.tx)
         .await?)
 }
 async fn drives(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
-    let mut a = actor(&app, &h, false).await?;
+    let mut a = management::member(&app, &h, false).await?;
     let providers = ["onedrive", "google", "mybox"]
         .map(|id| json!({"id":id,"configured":cloud_auth::enabled(id)}));
     let mut items = connections(&mut a).await?;
@@ -98,7 +98,7 @@ async fn drives(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     Ok(Json(json!({"providers":providers,"connections":items})))
 }
 async fn notices(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>> {
-    let mut a = actor(&app, &h, false).await?;
+    let mut a = management::member(&app, &h, false).await?;
     Ok(Json(connections(&mut a).await?.into_iter().filter(|d|d["auth"]["state"]!="ok")
       .map(|d|json!({"id":d["id"],"provider":d["provider"],"rootName":d["rootName"],"auth":d["auth"]})).collect()))
 }

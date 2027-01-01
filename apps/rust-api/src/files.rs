@@ -2,8 +2,8 @@ use super::*;
 
 #[derive(Deserialize)]
 pub struct Upload {
-    parent: Uuid,
-    name: String,
+    pub(super) parent: Uuid,
+    pub(super) name: String,
 }
 fn validate(name: &str) -> Result<()> {
     if name.is_empty()

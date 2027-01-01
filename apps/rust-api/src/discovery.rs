@@ -20,7 +20,7 @@ struct Args {
     limit: Option<i64>,
     offset: Option<i64>,
 }
-async fn find(
+pub(super) async fn find(
     mut a: Actor,
     q: &str,
     folder: Option<Uuid>,

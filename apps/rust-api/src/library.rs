@@ -1,11 +1,11 @@
 use super::*;
 
 #[derive(Deserialize)]
-struct Folder {
-    id: Option<Uuid>,
+pub(super) struct Folder {
+    pub(super) id: Option<Uuid>,
 }
 
-async fn directory(
+pub(super) async fn directory(
     State(app): State<App>,
     h: HeaderMap,
     Query(q): Query<Folder>,
@@ -29,11 +29,11 @@ async fn directory(
 }
 
 #[derive(Deserialize)]
-struct Create {
-    parent: Uuid,
-    name: String,
+pub(super) struct Create {
+    pub(super) parent: Uuid,
+    pub(super) name: String,
 }
-async fn create(State(app): State<App>, h: HeaderMap, Json(q): Json<Create>) -> Result<Response> {
+pub(super) async fn create(State(app): State<App>, h: HeaderMap, Json(q): Json<Create>) -> Result<Response> {
     let mut a = actor(&app, &h, false).await?;
     let name = q.name.trim();
     if matches!(name, "" | "." | "..")

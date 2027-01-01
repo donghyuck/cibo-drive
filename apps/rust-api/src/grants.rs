@@ -110,7 +110,7 @@ async fn sending(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
 }
 
 async fn connections(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
-    let mut a = actor(&app, &h, false).await?;
+    let mut a = management::member(&app, &h, false).await?;
     let entries: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('id',id,'address',address,'username',username)
       FROM personal_svn_connection WHERE account_id=$1 ORDER BY address,username",

@@ -5,8 +5,12 @@ use crate::cloud_auth::{
 use axum::{body::Bytes, extract::MatchedPath, routing::delete};
 use url::Url;
 
-#[path="bindings.rs"]
+#[path = "bindings.rs"]
 mod bindings;
+#[path="personal_search.rs"]
+mod personal_search;
+#[path="copy.rs"]
+mod copy;
 const FOLDER: &str = "application/vnd.google-apps.folder";
 const FIELDS: &str =
     "id,name,parents,mimeType,trashed,capabilities,size,version,createdTime,modifiedTime";
@@ -69,7 +73,7 @@ struct Drive {
     write: bool,
 }
 impl Drive {
-    async fn load(app: &Server, a: &mut Actor, id: Uuid, path: &str) -> Result<Self> {
+    async fn load(app: &Server, a: &mut management::Account, id: Uuid, path: &str) -> Result<Self> {
         let google = path.contains("/google/");
         let p = if google { GOOGLE } else { MS };
         let (t, roots, identity) = auth::token(app, a, id, p).await?;
@@ -327,7 +331,7 @@ impl Drive {
     async fn change_root(
         &mut self,
         app: &Server,
-        a: &mut Actor,
+        a: &mut management::Account,
         q: &Args,
         input: Option<Value>,
     ) -> Result<Value> {
@@ -491,7 +495,7 @@ impl Drive {
     async fn file(
         &self,
         app: &Server,
-        a: &mut Actor,
+        a: &mut management::Account,
         q: &Args,
         op: &str,
         h: &HeaderMap,
@@ -709,11 +713,11 @@ async fn handle(
         }
         serde_json::from_slice(&data).map_err(|_| bad())?
     };
-    let mut a = actor(&app, &h, false).await?;
+    let mut a = management::member(&app, &h, false).await?;
     let mut d = Drive::load(&app, &mut a, id, path).await?;
     // Persist a rotated refresh token even if the subsequent file operation fails.
     a.tx.commit().await?;
-    let mut a = actor(&app, &h, false).await?;
+    let mut a = management::member(&app, &h, false).await?;
     if op == "root" {
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,857129))")
             .bind(a.uid.to_string())
@@ -737,14 +741,16 @@ async fn handle(
             .await?,
         )
         .into_response(),
-        "folders" | "upload" => (
-            Code::CREATED,
-            Json(
-                d.create(&app, &q, &body, (op == "upload").then_some(data))
-                    .await?,
-            ),
-        )
-            .into_response(),
+        "folders" | "upload" => {
+            let mut saved=d.create(&app,&q,&body,(op=="upload").then_some(data)).await?;
+            if op=="upload" && !d.google{
+                let root=d.root(&q)?;
+                let parent=q.folder.as_deref().unwrap_or(&root);
+                personal_search::remember(&mut a,id,&root,parent,&saved).await?;
+                saved["immediatelySearchable"]=json!(true);
+            }
+            (Code::CREATED,Json(saved)).into_response()
+        }
         "permissions" => {
             let root = d.root(&q)?;
             d.chain(&app, &root, &root).await?;
@@ -758,6 +764,8 @@ async fn handle(
 pub fn routes() -> Router<App> {
     Router::new()
         .merge(bindings::routes())
+        .merge(copy::routes())
+        .route("/api/personal-drives/search", get(personal_search::search))
         .route("/api/personal-drives/trash", get(trash))
         .route("/api/personal-drives/google/{id}/folder", get(handle))
         .route("/api/personal-drives/google/{id}/picker", get(handle))
@@ -802,7 +810,7 @@ async fn trash(
     h: HeaderMap,
     Query(page): Query<TrashPage>,
 ) -> Result<Json<Value>> {
-    let mut a = actor(&app, &h, false).await?;
+    let mut a = management::member(&app, &h, false).await?;
     if !auth::enabled(MS) {
         return Ok(Json(json!({"items":[],"nextOffset":null,"partial":false})));
     }
@@ -823,7 +831,7 @@ async fn trash(
     let end = tokio::time::Instant::now() + Duration::from_secs(12);
     for (id, item, root, name, folder, at) in rows.into_iter().take(20) {
         let check = async {
-            let mut member = actor(&app, &h, false).await?;
+            let mut member = management::member(&app, &h, false).await?;
             if member.uid != a.uid {
                 return Err(denied());
             }

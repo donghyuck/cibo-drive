@@ -545,7 +545,8 @@ def account_contract():
         rust.call(key,values,403)
         rust.call(key,dict(values,teamRole='viewer'),400,Cookie=admin)
         purge="trash/purge/"
-        item=json.loads(node.upload("purge.txt",b"purge"))["id"]
+        item=json.loads(node.call("folders",dict(parent=ctx["root"],name="purge test"),201))["id"]
+        node.call("files?parent="+item+"&name=purge.txt",b"purge",201)
         prefix="entries/"+item+"/"
         impact=json.loads(node.call(prefix+"impact"))
         node.call(prefix+"trash",dict(impactToken=impact["token"]),204)

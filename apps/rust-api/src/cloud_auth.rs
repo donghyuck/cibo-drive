@@ -275,7 +275,7 @@ struct Start {
     write: bool,
 }
 async fn start(State(app): State<App>, h: HeaderMap, Json(input): Json<Start>) -> Result<Response> {
-    let mut a = actor(&app, &h, false).await?;
+    let mut a = management::member(&app, &h, false).await?;
     let p = input.provider.as_str();
     let (client, _) = config(p)?;
     let state = nonce();
@@ -303,10 +303,10 @@ async fn start(State(app): State<App>, h: HeaderMap, Json(input): Json<Start>) -
             .append_pair("prompt", "consent");
     }
     sqlx::query("DELETE FROM personal_drive_oauth WHERE session_hash=$1 OR expires_at<=now()")
-        .bind(&a.digest)
+        .bind(cookie(&h)?)
         .execute(&mut *a.tx)
         .await?;
-    sqlx::query("INSERT INTO personal_drive_oauth(state_hash,account_id,session_hash,verifier,expires_at,provider,request_write) VALUES($1,$2,$3,$4,now()+interval '10 minutes',$5,$6)").bind(hash(&state)).bind(a.uid).bind(&a.digest).bind(verifier).bind(p).bind(input.write).execute(&mut *a.tx).await?;
+    sqlx::query("INSERT INTO personal_drive_oauth(state_hash,account_id,session_hash,verifier,expires_at,provider,request_write) VALUES($1,$2,$3,$4,now()+interval '10 minutes',$5,$6)").bind(hash(&state)).bind(a.uid).bind(cookie(&h)?).bind(verifier).bind(p).bind(input.write).execute(&mut *a.tx).await?;
     a.tx.commit().await?;
     let secure = if origin() == ORIGIN { "" } else { "; Secure" };
     Ok((
@@ -419,7 +419,7 @@ async fn callback(
 }
 pub async fn token(
     app: &Server,
-    a: &mut Actor,
+    a: &mut management::Account,
     id: Uuid,
     p: &str,
 ) -> Result<(Value, Vec<Value>, String)> {

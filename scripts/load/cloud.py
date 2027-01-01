@@ -100,7 +100,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
         def item(i):
             isfile=i in ("file","outside")
-            v=dict(id=i,name=i, size=0 if not isfile else len(BINARY))
+            v=dict(id=i,name="copied.txt" if i=="file" and not is_google else i, size=0 if not isfile else len(BINARY))
             parent={"file":"selected","outside":"elsewhere","selected":"top","elsewhere":"top"}.get(i)
             if is_google:
                 v.update(trashed=False,mimeType="image/png" if isfile else FOLDER,
@@ -136,6 +136,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
                     self.end_headers()
                     return
             return self.reply({"id":"file"})
+        if "/search(q=" in path:
+            return self.reply(dict(value=[item("file"),item("outside")]))
         if path.endswith("/content"):
             return self.reply(BINARY)
         if path.endswith(("/files","/children")):
@@ -211,6 +213,12 @@ def test(server):
             assert [x["id"] for x in get("folder")["entries"]]==["file"]
             client.call(path+"open?item=outside",status=404)
             client.call(path+"folder?root=elsewhere",status=404)
+            point=dict(provider=provider,drive=row["id"],root="selected")
+            grant="personal-drives/copy-access"
+            assert not json.loads(client.call(grant,point))["active"]
+            assert json.loads(client.call(grant,dict(point,enable=True)))["until"]>0
+            assert json.loads(client.call(grant,point))["active"]
+            assert json.loads(client.call(grant,dict(point,enable=False)))["until"]==0
             if google:
                 body=dict(connectionId=saved["id"],path="")
                 addr=path+"svn?root=selected&folder=selected"
@@ -241,6 +249,19 @@ def test(server):
             assert raw(path+"open?item=file",None,ctx["member"])[0]==303
             if not google:
                 assert get("permissions")["canCreateFiles"]
+                query="personal-drives/search?q=file&root=selected&connection="+row["id"]
+                hits=json.loads(client.call(query))
+                assert not hits["failures"] and [x["id"] for x in hits["results"]]==["file"],hits
+                events=[json.loads(x[6:]) for x in client.call(query+"&stream=1").decode().splitlines() if x]
+                assert events[-1]==dict(hits,done=True)
+                client.call(query.replace("selected","outside"),status=404)
+                client.call("copy-group",dict(point,team=ctx["root"],direction="to_team",personal="selected",items=["outside"]),409)
+                client.call("copy-file",dict(point,team=ctx["root"],direction="to_team",personal="outside"),404)
+                grouped=json.loads(client.call("copy-group",dict(point,team=ctx["root"],direction="to_team",personal="selected",items=["file"])))
+                assert grouped==dict(copied=True,completed=["copied.txt"]),grouped
+                copied=next(f for f in json.loads(node.call("folder"))["entries"] if f["name"]=="copied.txt")
+                assert node.call("files/"+copied["id"])==BINARY
+                print("PERSONAL SEARCH MATCH scoped, stale, outside, SSE and copy grants",flush=True)
                 for op in ["download","thumbnail","preview"]:
                     assert client.call(path+op+"?item=file")==BINARY
             assert json.loads(client.call(path+"folders",dict(parent="selected",name="folder"),201))["id"]=="newdir"

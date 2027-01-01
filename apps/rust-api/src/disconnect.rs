@@ -8,7 +8,7 @@ async fn disconnect(
     route: MatchedPath,
     Path(id): Path<Uuid>,
 ) -> Result<Code> {
-    let mut a = actor(&app, &h, false).await?;
+    let mut a = management::member(&app, &h, false).await?;
     let sql = match route.as_str() {
         "/api/personal-drives/{id}" => {
             "DELETE FROM personal_drive_connection WHERE id=$1 AND account_id=$2"

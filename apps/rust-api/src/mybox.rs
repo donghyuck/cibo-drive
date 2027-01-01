@@ -373,11 +373,11 @@ async fn handle(
     Query(q): Query<HashMap<String, String>>,
     data: Bytes,
 ) -> Result<Response> {
-    let mut a = management::member(&app, &h, false).await?;
-    if !enabled() {
-        return Err(missing());
-    }
-    let op = path.as_str().rsplit('/').next().unwrap();
+    operation(app,h,path.as_str().rsplit('/').next().ok_or_else(bad)?,method,id,q,data).await
+}
+pub(super) async fn operation(app:App,h:HeaderMap,op:&str,method:Method,id:Uuid,q:HashMap<String,String>,data:Bytes)->Result<Response>{
+    let mut a=management::member(&app,&h,false).await?;
+    if !enabled(){return Err(missing())}
     let binary = matches!(op, "upload" | "replace");
     let v: Value = if binary {
         if data.is_empty()
@@ -539,12 +539,13 @@ async fn handle(
         };
         return Ok(Json(if op=="search"{json!({"results":items,"failures":[],"cursor":cursor})}else{json!({"entries":items,"cursor":cursor,"current":current,"parentId":parent,"svnBlocked":true})}).into_response());
     }
-    if matches!(op, "open" | "download" | "preview") {
+    if matches!(op, "open" | "download" | "preview" | "copy-meta") {
         let item = arg("item")?;
         let file = remote.trail(root, item).await?;
         if file["folder"] == true {
             return Err(missing());
         }
+        if op=="copy-meta"{check(&mut a,id,rev).await?;return Ok(Json(file).into_response())}
         let size = file["size"]
             .as_u64()
             .filter(|n| *n <= MAX as u64)
