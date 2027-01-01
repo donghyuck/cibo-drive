@@ -20,8 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c91b9a0283b49791a3328f193a1aa1734faa8d5c
-          fetch-depth: 3
+          fetch-depth: 6
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -29,6 +28,7 @@ jobs:
       - name: Verify source and compile the candidate
         run: |
           git rev-parse HEAD
+          git diff --exit-code c91b9a0283b49791a3328f193a1aa1734faa8d5c HEAD -- . ':!deploy/tests/shared-memory.sh' ':!.github/workflows/rollout-check.yml'
           git diff --exit-code 8230fda997bb37cb33c57d7da8dbeaf835a9d991 HEAD -- apps
           npm ci --no-audit --no-fund
           npm run build

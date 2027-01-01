@@ -15,6 +15,16 @@ docker network create --internal "$base" >/dev/null
 docker run -d --name "$base-db" --network "$base" --network-alias db \
   -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17-alpine \
   -c log_statement=all -c 'log_line_prefix=%n %a ' >/dev/null
+# The initialization server accepts Unix sockets before PostgreSQL listens on TCP.
+attempt=0
+until docker exec "$base-db" pg_isready -q -h 127.0.0.1 -U postgres -d postgres; do
+  attempt=$((attempt + 1))
+  if [ "$attempt" -ge 45 ]; then
+    echo "Test PostgreSQL did not become ready on TCP" >&2
+    exit 1
+  fi
+  sleep 1
+done
 docker create --name "$base-web" "$CIBO_TEST_WEB" >/dev/null
 docker cp "$base-web:/usr/bin/caddy" "$dir/caddy"
 docker run --name "$base-app" --user 0 --network "$base" --memory 1g --memory-swap 1g \
