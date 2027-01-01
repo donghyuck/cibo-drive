@@ -372,12 +372,12 @@ pub async fn restore(
         .bind(a.space)
         .fetch_one(&mut *a.tx)
         .await?;
-    sqlx::query(
-        "SELECT 1 FROM lgn_ssn s JOIN user_acnt u USING(acnt_idntfr)
+    let scoped: bool = sqlx::query_scalar(
+        "SELECT m.root_acl_enabled FROM lgn_ssn s JOIN user_acnt u USING(acnt_idntfr)
          JOIN doc_space_acs_authrt m USING(acnt_idntfr)
          WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND u.acnt_idntfr=$2
          AND m.doc_space_idntfr=$3 AND s.active_space_idntfr=$3 AND u.acnt_stts_cd='active'
-         AND m.team_role_cd IN ('admin','editor') AND NOT m.root_acl_enabled
+         AND m.team_role_cd IN ('admin','editor')
          AND drive_root_allowed($2,$3,1,'update') FOR SHARE OF s,u,m",
     )
     .bind(&a.digest)
@@ -462,10 +462,22 @@ pub async fn restore(
     for sql in [include_str!("archive.sql"), include_str!("prune-count.sql")] {
         sqlx::query(sql).bind(id).execute(&mut *a.tx).await?;
     }
+    // Match Node's global retention budget regardless of the actor's root visibility.
+    // Only the fixed eviction statement runs under the original role.
+    if scoped {
+        sqlx::query("SET LOCAL ROLE NONE")
+            .execute(&mut *a.tx)
+            .await?;
+    }
     sqlx::query(include_str!("prune-size.sql"))
         .bind(1024_i64.pow(3))
         .execute(&mut *a.tx)
         .await?;
+    if scoped {
+        sqlx::query("SET LOCAL ROLE cibo_drive_scoped")
+            .execute(&mut *a.tx)
+            .await?;
+    }
     sqlx::query(
         "UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,
          cn_ver_no=cn_ver_no+1,rstr_src_ver_no=$5 WHERE artcl_idntfr=$1",
