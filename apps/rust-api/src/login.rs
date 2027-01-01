@@ -26,6 +26,7 @@ pub async fn login(State(app): State<App>, Json(input): Json<Login>) -> Result<R
     if inserted.rows_affected() != 1 {
         return Err(Error(Code::FORBIDDEN));
     }
-    let cookie = format!("cibo_session={token}; Max-Age=28800; Path=/api; HttpOnly; SameSite=Strict");
+    let cookie =
+        format!("cibo_session={token}; Max-Age=28800; Path=/api; HttpOnly; SameSite=Strict");
     Ok((Code::NO_CONTENT, [("set-cookie", cookie)]).into_response())
 }

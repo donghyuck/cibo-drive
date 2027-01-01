@@ -25,7 +25,7 @@ jobs:
           cd apps/rust-api
           rustc --version
           bash core/build.sh
-          cargo fmt --check || cargo fmt
+          cargo fmt --check
           cargo test --release --locked -q
           cargo build --release --locked -q
       - id: prepare
@@ -49,10 +49,8 @@ jobs:
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: python3 scripts/load/proposals.py
       - name: Verify interoperability and measure both services
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: python3 scripts/load/compare.py
       - name: Five minute mixed request soak
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: python3 scripts/load/soak.py
       - if: always()
         run: test ! -e .env || docker compose down -v

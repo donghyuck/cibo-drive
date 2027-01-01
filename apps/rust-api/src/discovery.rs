@@ -29,22 +29,35 @@ async fn find(
     offset: i64,
     keyword: Option<String>,
 ) -> Result<Vec<Value>> {
-    let key = keyword.map(|k| k.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase());
-    if key.as_ref().is_some_and(|k| k.is_empty() || k.encode_utf16().count()>80)
-        || (q.trim().is_empty() && key.is_none()) || q.encode_utf16().count() > 200 || offset < 0 {
+    let key = keyword.map(|k| {
+        k.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    });
+    if key
+        .as_ref()
+        .is_some_and(|k| k.is_empty() || k.encode_utf16().count() > 80)
+        || (q.trim().is_empty() && key.is_none())
+        || q.encode_utf16().count() > 200
+        || offset < 0
+    {
         return Err(Error(Code::BAD_REQUEST));
     }
-    let rows = sqlx::query_scalar(concat!(include_str!("tree.sql"),include_str!("search.sql")))
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(ai)
-        .bind(q.trim())
-        .bind(folder)
-        .bind(limit)
-        .bind(offset)
-        .bind(key)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows = sqlx::query_scalar(concat!(
+        include_str!("tree.sql"),
+        include_str!("search.sql")
+    ))
+    .bind(a.space)
+    .bind(a.uid)
+    .bind(ai)
+    .bind(q.trim())
+    .bind(folder)
+    .bind(limit)
+    .bind(offset)
+    .bind(key)
+    .fetch_all(&mut *a.tx)
+    .await?;
     a.tx.commit().await?;
     Ok(rows)
 }
@@ -86,53 +99,100 @@ pub async fn mcp(State(app): State<App>, h: HeaderMap, Json(r): Json<Value>) -> 
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools":records::catalog(&a)}),
-        "tools/call" if records::handles(&a,&r["params"]["name"]) => {
-            match records::call(&app,&mut a,r["params"]["name"].as_str().unwrap(),&r["params"]["arguments"]).await {
-                Ok(data) if r["params"]["name"]=="get_comparison_covers"=>{
-                    let mut result=content(json!({"available":data.as_object().map_or(0,|v|v.len())}));
-                    result["_meta"]=json!({"covers":data});
+        "tools/call" if records::handles(&a, &r["params"]["name"]) => {
+            match records::call(
+                &app,
+                &mut a,
+                r["params"]["name"].as_str().unwrap(),
+                &r["params"]["arguments"],
+            )
+            .await
+            {
+                Ok(data) if r["params"]["name"] == "get_comparison_covers" => {
+                    let mut result =
+                        content(json!({"available":data.as_object().map_or(0,|v|v.len())}));
+                    result["_meta"] = json!({"covers":data});
                     result
-                },
-                Ok(mut data) if r["params"]["name"]=="read_mail_attachment" && data["image"].is_object()=>{
-                    let image=data.as_object_mut().unwrap().remove("image").unwrap();
-                    let mut result=content(data);
+                }
+                Ok(mut data)
+                    if r["params"]["name"] == "read_mail_attachment"
+                        && data["image"].is_object() =>
+                {
+                    let image = data.as_object_mut().unwrap().remove("image").unwrap();
+                    let mut result = content(data);
                     result["content"].as_array_mut().unwrap().push(image);
                     result
-                },
-                Ok(data)=>content(data),
-                Err(Error(status)) if status.is_client_error()=>json!({"isError":true,"content":[{"type":"text","text":status.as_str()}]}),
-                Err(e)=>return Err(e),
+                }
+                Ok(data) => content(data),
+                Err(Error(status)) if status.is_client_error() => {
+                    json!({"isError":true,"content":[{"type":"text","text":status.as_str()}]})
+                }
+                Err(e) => return Err(e),
             }
         }
         "tools/call" if r["params"]["name"] == "list_document_types" => {
-            let types:Vec<Value>=sqlx::query_scalar(include_str!("types.sql")).fetch_all(&mut *a.tx).await?;
+            let types: Vec<Value> = sqlx::query_scalar(include_str!("types.sql"))
+                .fetch_all(&mut *a.tx)
+                .await?;
             content(json!({"types":types}))
         }
         "tools/call" if r["params"]["name"] == "search_document_notes" => {
-            let Ok(args)=serde_json::from_value::<Notes>(r["params"]["arguments"].clone()) else { return Ok(error(-32602,"Invalid params")); };
-            let limit=args.limit.unwrap_or(5);
-            let q=args.query.trim();
-            if !(1..=10).contains(&limit) || q.encode_utf16().count()>200 || (q.is_empty() && args.file_id.is_none()) {
-                return Ok(error(-32602,"Invalid params"));
+            let Ok(args) = serde_json::from_value::<Notes>(r["params"]["arguments"].clone()) else {
+                return Ok(error(-32602, "Invalid params"));
+            };
+            let limit = args.limit.unwrap_or(5);
+            let q = args.query.trim();
+            if !(1..=10).contains(&limit)
+                || q.encode_utf16().count() > 200
+                || (q.is_empty() && args.file_id.is_none())
+            {
+                return Ok(error(-32602, "Invalid params"));
             }
-            let rows:Vec<Value>=sqlx::query_scalar(concat!(include_str!("tree.sql"),include_str!("notes.sql")))
-                .bind(a.space).bind(a.uid).bind(true).bind(q).bind(args.file_id).bind(args.folder_id).bind(limit).bind(ORIGIN)
-                .fetch_all(&mut *a.tx).await?;
+            let rows: Vec<Value> =
+                sqlx::query_scalar(concat!(include_str!("tree.sql"), include_str!("notes.sql")))
+                    .bind(a.space)
+                    .bind(a.uid)
+                    .bind(true)
+                    .bind(q)
+                    .bind(args.file_id)
+                    .bind(args.folder_id)
+                    .bind(limit)
+                    .bind(ORIGIN)
+                    .fetch_all(&mut *a.tx)
+                    .await?;
             content(json!({"results":rows}))
         }
         "tools/call" if r["params"]["name"] == "list_folder" => {
-            let Ok(args)=serde_json::from_value::<Folder>(r["params"]["arguments"].clone()) else { return Ok(error(-32602,"Invalid params")); };
-            let limit=args.limit.unwrap_or(30);
-            let offset=args.offset.unwrap_or(0);
-            if !(1..=100).contains(&limit) || !(0..=2147483547).contains(&offset) { return Ok(error(-32602,"Invalid params")); }
-            let row:Option<Value>=sqlx::query_scalar(concat!(include_str!("tree.sql"),include_str!("folder.sql")))
-                .bind(a.space).bind(a.uid).bind(true).bind(args.folder_id).bind(limit+1).bind(offset)
-                .fetch_optional(&mut *a.tx).await?;
-            let Some(mut result)=row else { return Ok(error(-32602,"Folder not found")); };
-            let entries=result["entries"].as_array_mut().ok_or(Error(Code::INTERNAL_SERVER_ERROR))?;
-            let next=(entries.len()>limit as usize).then_some(offset+limit);
+            let Ok(args) = serde_json::from_value::<Folder>(r["params"]["arguments"].clone())
+            else {
+                return Ok(error(-32602, "Invalid params"));
+            };
+            let limit = args.limit.unwrap_or(30);
+            let offset = args.offset.unwrap_or(0);
+            if !(1..=100).contains(&limit) || !(0..=2147483547).contains(&offset) {
+                return Ok(error(-32602, "Invalid params"));
+            }
+            let row: Option<Value> = sqlx::query_scalar(concat!(
+                include_str!("tree.sql"),
+                include_str!("folder.sql")
+            ))
+            .bind(a.space)
+            .bind(a.uid)
+            .bind(true)
+            .bind(args.folder_id)
+            .bind(limit + 1)
+            .bind(offset)
+            .fetch_optional(&mut *a.tx)
+            .await?;
+            let Some(mut result) = row else {
+                return Ok(error(-32602, "Folder not found"));
+            };
+            let entries = result["entries"]
+                .as_array_mut()
+                .ok_or(Error(Code::INTERNAL_SERVER_ERROR))?;
+            let next = (entries.len() > limit as usize).then_some(offset + limit);
             entries.truncate(limit as usize);
-            result["nextOffset"]=json!(next);
+            result["nextOffset"] = json!(next);
             content(result)
         }
         "tools/call" if r["params"]["name"] == "search_files" => {
@@ -143,14 +203,26 @@ pub async fn mcp(State(app): State<App>, h: HeaderMap, Json(r): Json<Value>) -> 
             let offset = args.offset.unwrap_or(0);
             if !(1..=100).contains(&limit)
                 || !(0..=1000000).contains(&offset)
-                || (args.query.trim().is_empty() && args.keyword.as_ref().is_none_or(|k|k.trim().is_empty()))
-                || args.keyword.as_ref().is_some_and(|k|k.trim().is_empty()||k.trim().encode_utf16().count()>80)
+                || (args.query.trim().is_empty()
+                    && args.keyword.as_ref().is_none_or(|k| k.trim().is_empty()))
+                || args
+                    .keyword
+                    .as_ref()
+                    .is_some_and(|k| k.trim().is_empty() || k.trim().encode_utf16().count() > 80)
                 || args.query.encode_utf16().count() > 200
             {
                 return Ok(error(-32602, "Invalid params"));
             }
-            let mut entries =
-                find(a, &args.query, args.folder, true, Some(limit + 1), offset, args.keyword).await?;
+            let mut entries = find(
+                a,
+                &args.query,
+                args.folder,
+                true,
+                Some(limit + 1),
+                offset,
+                args.keyword,
+            )
+            .await?;
             let next = (entries.len() > limit as usize).then_some(offset + limit);
             entries.truncate(limit as usize);
             let page = json!({"entries":entries,"nextOffset":next});
@@ -162,22 +234,22 @@ pub async fn mcp(State(app): State<App>, h: HeaderMap, Json(r): Json<Value>) -> 
     Ok(Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response())
 }
 
-fn content(data:Value)->Value {
+fn content(data: Value) -> Value {
     json!({"content":[{"type":"text","text":data.to_string()}],"structuredContent":data})
 }
 #[derive(Deserialize)]
-#[serde(rename_all="camelCase",deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Notes {
     #[serde(default)]
-    query:String,
-    file_id:Option<Uuid>,
-    folder_id:Option<Uuid>,
-    limit:Option<i64>,
+    query: String,
+    file_id: Option<Uuid>,
+    folder_id: Option<Uuid>,
+    limit: Option<i64>,
 }
 #[derive(Deserialize)]
-#[serde(rename_all="camelCase",deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Folder {
-    folder_id:Option<Uuid>,
-    limit:Option<i64>,
-    offset:Option<i64>,
+    folder_id: Option<Uuid>,
+    limit: Option<i64>,
+    offset: Option<i64>,
 }

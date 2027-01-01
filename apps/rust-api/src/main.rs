@@ -21,26 +21,26 @@ use tokio::{
 };
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
-mod discovery;
-mod records;
-mod web;
-mod rag;
-mod labels;
-mod gitlab;
-mod mailbox;
-mod svn;
 mod books;
+mod discovery;
 mod draft;
 mod files;
+mod gitlab;
+mod labels;
 mod login;
+mod mailbox;
 mod oauth;
+mod rag;
+mod records;
+mod svn;
+mod web;
 
 const ORIGIN: &str = "http://127.0.0.1:3000";
 type Tx = Transaction<'static, Postgres>;
 type App = Arc<Server>;
 struct Server {
-    drafts:draft::Store,
-    proposals:svn::Store,
+    drafts: draft::Store,
+    proposals: svn::Store,
     pool: PgPool,
     http: reqwest::Client,
     bucket: Bucket,
@@ -109,12 +109,15 @@ async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
     let (sql, key) = if mcp {
         let token = header(h, "authorization")
             .and_then(|s| s.strip_prefix("Bearer "))
-            .filter(|s| (s.starts_with("cibo_mcp_") && s.len() == 52) || (s.starts_with("cibo_oauth_") && s.len()==54))
+            .filter(|s| {
+                (s.starts_with("cibo_mcp_") && s.len() == 52)
+                    || (s.starts_with("cibo_oauth_") && s.len() == 54)
+            })
             .ok_or(Error(Code::UNAUTHORIZED))?;
         if token.starts_with("cibo_oauth_") {
             ("SELECT t.acnt_idntfr,t.doc_space_idntfr FROM mcp_acs_tkn t WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND t.oauth_clnt_id IS NOT NULL AND t.oauth_clnt_id<>'cibo-knowledge' AND t.oauth_rsrc_url='http://127.0.0.1:3000/api/mcp'",hash(&format!("{ORIGIN}/api/mcp\n{token}")))
         } else {
-        ("SELECT t.acnt_idntfr,t.doc_space_idntfr FROM mcp_acs_tkn t WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND t.oauth_clnt_id IS NULL",hash(token))
+            ("SELECT t.acnt_idntfr,t.doc_space_idntfr FROM mcp_acs_tkn t WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND t.oauth_clnt_id IS NULL",hash(token))
         }
     } else {
         ("SELECT s.acnt_idntfr,coalesce(s.active_space_idntfr,(SELECT doc_space_idntfr FROM doc_space_acs_authrt m WHERE m.acnt_idntfr=s.acnt_idntfr AND m.default_yn)) FROM lgn_ssn s WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now()",cookie(h)?)
@@ -131,10 +134,12 @@ async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
     }
     let scoped:bool=sqlx::query_scalar("SELECT m.root_acl_enabled FROM user_acnt a JOIN doc_space_acs_authrt m USING(acnt_idntfr) WHERE a.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND a.acnt_stts_cd='active'")
         .bind(uid).bind(space).fetch_optional(&mut *tx).await?.ok_or(Error(Code::FORBIDDEN))?;
-    let (scopes,originals) = if mcp {
+    let (scopes, originals) = if mcp {
         sqlx::query_as::<_,(Option<Vec<String>>,bool)>("SELECT service_scopes, original_read_yn FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2 AND doc_space_idntfr=$3 AND expry_dt>now() AND pkce_challenge IS NULL")
           .bind(&key).bind(uid).bind(space).fetch_one(&mut *tx).await?
-    } else {(None,false)};
+    } else {
+        (None, false)
+    };
     if scoped {
         sqlx::query("SET LOCAL ROLE cibo_drive_scoped")
             .execute(&mut *tx)
@@ -147,7 +152,14 @@ async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
         .execute(&mut *tx)
         .await?;
     }
-    Ok(Actor { uid, space, tx, digest:key, scopes, originals })
+    Ok(Actor {
+        uid,
+        space,
+        tx,
+        digest: key,
+        scopes,
+        originals,
+    })
 }
 async fn me(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
@@ -176,7 +188,8 @@ async fn logout(State(app): State<App>, h: HeaderMap) -> Result<Response> {
 }
 async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     if req.method() == "POST"
-        && (!matches!(req.uri().path(), "/api/mcp" | "/api/oauth/token") || req.headers().contains_key("origin"))
+        && (!matches!(req.uri().path(), "/api/mcp" | "/api/oauth/token")
+            || req.headers().contains_key("origin"))
         && header(req.headers(), "origin") != Some(ORIGIN)
     {
         return Code::FORBIDDEN.into_response();
@@ -215,8 +228,8 @@ async fn main() {
         .await
         .unwrap();
     let app = Arc::new(Server {
-        drafts:Default::default(),
-        proposals:Default::default(),
+        drafts: Default::default(),
+        proposals: Default::default(),
         pool,
         http: reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -235,14 +248,32 @@ async fn main() {
             "/api/config",
             get(|| async { Json(json!({"clientId":"test"})) }),
         )
-        .route("/.well-known/oauth-authorization-server", get(oauth::discovery))
-        .route("/.well-known/oauth-protected-resource", get(oauth::discovery))
-        .route("/.well-known/oauth-protected-resource/api/mcp", get(oauth::discovery))
-        .route("/.well-known/oauth-protected-resource/api/knowledge-mcp", get(oauth::discovery))
-        .route("/api/oauth/token", post(oauth::token).layer(DefaultBodyLimit::max(8192)))
-        .merge(web::routes()).merge(draft::routes()).merge(mailbox::routes()).merge(svn::routes())
-        .route("/api/gitlab/read",post(gitlab::web))
-        .route("/api/search/passages",post(rag::web))
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(oauth::discovery),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(oauth::discovery),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/api/mcp",
+            get(oauth::discovery),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/api/knowledge-mcp",
+            get(oauth::discovery),
+        )
+        .route(
+            "/api/oauth/token",
+            post(oauth::token).layer(DefaultBodyLimit::max(8192)),
+        )
+        .merge(web::routes())
+        .merge(draft::routes())
+        .merge(mailbox::routes())
+        .merge(svn::routes())
+        .route("/api/gitlab/read", post(gitlab::web))
+        .route("/api/search/passages", post(rag::web))
         .route("/api/me", get(me))
         .route("/api/login", post(login::login))
         .route("/api/logout", post(logout))
