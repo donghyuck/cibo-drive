@@ -3,15 +3,15 @@ use super::*;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Deserialize, Serialize, PartialEq,Clone)]
-struct Remote {
-    path: String,
-    folder: bool,
+#[derive(Deserialize, Serialize, PartialEq, Clone)]
+pub(crate) struct Remote {
+    pub(crate) path: String,
+    pub(crate) folder: bool,
     #[serde(alias = "version")]
-    etag: String,
-    size: u64,
+    pub(crate) etag: String,
+    pub(crate) size: u64,
 }
-#[derive(Deserialize, Serialize, PartialEq,Clone)]
+#[derive(Deserialize, Serialize, PartialEq, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Local {
     id: Uuid,
@@ -67,6 +67,9 @@ async fn scan(
     hidden: bool,
     recursive: bool,
 ) -> Result<Vec<Remote>> {
+    inventory(app,login,root,hidden,recursive,|_,_|false).await
+}
+pub(crate) async fn inventory(app:&Server,login:&Login,root:&str,hidden:bool,recursive:bool,ignore:impl Fn(&str,bool)->bool)->Result<Vec<Remote>>{
     let mut queue = vec![String::new()];
     let mut files = Vec::new();
     while let Some(prefix) = queue.pop() {
@@ -86,7 +89,7 @@ async fn scan(
                     .ok_or_else(upstream)?
                     .to_owned()
             }
-            if !visible(&r.path, r.folder, hidden, recursive) {
+            if ignore(&r.path,r.folder)||!visible(&r.path, r.folder, hidden, recursive) {
                 continue;
             }
             if files.len() >= 1000 || r.path.split('/').count() > 24 {
@@ -742,5 +745,5 @@ async fn save(
     Ok(())
 }
 
-#[path="push.rs"]
+#[path = "push.rs"]
 pub(super) mod push;

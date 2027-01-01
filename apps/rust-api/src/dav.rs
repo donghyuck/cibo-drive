@@ -402,15 +402,21 @@ pub fn routes() -> Router<App> {
         .route("/api/svn-folder-sync/{folder}/preview", post(pull::handle))
         .route("/api/svn-folder-sync/{folder}/apply", post(pull::handle))
         .route("/api/svn-commit/{folder}", get(history))
-        .route("/api/svn-commit/{folder}/status",get(pull::push::inspect))
-        .route("/api/svn-commit/{folder}/preview",post(pull::push::inspect))
-        .route("/api/svn-commit/{folder}/{review}/{action}",post(pull::push::decide))
+        .route("/api/svn-commit/{folder}/status", get(pull::push::inspect))
+        .route(
+            "/api/svn-commit/{folder}/preview",
+            post(pull::push::inspect),
+        )
+        .route(
+            "/api/svn-commit/{folder}/{review}/{action}",
+            post(pull::push::decide),
+        )
         .route("/api/personal-svn/test", post(connect))
         .route("/api/personal-svn/{id}/directories", get(list))
         .route("/api/personal-svn/{id}/history", post(list))
 }
 
-async fn credentials(a: &mut management::Account, id: Uuid) -> Result<Login> {
+pub(crate) async fn credentials(a: &mut management::Account, id: Uuid) -> Result<Login> {
     let (address,username,encrypted):(String,String,String)=sqlx::query_as("SELECT address,username,sealed_password FROM personal_svn_connection WHERE id=$1 AND account_id=$2 FOR SHARE").bind(id).bind(a.uid).fetch_one(&mut *a.tx).await?;
     let mut login = Login {
         address,
@@ -452,7 +458,7 @@ pub(super) async fn original(
     let login = credentials(a, id).await?;
     fetch_original(app, &login, path, version).await
 }
-async fn fetch_original(
+pub(crate) async fn fetch_original(
     app: &Server,
     login: &Login,
     path: &str,
@@ -493,9 +499,14 @@ pub(super) async fn repository_uuid(
     id: Uuid,
     directory: &str,
 ) -> Result<Uuid> {
-    Ok(repository_info(app,a,id,directory).await?.0)
+    Ok(repository_info(app, a, id, directory).await?.0)
 }
-async fn repository_info(app:&Server,a:&mut management::Account,id:Uuid,directory:&str)->Result<(Uuid,Option<i64>)>{
+pub(crate) async fn repository_info(
+    app: &Server,
+    a: &mut management::Account,
+    id: Uuid,
+    directory: &str,
+) -> Result<(Uuid, Option<i64>)> {
     let login = credentials(a, id).await?;
     let mut url = target(&login.address)?;
     repositories::allowed(&url.origin().ascii_serialization(), "SVN_COMMIT")?;
@@ -529,8 +540,15 @@ async fn repository_info(app:&Server,a:&mut management::Account,id:Uuid,director
     if !response.status().is_success() {
         return Err(upstream());
     }
-    let uuid=Uuid::try_parse(header(response.headers(), "svn-repository-uuid").ok_or_else(upstream)?).map_err(|_| upstream())?;
-    Ok((uuid,header(response.headers(),"svn-youngest-rev").and_then(|s|s.parse::<i64>().ok()).filter(|n|*n>=0)))
+    let uuid =
+        Uuid::try_parse(header(response.headers(), "svn-repository-uuid").ok_or_else(upstream)?)
+            .map_err(|_| upstream())?;
+    Ok((
+        uuid,
+        header(response.headers(), "svn-youngest-rev")
+            .and_then(|s| s.parse::<i64>().ok())
+            .filter(|n| *n >= 0),
+    ))
 }
 async fn history(
     State(app): State<App>,
@@ -725,4 +743,4 @@ pub(super) async fn save_folder(
 }
 
 #[path = "pull.rs"]
-mod pull;
+pub(crate) mod pull;

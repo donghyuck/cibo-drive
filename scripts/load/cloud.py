@@ -7,6 +7,8 @@ import json
 import os
 import subprocess
 import threading
+import time
+import uuid
 import urllib.parse as u
 from compare import seed, service, ORIGIN
 
@@ -168,6 +170,11 @@ class Provider(http.server.BaseHTTPRequestHandler):
         if path.endswith("/content"):
             return self.reply(BINARY)
         if path.endswith(("/files","/children")):
+            if is_google and "sha256Checksum" in u.parse_qs(url.query).get("fields",[""])[0]:
+                f=item("file")
+                f["capabilities"]["canDownload"]=True
+                f["sha256Checksum"]=hashlib.sha256(BINARY).hexdigest()
+                return self.reply(dict(files=[f]))
             if "name =" in u.parse_qs(url.query).get("q",[""])[0]:
                 return self.reply(dict(files=[]))
             entries=[item("file"),item("outside"),item("selected")]
@@ -282,6 +289,34 @@ def test(server):
                 assert not binding()["historyEnabled"]
                 client.call(base,method="DELETE",status=204)
                 assert get("svn")==dict(bindings=[])
+                link=json.loads(client.call(addr,dict(body,path="docs"),201))
+                base=path+"svn/"+link["id"]
+                status=base+"/task"
+                assert json.loads(client.call(status))==dict(task=None)
+                policy=base+"/commit-access"
+                current=json.loads(client.call(policy))
+                client.call(policy,dict(enabled=True,version=current["version"]))
+                plan=json.loads(client.call(base+"/compare",{}))
+                assert plan["rows"][0]["actions"]==["stage"] and not plan["staged"]
+                stage=dict(snapshot=plan["snapshot"],choices=[dict(action="stage",path="file")])
+                client.call(base+"/apply",dict(stage,snapshot="0"*64),409)
+                ticket={"X-Cibo-Sync-Task":str(uuid.uuid4())}
+                task=json.loads(client.call(base+"/apply",stage,202,**ticket))["task"]
+                for _ in range(100):
+                    report=json.loads(client.call(status))["task"]
+                    if report["status"]!="running":
+                        break
+                    time.sleep(.05)
+                assert report["id"]==task["id"] and report["status"]=="done",report
+                assert json.loads(client.call(base+"/apply",stage,202,**ticket))["task"]==report
+                assert not json.loads(client.call(base+"/compare",{}))["staged"][0]["stale"]
+                review=json.loads(client.call(base+"/commit/preview",{}))
+                assert review["entries"][0]["action"]=="add" and review["previewOnly"]
+                unstage=dict(stage,choices=[dict(action="unstage",path="file")])
+                assert json.loads(client.call(base+"/apply",unstage))["results"][0]["ok"]
+                assert not json.loads(client.call(base+"/compare",{}))["staged"]
+                client.call(base,method="DELETE",status=204)
+                print("GOOGLE SYNC MATCH scoped inventory, stage, status, preview, replay and unstage",flush=True)
                 print("GOOGLE SVN MATCH ownership, ancestry, overlap, grants, ignore version and revoke",flush=True)
             assert raw(path+"open?item=file",None,ctx["member"])[0]==303
             if not google:
