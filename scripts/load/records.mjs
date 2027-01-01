@@ -20,6 +20,16 @@ try {
     const events=(await db.query('SELECT id FROM ai_event WHERE job_id=$1 ORDER BY created_at DESC',[job])).rows.map(e=>e.id);
     await db.query('COMMIT');
     console.log(JSON.stringify({job,events}));
+  }else if(process.argv[5]==='conflict'){
+    const {createHash,randomUUID}=await import("node:crypto");
+    const draft=Buffer.from("chosen");
+    const data={revision:3,count:1,code:'CONTENT_CONFLICT',previews:[{key:'line:1:1',simple:true,base:'older',team:'newer',draft:'chosen'}]};
+    const token=(await db.query("UPDATE mcp_acs_tkn SET wrt_aprv_yn=true,edit_aprv_yn=true,original_read_yn=true WHERE acnt_idntfr=$1 AND doc_space_idntfr=1 RETURNING tkn_idntfr",[user])).rows[0].tkn_idntfr;
+    const job=(await db.query("INSERT INTO ai_job(space_id,actor,client_name,title,active_until,explicit_job) VALUES(1,$1,'fixture','conflict',now()+interval '1 hour',true) RETURNING id",[user])).rows[0].id;
+    const id=randomUUID();
+    const result=await db.query("INSERT INTO mcp_upld_req(req_sha256,tkn_idntfr,up_artcl_idntfr,artcl_nm,file_sz,file_sha256,repl_artcl_idntfr,prev_ver_no,storage_id,write_generation,base_sha256,job_id,conflict,conflict_bytes,conflict_id) SELECT $2,$3,d.up_artcl_idntfr,d.artcl_nm,$4,$5,d.artcl_idntfr,2,1,s.write_generation,b.file_sha256,$6,$7,$8,$9 FROM doc_artcl d JOIN doc_artcl_ver b ON b.artcl_idntfr=d.artcl_idntfr AND b.cn_ver_no=2 JOIN object_storage s ON s.storage_id=d.storage_id WHERE d.artcl_idntfr=$1 AND d.cn_ver_no=3",[file,createHash("sha256").update(id).digest("hex"),token,draft.length,createHash("sha256").update(draft).digest("hex"),job,data,draft,id]);
+    assert.equal(result.rowCount,1);
+    console.log(id);
   }else if(process.argv[5]==='history'){
     await db.query('BEGIN');
     const prior = (await db.query("SELECT * FROM doc_artcl WHERE artcl_idntfr=$1 AND storage_id=1 AND cn_ver_no=0 FOR UPDATE",[user])).rows[0];

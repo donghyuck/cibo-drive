@@ -43,6 +43,7 @@ def service(kind, ctx):
     cmd = ['node','--max-old-space-size=112','scripts/load/server.mjs'] if kind in ('node','hybrid','reads') else ['/app/apps/rust-api/target/release/cibo-rust-api']
     cid = docker('run','-d','--network','host','--user','node','--cpus','1','--memory','232m','--memory-swap','232m',
         '--env-file','.env','-e','CIBO_NATIVE_READS='+('on' if kind=='reads' else 'off'),'-e','CIBO_EMBED_MODEL=fixture','-e','CIBO_EMBED_DIMENSIONS=3','-e','CIBO_CAPTURE_PORT='+str(ctx.get('capture','')),'-e','CIBO_SVN_PORT='+str(ctx.get('capture','')),'-e','CIBO_IMAP_PORT='+str(ctx.get('imap','')),'-e','CIBO_MAIL_SOURCE='+str(ctx.get('source','')),'-e','CIBO_GITLAB_PORT='+str(ctx.get('gitlab','')),'-e','CIBO_EMBED_PORT='+str(ctx.get('port','')),'-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
+        *(['-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('imap') else []),
         *(['-e','CIBO_STORAGE_MASTER_KEY='+'63'*32,'-e','CIBO_IMAP_TEST_CERT='+ctx['imap_cert'],'-e','CIBO_IMAP_TLS_PORT='+str(ctx['imap_tls'])] if ctx.get('imap_tls') else []),
         *(['-e','CIBO_STORAGE_MASTER_KEY='+'63'*32,'-e','CIBO_EMBED_URL=http://127.0.0.1:'+str(ctx['models'])+'/v1/embeddings',
            '-e','CIBO_TOPIC_URL=http://127.0.0.1:'+str(ctx['models'])+'/v1/chat/completions'] if ctx.get('models') else []),
@@ -550,6 +551,16 @@ def restore_contract():
         assert json.loads(rust.call(undo,request))['results']==[dict(id=i,restored=True) for i in events]
         assert not json.loads(node.call(undo,request))['results']
         assert node.search('web','current.txt')[0]['id']==file
+        conflict=subprocess.check_output(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],file,ctx['actor']['id'],'conflict'],text=True).strip()
+        path='ai-jobs/conflict/'+conflict
+        assert json.loads(node.call(path))==json.loads(rust.call(path))
+        decision=dict(confirmed=True,revision=3,choices={'line:1:1':'draft'})
+        rust.call(path,dict(decision,revision=2),409)
+        result=json.loads(rust.call(path,decision))
+        assert result['revision']==4 and result['reworked']
+        node.verify(result,b'chosen')
+        rust.call(path,decision,409)
+        print('AI CONFLICT MATCH reviewed text, stale choices, history and replay',flush=True)
         print('AI UNDO MATCH continuous history, confirmation, duplicate and skipped events',flush=True)
         print('RESTORE MATCH stale requests, idempotence, hash, history and reverse restore',flush=True)
 

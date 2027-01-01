@@ -171,7 +171,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/ai-folders/{id}", get(folder).post(folder))
         .route("/api/ai-jobs/folder/{id}", get(jobs))
-        .route("/api/ai-jobs/conflict/{id}", get(conflict))
+        .route("/api/ai-jobs/conflict/{id}", get(conflict).post(resolve))
         .route("/api/ai-jobs/retention", post(retention))
         .route("/api/ai-jobs/{id}/restore", post(undo))
 }
@@ -367,4 +367,95 @@ async fn undo(
         }
     }
     Ok(Json(json!({"results":results})))
+}
+
+// Resolve one-to-one text edits only when the stored preview, all three
+// versions, and the user's choices describe exactly the same changes.
+fn reconcile(base:&str,draft:&str,team:&str,issue:&Value,choices:&Value)->Result<String>{
+    fn lines(s:&str)->Result<Vec<&str>>{
+        if s.len()>2*1024*1024||s.contains(['\0','\r']){return Err(changed())}
+        let lines:Vec<_>=s.split_inclusive('\n').collect();
+        if lines.len()>20000{return Err(changed())}
+        Ok(lines)
+    }
+    let base=lines(base)?;
+    let draft=lines(draft)?;
+    let team=lines(team)?;
+    let previews=issue["previews"].as_array().ok_or_else(changed)?;
+    let decisions=choices.as_object().ok_or_else(changed)?;
+    if base.len()!=draft.len()||base.len()!=team.len()||previews.is_empty()||previews.len()!=decisions.len()||previews.len()>50||issue["count"]!=json!(previews.len()){return Err(changed())}
+    let mut count=0;
+    let mut text=String::new();
+    for (index,((base,draft),team)) in base.into_iter().zip(draft).zip(team).enumerate(){
+        if base==draft||team==draft{text.push_str(team)}
+        else if base==team{text.push_str(draft)}
+        else{
+            let key=format!("line:{}:{}",index+1,index+1);
+            let p=previews.iter().find(|v|v["key"]==key&&v["simple"]==true).ok_or_else(changed)?;
+            for (field,content) in [("base",base),("team",team),("draft",draft)]{
+                if p[field]!=content.chars().take(400).collect::<String>(){return Err(changed())}
+            }
+            text.push_str(match decisions.get(&key).and_then(Value::as_str){Some("team")=>team,Some("draft")=>draft,_=>return Err(changed())});
+            count+=1;
+        }
+    }
+    if count!=previews.len()||text.len()>2*1024*1024{return Err(changed())}
+    Ok(text)
+}
+async fn original_text(app:&Server,key:Uuid,digest:&str)->Result<String>{
+    let url=app.bucket.get_object(Some(&app.credentials),&key.to_string()).sign(Duration::from_secs(60));
+    let bytes=cloud_auth::bytes(app.http.get(url).timeout(Duration::from_secs(30)).send().await?,2*1024*1024).await?;
+    if format!("{:x}",Sha256::digest(&bytes))!=digest{return Err(changed())}
+    String::from_utf8(bytes).map_err(|_|changed())
+}
+async fn resolve(State(app):State<App>,h:HeaderMap,Path(id):Path<Uuid>,Json(v):Json<Value>)->Result<Json<Value>>{
+    let (mut a,_)=writer(&app,&h).await?;
+    if v["confirmed"]!=true{return Err(changed())}
+    let _slot=app.uploads.try_acquire().map_err(|_|Error(Code::TOO_MANY_REQUESTS))?;
+    type Snapshot=(Uuid,Uuid,i32,i32,Uuid,String,Uuid,String,String,Vec<u8>,Value,bool);
+    let (file,job,previous,current,old_key,old_hash,key,digest,draft_hash,draft,issue,scoped):Snapshot=sqlx::query_as(
+        "SELECT d.artcl_idntfr,u.job_id,u.prev_ver_no,d.cn_ver_no,b.s3_objt_key,b.file_sha256,d.s3_objt_key,d.file_sha256,u.file_sha256,u.conflict_bytes,u.conflict,m.root_acl_enabled
+        FROM mcp_upld_req u JOIN mcp_acs_tkn t USING(tkn_idntfr)
+        JOIN doc_space_acs_authrt m ON m.acnt_idntfr=t.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr
+        JOIN ai_job j ON j.id=u.job_id AND j.actor=$2 AND j.space_id=$3
+        JOIN doc_artcl d ON d.artcl_idntfr=u.repl_artcl_idntfr AND d.storage_id=u.storage_id AND d.doc_space_idntfr=$3 AND d.del_grp_idntfr IS NULL
+        JOIN doc_artcl_ver b ON b.artcl_idntfr=d.artcl_idntfr AND b.cn_ver_no=u.prev_ver_no AND b.storage_id=d.storage_id AND b.file_sha256=u.base_sha256
+        JOIN object_storage s ON s.storage_id=u.storage_id AND s.owner_space_idntfr=$3
+        WHERE u.conflict_id=$1 AND u.expry_dt>clock_timestamp() AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$3
+        AND t.expry_dt>clock_timestamp() AND t.pkce_challenge IS NULL AND t.wrt_aprv_yn AND t.edit_aprv_yn AND t.original_read_yn
+        AND d.cn_ver_no=(u.conflict->>'revision')::int AND d.cn_ver_no-u.prev_ver_no BETWEEN 1 AND 3
+        AND d.up_artcl_idntfr=u.up_artcl_idntfr AND d.artcl_nm=u.artcl_nm AND lower(d.artcl_nm) ~ '[.](txt|md|csv)$'
+        AND length(u.conflict_bytes)=u.file_sz AND u.file_sz<=2097152 AND j.closed_at IS NULL AND j.active_until>now()
+        AND u.storage_id=1 AND u.write_generation=s.write_generation AND NOT s.writes_paused
+        AND drive_root_allowed($2,$3,1,'update') AND ai_allowed($3,d.artcl_idntfr,'update')
+        FOR UPDATE OF u,d FOR SHARE OF t,j,m,b,s").bind(id).bind(a.uid).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(changed)?;
+    if v["revision"]!=current||format!("{:x}",Sha256::digest(&draft))!=draft_hash{return Err(changed())}
+    let base=original_text(&app,old_key,&old_hash).await?;
+    let team=original_text(&app,key,&digest).await?;
+    let output=reconcile(&base,std::str::from_utf8(&draft).map_err(|_|changed())?,&team,&issue,&v["choices"])?;
+    let size=output.len() as i64;
+    let sha=hash(&output);
+    let mut revision=current;
+    if sha!=digest{
+        let key=Uuid::new_v4();
+        sqlx::query("SELECT set_config('cibo.ai_job',$1,true)").bind(job.to_string()).execute(&mut *a.tx).await?;
+        files::archive(&mut a,file,scoped).await?;
+        revision=sqlx::query_scalar("UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,cn_ver_no=cn_ver_no+1,rstr_src_ver_no=NULL WHERE artcl_idntfr=$1 RETURNING cn_ver_no")
+            .bind(file).bind(key).bind(size).bind(&sha).fetch_one(&mut *a.tx).await?;
+        sqlx::query("DELETE FROM doc_artcl_txt WHERE artcl_idntfr=$1").bind(file).execute(&mut *a.tx).await?;
+        sqlx::query("INSERT INTO doc_artcl_txt(artcl_idntfr) VALUES($1)").bind(file).execute(&mut *a.tx).await?;
+        sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'file.replace',$2)").bind(a.uid).bind(file).execute(&mut *a.tx).await?;
+        let url=app.bucket.put_object(Some(&app.credentials),&key.to_string()).sign(Duration::from_secs(60));
+        if !app.http.put(url).timeout(Duration::from_secs(30)).body(output).send().await?.status().is_success(){return Err(Error(Code::BAD_GATEWAY))}
+    }
+    let result=json!({"id":file,"size":size,"sha256":sha,"revision":revision,"baseRevision":previous,"appliedToRevision":current,"reworked":true});
+    if sqlx::query("UPDATE mcp_upld_req SET saved_result=$2,conflict=NULL,conflict_bytes=NULL,conflict_id=NULL WHERE conflict_id=$1 AND expry_dt>clock_timestamp()").bind(id).bind(&result).execute(&mut *a.tx).await?.rows_affected()!=1{return Err(changed())}
+    a.tx.commit().await?;
+    Ok(Json(result))
+}
+#[test]
+fn reviewed_text_only(){
+    let issue=json!({"count":1,"previews":[{"key":"line:1:1","base":"a\n","draft":"b\n","team":"c\n","simple":true}]});
+    assert_eq!(reconcile("a\nx","b\ny","c\nx",&issue,&json!({"line:1:1":"team"})).ok().unwrap(),"c\ny");
+    assert!(reconcile("a\nx","b\ny","d\nx",&issue,&json!({"line:1:1":"draft"})).is_err());
 }
