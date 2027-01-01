@@ -6,7 +6,7 @@ import {once} from 'node:events';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdtemp,readFile,writeFile,rm,cp} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {networkInterfaces,tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import express from 'express';
@@ -18,6 +18,27 @@ import {objectStorage} from './object-storage.js';
 
 const cmd=promisify(execFile);
 const docker=async(...args:string[])=>(await cmd('docker',args)).stdout.trim();
+// Starting the bridge also creates host veth interfaces. The TLS listener
+// can be ready before later address notifications reach Chromium. Require a
+// quiet network before browser startup, never suppress or retry a failed probe.
+async function waitForStableTestNetwork() {
+  if (process.platform !== 'linux') return;
+  const start = performance.now();
+  let changed = start;
+  let previous = '';
+  while (performance.now() - start < 15_000) {
+    const snapshot = JSON.stringify(networkInterfaces());
+    if (snapshot !== previous) {
+      previous = snapshot;
+      changed = performance.now();
+    } else if (performance.now() - changed >= 3_000) {
+      return;
+    }
+    await delay(100);
+  }
+  throw Error('Docker network addresses did not settle before HTTPS test');
+}
+
 test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000},async t=>{
   const image=process.env.CIBO_TEST_WEB_IMAGE!;
   assert.ok(image,'Set CIBO_TEST_WEB_IMAGE to a previous web image');
@@ -70,6 +91,7 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   // after the bridge and TLS listener are live so startup network changes do
   // not abort baseline requests. The monitored window still includes every switch.
   await cmd("curl",["--cacert",cert,"--retry","5","--retry-all-errors","-fsS",origin+"/api/config"]);
+  await waitForStableTestNetwork();
   browser=await chromium.launch({channel:'chrome'});
   const context=await browser.newContext({ignoreHTTPSErrors:true});
   const p=await context.newPage();
