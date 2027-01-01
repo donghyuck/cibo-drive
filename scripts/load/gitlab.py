@@ -99,6 +99,16 @@ def test(port):
                 assert ref['items'][0]['text']=='파일 내용'
             assert ref==invoke(rust,'read_gitlab_project',args)==json.loads(node.call('gitlab/read',args))==json.loads(rust.call('gitlab/read',args))
             print('GITLAB MATCH',kind,flush=True)
+        for project,expected in [('ATLAS','ok'),('unlinked','no_match')]:
+            def label_query(c):
+                out=invoke(c,'search_label_evidence',dict(label='scope-a',gitlab=dict(project=project,kind='issues',terms=['pilot'])))
+                out.pop('elapsedMs',None)
+                for source in out['sources']:source.pop('ms',None)
+                return out
+            left,right=label_query(node),label_query(rust)
+            assert left==right and left['sources'][0]['status']==expected,(left,right)
+            if expected=='ok':assert left['sources'][0]['items'][0]['id']==binding+'/1'
+        print('GITLAB MATCH label alias, project filter and issue citation',flush=True)
         browse=dict(provider="gitlab",id=binding,page=1,directory="")
         assert json.loads(rust.call("repository-import/list",browse))["items"][0]["folder"]
         data=b"verified git import"

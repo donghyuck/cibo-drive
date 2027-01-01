@@ -188,6 +188,14 @@ pub async fn scoped(
     ai: bool,
     label: Option<Uuid>,
 ) -> Result<Value> {
+    bounded(app,a,args,ai,label,6).await
+}
+
+pub(super) async fn outside(app:&Server,a:&mut Actor,question:&str,ids:&[Uuid])->Result<Value>{
+    bounded(app,a,&json!({"question":question,"limit":4,"candidateIds":ids}),true,None,50).await
+}
+
+async fn bounded(app:&Server, a:&mut Actor,args:&Value,ai:bool,label:Option<Uuid>,max_candidates:usize)->Result<Value>{
     let bad = || Error(Code::BAD_REQUEST);
     let q = args["question"].as_str().ok_or_else(bad)?.trim();
     if q.is_empty() || q.encode_utf16().count() > 2000 {
@@ -219,7 +227,7 @@ pub async fn scoped(
         .get("candidateIds")
         .map(|v| {
             v.as_array()
-                .filter(|list| list.len() <= 6)
+                .filter(|list| list.len() <= max_candidates)
                 .ok_or_else(bad)?
                 .iter()
                 .map(records::id)

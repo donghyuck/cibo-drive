@@ -133,6 +133,18 @@ def contract(port):
             assert [t['identity']['fileId'] for t in found['targets']]==[record['id'],other['id']]
             assert all(t['identity']['status']=='specified_title' for t in found['targets'])
         print('RAG MATCH verified title identities and condition excerpts',flush=True)
+        adjacent=json.loads(node.upload('pilot-memo.txt',b'adjacent'))
+        subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],adjacent['id'],ctx['actor']['id'],'second'],check=True)
+        def scoped(c):
+            opts=dict(label='pilot',teamQuestion='April',includeOutsideTeam=True)
+            out=c.rpc('tools/call',dict(name='search_label_evidence',arguments=opts))['structuredContent']
+            out.pop('elapsedMs',None)
+            for source in out['sources']:source.pop('ms',None)
+            return out
+        left,right=scoped(node),scoped(rust)
+        assert left==right,(left,right)
+        assert [(s['scope'],{x['id'] for x in s['items']}) for s in left['sources']]==[('label',{record['id']}),('outside_label',{adjacent['id']})]
+        print('RAG MATCH separate authorized label and outside evidence',flush=True)
         # Repeated queries intentionally include any per-runtime query cache.
         for wave,order in enumerate([(node,rust),(rust,node)]):
             for client in order:

@@ -17,6 +17,7 @@ try{
     const sealed=sealSecret({CIBO_STORAGE_MASTER_KEY:'63'.repeat(32)},JSON.stringify(['gitlab',owner,id,origin,'9']),'fixture-only');
     await db.query("INSERT INTO gitlab_connection(id,account_id,origin,user_id,username,sealed_token) VALUES ($1,$2,$3,9,'reader',$4)",[id,owner,origin,sealed]);
     const project=await db.query("INSERT INTO gitlab_project(connection_id,space_id,project_id,project_path,review_enabled) VALUES ($1,1,7,'team/atlas',true) RETURNING id",[id]);
+    await db.query("WITH l AS (INSERT INTO drive_label(space_id,name,color,aliases) VALUES(1,'Project A','blue',ARRAY['scope-a']) RETURNING id) INSERT INTO gitlab_project_label(space_id,project,label) SELECT 1,$1,id FROM l",[project.rows[0].id]);
     console.log(project.rows[0].id,id);
   }
 }finally{await db.end();}
