@@ -1,5 +1,5 @@
 """Five simultaneous reads each second, fresh schema per API and no provider traffic."""
-from compare import service, seed, metric, rss, MIB, summary, RUST
+from compare import service, seed, metric, rss, MIB, summary, RUST, measurement
 import concurrent.futures as futures
 import time
 import json
@@ -32,6 +32,8 @@ def soak(kind):
         oom = metric(group, 'memory.events', 'oom_kill')
         print('SOAK',kind,json.dumps(dict(summary(latencies),rss=samples,oom=oom,
             peak=round(int((group/'memory.peak').read_text())/MIB,1))),flush=True)
+        measurement('soak',kind,0,dict(summary(latencies),oom=oom,
+            peak=round(int((group/'memory.peak').read_text())/MIB,1)))
         assert not oom
 
 

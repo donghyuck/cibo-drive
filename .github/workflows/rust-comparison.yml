@@ -62,9 +62,20 @@ jobs:
       - name: Rehearse standalone API replacement, rollback and SQL restore
         run: python3 scripts/load/rollout.py
       - name: Verify interoperability and measure both services
+        env:
+          CIBO_BENCHMARK_DIR: ${{ runner.temp }}/cibo-results
         run: python3 scripts/load/compare.py
       - name: Five minute mixed request soak
+        env:
+          CIBO_BENCHMARK_DIR: ${{ runner.temp }}/cibo-results
         run: python3 scripts/load/soak.py
+      - name: Preserve numeric latency summaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: latency-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cibo-results/summary.jsonl
+          if-no-files-found: error
+          retention-days: 90
       - if: always()
         run: test ! -e .env || docker compose down -v
 

@@ -268,10 +268,12 @@ pub async fn query(app: &Server, a: &mut Actor, args: &Value, evidence: bool) ->
            "scopeNote":"Mail is an INBOX keyword match only. Google/SVN shows changed paths only. GitLab checks the latest page. No match is not proof of absence."});
         if let Some(w) = week {
             response.as_object_mut().unwrap().remove("bindingLimit");
-            response["weekly"] = weekly::summarize(w, plans, &sources, true);
+            let mut report = weekly::summarize(w, plans, &sources, true);
+            response["sources"] = weekly::deliver(&mut report, &sources);
+            response["weekly"] = report;
             response["nextAction"]=json!("answer_now: Use the full weekly.coverage totals and cite the selected task cells. Do not repeat this call to expand rows or recheck missing links, mail, counts or limitations. Report gaps as unconfirmed.");
             response["scopeNote"] = json!(if full {
-                "WBS and team documents are snapshots. GitLab and SVN are limited to recent entries. Mail matches are leads. Direct replies are unconfirmed."
+                "WBS and team documents are snapshots. GitLab and SVN are limited to recent entries. Mail matches are leads. Only matching Sent headers confirm direct replies. Absence is inconclusive."
             } else {
                 "Selected WBS and linked GitLab issues only. GitLab is limited to recent updates. Ignore other services."
             });
@@ -589,12 +591,21 @@ async fn mail_source(a: &mut Actor, label: &Value, m: &Value, weekly: bool) -> R
     let mut items = vec![];
     let mut limited = false;
     let mut seen = std::collections::HashSet::new();
+    let mut requests = vec![];
+    let mut queries = names.clone();
+    if weekly {
+        queries.extend_from_slice(cells(&m["keywords"]));
+    }
     let max = if weekly { 10 } else { 2 };
-    for name in names.iter().take(if weekly { 6 } else { 3 }) {
+    for name in queries.iter().take(if weekly { 12 } else { 3 }) {
         let mut query = json!({"connectionId":ids[0],"folder":"INBOX","query":name,"limit":30});
         if let Some(s) = m.get(if weekly { "start" } else { "since" }) {
-            weekly::iso(s)?;
-            query["since"] = s.clone();
+            let day = weekly::iso(s)?;
+            query["since"] = if weekly {
+                json!(day.previous_day().ok_or_else(bad)?.to_string())
+            } else {
+                s.clone()
+            };
         }
         let found = mailbox::call(a, &query, "search_mail", true).await?;
         limited |= found["totalMatches"].as_u64().unwrap_or(0) > 30;
@@ -616,7 +627,20 @@ async fn mail_source(a: &mut Actor, label: &Value, m: &Value, weekly: bool) -> R
             if read["subject"] != msg["subject"] {
                 return Err(Error(Code::CONFLICT));
             }
-            let text = read["text"].as_str().unwrap_or("");
+            let raw = read["text"].as_str().unwrap_or("");
+            let current = if weekly {
+                current_message(raw)
+            } else {
+                raw.to_owned()
+            };
+            let text = current.as_str();
+            if weekly
+                && (!weekly::within(m, &read["date"])
+                    || !anchored(&names, msg["subject"].as_str().unwrap_or(""), text))
+            {
+                limited |= read["truncated"] == true;
+                continue;
+            }
             let truncated = read["truncated"] == true || text.encode_utf16().count() > 1800;
             limited |= truncated;
             let uid = msg["uid"].to_string();
@@ -632,14 +656,70 @@ async fn mail_source(a: &mut Actor, label: &Value, m: &Value, weekly: bool) -> R
             );
             let mut item = json!({"id":format!("{}/INBOX/{}/{}/{}",ids[0].as_str().unwrap_or(""),epoch,uid,msg["messageRef"].as_str().unwrap_or("")),"citation":citation,"text":text.chars().take(1800).collect::<String>(),"truncated":truncated});
             if weekly {
-                item["request"] = json!(["요청", "회신", "부탁", "확인해", "please", "reply"]
+                let head = subject.trim_start().to_lowercase();
+                let title = if ["re:", "fw:", "fwd:", "답장:", "전달:"]
                     .iter()
-                    .any(|s| norm(&format!("{subject} {text}")).contains(s)));
+                    .any(|p| head.starts_with(*p))
+                {
+                    ""
+                } else {
+                    subject
+                };
+                let body = text
+                    .split_whitespace()
+                    .filter(|s| !s.starts_with("https://") && !s.starts_with("http://"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let combined = norm(&format!("{title} {body}"));
+                let request = [
+                    "요청",
+                    "회신 바랍",
+                    "회신 주세",
+                    "회신해",
+                    "부탁",
+                    "해 주세",
+                    "please",
+                    "could you",
+                    "request",
+                    "?",
+                    "？",
+                ]
+                .iter()
+                .any(|s| combined.contains(*s));
+                item["request"] = json!(request);
+                item["text"] = json!(format!(
+                    "{subject}\n{}",
+                    text.chars().take(1600).collect::<String>()
+                ));
+                if request {
+                    let recipients = if cells(&read["replyTo"]).is_empty() {
+                        &read["from"]
+                    } else {
+                        &read["replyTo"]
+                    };
+                    requests.push(json!({"messageId":read["messageId"],"recipients":recipients,"date":read["date"]}));
+                }
             }
             items.push(item);
         }
         if items.len() == max || !weekly && !items.is_empty() {
             break;
+        }
+    }
+    if !requests.is_empty() {
+        let replies = mailbox::replies(a, &ids[0], &requests, m)
+            .await
+            .unwrap_or(Value::Null);
+        for (i, item) in items
+            .iter_mut()
+            .filter(|x| x["request"] == true)
+            .enumerate()
+        {
+            item["reply"] = replies
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| json!({"status":"unconfirmed"}));
+            limited |= item["reply"]["status"] == "unconfirmed";
         }
     }
     if ids != options(&records::mail(a, true).await?) {
@@ -859,4 +939,50 @@ async fn history_source(
     limited |= items.len() > 10;
     items.truncate(10);
     Ok(group("svn", "", items, limited, start))
+}
+
+fn current_message(raw: &str) -> String {
+    raw.lines()
+        .take_while(|line| {
+            let s = line.trim_start().to_lowercase();
+            !(s.starts_with('>')
+                || s.starts_with("보낸 사람:")
+                || s.starts_with("on ") && s.contains("wrote:")
+                || s.starts_with("--")
+                    && (s.contains("original message") || s.contains("forwarded message")))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn anchored(names: &[Value], subject: &str, current: &str) -> bool {
+    let text = norm(&format!("{subject}\n{current}"));
+    names
+        .iter()
+        .filter_map(Value::as_str)
+        .map(norm)
+        .any(|anchor| {
+            !anchor.trim().is_empty()
+                && text.match_indices(&anchor).any(|(i, _)| {
+                    !anchor.is_ascii()
+                        || !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
+                            && !text[i + anchor.len()..]
+                                .starts_with(|c: char| c.is_ascii_alphanumeric())
+                })
+        })
+}
+
+#[test]
+fn quoted_mail_is_not_project_evidence() {
+    let labels = [json!("Arc")];
+    assert!(!anchored(
+        &labels,
+        "March",
+        &current_message("please check\n> Arc request")
+    ));
+    assert!(anchored(
+        &labels,
+        "Request",
+        &current_message("Arc review\n--- Original Message")
+    ));
 }

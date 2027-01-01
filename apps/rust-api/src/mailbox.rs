@@ -381,6 +381,31 @@ async fn grant(a: &mut Actor, id: Uuid, ai: bool, attachment: bool) -> Result<St
         .bind(id).bind(a.uid).bind(attachment).bind(ai).bind(&a.digest).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::NOT_FOUND))
 }
 pub async fn call(a: &mut Actor, args: &Value, op: &str, ai: bool) -> Result<Value> {
+    run_call(a, args, op, ai, None).await
+}
+
+pub(crate) async fn replies(
+    a: &mut Actor,
+    id: &Value,
+    requests: &[Value],
+    week: &Value,
+) -> Result<Value> {
+    run_call(
+        a,
+        &json!({"connectionId":id}),
+        "sent_headers",
+        true,
+        Some((requests, week)),
+    )
+    .await
+}
+async fn run_call(
+    a: &mut Actor,
+    args: &Value,
+    op: &str,
+    ai: bool,
+    sent: Option<(&[Value], &Value)>,
+) -> Result<Value> {
     let q: Input = serde_json::from_value(args.clone()).map_err(|_| bad())?;
     let attachment = op == "read_mail_attachment";
     let marker = grant(a, q.connection_id, ai, attachment).await?;
@@ -402,6 +427,9 @@ pub async fn call(a: &mut Actor, args: &Value, op: &str, ai: bool) -> Result<Val
             )?;
             connect(&provider, &address, &password).await?
         };
+        if let Some((requests, week)) = sent {
+            return sent_headers(imap, &address, requests, week).await;
+        }
         perform(imap, &q, op).await
     })
     .await
@@ -549,4 +577,136 @@ pub(super) async fn register(
         .bind(id).bind(a.uid).bind(provider).bind(address).bind(sealed).fetch_one(&mut *a.tx).await?;
     a.tx.commit().await?;
     Ok((Code::CREATED, Json(row)).into_response())
+}
+
+fn direct_match(
+    raw: &str,
+    id: &str,
+    account: &str,
+    req: &Value,
+    week: &Value,
+    uid: u32,
+) -> Option<String> {
+    if header_field(raw, "in-reply-to")? != id
+        || !addresses(raw, "from")
+            .iter()
+            .any(|x| x.eq_ignore_ascii_case(account))
+    {
+        return None;
+    }
+    let recipients = req["recipients"].as_array()?;
+    if !addresses(raw, "to").iter().any(|email| {
+        recipients
+            .iter()
+            .any(|x| x.as_str().is_some_and(|s| s.eq_ignore_ascii_case(email)))
+    }) {
+        return None;
+    }
+    let (info, _) = envelope(raw, uid).ok()?;
+    let date = info["date"].as_str()?;
+    (date >= req["date"].as_str()? && weekly::within(week, &info["date"])).then(|| date.to_owned())
+}
+
+// Only inspect headers in a uniquely identifiable Sent folder. Never use the
+// subject as proof of a reply, or return Message-IDs or addresses to the caller.
+async fn sent_headers(
+    mut imap: Imap,
+    account: &str,
+    requests: &[Value],
+    week: &Value,
+) -> Result<Value> {
+    let (rows, _) = imap.command("LIST \"\" \"*\"", 0).await?;
+    let folders: Vec<_> = rows
+        .iter()
+        .filter_map(|l| {
+            let (flags, rest) = l.strip_prefix("* LIST (")?.split_once(") ")?;
+            let name = rest.split_once(' ')?.1.trim_matches('"');
+            if flags.to_lowercase().contains("\\noselect") {
+                return None;
+            }
+            (flags
+                .split_whitespace()
+                .any(|s| s.eq_ignore_ascii_case("\\Sent"))
+                || matches!(
+                    name.to_lowercase().as_str(),
+                    "sent" | "sent messages" | "sent items" | "보낸편지함" | "보낸메일함"
+                ))
+            .then_some(name)
+        })
+        .collect();
+    let [folder] = folders.as_slice() else {
+        return Err(invalid());
+    };
+    let (selected, _) = imap
+        .command(&format!("EXAMINE {}", quote(folder)?), 0)
+        .await?;
+    let epoch = selected
+        .iter()
+        .find_map(|l| {
+            l.split_once("[UIDVALIDITY ")?
+                .1
+                .split_once(']')?
+                .0
+                .parse::<u32>()
+                .ok()
+        })
+        .filter(|n| *n > 0)
+        .ok_or_else(invalid)?;
+    let mut out = Vec::new();
+    for req in requests {
+        let mut result = json!({"status":"unconfirmed"});
+        let id = req["messageId"].as_str().unwrap_or("");
+        if id
+            .strip_prefix('<')
+            .and_then(|s| s.strip_suffix('>'))
+            .is_some_and(|s| {
+                !s.is_empty()
+                    && s.len() <= 498
+                    && !s.contains(['<', '>'])
+                    && !s.contains(char::is_whitespace)
+            })
+            && req["recipients"].as_array().is_some_and(|v| !v.is_empty())
+        {
+            let (lines, _) = imap
+                .command(&format!("UID SEARCH HEADER In-Reply-To {}", quote(id)?), 0)
+                .await?;
+            let found = lines
+                .iter()
+                .find_map(|l| l.strip_prefix("* SEARCH"))
+                .ok_or_else(invalid)?;
+            let ids = found
+                .split_whitespace()
+                .map(|s| s.parse::<u32>().map_err(|_| invalid()))
+                .collect::<Result<Vec<_>>>()?;
+            if ids.is_empty() {
+                result = json!({"status":"no_direct_reply_found"});
+            }
+            for uid in ids.into_iter().rev().take(20) {
+                let raw = imap.fetch(uid, true).await?;
+                if let Some(date) = direct_match(&raw, id, account, req, week, uid) {
+                    result = json!({"status":"replied","citation":format!("{folder} · {date} · UID {uid} · UIDVALIDITY {epoch}")});
+                    break;
+                }
+            }
+        }
+        out.push(result);
+    }
+    Ok(Value::Array(out))
+}
+
+#[test]
+fn sent_reply_needs_exact_headers_and_week() {
+    let req = json!({"date":"2026-12-31T12:00:00.000Z","recipients":["requester@example.invalid"]});
+    let week = json!({"start":"2026-12-26","end":"2027-01-01"});
+    let raw="Date: Fri, 01 Jan 2027 14:59:00 +0000\r\nFrom: me@example.invalid\r\nTo: requester@example.invalid\r\nIn-Reply-To: <abc>\r\nSubject: Re: test\r\n\r\n";
+    let check = |s: &str| direct_match(s, "<abc>", "me@example.invalid", &req, &week, 2).is_some();
+    assert!(check(raw));
+    for (from, to) in [
+        ("14:59", "15:00"),
+        ("requester", "other"),
+        ("me@", "them@"),
+        ("<abc>", "<def>"),
+    ] {
+        assert!(!check(&raw.replace(from, to)));
+    }
 }

@@ -156,6 +156,9 @@ def contract(port):
                 assert value.get('sources'),list(opts)
                 if 'weekly' in opts:
                     assert value['weekly']['coverage']['analyzedRows']==0
+                    for field in ('tasks','issueMapping','possibleOmissionRefs','unverifiedRefs'):
+                        assert value['weekly'][field]==[],field
+                    assert all('ms' not in s for s in value['sources'])
                 if 'wbs' in opts:
                     assert value['asOf']==opts['wbs']['asOf'] and 'comparison' in value
                 return ([(s['source'],s['scope'],s['status'],s['limited'],len(s['items'])) for s in value['sources']],value['notices'])

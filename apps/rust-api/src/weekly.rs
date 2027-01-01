@@ -82,38 +82,44 @@ pub fn validate(w: &Value) -> Result<()> {
     Ok(())
 }
 
-pub fn within(w: &Value, v: &Value) -> bool {
-    let Some(s) = v.as_str() else { return false };
+fn day_kst(v: &Value) -> Option<Date> {
+    let Some(s) = v.as_str() else { return None };
     let Some(mut day) = s.get(..10).and_then(date) else {
-        return false;
+        return None;
     };
     if s.len() > 10 {
         let Some(hour) = s.get(11..13).and_then(|s| s.parse::<i32>().ok()) else {
-            return false;
+            return None;
         };
         let Some(min) = s.get(14..16).and_then(|s| s.parse::<i32>().ok()) else {
-            return false;
+            return None;
         };
         let delta = if s.ends_with('Z') {
             0
         } else {
             let Some(z) = s.get(s.len().saturating_sub(6)..) else {
-                return false;
+                return None;
             };
             let Some(hours) = z.get(1..3).and_then(|s| s.parse::<i32>().ok()) else {
-                return false;
+                return None;
             };
             let Some(minutes) = z.get(4..6).and_then(|s| s.parse::<i32>().ok()) else {
-                return false;
+                return None;
             };
             (hours * 60 + minutes) * if z.starts_with('-') { -1 } else { 1 }
         };
         let shift = (hour * 60 + min + 540 - delta).div_euclid(1440);
         let Some(kst) = day.checked_add(time::Duration::days(shift.into())) else {
-            return false;
+            return None;
         };
         day = kst;
     }
+    Some(day)
+}
+pub fn within(w: &Value, v: &Value) -> bool {
+    let Some(day) = day_kst(v) else {
+        return false;
+    };
     iso(&w["start"]).is_ok_and(|d| day >= d) && iso(&w["end"]).is_ok_and(|d| day <= d)
 }
 fn field(s: &str) -> Option<&'static str> {
@@ -428,33 +434,27 @@ pub fn summarize(spec: &Value, mut plans: Vec<Value>, sources: &[Value], weekly:
        "completedThisWeek":priorities[2].len(),"dueThisWeek":priorities[1].len(),"delayed":priorities[0].len(),"needsProgressCheck":priorities[4].len(),"linkedRows":priorities[3].len(),
        "missingOwner":count("owner"),"missingDue":count("due"),"missingProgress":count("actual"),"sheets":coverage_sheets,
        "note":"Counts include parent rows. Use these totals, not the selected examples. A blank actual is not a confirmed delay."});
-    let citations = |slot: usize| {
-        selected
-            .iter()
-            .filter(|i| priorities[slot].contains(i))
-            .map(|i| plans[*i]["citation"].clone())
-            .collect::<Vec<_>>()
-    };
-    let missing: Vec<_> = tasks
-        .iter()
-        .filter(|t| !list(&t["missing"]).is_empty())
-        .map(|t| json!({"citation":t["citation"],"fields":t["missing"]}))
-        .collect();
-    let overdue: Vec<_> = refs
-        .iter()
-        .filter(|(_, x, _)| x["issue"]["overdue"] == true)
-        .map(|(_, x, _)| &x["citation"])
-        .collect();
-    let replies: Vec<_> = refs
-        .iter()
-        .filter(|(s, x, _)| *s == "mail" && x["request"] == true)
-        .map(|(_, x, _)| json!({"request":x["citation"],"status":"unconfirmed"}))
-        .collect();
-    let issues:Vec<_>=refs.iter().filter(|(s,_,_)|*s=="gitlab").map(|(_,x,_)|{
-        let candidates:Vec<_>=plans.iter().filter(|t|list(&t["links"]).iter().any(|l|l["reference"]==x["citation"])).map(|t|json!({"wbs":t["id"],"citation":t["citation"]})).collect();
-        json!({"reference":x["citation"],"candidates":candidates,"implementation":x["implementation"]})
+    let issues: Vec<_>=refs.iter().filter(|(kind,_,_)|*kind=="gitlab").map(|(_,x,_)|{
+        let mut hits=Vec::new();
+        for task in &plans{
+            if let Some(link)=list(&task["links"]).iter().find(|l|l["source"]=="gitlab"&&l["reference"]==x["citation"]){
+                let by_id=link["match"]=="id";
+                hits.push(json!({"wbs":task["id"],"parent":task["parent"]["id"],"citation":task["citation"],
+                    "row":format!("{}!{}",task["sheet"].as_str().unwrap_or(""),task["row"]),
+                    "by":if by_id{"wbs_id"}else{"title"},"reason":[if by_id{&task["id"]}else{&task["name"]}]}));
+            }
+        }
+        if hits.iter().any(|v|v["by"]=="wbs_id"){hits.retain(|v|v["by"]=="wbs_id");}
+        let mut out=json!({"citation":x["citation"],"status":match hits.len(){0=>"unmapped",1=>"direct",_=>"ambiguous"}});
+        if hits.len()>5{hits.truncate(5);out["more"]=json!(true);}
+        out["candidates"]=json!(hits);
+        if !x["implementation"].is_null(){
+            out["review"]=x["implementation"].clone();
+            out["tracking"]=json!(if !full{"wbs_unverified"}else if out["status"]=="direct"{"linked"}else if out["status"]=="unmapped"&&x["implementation"]["implementation"]=="source_verified"{"wbs_link_missing"}else{"verify_mapping"});
+        }
+        out
     }).collect();
-    let missing_links: Vec<_> = refs
+    let missing: Vec<_> = refs
         .iter()
         .filter(|(k, x, _)| {
             (*k == "gitlab" || *k == "mail" && x["request"] == true)
@@ -462,8 +462,129 @@ pub fn summarize(spec: &Value, mut plans: Vec<Value>, sources: &[Value], weekly:
         })
         .map(|(_, x, _)| &x["citation"])
         .collect();
-    json!({"start":spec["start"],"end":spec["end"],"timeZone":"Asia/Seoul","coverage":totals,"issueMatches":issues,"tasks":tasks,
-      "completedThisWeek":citations(2),"dueThisWeek":citations(1),"delayed":citations(0),"needsProgressCheck":citations(4),"overdueIssues":overdue,"missingFields":missing,
-      "possibleOmissions":if full{json!(missing_links)}else{json!([])},"unmappedWithoutFullWbs":if full{json!([])}else{json!(missing_links)},"replies":replies,"partial":partial,
-      "rule":"WBS is a current snapshot, not a historical percentage. A commit or issue closure alone does not prove completion. Mail subject and body matches are leads only. No direct reply found is not proof of no response. Verify possible omissions against the returned rows and cite sources."})
+    json!({"start":spec["start"],"end":spec["end"],"timeZone":"Asia/Seoul","coverage":totals,"issueMapping":issues,"tasks":tasks,
+      "possibleOmissionRefs":if full{json!(missing)}else{json!([])},"unverifiedRefs":if full{json!([])}else{json!(missing)},"partial":partial})
+}
+
+fn clip(value: &Value, n: usize) -> String {
+    let mut chars = value.as_str().unwrap_or("").chars();
+    let mut text: String = chars.by_ref().take(n).collect();
+    if chars.next().is_some() {
+        text.push('…');
+    }
+    text
+}
+pub fn deliver(weekly: &mut Value, sources: &[Value]) -> Value {
+    let mut refs: HashMap<String, usize> = HashMap::new();
+    let mut books = vec![];
+    let mut evidence = vec![];
+    for s in sources {
+        let mut items = vec![];
+        for x in list(&s["items"]) {
+            let key = x["citation"].as_str().unwrap_or("").to_owned();
+            let next = refs.len() + 1;
+            let number = *refs.entry(key).or_insert(next);
+            let mut item = json!({"ref":number,"citation":x["citation"]});
+            if s["source"] == "wbs" {
+                if let Some(id) = x["id"].as_str() {
+                    books.push((format!("id={id}"), number));
+                }
+            } else if s["source"] == "gitlab" && x["issue"].is_object() {
+                let row: Value =
+                    serde_json::from_str(x["text"].as_str().unwrap_or("")).unwrap_or(Value::Null);
+                item["title"] = json!(clip(&row["title"], 100));
+                item["state"] = row["state"].clone();
+                for k in ["updated", "closed"] {
+                    item[k] = json!(day_kst(&row[k]).map(|v| v.to_string()));
+                }
+                item["due"] = row["due"].clone();
+                item["overdue"] = x["issue"]["overdue"].clone();
+            } else {
+                item["text"] = json!(clip(
+                    &x["text"],
+                    if s["source"] == "svn" { 220 } else { 650 }
+                ));
+                for k in ["request", "reply"] {
+                    if let Some(v) = x.get(k) {
+                        item[k] = v.clone();
+                    }
+                }
+            }
+            items.push(item);
+        }
+        evidence.push(json!({"source":s["source"],"status":s["status"],"scope":s["scope"],"limited":s["limited"],"items":items}));
+    }
+    let number = |citation: &Value| refs.get(citation.as_str()?).copied();
+    let book = |citation: &Value| {
+        books
+            .iter()
+            .find(|(suffix, _)| citation.as_str().unwrap_or("").ends_with(suffix.as_str()))
+            .map(|(_, n)| json!(n))
+            .unwrap_or_else(|| citation.clone())
+    };
+    for key in ["possibleOmissionRefs", "unverifiedRefs"] {
+        weekly[key] = json!(list(&weekly[key])
+            .iter()
+            .filter_map(number)
+            .collect::<Vec<_>>());
+    }
+    for issue in weekly["issueMapping"].as_array_mut().unwrap() {
+        issue["ref"] = json!(number(&issue["citation"]));
+        issue.as_object_mut().unwrap().remove("citation");
+        for hit in issue["candidates"].as_array_mut().unwrap() {
+            hit["book"] = book(&hit["citation"]);
+            hit.as_object_mut().unwrap().remove("citation");
+        }
+    }
+    for task in weekly["tasks"].as_array_mut().unwrap() {
+        let cell = |k: &str| {
+            task["cells"][k]
+                .as_str()
+                .and_then(|v| v.rsplit('!').next())
+                .map(str::to_owned)
+        };
+        let mut detail = json!({"book":book(&task["citation"]),"sheet":task["sheet"],"row":task["row"],"id":task["id"],"name":clip(&task["name"],90),
+          "owner":task["owner"],"due":task["due"],"done":task["done"],"actual":task["actual"],"planned":task["planned"],"status":task["status"],
+          "cells":{"due":cell("due"),"done":cell("done"),"actual":cell("progress")}});
+        let links: Vec<_> = list(&task["links"])
+            .iter()
+            .filter_map(|x| number(&x["reference"]))
+            .collect();
+        if !links.is_empty() {
+            detail["links"] = json!(links);
+        }
+        *task = detail;
+    }
+    let evidence = Value::Array(evidence);
+    let mut size = evidence.to_string().encode_utf16().count()
+        + weekly.to_string().encode_utf16().count()
+        + 22;
+    let rows = weekly["tasks"].as_array_mut().unwrap();
+    while rows.len() > 3 && size > 10500 {
+        size = size.saturating_sub(rows.pop().unwrap().to_string().encode_utf16().count());
+    }
+    let count = rows.len();
+    weekly["coverage"]["detailRows"] = json!(count);
+    evidence
+}
+
+#[test]
+fn weekly_delivery_references_workbook_and_issue() {
+    let week = json!({"start":"2026-12-26","end":"2027-01-01"});
+    let plans = vec![
+        json!({"sheet":"WBS","row":4,"id":"AB-42","name":"권한 관리 화면","cells":{"progress":"WBS!D4"},"citation":"WBS!4 id=book"}),
+    ];
+    let sources = vec![
+        json!({"source":"wbs","status":"ok","limited":false,"items":[{"id":"book","citation":"v1 id=book"}]}),
+        json!({"source":"gitlab","status":"ok","limited":false,"items":[{"citation":"project/42","text":"권한 관리 화면"}]}),
+    ];
+    let mut report = summarize(&week, plans, &sources, true);
+    let evidence = deliver(&mut report, &sources);
+    assert_eq!(report["issueMapping"][0]["status"], "direct");
+    assert_eq!(report["tasks"][0]["book"], 1);
+    assert_eq!(report["tasks"][0]["cells"]["actual"], "D4");
+    assert_eq!(
+        report["tasks"][0]["links"][0],
+        evidence[1]["items"][0]["ref"]
+    );
 }

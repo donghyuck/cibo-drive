@@ -622,6 +622,26 @@ def rss(proc):
     return int(next(x.split()[1] for x in proc.read_text().splitlines() if x.startswith('VmRSS:')))/1024
 
 
+_log_lock = threading.Lock()
+
+
+def measurement(key, kind, trial, values):
+    # Persist only numeric summaries. Never forward HTTP data or run logs.
+    root = os.getenv('CIBO_BENCHMARK_DIR')
+    if not root:
+        return
+    assert key in ('me','web','mcp','roots','config','soak')
+    assert kind in ('node','reads','rust','hybrid')
+    row = {k:values[k] for k in ('n','avg','p95','max','oom','peak') if k in values}
+    assert all(type(v) in (int,float) and math.isfinite(v) and v>=0 for v in row.values())
+    row.update(case=key, mode=kind, trial=int(trial), unit='ms', revision=os.environ['GITHUB_SHA'],
+               run=int(os.environ['GITHUB_RUN_ID']), attempt=int(os.environ['GITHUB_RUN_ATTEMPT']))
+    with _log_lock:
+        Path(root).mkdir(parents=True,exist_ok=True)
+        with (Path(root)/'summary.jsonl').open('a',encoding='utf-8') as f:
+            print(json.dumps(row,allow_nan=False),file=f)
+
+
 def summary(xs):
     return dict(n=len(xs),avg=round(statistics.mean(xs),3),p95=round(sorted(xs)[math.ceil(.95*len(xs))-1],3),max=round(max(xs),3))
 
@@ -674,10 +694,15 @@ def run(kind,count,rounds,trial):
             peak=round(int((group/'memory.peak').read_text())/MIB,1))),flush=True)
         assert not oom
         if rounds>1:
-            for mode in ('me','web','mcp','roots'):
+            for mode in ('me','web','mcp','roots','config'):
                 def read(_):
                     start=time.monotonic()
-                    if mode=='roots':
+                    if mode=='config':
+                        with urllib.request.urlopen(client.base+'config',timeout=5) as response:
+                            assert response.status==200 and 'clientId' in json.load(response)
+                            if kind=='reads':
+                                assert response.headers.get('X-Cibo-Runtime')=='rust'
+                    elif mode=='roots':
                         assert json.loads(client.call('storage-roots'))[0]['id']==client.ctx['root']
                     elif mode=='me':
                         assert json.loads(client.call('me'))==client.ctx['actor']
@@ -687,6 +712,7 @@ def run(kind,count,rounds,trial):
                 read(0)
                 with futures.ThreadPoolExecutor(5) as pool:
                     values=list(pool.map(read,range(100)))
+                measurement(mode,kind,trial,summary(values))
                 print('LATENCY_MS',kind,trial,mode,json.dumps(summary(values)),flush=True)
 
 
