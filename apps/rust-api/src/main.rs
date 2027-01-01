@@ -43,6 +43,7 @@ mod gitlab;
 mod grants;
 mod imports;
 mod indexer;
+mod isbn;
 mod issue_signals;
 mod labels;
 mod library;

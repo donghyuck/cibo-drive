@@ -164,7 +164,11 @@ pub async fn next(app: &Server) -> Result<bool> {
             ".{}",
             name.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
         );
-        if matches!(ext.as_str(), ".epub" | ".pdf") && result.get("embeddedBibliography").is_none()
+        if matches!(ext.as_str(), ".epub" | ".pdf") {
+            if let Some(meta) = samples.first().map(|(_,p)|&p["epubMetadata"]).filter(|v|v.is_object()) {
+                result["embeddedBibliography"] = meta.clone();
+            }
+            if job["requested"]==true && (result.get("embeddedBibliography").is_none() || ext==".epub" && result["isbnParserVersion"]!=2)
         {
             let original = extraction::original(
                 app,
@@ -175,15 +179,16 @@ pub async fn next(app: &Server) -> Result<bool> {
             )
             .await;
             if let Ok(file) = original {
-                if let Ok(data) = extraction::decode(file, ext, "--bibliography").await {
+                if let Ok(data) = extraction::decode(file, ext.clone(), "--bibliography").await {
+                    result["isbnParserVersion"]=json!(2);
                     if data["bibliography"].is_object() {
                         result["embeddedBibliography"] = data["bibliography"].clone();
-                        if result.get("bibliography").is_none() {
-                            result["bibliography"] = data["bibliography"].clone();
-                        }
+
                     }
                 }
             }
+        }
+            isbn::update(app,&mut tx,&job,&mut result,&ext[1..]).await?;
         }
         sqlx::query("UPDATE doc_artcl_txt t SET catalog_json=$2,catalog_rev_no=a.cn_ver_no,catalog_req_yn=false,catalog_fail_rsn=NULL FROM doc_artcl a WHERE t.artcl_idntfr=$1 AND t.artcl_idntfr=a.artcl_idntfr AND a.cn_ver_no=$3 AND a.del_grp_idntfr IS NULL")
             .bind(id).bind(result).bind(job["rev"].as_i64().ok_or_else(cloud_auth::bad)? as i32).execute(&mut *tx).await?;

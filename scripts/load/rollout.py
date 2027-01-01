@@ -127,6 +127,11 @@ def native_startup(ctx):
             if subprocess.call(['docker','exec',pg,'pg_isready','-q','-h','127.0.0.1','-U','cibo'])==0:break
             time.sleep(.25)
         else:raise RuntimeError('isolated TLS database did not start')
+        # Cluster roles aren't part of a schema dump. Mirror the clean restore
+        # bootstrap before restoring policies. This cluster is disposable.
+        docker('exec',pg,'psql','-U','cibo','-v','ON_ERROR_STOP=1','-c',
+               'CREATE ROLE cibo_drive_scoped NOLOGIN NOSUPERUSER NOBYPASSRLS; '
+               'GRANT cibo_drive_scoped TO cibo WITH SET TRUE')
         subprocess.run(['docker','exec','-i',pg,'pg_restore','--exit-on-error','-U','cibo','-d','cibo'],input=dump,check=True)
         def query(sql):
             return docker('exec',pg,'psql','-U','cibo','-At','-v','ON_ERROR_STOP=1','-c',sql)
