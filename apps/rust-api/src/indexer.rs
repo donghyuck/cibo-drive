@@ -6,7 +6,9 @@ const MAX_BYTES: usize = 256 * 1024;
 const MAX_SEGMENTS: usize = 256;
 
 fn split(bytes: &[u8]) -> Option<(Vec<Value>, Vec<Value>)> {
-    let text = std::str::from_utf8(bytes).ok()?.trim_start_matches('\u{feff}');
+    let text = std::str::from_utf8(bytes)
+        .ok()?
+        .trim_start_matches('\u{feff}');
     if text.contains('\0') || bytes.len() > MAX_BYTES {
         return None;
     }
@@ -27,9 +29,10 @@ fn split(bytes: &[u8]) -> Option<(Vec<Value>, Vec<Value>)> {
             // in the last half of an 800-character window (passages.ts).
             let mut end = (offset + 800).min(chars.len());
             if end < chars.len() {
-                if let Some(n) = chars[offset..end].iter().rposition(|&c| {
-                    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
-                }) {
+                if let Some(n) = chars[offset..end]
+                    .iter()
+                    .rposition(|&c| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+                {
                     if n >= 399 {
                         end = offset + n + 1;
                     }
@@ -125,12 +128,14 @@ async fn next(app: &Server, cursor: &mut Option<Uuid>) -> Result<bool> {
     }
     if status == "ready" {
         for (n, vector) in vectors.into_iter().enumerate() {
-            sqlx::query("INSERT INTO doc_sctn_idx(artcl_idntfr,sctn_sn,emb_vctr) VALUES ($1,$2,$3)")
-                .bind(id)
-                .bind(n as i32)
-                .bind(vector)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "INSERT INTO doc_sctn_idx(artcl_idntfr,sctn_sn,emb_vctr) VALUES ($1,$2,$3)",
+            )
+            .bind(id)
+            .bind(n as i32)
+            .bind(vector)
+            .execute(&mut *tx)
+            .await?;
         }
         sqlx::query(
             "UPDATE doc_artcl_txt SET idx_stts_cd='ready',idx_mdl_nm=$2 WHERE artcl_idntfr=$1",

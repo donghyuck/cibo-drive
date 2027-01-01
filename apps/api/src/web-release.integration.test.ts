@@ -37,11 +37,11 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
     : '127.0.0.1';
   const app=express(), server=app.listen(0,host);
   await once(server,'listening');
-  const browser=await chromium.launch({channel:'chrome'});
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   let running=true;
   t.after(async()=>{
     running=false;
-    await browser.close();
+    await browser?.close();
     await docker('rm','-fv',id,id+'api').catch(()=>{});
     server.closeAllConnections();server.close();
     await docker('network','rm',id).catch(()=>{});
@@ -66,9 +66,13 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   let origin='https://localhost:'+ (await docker('port',id,'443/tcp')).split(':').pop();
   app.use('/api',driveRouter({...storage,db,origin,clientId:'test',masterSubject:'owner',
     verify:async token=>{assert.equal(token,id);return {subject:'owner',email:'owner@example.test'}}}));
+  // Docker adds host interfaces while starting the two proxies. Launch Chrome
+  // after the bridge and TLS listener are live so startup network changes do
+  // not abort baseline requests. The monitored window still includes every switch.
+  await cmd("curl",["--cacert",cert,"--retry","5","--retry-all-errors","-fsS",origin+"/api/config"]);
+  browser=await chromium.launch({channel:'chrome'});
   const context=await browser.newContext({ignoreHTTPSErrors:true});
   const p=await context.newPage();
-  await cmd("curl",["--cacert",cert,"--retry","5","--retry-all-errors","-fsS",origin+"/api/config"]);
   const login=await context.request.post(origin+'/api/login',{headers:{Origin:origin},data:{credential:id}});
   assert.equal(login.status(),204,await login.text());
   const cookies=async()=> (await context.cookies()).map(c=>c.name+'='+c.value).join(';');

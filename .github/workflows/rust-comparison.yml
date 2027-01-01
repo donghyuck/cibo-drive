@@ -25,7 +25,7 @@ jobs:
           cd apps/rust-api
           rustc --version
           bash core/build.sh
-          cargo fmt --check || cargo fmt
+          cargo fmt --check
           cargo test --release --locked -q
           cargo build --release --locked -q
       - id: prepare
@@ -100,6 +100,9 @@ jobs:
       - name: Test HTTPS web replacement and rollback with the prior release
         run: |
           docker build --target web -t "$CIBO_TEST_WEB_IMAGE" -f previous-web/deploy/Dockerfile previous-web
-          npm run test:web-release
+          for trial in 1 2 3; do
+            echo "HTTPS switch and rollback trial $trial"
+            npm run test:web-release
+          done
       - if: always()
         run: test ! -e .env || docker compose down -v

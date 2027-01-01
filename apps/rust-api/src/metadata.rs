@@ -47,11 +47,7 @@ async fn status(
     Ok(Json(json!({"connection":connection,"document":document})))
 }
 
-async fn info(
-    State(app): State<App>,
-    h: HeaderMap,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Value>> {
+async fn info(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
     let data = sqlx::query_scalar(concat!(
         include_str!("tree.sql"),

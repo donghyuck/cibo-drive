@@ -52,12 +52,19 @@ async fn toggle(
             Some(v) => Some(records::id(v)?),
             None => return Err(Error(Code::BAD_REQUEST)),
         };
-        query.bind(token).bind(a.space).bind(format!("{ORIGIN}/api/mcp"))
+        query
+            .bind(token)
+            .bind(a.space)
+            .bind(format!("{ORIGIN}/api/mcp"))
     } else {
         query.bind(args["enabled"].as_bool().ok_or(Error(Code::BAD_REQUEST))?)
     };
     let row = bound.fetch_optional(&mut *a.tx).await?.ok_or(Error(
-        if Uuid::parse_str(field).is_ok() { Code::NOT_FOUND } else { Code::FORBIDDEN }
+        if Uuid::parse_str(field).is_ok() {
+            Code::NOT_FOUND
+        } else {
+            Code::FORBIDDEN
+        },
     ))?;
     a.tx.commit().await?;
     Ok(Json(row))
@@ -94,17 +101,26 @@ async fn sending(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let host = env::var("CIBO_BIZBEE_SMTP_HOST").unwrap_or_default();
     let port = env::var("CIBO_BIZBEE_SMTP_PORT").unwrap_or_default();
     let bizbee = !host.trim().is_empty()
-        && host.trim().bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        && host
+            .trim()
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
         && matches!(port.trim(), "" | "465" | "587");
     Ok(Json(json!({"naver":true,"bizbee":bizbee})))
 }
 
 async fn connections(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let entries: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',id,'address',address,'username',username)
-      FROM personal_svn_connection WHERE account_id=$1 ORDER BY address,username")
-      .bind(a.uid).fetch_all(&mut *a.tx).await?;
-    Ok(Json(json!({"configured":web::configured(),"connections":entries})))
+    let entries: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id',id,'address',address,'username',username)
+      FROM personal_svn_connection WHERE account_id=$1 ORDER BY address,username",
+    )
+    .bind(a.uid)
+    .fetch_all(&mut *a.tx)
+    .await?;
+    Ok(Json(
+        json!({"configured":web::configured(),"connections":entries}),
+    ))
 }
 
 pub fn routes() -> Router<App> {
