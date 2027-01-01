@@ -22,6 +22,8 @@ use tokio::{
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 mod books;
+mod cloud;
+mod cloud_auth;
 mod disconnect;
 mod discovery;
 mod draft;
@@ -195,7 +197,7 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
     if matches!(req.method().as_str(), "POST" | "PATCH" | "DELETE" | "PUT")
         && (!matches!(req.uri().path(), "/api/mcp" | "/api/oauth/token")
             || req.headers().contains_key("origin"))
-        && header(req.headers(), "origin") != Some(ORIGIN)
+        && header(req.headers(), "origin") != Some(cloud_auth::origin().as_str())
     {
         return Code::FORBIDDEN.into_response();
     }
@@ -277,6 +279,8 @@ async fn main() {
             post(oauth::token).layer(DefaultBodyLimit::max(8192)),
         )
         .merge(web::routes())
+        .merge(cloud_auth::routes())
+        .merge(cloud::routes())
         .merge(grants::routes())
         .merge(disconnect::routes())
         .merge(metadata::routes())

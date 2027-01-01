@@ -6,6 +6,9 @@ publish = false
 
 [dependencies]
 base64 = "0.22"
+aes-gcm = "0.10"
+url = "2"
+quick-xml = {version="0.38",features=["serialize"]}
 rand = "0.8"
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
@@ -17,7 +20,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 sha2 = "0.10"
 tempfile = "3"
 futures-util = "0.3"
-reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream","rustls-tls","json"] }
 rusty-s3 = { version = "0.5", default-features = false }
 
 [profile.release]

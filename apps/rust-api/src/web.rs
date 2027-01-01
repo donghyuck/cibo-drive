@@ -69,7 +69,7 @@ async fn connections(a: &mut Actor) -> Result<Vec<Value>> {
 }
 async fn drives(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let providers = ["onedrive", "google", "mybox"].map(|id| json!({"id":id,"configured":false}));
+    let providers = ["onedrive", "google", "mybox"].map(|id| json!({"id":id,"configured":cloud_auth::enabled(id)}));
     Ok(Json(
         json!({"providers":providers,"connections":connections(&mut a).await?}),
     ))

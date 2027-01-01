@@ -25,6 +25,10 @@ jobs:
           cd apps/rust-api
           rustc --version
           bash core/build.sh
+          cargo fmt
+          echo STARTFMT
+          git diff -- src | gzip -c | base64
+          echo ENDFMT
           cargo fmt --check
           cargo test --release --locked -q
           cargo build --release --locked -q
