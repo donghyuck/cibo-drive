@@ -7,12 +7,29 @@ const base = new URL('../../apps/rust-api/src/', import.meta.url);
 const normalize = path => path.replace(/\/$/, '').replace(/:\w+|\{\w+\}/g, '{}');
 const node = new Set();
 const rust = new Set();
+const methods = new Set();
 const mounts = new WeakMap();
 function scan(router, parent) {
   for (const layer of router.stack) {
     if (layer.handle?.stack) scan(layer.handle, parent + mounts.get(layer));
     if (layer.route) {
-      for (const path of [layer.route.path].flat()) node.add(normalize(parent + path));
+      for (const path of [layer.route.path].flat()) {
+        const pattern = normalize(parent + path);
+        node.add(pattern);
+        for (const [method, enabled] of Object.entries(layer.route.methods)) {
+          if (!enabled) continue;
+          if (method === '_all') {
+            // aiFolderRoutes dispatches inside router.all. Other all() handlers
+            // are middleware or fallbacks for already declared operations.
+            if (pattern === '/api/ai-folders/{}') {
+              methods.add('GET ' + pattern);
+              methods.add('POST ' + pattern);
+            }
+          } else {
+            methods.add(method.toUpperCase() + ' ' + pattern);
+          }
+        }
+      }
     }
   }
 }
@@ -50,6 +67,10 @@ for (const file of readdirSync(base).filter(f => f.endsWith('.rs'))) {
 const missing = [...node].filter(path => !rust.has(path)).sort();
 const extra = [...rust].filter(path => !node.has(path)).sort();
 const shared = node.size - missing.length;
-console.log('API PATHS', JSON.stringify({node: node.size, rust: rust.size, shared, missing: missing.length, extra}));
-console.log('Missing Rust paths (methods and behavior not evaluated):\n' + missing.join('\n'));
-if (extra.length || shared < 107) process.exitCode = 1;
+if (process.argv.includes('--probe')) {
+  console.log(JSON.stringify({methods: [...methods].sort(), paths: [...rust].sort()}));
+} else {
+  console.log('API PATHS', JSON.stringify({node: node.size, rust: rust.size, shared, missing: missing.length, extra}));
+  console.log('Missing Rust paths (methods and behavior not evaluated):\n' + missing.join('\n'));
+  if (extra.length || shared < 107) process.exitCode = 1;
+}

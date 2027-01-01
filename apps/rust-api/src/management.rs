@@ -198,7 +198,10 @@ async fn tokens(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>
 }
 async fn issue(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Result<Response> {
     let mut a = member(&app, &h, false).await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,93471))").bind(a.uid.to_string()).execute(&mut *a.tx).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,93471))")
+        .bind(a.uid.to_string())
+        .execute(&mut *a.tx)
+        .await?;
     if v.get("spaceId").is_some_and(|s| s != &json!(a.space)) {
         return Err(denied());
     }

@@ -5,18 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  formatting:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - working-directory: apps/rust-api
-        run: |
-          cargo fmt
-          echo STARTFMT
-          git diff -- src | gzip -c | base64
-          echo ENDFMT
   compare:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -37,7 +25,6 @@ jobs:
           cd apps/rust-api
           rustc --version
           bash core/build.sh
-          cargo fmt
           cargo fmt --check
           cargo test --release --locked -q
           cargo build --release --locked -q
@@ -63,7 +50,7 @@ jobs:
       - name: Compare isolated SVN proposals and capture-only mail approvals
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: python3 scripts/load/proposals.py
-      - name: Exercise Google Drive and Microsoft Graph with local OAuth and file responses
+      - name: Verify signed login, cloud OAuth, file operations and SVN with local services
         run: python3 scripts/load/cloud.py
       - name: Verify interoperability and measure both services
         run: python3 scripts/load/compare.py

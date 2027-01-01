@@ -4,6 +4,7 @@ import urllib.parse
 import concurrent.futures as futures
 import contextlib
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -169,10 +170,47 @@ def mail_contract(client):
     return {k:v for k,v in preview.items() if k not in ('id','expiresAt','expiresAtKst','approvalUrl')}
 
 
+def anonymous_inventory(node, rust):
+    """Compare every explicit Express verb against the running isolated servers."""
+    inventory=json.loads(subprocess.check_output(['node','scripts/load/surface.mjs','--probe']))
+    def probe(client,method,path):
+        url=urllib.parse.urlsplit(client.base)
+        assert url.hostname=='127.0.0.1'
+        with contextlib.closing(http.client.HTTPConnection(url.hostname,url.port,timeout=10)) as c:
+            c.request(method,path,None if method=='GET' else b'{}',
+                      {'Origin':ORIGIN,'Content-Type':'application/json'})
+            response=c.getresponse()
+            response.read()
+            return response.status
+
+    total=present=equal=0
+    differences=[]
+    failures=[]
+    for pair in inventory['methods']:
+        method,pattern=pair.split()
+        total+=1
+        path=pattern.replace('{}','474d2008-6672-455c-8c13-984590b436d6')
+        expected=probe(node,method,path)
+        actual=probe(rust,method,path)
+        if pattern in inventory['paths'] and actual not in (404,405):
+            present+=1
+            if expected==actual:
+                equal+=1
+            else:
+                differences.append([pair,expected,actual])
+        if (actual>=500 and actual!=expected) or (expected in (401,403) and 200<=actual<300):
+            failures.append([pair,expected,actual])
+    print('ANONYMOUS HTTP',dict(explicit=total,responded=present,status_match=equal,missing_or_404=total-present),flush=True)
+    print('ANONYMOUS DIFFERENCES',differences,flush=True)
+    assert not failures,failures
+
+
 def contract(candidate):
     ctx=seed()
     payload=b'cibo-round-trip'*9001
     with service('node',ctx) as (node,_,_),service(candidate,ctx) as (rust,_,_):
+        if candidate=='rust':
+            anonymous_inventory(node,rust)
         for client in (node,rust):
             assert json.loads(client.call('me'))==ctx['actor']
             client.call('me',Cookie='',status=401)
