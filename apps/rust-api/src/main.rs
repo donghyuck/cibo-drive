@@ -28,6 +28,7 @@ mod rag;
 mod labels;
 mod gitlab;
 mod mailbox;
+mod svn;
 mod draft;
 mod files;
 mod login;
@@ -38,6 +39,7 @@ type Tx = Transaction<'static, Postgres>;
 type App = Arc<Server>;
 struct Server {
     drafts:draft::Store,
+    proposals:svn::Store,
     pool: PgPool,
     http: reqwest::Client,
     bucket: Bucket,
@@ -213,6 +215,7 @@ async fn main() {
         .unwrap();
     let app = Arc::new(Server {
         drafts:Default::default(),
+        proposals:Default::default(),
         pool,
         http: reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -236,7 +239,7 @@ async fn main() {
         .route("/.well-known/oauth-protected-resource/api/mcp", get(oauth::discovery))
         .route("/.well-known/oauth-protected-resource/api/knowledge-mcp", get(oauth::discovery))
         .route("/api/oauth/token", post(oauth::token).layer(DefaultBodyLimit::max(8192)))
-        .merge(web::routes()).merge(draft::routes()).merge(mailbox::routes())
+        .merge(web::routes()).merge(draft::routes()).merge(mailbox::routes()).merge(svn::routes())
         .route("/api/gitlab/read",post(gitlab::web))
         .route("/api/search/passages",post(rag::web))
         .route("/api/me", get(me))

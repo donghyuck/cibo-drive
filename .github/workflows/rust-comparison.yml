@@ -45,6 +45,9 @@ jobs:
       - name: Compare mailbox reads, binary attachments and grant revocation
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: python3 scripts/load/mailbox.py
+      - name: Compare isolated SVN proposals and capture-only mail approvals
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 scripts/load/proposals.py
       - name: Verify interoperability and measure both services
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: python3 scripts/load/compare.py

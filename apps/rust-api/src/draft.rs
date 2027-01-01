@@ -1,4 +1,4 @@
-// Test-only mail review. No production secrets, mail transport or background sends.
+// Test-only mail review. Only an explicitly configured local capture sink can receive synthetic drafts.
 use super::*;
 use std::{collections::{HashMap,HashSet},time::Instant};
 use tokio::sync::Mutex;
@@ -7,7 +7,7 @@ pub type Store=Mutex<HashMap<Uuid,Draft>>;
 #[derive(Clone)]
 pub struct Draft{
     owner:Uuid,grant:Option<Uuid>,connection:Uuid,version:Uuid,expires:Instant,
-    nonce:Uuid,preview:Value,rejected:bool
+    nonce:Uuid,preview:Value,state:&'static str
 }
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -50,17 +50,21 @@ pub async fn prepare(app:&Server,a:&mut Actor,args:&Value,ai:bool)->Result<Value
     let owner_grant=if ai{Some(grant(a).await?)}else{None};
     let (utc,kst):(String,String)=sqlx::query_as("SELECT to_char(t AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),to_char(t AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD HH24:MI:SS')||' KST' FROM (SELECT clock_timestamp()+interval '30 min' t) d").fetch_one(&mut *a.tx).await?;
     let id=Uuid::new_v4();
-    let preview=json!({"id":id,"state":"pending","approvalUrl":format!("{ORIGIN}/?mailReview={id}"),
+    let mut preview=json!({"id":id,"state":"pending","approvalUrl":format!("{ORIGIN}/?mailReview={id}"),
         "expiresAt":utc,"expiresAtKst":kst,"validMinutes":30,"to":input.to,"cc":input.cc,"bcc":input.bcc,
         "subject":subject,"provider":provider,"from":from,"mode":"new","body":body,"files":[]});
+    let nonce=Uuid::new_v4();
+    if ai && a.allows(&["mail:read","mail:draft","mail:send"]) && chat_enabled(a,connection).await?{
+        preview["chatApprovalId"]=json!(hash(&nonce.to_string()));
+    }
     let mut drafts=app.drafts.lock().await;
     let now=Instant::now();
     drafts.retain(|_,d|d.expires>now);
-    if drafts.len()>=100||drafts.values().filter(|d|d.owner==a.uid&&!d.rejected).count()>=10{
+    if drafts.len()>=100||drafts.values().filter(|d|d.owner==a.uid&&d.state=="pending").count()>=10{
         return Err(Error(Code::TOO_MANY_REQUESTS));
     }
     drafts.insert(id,Draft{owner:a.uid,grant:owner_grant,connection,version,expires:now+Duration::from_secs(1800),
-      nonce:Uuid::new_v4(),preview:preview.clone(),rejected:false});
+      nonce,preview:preview.clone(),state:"pending"});
     Ok(preview)
 }
 async fn find(app:&Server,a:&mut Actor,id:Uuid,ai:bool)->Result<Draft>{
@@ -74,7 +78,7 @@ async fn find(app:&Server,a:&mut Actor,id:Uuid,ai:bool)->Result<Draft>{
 }
 pub async fn status(app:&Server,a:&mut Actor,id:Uuid)->Result<Value>{
     let d=find(app,a,id,true).await?;
-    Ok(json!({"id":id,"state":if d.rejected{"rejected"}else{"pending"},"expiresAt":d.preview["expiresAt"],
+    Ok(json!({"id":id,"state":d.state,"expiresAt":d.preview["expiresAt"],
       "expiresAtKst":d.preview["expiresAtKst"],"validMinutes":30,"edited":false}))
 }
 async fn create(State(app):State<App>,h:HeaderMap,Json(input):Json<Value>)->Result<Response>{
@@ -84,7 +88,7 @@ async fn create(State(app):State<App>,h:HeaderMap,Json(input):Json<Value>)->Resu
 async fn review(State(app):State<App>,h:HeaderMap,Path(id):Path<Uuid>)->Result<Json<Value>>{
     let mut a=actor(&app,&h,false).await?;
     let d=find(&app,&mut a,id,false).await?;
-    if d.rejected{return Ok(Json(json!({"id":id,"state":"rejected"})));}
+    if d.state!="pending"{return Ok(Json(json!({"id":id,"state":d.state})));}
     let p=d.preview;
     Ok(Json(json!({"id":id,"state":"pending","mode":"new","nonce":d.nonce,"provider":p["provider"],"edited":false,
       "expiresAt":p["expiresAt"],"files":[],"mail":{"from":p["from"],"to":p["to"],"cc":p["cc"],"bcc":p["bcc"],"subject":p["subject"],"text":p["body"]}})))
@@ -96,9 +100,46 @@ async fn reject(State(app):State<App>,h:HeaderMap,Path(id):Path<Uuid>,Json(args)
     let mut drafts=app.drafts.lock().await;
     let current=drafts.get_mut(&id).ok_or(Error(Code::NOT_FOUND))?;
     if current.expires<=Instant::now(){return Err(Error(Code::NOT_FOUND));}
-    current.rejected=true;
+    if current.state!="pending"{return Err(Error(Code::CONFLICT));}
+    current.state="rejected";
     Ok(Json(json!({"id":id,"state":"rejected"})))
 }
 pub fn routes()->Router<App>{
     Router::new().route("/api/mail-drafts",post(create)).route("/api/mail-drafts/{id}",get(review).post(reject))
+}
+
+async fn chat_enabled(a:&mut Actor,connection:Uuid)->Result<bool>{
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_mail_connection p JOIN mcp_acs_tkn t ON t.tkn_idntfr=p.chat_send_token_id
+       WHERE p.id=$1 AND p.account_id=$2 AND p.send_enabled AND p.mcp_enabled AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$3
+       AND t.tkn_sha256=$4 AND t.oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND t.oauth_rsrc_url=$5
+       AND (t.service_scopes IS NULL OR 'mail:send'=ANY(t.service_scopes)) AND t.expry_dt>now() AND t.pkce_challenge IS NULL)")
+      .bind(connection).bind(a.uid).bind(a.space).bind(&a.digest).bind(format!("{ORIGIN}/api/mcp")).fetch_one(&mut *a.tx).await?)
+}
+// The only transport in this build is the disposable capture sink. Never
+// retry uncertain delivery, including disconnects after the sink accepted it.
+pub async fn send(app:&Server,a:&mut Actor,args:&Value)->Result<Value>{
+    let id=records::id(&args["id"])?;
+    let d=find(app,a,id,true).await?;
+    if !d.preview["chatApprovalId"].is_string()||d.preview["chatApprovalId"]!=args["chatApprovalId"]||!chat_enabled(a,d.connection).await?{
+        return Err(Error(Code::FORBIDDEN));
+    }
+    let port=env::var("CIBO_CAPTURE_PORT").ok().and_then(|v|v.parse::<u16>().ok()).filter(|p|*p>0).ok_or(Error(Code::SERVICE_UNAVAILABLE))?;
+    let mail=&d.preview;
+    if mail["from"]!="robot@example.invalid"||["to","cc","bcc"].iter().any(|k|mail[*k].as_array().unwrap().iter().any(|v|!v.as_str().unwrap_or("").ends_with("@example.invalid"))){
+        return Err(Error(Code::FORBIDDEN));
+    }
+    let receipt=|state:&str|json!({"id":id,"state":state,"rejected":[]});
+    {
+        let mut drafts=app.drafts.lock().await;
+        let entry=drafts.get_mut(&id).ok_or(Error(Code::NOT_FOUND))?;
+        if entry.expires<=Instant::now(){return Err(Error(Code::NOT_FOUND));}
+        if entry.state!="pending"{return Ok(receipt(entry.state));}
+        entry.state="sending";
+    }
+    let payload=json!({"id":id,"from":mail["from"],"subject":mail["subject"],"text":mail["body"],"to":mail["to"],"cc":mail["cc"],"bcc":mail["bcc"]});
+    let response=app.http.post(format!("http://127.0.0.1:{port}/capture")).timeout(Duration::from_secs(5))
+        .header("content-type","application/json").body(payload.to_string()).send().await;
+    let state=match response{Ok(r) if r.status()==Code::NO_CONTENT=>"accepted",_=>"unknown"};
+    if let Some(entry)=app.drafts.lock().await.get_mut(&id){entry.state=state;}
+    Ok(receipt(state))
 }

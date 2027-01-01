@@ -23,8 +23,16 @@ const port=Number(process.env.CIBO_EMBED_PORT);
 const mailSource=Number(process.env.CIBO_MAIL_SOURCE);
 if(mailSource) await (await import('./mailbox.mjs')).install(mailSource);
 const glPort=Number(process.env.CIBO_GITLAB_PORT);
-const gitlab=glPort||mailSource ? {
+const capture=Number(process.env.CIBO_CAPTURE_PORT);
+const gitlab=glPort||mailSource||capture ? {
   serverEnv:{...process.env,CIBO_STORAGE_MASTER_KEY:'63'.repeat(32)},
+  mailTransport:async (_,payload)=>{
+    if(!capture||payload.mail.from!=='robot@example.invalid') throw Error('Local test sender only');
+    const response=await fetch('http://127.0.0.1:'+capture+'/capture',{method:'POST',redirect:'error',
+      body:JSON.stringify({...payload.mail,id:payload.messageId})});
+    if(response.status!==204)throw Error('Capture failed');
+    return {accepted:payload.mail.to,rejected:[]};
+  },
   gitlabRead:async (url,token)=>{
     if(url.origin!=='https://gitlab.example.invalid'||token!=='fixture-only') throw Error('Wrong GitLab grant');
     const res=await fetch('http://127.0.0.1:'+glPort+url.pathname+url.search,{redirect:'error'});

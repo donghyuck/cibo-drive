@@ -2,12 +2,15 @@ use super::*;
 use std::sync::OnceLock;
 
 impl Actor {
-    fn allows(&self, required:&[&str])->bool{
+    pub fn allows(&self, required:&[&str])->bool{
         self.scopes.as_ref().is_none_or(|s|required.iter().all(|r|s.iter().any(|g|g==r)))
     }
 }
 fn visible(a:&Actor,name:&str)->bool{
     match name {
+        "send_approved_mail"=>a.allows(&["mail:read","mail:draft","mail:send"]),
+        "prepare_google_svn_commit"|"approve_google_svn_commit"=>a.allows(&["repository:read","repository:write","storage:read"]),
+        "review_google_svn_changes"|"get_google_svn_commit_status"=>a.allows(&["repository:read","storage:read"]),
         "prepare_mail_draft"|"get_mail_draft_status"=>a.allows(&["mail:read","mail:draft"]),
         "search_passages"=>rag::port().is_some(),
         "list_mail_folders"|"search_mail"|"read_mail"|"read_mail_attachment"|"list_mail_accounts"=>a.allows(&["mail:read"]),
@@ -23,7 +26,7 @@ pub fn catalog(a:&Actor)->Vec<&'static Value>{
 }
 pub fn handles(a:&Actor,name:&Value)->bool{
     let Some(n)=name.as_str() else {return false};
-    visible(a,n)&&matches!(n,"list_mail_folders"|"search_mail"|"read_mail"|"read_mail_attachment"|"read_gitlab_project"|"inspect_gitlab_ci"|"get_label_context"|"search_label_evidence"|"prepare_mail_draft"|"get_mail_draft_status"|"search_passages"|"connection_status"|"list_mail_accounts"|"list_gitlab_projects"|"list_google_svn_bindings"|"list_file_versions"|"get_file_metadata"|"read_file_text"|"get_workspace_permissions")
+    visible(a,n)&&matches!(n,"send_approved_mail"|"review_google_svn_changes"|"prepare_google_svn_commit"|"approve_google_svn_commit"|"get_google_svn_commit_status"|"list_mail_folders"|"search_mail"|"read_mail"|"read_mail_attachment"|"read_gitlab_project"|"inspect_gitlab_ci"|"get_label_context"|"search_label_evidence"|"prepare_mail_draft"|"get_mail_draft_status"|"search_passages"|"connection_status"|"list_mail_accounts"|"list_gitlab_projects"|"list_google_svn_bindings"|"list_file_versions"|"get_file_metadata"|"read_file_text"|"get_workspace_permissions")
 }
 pub fn id(v:&Value)->Result<Uuid>{
     v.as_str().and_then(|s|Uuid::parse_str(s).ok()).ok_or(Error(Code::BAD_REQUEST))
@@ -50,6 +53,8 @@ pub async fn call(app:&Server,a:&mut Actor,n:&str,args:&Value)->Result<Value>{
         "list_file_versions"=>versions(a,id(&args["fileId"])?,true).await,
         "list_mail_accounts"=>mail(a,true).await,
         "list_mail_folders"|"search_mail"|"read_mail"|"read_mail_attachment"=>mailbox::call(a,args,n,true).await,
+        "review_google_svn_changes"|"prepare_google_svn_commit"|"approve_google_svn_commit"|"get_google_svn_commit_status"=>svn::call(app,a,n,args).await,
+        "send_approved_mail"=>draft::send(app,a,args).await,
         "read_gitlab_project"=>gitlab::read(app,a,args,true).await,
         "inspect_gitlab_ci"=>gitlab::inspect(app,a,args).await,
         "list_gitlab_projects"=>Ok(json!({"projects":projects(a,true).await?})),
