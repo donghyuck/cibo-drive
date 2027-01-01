@@ -88,6 +88,12 @@ pub async fn mcp(State(app): State<App>, h: HeaderMap, Json(r): Json<Value>) -> 
         "tools/list" => json!({"tools":records::catalog(&a)}),
         "tools/call" if records::handles(&a,&r["params"]["name"]) => {
             match records::call(&app,&mut a,r["params"]["name"].as_str().unwrap(),&r["params"]["arguments"]).await {
+                Ok(mut data) if r["params"]["name"]=="read_mail_attachment" && data["image"].is_object()=>{
+                    let image=data.as_object_mut().unwrap().remove("image").unwrap();
+                    let mut result=content(data);
+                    result["content"].as_array_mut().unwrap().push(image);
+                    result
+                },
                 Ok(data)=>content(data),
                 Err(Error(status)) if status.is_client_error()=>json!({"isError":true,"content":[{"type":"text","text":status.as_str()}]}),
                 Err(e)=>return Err(e),

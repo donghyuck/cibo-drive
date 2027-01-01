@@ -20,8 +20,10 @@ const s3=new S3Client({endpoint:process.env.S3_ENDPOINT,region:'us-east-1',force
   requestChecksumCalculation:'WHEN_REQUIRED',credentials:{accessKeyId:process.env.S3_ACCESS_KEY_ID,secretAccessKey:process.env.S3_SECRET_ACCESS_KEY}});
 app.use('/.well-known',oauthDiscovery(origin));
 const port=Number(process.env.CIBO_EMBED_PORT);
+const mailSource=Number(process.env.CIBO_MAIL_SOURCE);
+if(mailSource) await (await import('./mailbox.mjs')).install(mailSource);
 const glPort=Number(process.env.CIBO_GITLAB_PORT);
-const gitlab=glPort ? {
+const gitlab=glPort||mailSource ? {
   serverEnv:{...process.env,CIBO_STORAGE_MASTER_KEY:'63'.repeat(32)},
   gitlabRead:async (url,token)=>{
     if(url.origin!=='https://gitlab.example.invalid'||token!=='fixture-only') throw Error('Wrong GitLab grant');

@@ -1,0 +1,220 @@
+// Read-only IMAP subset for the isolated lab. The loopback test provider
+// pre-authenticates the synthetic mailbox. No password is read or sent.
+use super::*;
+use base64::{engine::general_purpose::STANDARD,Engine};
+use tokio::{io::{AsyncBufReadExt,AsyncReadExt,BufReader},net::TcpStream};
+
+fn bad()->Error{Error(Code::BAD_REQUEST)}
+fn invalid()->Error{Error(Code::BAD_GATEWAY)}
+fn unsupported()->Error{Error(Code::UNSUPPORTED_MEDIA_TYPE)}
+fn quote(v:&str)->Result<String>{
+    if v.chars().any(char::is_control)||v.encode_utf16().count()>500{return Err(bad());}
+    Ok(format!("\"{}\"",v.replace('\\',"\\\\").replace('"',"\\\"")))
+}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct Input{
+    connection_id:Uuid,folder:Option<String>,query:Option<String>,sender:Option<String>,since:Option<String>,
+    unread_only:Option<bool>,limit:Option<usize>,uid:Option<u32>,uid_validity:Option<String>,
+    message_ref:Option<String>,attachment_id:Option<String>,start:Option<usize>,
+}
+
+struct Imap(BufReader<TcpStream>);
+impl Imap{
+    async fn line(&mut self)->Result<String>{
+        let mut line=String::new();
+        (&mut self.0).take(65536).read_line(&mut line).await?;
+        if !line.ends_with("\r\n"){return Err(invalid());}
+        line.truncate(line.len()-2);
+        Ok(line)
+    }
+    async fn command(&mut self,cmd:&str,max:usize)->Result<(Vec<String>,Vec<u8>)>{
+        self.0.get_mut().write_all(format!("C1 {cmd}\r\n").as_bytes()).await?;
+        let mut lines=Vec::new();
+        let mut data=Vec::new();
+        let mut budget=512*1024usize;
+        loop{
+            let line=self.line().await?;
+            budget=budget.checked_sub(line.len()+2).ok_or_else(invalid)?;
+            if line.starts_with("C1 OK"){return Ok((lines,data));}
+            if line.starts_with("C1 ")||line.starts_with("* BYE"){return Err(invalid());}
+            if let Some((_,literal))=line.strip_suffix('}').and_then(|v|v.rsplit_once('{')){
+                let len=literal.parse::<usize>().map_err(|_|invalid())?;
+                if len>max||!data.is_empty(){return Err(Error(Code::PAYLOAD_TOO_LARGE));}
+                data.resize(len,0);
+                self.0.read_exact(&mut data).await?;
+            }
+            lines.push(line);
+        }
+    }
+    async fn fetch(&mut self,uid:u32,headers:bool)->Result<String>{
+        let section=if headers{"HEADER"}else{""};
+        let (lines,data)=self.command(&format!("UID FETCH {uid} (UID BODY.PEEK[{section}])"),if headers{65536}else{5*1024*1024}).await?;
+        if data.is_empty()||!lines.iter().any(|s|s.contains(&format!("(UID {uid} BODY["))){return Err(Error(Code::NOT_FOUND));}
+        String::from_utf8(data).map_err(|_|unsupported())
+    }
+}
+fn header_field<'a>(raw:&'a str,name:&str)->Option<&'a str>{
+    raw.lines().take_while(|l|!l.is_empty()).filter_map(|l|l.split_once(':')).find(|(key,_)|key.eq_ignore_ascii_case(name)).map(|(_,v)|v.trim())
+}
+fn param<'a>(s:&'a str,key:&str)->Option<&'a str>{
+    s.split(';').skip(1).filter_map(|v|v.trim().split_once('=')).find(|(k,_)|k.eq_ignore_ascii_case(key)).map(|(_,v)|v.trim_matches('"'))
+}
+fn addresses(raw:&str,k:&str)->Vec<String>{
+    header_field(raw,k).unwrap_or("").split(',').map(|x|x.trim().rsplit('<').next().unwrap_or("").trim_end_matches('>')).filter(|v|v.contains('@')).map(str::to_string).collect()
+}
+fn envelope(raw:&str,uid:u32)->Result<(Value,Option<String>)>{
+    let subject=header_field(raw,"subject").unwrap_or("");
+    if subject.contains("=?"){return Err(unsupported());}
+    let from=addresses(raw,"from");
+    let to=addresses(raw,"to");
+    let date=header_field(raw,"date");
+    if date.is_some_and(|s|!s.ends_with('Z')){return Err(unsupported());}
+    let id=header_field(raw,"message-id");
+    let names=|items:&[String]|items.iter().map(|v|json!({"address":v})).collect::<Vec<_>>();
+    let reference=id.map(|_|hash(&json!([id,date,subject,names(&from),names(&to)]).to_string()));
+    let out=json!({"uid":uid,"subject":subject.chars().take(500).collect::<String>(),"from":from.iter().take(5).collect::<Vec<_>>(),"date":date});
+    Ok((out,reference))
+}
+fn extract(raw:&str,info:&mut Value,q:&Input,reference:Option<String>,uid:u32,folder:&str,attachment:bool)->Result<Option<Value>>{
+    let (headers,body)=raw.split_once("\r\n\r\n").ok_or_else(unsupported)?;
+    let mime=header_field(headers,"content-type").unwrap_or("text/plain");
+    let mut text=None;
+    let mut files=Vec::new();
+    let mut names=Vec::new();
+    let mut selected=None;
+    let parts:Vec<_>=if mime.starts_with("multipart/mixed"){
+        let boundary=param(mime,"boundary").filter(|b|!b.is_empty()&&b.len()<=70).ok_or_else(unsupported)?;
+        body.split(&format!("--{boundary}")).skip(1).take_while(|v|!v.starts_with("--")).take(52).map(|v|v.trim_matches(['\r','\n'])).collect()
+    }else{vec![raw]};
+    if parts.len()>51{return Err(unsupported());}
+    for part in parts{
+        let (h,value)=part.split_once("\r\n\r\n").ok_or_else(unsupported)?;
+        let kind=header_field(h,"content-type").unwrap_or("text/plain").split(';').next().unwrap_or("").to_lowercase();
+        let disposition=header_field(h,"content-disposition").unwrap_or("");
+        let bytes=match header_field(h,"content-transfer-encoding").unwrap_or("8bit").to_lowercase().as_str(){
+            "base64"=>STANDARD.decode(value.replace(['\r','\n'],"")).map_err(|_|unsupported())?,
+            "8bit"|"7bit"=>value.as_bytes().to_vec(),
+            _=>return Err(unsupported())
+        };
+        if !disposition.starts_with("attachment")&&kind=="text/plain"{
+            text=Some(String::from_utf8(bytes).map_err(|_|unsupported())?);
+            continue;
+        }
+        let name=param(disposition,"filename").ok_or_else(unsupported)?;
+        let internal=hash(&json!([reference,raw.len(),files.len(),null,name,kind,bytes.len(),null]).to_string());
+        let id=hash(&json!([q.connection_id,folder,q.uid_validity,uid,internal]).to_string());
+        let ext=name.rsplit('.').next().unwrap_or("").to_lowercase();
+        let image=matches!(ext.as_str(),"png"|"jpg"|"jpeg");
+        let mut file=json!({"attachmentId":id,"name":name,"type":kind,"kind":if image{"image"}else if matches!(ext.as_str(),"txt"|"csv"|"md"){"text"}else{"unsupported"}});
+        if attachment&&q.attachment_id.as_deref()==Some(id.as_str()){
+            file["uid"]=json!(uid);file["folder"]=json!(folder);file["bytes"]=json!(bytes.len());
+            let start=q.start.unwrap_or(0);
+            if image{
+                let png=ext=="png";
+                if start!=0||bytes.len()>3*1024*1024||!(if png{bytes.starts_with(b"\x89PNG\r\n\x1a\n")}else{bytes.starts_with(b"\xff\xd8\xff")}){return Err(unsupported());}
+                file["image"]=json!({"type":"image","mimeType":if png{"image/png"}else{"image/jpeg"},"data":STANDARD.encode(bytes)});
+            }else if file["kind"]=="text"{
+                let data=std::str::from_utf8(&bytes).map_err(|_|unsupported())?;
+                if start!=0||data.encode_utf16().count()>24000||data.lines().count()!=1{return Err(unsupported());}
+                file["sections"]=json!([{"unit":"line","start":1,"end":1,"text":data.trim()}]);
+                file["nextStart"]=Value::Null;
+            }else{return Err(unsupported());}
+            selected=Some(file);
+        }else{names.push(name);files.push(file);}
+    }
+    if attachment{return selected.map(Some).ok_or(Error(Code::CONFLICT));}
+    let body=text.unwrap_or_default();
+    info["text"]=json!(String::from_utf16_lossy(&body.encode_utf16().take(30000).collect::<Vec<_>>()));
+    info["truncated"]=json!(body.encode_utf16().count()>30000);
+    info["attachments"]=json!(names);info["attachmentFiles"]=json!(files);
+    Ok(None)
+}
+
+async fn perform(port:u16,q:&Input,op:&str)->Result<Value>{
+    let mut imap=Imap(BufReader::new(TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,port)).await?));
+    if !imap.line().await?.starts_with("* PREAUTH "){return Err(invalid());}
+    if op=="list_mail_folders"{
+        let (rows,_)=imap.command("LIST \"\" \"*\"",0).await?;
+        let folders:Vec<_>=rows.iter().filter(|v|v.starts_with("* LIST ")&&!v.to_lowercase().contains("\\noselect"))
+            .filter_map(|v|v.split_once(") ").and_then(|(_,s)|s.split_once(' ')).map(|(_,p)|p.trim_matches('"'))).collect();
+        return Ok(json!({"folders":folders}));
+    }
+    let folder=q.folder.as_deref().unwrap_or("INBOX");
+    if folder.is_empty(){return Err(bad());}
+    let (lines,_)=imap.command(&format!("EXAMINE {}",quote(folder)?),0).await?;
+    let epoch=lines.iter().find_map(|l|l.split_once("[UIDVALIDITY ").and_then(|(_,t)|t.split_once(']')).map(|(s,_)|s))
+        .filter(|s|s.parse::<u32>().is_ok()).ok_or_else(invalid)?;
+    let mut result=json!({"connectionId":q.connection_id,"folder":folder,"uidValidity":epoch});
+    if op=="search_mail"{
+        let limit=q.limit.unwrap_or(20);
+        if !(1..=50).contains(&limit){return Err(bad());}
+        let mut fields=Vec::new();
+        for (key,val) in [("TEXT",&q.query),("FROM",&q.sender)]{
+            if let Some(term)=val.as_ref().filter(|s|!s.trim().is_empty()){fields.push(format!("{key} {}",quote(term.trim())?));}
+        }
+        if let Some(date)=&q.since{
+            let parts:Vec<_>=date.split('-').map(|v|v.parse::<usize>().unwrap_or(0)).collect();
+            if parts.len()!=3||!(1..=12).contains(&parts[1])||!(1..=31).contains(&parts[2])||!(1..=9999).contains(&parts[0]){return Err(bad());}
+            let month=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][parts[1]-1];
+            fields.push(format!("SINCE {}-{month}-{:04}",parts[2],parts[0]));
+        }
+        if q.unread_only==Some(true){fields.push("UNSEEN".into());}
+        if fields.is_empty(){fields.push("ALL".into());}
+        let (rows,_)=imap.command(&format!("UID SEARCH {}",fields.join(" ")),0).await?;
+        let mut ids=rows.iter().find_map(|v|v.strip_prefix("* SEARCH")).ok_or_else(invalid)?.split_whitespace()
+            .map(|s|s.parse::<u32>().map_err(|_|invalid())).collect::<Result<Vec<_>>>()?;
+        ids.sort_unstable_by(|a,b|b.cmp(a));ids.dedup();
+        result["totalMatches"]=json!(ids.len());
+        let mut messages=Vec::new();
+        for uid in ids.into_iter().take(limit){
+            let raw=imap.fetch(uid,true).await?;
+            let (mut msg,reference)=envelope(&raw,uid)?;
+            if epoch=="0"&&reference.is_some(){msg["messageRef"]=json!(reference);}
+            messages.push(msg);
+        }
+        result["messages"]=json!(messages);
+        return Ok(result);
+    }
+    let uid=q.uid.filter(|u|*u>0).ok_or_else(bad)?;
+    if q.uid_validity.as_deref()!=Some(epoch){return Err(Error(Code::CONFLICT));}
+    let raw=imap.fetch(uid,false).await?;
+    let (mut info,reference)=envelope(&raw,uid)?;
+    if epoch=="0"&&(reference.is_none()||q.message_ref!=reference){return Err(Error(Code::CONFLICT));}
+    let attachment=op=="read_mail_attachment";
+    let selected=extract(&raw,&mut info,q,reference,uid,folder,attachment)?;
+    if (attachment||epoch=="0")&&imap.fetch(uid,false).await?!=raw{return Err(Error(Code::CONFLICT));}
+    if let Some(file)=selected{return Ok(file);}
+    info["to"]=json!(addresses(&raw,"to"));info["cc"]=json!(addresses(&raw,"cc"));info["replyTo"]=json!(addresses(&raw,"reply-to"));
+    if let Some(id)=header_field(&raw,"message-id"){info["messageId"]=json!(id);}
+    result.as_object_mut().unwrap().extend(info.as_object().unwrap().clone());
+    Ok(result)
+}
+
+async fn grant(a:&mut Actor,id:Uuid,ai:bool,attachment:bool)->Result<String>{
+    sqlx::query_scalar("SELECT p.xmin::text FROM personal_mail_connection p JOIN user_acnt u ON u.acnt_idntfr=p.account_id
+      WHERE p.id=$1 AND p.account_id=$2 AND p.address='reader@example.invalid' AND u.acnt_stts_cd='active'
+      AND (NOT $3 OR p.attachment_enabled) AND (NOT $4 OR (p.mcp_enabled AND EXISTS (
+       SELECT FROM mcp_acs_tkn t JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr) WHERE t.acnt_idntfr=$2
+       AND t.tkn_sha256=$5 AND t.doc_space_idntfr=$6 AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))")
+        .bind(id).bind(a.uid).bind(attachment).bind(ai).bind(&a.digest).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::NOT_FOUND))
+}
+pub async fn call(a:&mut Actor,args:&Value,op:&str,ai:bool)->Result<Value>{
+    let q:Input=serde_json::from_value(args.clone()).map_err(|_|bad())?;
+    let attachment=op=="read_mail_attachment";
+    let marker=grant(a,q.connection_id,ai,attachment).await?;
+    let port=env::var("CIBO_IMAP_PORT").ok().and_then(|s|s.parse::<u16>().ok()).filter(|v|*v>0).ok_or(Error(Code::SERVICE_UNAVAILABLE))?;
+    let data=timeout(Duration::from_secs(20),perform(port,&q,op)).await.map_err(|_|Error(Code::GATEWAY_TIMEOUT))??;
+    if grant(a,q.connection_id,ai,attachment).await?!=marker{return Err(Error(Code::NOT_FOUND));}
+    Ok(data)
+}
+pub fn routes()->Router<App>{
+    let mut router=Router::new();
+    for (path,op) in [("folders","list_mail_folders"),("search","search_mail"),("read","read_mail")]{
+        router=router.route(&format!("/api/personal-mail/{path}"),post(move |State(app):State<App>,h:HeaderMap,Json(args):Json<Value>|async move {
+            let mut a=actor(&app,&h,false).await?;
+            Ok::<_,Error>(Json(call(&mut a,&args,op,false).await?))
+        }));
+    }
+    router
+}
