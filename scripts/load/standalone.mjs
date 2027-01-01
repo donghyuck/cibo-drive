@@ -30,6 +30,16 @@ try{
    await db.query('UPDATE doc_artcl_txt SET srch_sctn_list=NULL,catalog_req_yn=true WHERE artcl_idntfr=$1',[file]);
    await db.query('INSERT INTO objt_del_wait(storage_id,s3_objt_key,del_after_dt) SELECT storage_id,s3_objt_key::text,now() FROM doc_artcl WHERE artcl_idntfr=$1 AND storage_id=91',[file]);
    await db.query('INSERT INTO objt_del_wait(storage_id,s3_objt_key,del_after_dt) VALUES(91,$1,now())',[randomUUID()]);
+ }else if(action==='chapter'){
+   const parts=[
+     {unit:'chapter',start:1,end:1,chapterTitle:'암흑 물질',text:'암흑 물질'},
+     {unit:'chapter',start:1,end:1,text:'은하를 관측해서 암흑 물질의 분포를 추정할 수 있습니다.'},
+     {unit:'chapter',start:2,end:2,chapterTitle:'빅뱅',text:'빅뱅'}
+   ];
+   await db.query("UPDATE doc_artcl SET manual_doc_type='book' WHERE artcl_idntfr=$1",[file]);
+   const {rowCount}=await db.query(`UPDATE doc_artcl_txt SET src_sctn_list=$2::jsonb,catalog_auto_yn=true,
+     catalog_rev_no=NULL,catalog_req_yn=false,catalog_fail_rsn=NULL WHERE artcl_idntfr=$1`,[file,JSON.stringify(parts)]);
+   assert.equal(rowCount,1);
  }else if(action==='personal'){
    const token='cibo_oauth_'+randomBytes(32).toString('base64url');
    const resource='http://127.0.0.1:3000/api/mcp';

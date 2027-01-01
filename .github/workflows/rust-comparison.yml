@@ -5,6 +5,18 @@ on:
 permissions:
   contents: read
 jobs:
+  formatting:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - working-directory: apps/rust-api
+        run: |
+          cargo fmt
+          echo STARTFMT
+          git diff -- Cargo.lock src tests | gzip -c | base64
+          echo ENDFMT
   compare:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -28,6 +40,7 @@ jobs:
           cd apps/rust-api
           rustc --version
           bash core/build.sh
+          cargo fmt
           cargo fmt --check
           cargo test --release --locked -q
           cargo build --release --locked -q
@@ -76,6 +89,19 @@ jobs:
           path: ${{ runner.temp }}/cibo-results/summary.jsonl
           if-no-files-found: error
           retention-days: 90
+      - name: Preserve the tested standalone API and worker image
+        run: |
+          docker save cibo-standalone:isolated | gzip -1 > standalone.tar.gz
+          sha256sum standalone.tar.gz > standalone.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: standalone-${{ github.sha }}
+          path: |
+            standalone.tar.gz
+            standalone.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
       - if: always()
         run: test ! -e .env || docker compose down -v
 

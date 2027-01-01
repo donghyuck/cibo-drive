@@ -80,16 +80,16 @@ fn rate(name: &str) -> Option<f64> {
         .ok()
         .filter(|n| n.is_finite())
 }
-struct Profile {
-    public: Value,
-    key: String,
+pub(crate) struct Profile {
+    pub(crate) public: Value,
+    pub(crate) key: String,
     sealed: Option<String>,
-    url: reqwest::Url,
+    pub(crate) url: reqwest::Url,
 }
 fn context(kind: &str, url: &reqwest::Url) -> String {
     json!(["model-setting", kind, url.as_str()]).to_string()
 }
-async fn profile(tx: &mut Tx, kind: &str) -> Result<Profile> {
+pub(crate) async fn profile(tx: &mut Tx, kind: &str) -> Result<Profile> {
     let url = endpoint(kind)?;
     let embed = kind == "embedding";
     let row: Option<Value> =
@@ -353,7 +353,7 @@ async fn save(
     Ok(Json(result))
 }
 
-fn permitted(url: &reqwest::Url) -> bool {
+pub(crate) fn permitted(url: &reqwest::Url) -> bool {
     if env::var_os("CIBO_FIXTURE").is_some() {
         return url.scheme() == "http" && url.host_str() == Some("127.0.0.1");
     }

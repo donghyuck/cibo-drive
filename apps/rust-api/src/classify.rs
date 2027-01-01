@@ -1,4 +1,4 @@
-//! Bounded, local document classification. Never fetch remote metadata here.
+//! Bounded document classification. Remote inference requires explicit reprocessing.
 use super::*;
 use std::collections::{BTreeMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
@@ -131,7 +131,7 @@ fn derive(name: &str, samples: &[(i32, Value)], definitions: Vec<(String, Vec<St
 
 pub async fn next(app: &Server) -> Result<bool> {
     let mut tx = app.pool.begin().await?;
-    let job:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.artcl_idntfr,'name',a.artcl_nm,'rev',a.cn_ver_no,'segments',jsonb_array_length(t.src_sctn_list),'existing',CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN t.catalog_json END,'key',a.s3_objt_key,'storage',a.storage_id,'size',a.file_sz,'sha',a.file_sha256)
+    let job:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.artcl_idntfr,'requested',t.catalog_req_yn,'space',a.doc_space_idntfr,'manual',a.manual_doc_type,'name',a.artcl_nm,'rev',a.cn_ver_no,'segments',jsonb_array_length(t.src_sctn_list),'existing',CASE WHEN t.catalog_rev_no=a.cn_ver_no THEN t.catalog_json END,'key',a.s3_objt_key,'storage',a.storage_id,'size',a.file_sz,'sha',a.file_sha256)
         FROM doc_artcl_txt t JOIN doc_artcl a USING(artcl_idntfr)
         WHERE a.s3_objt_key IS NOT NULL AND a.del_grp_idntfr IS NULL AND t.prcs_stts_cd='ready'
         AND (t.catalog_req_yn OR (t.catalog_auto_yn AND t.catalog_rev_no IS NULL)) AND t.catalog_fail_rsn IS NULL
@@ -154,6 +154,7 @@ pub async fn next(app: &Server) -> Result<bool> {
         let defs=sqlx::query_as("SELECT doc_type_cd,clsfc_term_list FROM doc_type_def WHERE use_yn AND doc_type_cd<>'unclassified' ORDER BY doc_type_nm,doc_type_cd").fetch_all(&mut *tx).await?;
         let name = job["name"].as_str().unwrap_or("");
         let mut result = derive(name, &samples, defs);
+        topics::enrich(app,&mut tx,&job,&mut result).await?;
         for field in ["bibliography", "isbnParserVersion", "embeddedBibliography"] {
             if let Some(value) = job["existing"].get(field) {
                 result[field] = value.clone();

@@ -86,4 +86,18 @@ def test(seed,service,candidate,settings,db,docker,image):
     with candidate(ctx,settings) as rust:
         for (item,_),(_,data,_) in zip(items,values):rust.verify(item,data)
     print('STANDALONE MATCH secondary bucket, write hold, Rust worker, DOCX, HWPX, XLSX, PDF, restart',flush=True)
+    setup(ctx,'chapter',items[0][0]['id'])
+    with candidate(ctx,settings,worker=True):
+        for _ in range(70):
+            data=db('psql','-U','cibo','-d','cibo','-At','-v','ON_ERROR_STOP=1','-c',f"""SELECT catalog_json
+                FROM {schema}.doc_artcl_txt t JOIN {schema}.doc_artcl a USING(artcl_idntfr)
+                WHERE storage_id=91 AND manual_doc_type='book' AND catalog_rev_no=cn_ver_no""").strip()
+            if data:break
+            time.sleep(.5)
+        assert data,'missing automatic chapter catalog'
+        result=json.loads(data)
+        chapter,=result['chapterConcepts']
+        assert chapter['label']=='암흑 물질' and chapter['evidence'][0]['segment']==1
+        assert 'dark matter' in result['keywordAliases'] and '빅뱅' not in result['topics']
+    print('STANDALONE MATCH automatic chapter evidence, aliases and heading-only exclusion',flush=True)
     personal(seed,service)
