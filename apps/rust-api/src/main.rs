@@ -25,6 +25,7 @@ mod discovery;
 mod records;
 mod web;
 mod rag;
+mod labels;
 mod draft;
 mod files;
 mod login;

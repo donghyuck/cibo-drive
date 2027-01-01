@@ -44,9 +44,18 @@ def contract(port):
                         return json.loads(c.call('search/passages',args))
                     return c.rpc('tools/call',{'name':'search_passages','arguments':args})['structuredContent']
                 left,right=query(node),query(rust)
-                assert left['results'][0]['segment']==expected
+                assert left['results'] and left['results'][0]['segment']==expected,(left,right)
                 assert left==right,(left,right)
                 print('RAG MATCH',mode,expected,flush=True)
+        for name,field in [('get_label_context','question'),('search_label_evidence','teamQuestion')]:
+            def labeled(c):
+                out=c.rpc('tools/call',{'name':name,'arguments':{'label':'pilot',field:'April'}})['structuredContent']
+                out.pop('elapsedMs',None)
+                for source in out.get('sources',[]):source.pop('ms',None)
+                return out
+            left,right=labeled(node),labeled(rust)
+            assert left==right and 'The project ends in April.' in json.dumps(left),(left,right)
+            print('RAG MATCH',name,flush=True)
         rust.call('search/passages',{'question':'April'},401,Cookie='')
         rust.call('search/passages',{'question':'April'},403,**{'X-Cibo-Team':'999'})
 

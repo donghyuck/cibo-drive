@@ -9,10 +9,13 @@ await db.connect();
 try {
   const segments=['프로젝트 시작일은 1월 5일입니다.','The project ends in April.'].map((text,i)=>({text,unit:'line',start:i+1,end:i+1}));
   assert.equal((await db.query("UPDATE doc_artcl_txt SET prcs_stts_cd='ready',src_sctn_list=$1 WHERE artcl_idntfr=$2",[JSON.stringify(segments),file])).rowCount,1);
+  await db.query("WITH l AS (INSERT INTO drive_label(space_id,name,color,aliases) VALUES(1,'Atlas','blue',ARRAY['pilot']) RETURNING id) INSERT INTO team_item_label(item_id,label_id,space_id) SELECT $1,id,1 FROM l",[file]);
   if (process.argv[5]==='index'){
     const passages=segments.map((entry,segment)=>({...entry,segment,offset:0}));
-    await db.query("UPDATE doc_artcl_txt SET srch_sctn_list=$1,idx_stts_cd='ready',idx_mdl_nm='fixture@3' WHERE artcl_idntfr=$2",[JSON.stringify(passages),file]);
+    await db.query("UPDATE doc_artcl_txt SET srch_sctn_list=$1 WHERE artcl_idntfr=$2",[JSON.stringify(passages),file]);
+    // Changing passages invalidates the previous index via a BEFORE UPDATE trigger.
     await db.query("INSERT INTO doc_sctn_idx VALUES ($1,0,ARRAY[1,0,0]::real[]),($1,1,ARRAY[0,1,0]::real[])",[file]);
+    assert.equal((await db.query("UPDATE doc_artcl_txt SET idx_stts_cd='ready',idx_mdl_nm='fixture@3' WHERE artcl_idntfr=$1 RETURNING idx_stts_cd",[file])).rows[0].idx_stts_cd,'ready');
   }
   await db.query("INSERT INTO personal_mail_connection(account_id,provider,address,sealed_password,mcp_enabled,send_enabled) VALUES ($1,'naver','demo@example.invalid','fixture',true,true),($1,'bizbee','hidden@example.invalid','fixture',false,false)",[user]);
   await db.query("INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,root_id,root_name,reauth_required) VALUES (gen_random_uuid(),$1,'google','fixture','demo','자료',true),(gen_random_uuid(),$1,'onedrive','fixture',null,null,false)",[user]);

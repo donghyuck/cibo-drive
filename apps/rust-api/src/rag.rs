@@ -53,6 +53,9 @@ pub async fn web(State(app):State<App>,h:HeaderMap,Json(args):Json<Value>)->Resu
     Ok(Json(search(&app,&mut a,&args,false).await?))
 }
 pub async fn search(app:&Server,a:&mut Actor,args:&Value,ai:bool)->Result<Value>{
+    scoped(app,a,args,ai,None).await
+}
+pub async fn scoped(app:&Server,a:&mut Actor,args:&Value,ai:bool,label:Option<Uuid>)->Result<Value>{
     let bad=||Error(Code::BAD_REQUEST);
     let q=args["question"].as_str().ok_or_else(bad)?.trim();
     if q.is_empty()||q.encode_utf16().count()>2000{return Err(bad());}
@@ -73,7 +76,7 @@ pub async fn search(app:&Server,a:&mut Actor,args:&Value,ai:bool)->Result<Value>
     let mut rows:Vec<Value>=sqlx::query_scalar(concat!(include_str!("tree.sql"),include_str!("rag.sql")))
       .bind(a.space).bind(a.uid).bind(ai).bind("fixture@3").bind(file).bind(folder)
       .bind(args["keyword"].as_str()).bind(args["documentType"].as_str()).bind(args["officeFormat"].as_str())
-      .bind(&a.digest).bind(vector).bind(terms(q)).bind(unit).bind(start).bind(end).bind(limit)
+      .bind(&a.digest).bind(vector).bind(terms(q)).bind(unit).bind(start).bind(end).bind(limit).bind(label)
       .fetch_all(&mut *a.tx).await?;
     if rows.is_empty(){return Ok(json!({"results":[]}));}
     let mut index=HashMap::new();

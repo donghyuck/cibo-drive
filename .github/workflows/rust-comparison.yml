@@ -28,7 +28,8 @@ jobs:
           cargo fmt --check || cargo fmt
           cargo test --release --locked -q
           cargo build --release --locked -q
-      - name: Prepare the same local database, bucket and runtime image
+      - id: prepare
+        name: Prepare the same local database, bucket and runtime image
         run: |
           npm ci
           npm run build -w @cibo/api
@@ -39,6 +40,7 @@ jobs:
       - name: Compare indexed Korean and English evidence and citation URLs
         run: python3 scripts/load/rag.py
       - name: Verify interoperability and measure both services
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: python3 scripts/load/compare.py
       - name: Five minute mixed request soak
         run: python3 scripts/load/soak.py

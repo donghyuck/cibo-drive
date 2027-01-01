@@ -235,13 +235,20 @@ def contract(candidate):
                 print('WEB MISMATCH',path,str(ex)[:500],flush=True)
                 errors.append(path)
         file={'fileId':saved['id']}
-        for name,args in [('connection_status',{}),('list_mail_accounts',{}),('list_gitlab_projects',{}),
+        for name,args in [('get_label_context',{'label':'pilot'}),('get_label_context',{'label':'unknown'}),
+                          ('search_label_evidence',{'label':'unknown','teamQuestion':'April'}),
+                          ('search_label_evidence',{'label':'pilot','teamQuestion':'April'}),
+                          ('connection_status',{}),('list_mail_accounts',{}),('list_gitlab_projects',{}),
                           ('list_google_svn_bindings',{}),('list_file_versions',file),('get_workspace_permissions',{}),
                           ('get_workspace_permissions',{'itemId':saved['id']}),('get_file_metadata',file),('read_file_text',file),
                           ('read_file_text',{**file,'limit':1,'offset':1}),('list_document_types',{}),('list_folder',{'folderId':ctx['root'],'limit':1}),
                           ('list_folder',{}),('search_document_notes',{'query':'uniquenotefixture'})]:
             def invoke(client):
-                return client.rpc('tools/call',{'name':name,'arguments':args})['structuredContent']
+                out=client.rpc('tools/call',{'name':name,'arguments':args})['structuredContent']
+                if name=='search_label_evidence':
+                    out.pop('elapsedMs',None)
+                    for source in out.get('sources',[]):source.pop('ms',None)
+                return out
             try:
                 expected,actual=invoke(node),invoke(rust)
                 assert expected==actual,{k:(expected.get(k),actual.get(k)) for k in set(expected)|set(actual) if expected.get(k)!=actual.get(k)}
