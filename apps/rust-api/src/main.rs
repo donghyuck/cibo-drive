@@ -21,6 +21,7 @@ use tokio::{
 };
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
+mod accounts;
 mod ai;
 mod backup;
 mod books;
@@ -382,6 +383,7 @@ async fn main() {
                 post(oauth::token).layer(DefaultBodyLimit::max(8192)),
             )
             .merge(web::routes())
+            .merge(accounts::routes())
             .merge(catalog::routes())
             .merge(mybox::routes())
             .merge(entries::routes())

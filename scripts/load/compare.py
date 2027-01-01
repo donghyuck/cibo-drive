@@ -482,6 +482,29 @@ def contract(candidate):
         print(candidate,'CONTRACT passed: session, expiry, team, origin, MCP, bidirectional S3, search, conflicts, logout',flush=True)
 
 
+def account_contract():
+    ctx=seed()
+    with service('node',ctx) as (node,_,_),service('rust',ctx) as (rust,_,_):
+        admin=ctx['admin']
+        uid=ctx['actor']['id']
+        key='admin/accounts/'+uid
+        def account():
+            return next(r for r in json.loads(node.call('admin/accounts',Cookie=admin)) if r['id']==uid)
+        email=account()['email']
+        values=dict(status='active',role='editor',teamRole='editor',access=True,purge=True)
+        rust.call(key,values,403)
+        rust.call(key,dict(values,teamRole='viewer'),400,Cookie=admin)
+        rust.call(key,values,204,Cookie=admin)
+        assert account()['purge'] is True
+        rust.call('me/withdraw',dict(id=uid,action='withdraw',email='wrong@example.invalid'),409)
+        result=json.loads(rust.call('me/withdraw',dict(id=uid,action='withdraw',email=email)))
+        node.call('me',status=401)
+        assert account()['withdrawUntil']==result['until']
+        rust.call(key+'/delete',dict(id=uid,action='delete',email=email),Cookie=admin)
+        assert not any(r['id']==uid for r in json.loads(node.call('admin/accounts',Cookie=admin)))
+        print('ACCOUNT MATCH membership, invalid roles, withdrawal, session revocation and deletion',flush=True)
+
+
 def metric(group,file,key):
     return int(dict(line.split() for line in (group/file).read_text().splitlines())[key])
 
@@ -561,6 +584,7 @@ def run(kind,count,rounds,trial):
 if __name__=='__main__':
     if os.getenv('GITHUB_ACTIONS')!='true' or not RUST.exists():
         raise SystemExit('Requires an isolated GitHub Linux runner')
+    account_contract()
     for candidate in ('rust','hybrid'):
         contract(candidate)
     for kind in ('node','hybrid','rust'):
