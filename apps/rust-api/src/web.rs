@@ -16,7 +16,7 @@ pub fn routes() -> Router<App> {
         .route("/api/files/{id}/versions/restore", post(files::restore))
         .route("/api/files/{id}/text", get(read))
         .route("/api/document-types", get(types))
-        .route("/api/personal-mail", get(accounts))
+        .route("/api/personal-mail", get(accounts).post(mailbox::register))
         .route("/api/personal-drives", get(drives))
         .route("/api/personal-drives/auth-notices", get(notices))
         .route("/api/gitlab", get(git))

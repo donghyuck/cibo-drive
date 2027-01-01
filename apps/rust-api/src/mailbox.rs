@@ -1,5 +1,4 @@
-// Read-only IMAP subset for the isolated lab. The loopback test provider
-// pre-authenticates the synthetic mailbox. No password is read or sent.
+// Read-only IMAP. Live credentials are restricted to the provider TLS endpoints.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use tokio::{
@@ -42,7 +41,9 @@ struct Input {
     start: Option<usize>,
 }
 
-struct Imap(BufReader<TcpStream>);
+trait Stream:tokio::io::AsyncRead+tokio::io::AsyncWrite+Send+Unpin{}
+impl<T:tokio::io::AsyncRead+tokio::io::AsyncWrite+Send+Unpin> Stream for T{}
+struct Imap(BufReader<Box<dyn Stream>>);
 impl Imap {
     async fn line(&mut self) -> Result<String> {
         let mut line = String::new();
@@ -271,13 +272,7 @@ fn extract(
     Ok(None)
 }
 
-async fn perform(port: u16, q: &Input, op: &str) -> Result<Value> {
-    let mut imap = Imap(BufReader::new(
-        TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?,
-    ));
-    if !imap.line().await?.starts_with("* PREAUTH ") {
-        return Err(invalid());
-    }
+async fn perform(mut imap:Imap, q: &Input, op: &str) -> Result<Value> {
     if op == "list_mail_folders" {
         let (rows, _) = imap.command("LIST \"\" \"*\"", 0).await?;
         let folders: Vec<_> = rows
@@ -399,9 +394,10 @@ async fn perform(port: u16, q: &Input, op: &str) -> Result<Value> {
 
 async fn grant(a: &mut Actor, id: Uuid, ai: bool, attachment: bool) -> Result<String> {
     sqlx::query_scalar("SELECT p.xmin::text FROM personal_mail_connection p JOIN user_acnt u ON u.acnt_idntfr=p.account_id
-      WHERE p.id=$1 AND p.account_id=$2 AND p.address='reader@example.invalid' AND u.acnt_stts_cd='active'
+      WHERE p.id=$1 AND p.account_id=$2 AND u.acnt_stts_cd='active'
       AND (NOT $3 OR p.attachment_enabled) AND (NOT $4 OR (p.mcp_enabled AND EXISTS (
        SELECT FROM mcp_acs_tkn t JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr) WHERE t.acnt_idntfr=$2
+       AND (t.service_scopes IS NULL OR 'mail:read'=ANY(t.service_scopes))
        AND t.tkn_sha256=$5 AND t.doc_space_idntfr=$6 AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))")
         .bind(id).bind(a.uid).bind(attachment).bind(ai).bind(&a.digest).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::NOT_FOUND))
 }
@@ -409,14 +405,19 @@ pub async fn call(a: &mut Actor, args: &Value, op: &str, ai: bool) -> Result<Val
     let q: Input = serde_json::from_value(args.clone()).map_err(|_| bad())?;
     let attachment = op == "read_mail_attachment";
     let marker = grant(a, q.connection_id, ai, attachment).await?;
-    let port = env::var("CIBO_IMAP_PORT")
-        .ok()
-        .and_then(|s| s.parse::<u16>().ok())
-        .filter(|v| *v > 0)
-        .ok_or(Error(Code::SERVICE_UNAVAILABLE))?;
-    let data = timeout(Duration::from_secs(20), perform(port, &q, op))
-        .await
-        .map_err(|_| Error(Code::GATEWAY_TIMEOUT))??;
+    let (provider,address,sealed):(String,String,String)=sqlx::query_as("SELECT provider,address,sealed_password FROM personal_mail_connection WHERE id=$1 AND account_id=$2").bind(q.connection_id).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let data=timeout(Duration::from_secs(20),async{
+        let imap=if address=="reader@example.invalid"&&isolated(){
+            let port=fixture_port("CIBO_IMAP_PORT")?;
+            let mut imap=Imap(BufReader::new(Box::new(TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,port)).await?)));
+            if !imap.line().await?.starts_with("* PREAUTH "){return Err(invalid())}
+            imap
+        }else{
+            let password=cloud_auth::open(&context(a.uid,q.connection_id,&provider,&address),&sealed)?;
+            connect(&provider,&address,&password).await?
+        };
+        perform(imap,&q,op).await
+    }).await.map_err(|_|Error(Code::GATEWAY_TIMEOUT))??;
     if grant(a, q.connection_id, ai, attachment).await? != marker {
         return Err(Error(Code::NOT_FOUND));
     }
@@ -440,4 +441,54 @@ pub fn routes() -> Router<App> {
         );
     }
     router
+}
+
+fn context(uid:Uuid,id:Uuid,provider:&str,address:&str)->String{
+    json!(["personal-mail",uid,id,provider,address]).to_string()
+}
+fn isolated()->bool{
+    env::var("CIBO_FIXTURE").as_deref()==Ok("isolated")&&env::var("CIBO_STORAGE_MASTER_KEY").ok()==Some("63".repeat(32))
+}
+fn fixture_port(key:&str)->Result<u16>{
+    env::var(key).ok().and_then(|p|p.parse::<u16>().ok()).filter(|v|*v>0).ok_or(Error(Code::SERVICE_UNAVAILABLE))
+}
+async fn connect(provider:&str,address:&str,password:&str)->Result<Imap>{
+    use tokio_rustls::{TlsConnector,rustls::{ClientConfig,RootCertStore,pki_types::{ServerName,CertificateDer}}};
+    let host=match provider{"naver"=>"imap.naver.com","bizbee"=>"api.mail.bizbee.co.kr",_=>return Err(bad())};
+    let mut roots=RootCertStore::empty();
+    let tcp=if address=="tls@example.invalid"&&isolated(){
+        let der=STANDARD.decode(env::var("CIBO_IMAP_TEST_CERT").map_err(|_|invalid())?).map_err(|_|invalid())?;
+        roots.add(CertificateDer::from(der)).map_err(|_|invalid())?;
+        TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,fixture_port("CIBO_IMAP_TLS_PORT")?)).await
+    }else{
+        if address.ends_with(".invalid")||env::var_os("CIBO_FIXTURE").is_some(){return Err(Error(Code::SERVICE_UNAVAILABLE))}
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        TcpStream::connect((host,993)).await
+    }.map_err(|_|invalid())?;
+    let config=ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
+    let tls=TlsConnector::from(Arc::new(config)).connect(ServerName::try_from(host).map_err(|_|invalid())?,tcp).await.map_err(|_|invalid())?;
+    let mut client=Imap(BufReader::new(Box::new(tls)));
+    let greeting=client.line().await?;
+    if !greeting.starts_with("* OK ")||greeting.to_ascii_uppercase().contains("LOGINDISABLED"){return Err(invalid())}
+    client.command(&format!("LOGIN {} {}",quote(address)?,quote(password)?),0).await?;
+    Ok(client)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Registration{provider:String,address:String,password:String}
+pub(super) async fn register(State(app):State<App>,h:HeaderMap,Json(raw):Json<Value>)->Result<Response>{
+    let mut a=management::member(&app,&h,false).await?;
+    if !web::configured(){return Err(Error(Code::SERVICE_UNAVAILABLE))}
+    let Registration{provider,address,password}=serde_json::from_value(raw).map_err(|_|bad())?;
+    let address=address.to_ascii_lowercase();
+    if !draft::valid_address(&address)||provider=="naver"&&!address.ends_with("@naver.com")||password.is_empty()||password.chars().any(char::is_control)||password.encode_utf16().count()>256{return Err(bad())}
+    let id=Uuid::new_v4();
+    let sealed=cloud_auth::seal(&context(a.uid,id,&provider,&address),&password)?;
+    drop(timeout(Duration::from_secs(20),connect(&provider,&address,&password)).await.map_err(|_|Error(Code::GATEWAY_TIMEOUT))??);
+    let row:Value=sqlx::query_scalar("INSERT INTO personal_mail_connection(id,account_id,provider,address,sealed_password) VALUES($1,$2,$3,$4,$5)
+        RETURNING jsonb_build_object('id',id,'provider',provider,'address',address,'mcpEnabled',mcp_enabled,'attachmentEnabled',attachment_enabled,
+        'sendEnabled',send_enabled,'chatSendEnabled',chat_send_token_id IS NOT NULL,'chatSendTokenId',chat_send_token_id,'driveAttachmentEnabled',drive_attachment_enabled)")
+        .bind(id).bind(a.uid).bind(provider).bind(address).bind(sealed).fetch_one(&mut *a.tx).await?;
+    a.tx.commit().await?;
+    Ok((Code::CREATED,Json(row)).into_response())
 }

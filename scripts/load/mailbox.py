@@ -4,6 +4,9 @@ import http.server
 import json
 import os
 import socketserver
+import ssl
+import tempfile
+from pathlib import Path
 import subprocess
 import threading
 from compare import seed,service,RUST
@@ -46,6 +49,46 @@ class Imap(socketserver.StreamRequestHandler):
             self.wfile.write(result+tag.encode()+b' OK done\r\n')
 
 
+class Login(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.wfile.write(b'* OK test IMAP server\r\n')
+        if self.rfile.readline()!=b'C1 LOGIN "tls@example.invalid" "synthetic"\r\n':
+            self.wfile.write(b'C1 NO invalid login\r\n')
+            return
+        self.wfile.write(b'C1 OK authenticated\r\n')
+        if self.rfile.readline()==b'C1 LIST "" "*"\r\n':
+            self.wfile.write(b'* LIST () "/" "INBOX"\r\nC1 OK listed\r\n')
+
+
+def registration():
+    with tempfile.TemporaryDirectory() as temp:
+        def openssl(*args):
+            return subprocess.check_output(['openssl',*args],cwd=temp,stderr=subprocess.DEVNULL)
+        openssl("req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=local-imap-test-ca",
+                "-addext","basicConstraints=critical,CA:TRUE","-keyout","ca.key","-out","ca.pem")
+        openssl("req","-new","-newkey","rsa:2048","-nodes","-subj","/CN=api.mail.bizbee.co.kr","-out","test.csr","-keyout","server.key")
+        Path(temp,"extensions").write_text("subjectAltName=DNS:api.mail.bizbee.co.kr\nbasicConstraints=CA:FALSE\n")
+        openssl("x509","-req","-in","test.csr","-CA","ca.pem","-CAkey","ca.key","-CAcreateserial","-days","1","-extfile","extensions","-out","server.pem")
+        cert=base64.b64encode(openssl("x509","-in","ca.pem","-outform","der")).decode()
+        config=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        config.load_cert_chain(Path(temp,"server.pem"),Path(temp,"server.key"))
+        with socketserver.ThreadingTCPServer(("127.0.0.1",0),Login) as server:
+            server.socket=config.wrap_socket(server.socket,server_side=True)
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            try:
+                ctx=dict(seed(),imap_cert=cert,imap_tls=server.server_address[1])
+                with service("rust",ctx) as (client,_,_):
+                    login=dict(provider="bizbee",address="tls@example.invalid",password="synthetic")
+                    client.call("personal-mail",dict(login,provider="naver"),400)
+                    client.call("personal-mail",dict(login,password="wrong"),502)
+                    account=json.loads(client.call("personal-mail",login,201))
+                    assert not account["sendEnabled"] and not account["mcpEnabled"] and "password" not in account
+                    assert json.loads(client.call("personal-mail/folders",dict(connectionId=account["id"])))["folders"]==["INBOX"]
+                    print("IMAP TLS MATCH registration, provider check, login error, sealed credentials and folder read",flush=True)
+            finally:
+                server.shutdown()
+
+
 def test(imap,source):
     ctx=dict(seed(),imap=imap,source=source)
     def setup(action):
@@ -77,6 +120,7 @@ def test(imap,source):
 
 if __name__=='__main__':
     assert os.environ.get('GITHUB_ACTIONS')=='true' and RUST.exists()
+    registration()
     with socketserver.ThreadingTCPServer(('127.0.0.1',0),Imap) as imap, http.server.ThreadingHTTPServer(('127.0.0.1',0),Source) as src:
         for s in (imap,src):
             threading.Thread(target=s.serve_forever,daemon=True).start()

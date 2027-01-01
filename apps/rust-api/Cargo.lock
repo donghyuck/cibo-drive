@@ -222,10 +222,12 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "unicode-normalization",
  "url",
  "uuid",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

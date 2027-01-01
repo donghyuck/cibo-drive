@@ -15,7 +15,7 @@ pub struct Draft {
     version: Uuid,
     expires: Instant,
     nonce: Uuid,
-    edited:bool,
+    edited: bool,
     preview: Value,
     state: &'static str,
 }
@@ -36,7 +36,7 @@ struct New {
     from_address: Option<String>,
     from_provider: Option<String>,
 }
-fn valid_address(s: &str) -> bool {
+pub(super) fn valid_address(s: &str) -> bool {
     let Some((name, domain)) = s.split_once('@') else {
         return false;
     };
@@ -67,9 +67,9 @@ async fn account(a: &mut Actor, id: Uuid) -> Result<(String, String, Uuid, bool)
 }
 pub async fn prepare(app: &Server, a: &mut Actor, args: &Value, ai: bool) -> Result<Value> {
     let input: New = serde_json::from_value(args.clone()).map_err(|_| Error(Code::BAD_REQUEST))?;
-    validate(&input,8000)?;
-    let subject=input.subject.trim();
-    let body=input.body.trim();
+    validate(&input, 8000)?;
+    let subject = input.subject.trim();
+    let body = input.body.trim();
     let connection = input.connection_id;
     let (provider, from, version, multiple) = account(a, connection).await?;
     if (multiple && input.from_address.is_none())
@@ -114,7 +114,7 @@ pub async fn prepare(app: &Server, a: &mut Actor, args: &Value, ai: bool) -> Res
             version,
             expires: now + Duration::from_secs(1800),
             nonce,
-            edited:false,
+            edited: false,
             preview: preview.clone(),
             state: "pending",
         },
@@ -160,9 +160,9 @@ async fn create(
 async fn review(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
     let d = find(&app, &mut a, id, false).await?;
-    Ok(details(id,d))
+    Ok(details(id, d))
 }
-fn details(id:Uuid,d:Draft)->Json<Value>{
+fn details(id: Uuid, d: Draft) -> Json<Value> {
     if d.state != "pending" {
         return Json(json!({"id":id,"state":d.state}));
     }
@@ -188,16 +188,17 @@ async fn reject(
     if current.expires <= Instant::now() {
         return Err(Error(Code::NOT_FOUND));
     }
-    if current.state != "pending" || current.nonce!=draft.nonce {
+    if current.state != "pending" || current.nonce != draft.nonce {
         return Err(Error(Code::CONFLICT));
     }
     current.state = "rejected";
     Ok(Json(json!({"id":id,"state":"rejected"})))
 }
 pub fn routes() -> Router<App> {
-    Router::new()
-        .route("/api/mail-drafts", post(create))
-        .route("/api/mail-drafts/{id}", get(review).post(reject).patch(edit))
+    Router::new().route("/api/mail-drafts", post(create)).route(
+        "/api/mail-drafts/{id}",
+        get(review).post(reject).patch(edit),
+    )
 }
 
 async fn chat_enabled(a: &mut Actor, connection: Uuid) -> Result<bool> {
@@ -242,7 +243,9 @@ pub async fn send(app: &Server, a: &mut Actor, args: &Value) -> Result<Value> {
         if entry.expires <= Instant::now() {
             return Err(Error(Code::NOT_FOUND));
         }
-        if entry.nonce!=d.nonce||entry.edited{return Err(Error(Code::CONFLICT))}
+        if entry.nonce != d.nonce || entry.edited {
+            return Err(Error(Code::CONFLICT));
+        }
         if entry.state != "pending" {
             return Ok(receipt(entry.state));
         }
@@ -267,7 +270,7 @@ pub async fn send(app: &Server, a: &mut Actor, args: &Value) -> Result<Value> {
     Ok(receipt(state))
 }
 
-fn validate(input:&New,limit:usize)->Result<()>{
+fn validate(input: &New, limit: usize) -> Result<()> {
     let subject = input.subject.trim();
     let body = input.body.trim();
     let mut seen = HashSet::new();
@@ -292,28 +295,42 @@ fn validate(input:&New,limit:usize)->Result<()>{
     }
     Ok(())
 }
-async fn edit(State(app):State<App>,h:HeaderMap,Path(id):Path<Uuid>,Json(mut v):Json<Value>)->Result<Json<Value>>{
-    let mut a=actor(&app,&h,false).await?;
-    let d=find(&app,&mut a,id,false).await?;
-    if v.as_object().is_none_or(|obj|obj.len()!=7||!["nonce","to","cc","bcc","subject","body","fileIds"].iter().all(|k|obj.contains_key(*k))){return Err(Error(Code::BAD_REQUEST))}
-    let nonce=records::id(&v["nonce"])?;
+async fn edit(
+    State(app): State<App>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(mut v): Json<Value>,
+) -> Result<Json<Value>> {
+    let mut a = actor(&app, &h, false).await?;
+    let d = find(&app, &mut a, id, false).await?;
+    if v.as_object().is_none_or(|obj| {
+        obj.len() != 7
+            || !["nonce", "to", "cc", "bcc", "subject", "body", "fileIds"]
+                .iter()
+                .all(|k| obj.contains_key(*k))
+    }) {
+        return Err(Error(Code::BAD_REQUEST));
+    }
+    let nonce = records::id(&v["nonce"])?;
     v.as_object_mut().unwrap().remove("nonce");
-    v["connectionId"]=json!(d.connection);
-    v["mode"]=json!("new");
-    let input:New=serde_json::from_value(v).map_err(|_|Error(Code::BAD_REQUEST))?;
-    validate(&input,48000)?;
-    let mut drafts=app.drafts.lock().await;
-    let current=drafts.get_mut(&id).ok_or(Error(Code::NOT_FOUND))?;
-    if current.nonce!=nonce||current.state!="pending"||current.expires<=Instant::now(){return Err(Error(Code::CONFLICT))}
-    current.nonce=Uuid::new_v4();
-    current.edited=true;
-    let p=&mut current.preview;
+    v["connectionId"] = json!(d.connection);
+    v["mode"] = json!("new");
+    let input: New = serde_json::from_value(v).map_err(|_| Error(Code::BAD_REQUEST))?;
+    validate(&input, 48000)?;
+    let mut drafts = app.drafts.lock().await;
+    let current = drafts.get_mut(&id).ok_or(Error(Code::NOT_FOUND))?;
+    if current.nonce != nonce || current.state != "pending" || current.expires <= Instant::now() {
+        return Err(Error(Code::CONFLICT));
+    }
+    current.nonce = Uuid::new_v4();
+    current.edited = true;
+    let p = &mut current.preview;
     p.as_object_mut().unwrap().remove("chatApprovalId");
-    p["subject"]=json!(input.subject.trim());
-    p["body"]=json!(input.body.trim());
-    p["to"]=json!(input.to);
-    p["cc"]=json!(input.cc);
-    p["bcc"]=json!(input.bcc);
-    let updated=current.clone();
-    Ok(details(id,updated))
+    p["subject"] = json!(input.subject.trim());
+    p["body"] = json!(input.body.trim());
+    p["to"] = json!(input.to);
+    p["cc"] = json!(input.cc);
+    p["bcc"] = json!(input.bcc);
+    let updated = current.clone();
+    Ok(details(id, updated))
 }
