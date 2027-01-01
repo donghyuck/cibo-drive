@@ -6,17 +6,17 @@ use cloud_auth::{bad, denied};
 // This context must never be used to authorize team file access.
 pub(super) struct Account {
     pub(super) uid: Uuid,
-    space: Option<i32>,
+    pub(super) space: Option<i32>,
     pub(super) tx: Tx,
 }
-async fn member(app: &Server, h: &HeaderMap, admin: bool) -> Result<Account> {
+pub(super) async fn member(app: &Server, h: &HeaderMap, admin: bool) -> Result<Account> {
     let mut tx = app.pool.begin().await?;
     let (uid, space, active, is_admin): (Uuid, Option<i32>, bool, bool) = sqlx::query_as(
         "SELECT a.acnt_idntfr,m.doc_space_idntfr,a.acnt_stts_cd='active',a.role_cd='admin'
  FROM lgn_ssn s JOIN user_acnt a USING(acnt_idntfr)
  LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=a.acnt_idntfr AND
  (m.doc_space_idntfr=s.active_space_idntfr OR (s.active_space_idntfr IS NULL AND m.default_yn))
- WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() FOR NO KEY UPDATE OF a FOR SHARE OF s",
+ WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() FOR SHARE OF a,s",
     )
     .bind(cookie(h)?)
     .fetch_optional(&mut *tx)
@@ -198,6 +198,7 @@ async fn tokens(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>
 }
 async fn issue(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Result<Response> {
     let mut a = member(&app, &h, false).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,93471))").bind(a.uid.to_string()).execute(&mut *a.tx).await?;
     if v.get("spaceId").is_some_and(|s| s != &json!(a.space)) {
         return Err(denied());
     }

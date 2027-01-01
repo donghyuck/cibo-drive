@@ -200,6 +200,7 @@ def contract(candidate):
             assert reference[key]==observed[key],key
         assert reference==observed
         oauth_contract(node,rust)
+        assert json.loads(node.call('me',Cookie=ctx['admin']))==json.loads(rust.call('me',Cookie=ctx['admin']))
         for path in ['admin/accounts','admin/accounts/pending-count','admin/team-invites']:
             rust.call(path,status=403)
             assert json.loads(node.call(path,Cookie=ctx['admin']))==json.loads(rust.call(path,Cookie=ctx['admin'])),path
@@ -354,6 +355,19 @@ def contract(candidate):
             rust.call(path,status=204,method='DELETE')
             node.call(path,status=404,method='DELETE')
         assert not json.loads(node.call('personal-drives'))['connections']
+        subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],saved['id'],ctx['actor']['id'],'membership'],check=True)
+        admin=ctx['admin']
+        for path in ['admin/indexing','team/indexing','admin/indexing/usage','admin/catalog/bibliography-candidates?format=pdf','admin/catalog/reprocess?ids='+saved['id']]:
+            rust.call(path,status=403)
+            assert json.loads(node.call(path,Cookie=admin))==json.loads(rust.call(path,Cookie=admin)),path
+        result=json.loads(rust.call('admin/indexing/reprocess',dict(items=[dict(id=saved['id'],revision=999,status='failed')]),Cookie=admin))
+        assert result==dict(queued=0,skipped=1)
+        rust.call('admin/indexing/'+saved['id']+'/retry',dict(stage='extraction'),409,Cookie=admin)
+        assert json.loads(rust.call('admin/indexing/isbn-enrichment',dict(enabled=False),Cookie=admin))==dict(enabled=False)
+        assert not json.loads(node.call('admin/indexing',Cookie=admin))['isbnEnrichment']
+        assert json.loads(rust.call('admin/catalog/reprocess',dict(fileIds=[saved['id']]),202,Cookie=admin))['queued']==[saved['id']]
+        assert json.loads(node.call('admin/catalog/reprocess?ids='+saved['id'],Cookie=admin))['pending']==1
+        print("INDEX ADMIN MATCH",candidate,"scoped lists, usage, stale revisions, ISBN setting and catalog queue",flush=True)
         rust.call('logout',{},204)
         node.call('me',status=401)
         rust.call('me',status=401)

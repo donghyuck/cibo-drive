@@ -7,7 +7,11 @@ assert.match(schema,/^bench_[0-9a-f]{32}$/);
 const db=new pg.Client({connectionString:process.env.DATABASE_URL,options:'-c search_path='+schema});
 await db.connect();
 try {
-  if(process.argv[5]==='catalog'){
+  if(process.argv[5]==='membership'){
+    const result=await db.query("INSERT INTO doc_space_acs_authrt(acnt_idntfr,doc_space_idntfr,team_role_cd,trash_purge_yn,root_acl_enabled,default_yn) SELECT acnt_idntfr,1,'admin',true,false,true FROM user_acnt WHERE oidc_subject='admin' AND role_cd='admin' RETURNING acnt_idntfr");
+    assert.equal(result.rowCount,1);
+    await db.query("UPDATE lgn_ssn SET active_space_idntfr=1 WHERE acnt_idntfr=$1",[result.rows[0].acnt_idntfr]);
+  }else if(process.argv[5]==='catalog'){
     const catalog={keywords:['Pilot'],keywordKeys:['pilot'],keywordAliases:['alias']};
     await db.query('UPDATE doc_artcl_txt t SET catalog_rev_no=f.cn_ver_no,catalog_json=$1 FROM doc_artcl f WHERE t.artcl_idntfr=f.artcl_idntfr AND f.artcl_idntfr=$2',[JSON.stringify(catalog),file]);
   }else{

@@ -32,6 +32,7 @@ mod files;
 mod gitlab;
 mod grants;
 mod indexer;
+mod operations;
 mod labels;
 mod library;
 mod login;
@@ -173,7 +174,7 @@ async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
     })
 }
 async fn me(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
-    let mut a = actor(&app, &h, false).await?;
+    let mut a = management::member(&app, &h, false).await?;
     let info: Value = sqlx::query_scalar(include_str!("me.sql"))
         .bind(a.uid)
         .bind(a.space)
@@ -287,6 +288,7 @@ async fn main() {
         .merge(cloud::routes())
         .merge(grants::routes())
         .merge(management::routes())
+        .merge(operations::routes())
         .merge(team_labels::routes())
         .merge(dav::routes())
         .merge(repositories::routes())
