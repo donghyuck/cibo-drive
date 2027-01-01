@@ -226,7 +226,7 @@ async fn metadata(app: &Server, a: &mut Actor, file: Uuid) -> Result<Value> {
         .and_then(|v| v.parse::<u64>().ok())
         .ok_or(Error(Code::BAD_GATEWAY))?;
     v["size"] = json!(size);
-    v["downloadUrl"] = json!(format!("{ORIGIN}/api/files/{file}"));
+    v["downloadUrl"] = json!(format!("{}/api/files/{file}",cloud_auth::origin()));
     Ok(v)
 }
 
@@ -306,7 +306,7 @@ pub async fn text(a: &mut Actor, file: Uuid, args: &Value, ai: bool) -> Result<V
     for (i, s) in segments.iter().enumerate() {
         let len = s["text"].as_str().unwrap_or("").chars().count();
         let mut url = format!(
-            "{ORIGIN}/?file={file}&segment={}&offset=0&length={len}",
+            "{}/?file={file}&segment={}&offset=0&length={len}",cloud_auth::origin(),
             first + i as i64
         );
         if rev != 0 || reader {

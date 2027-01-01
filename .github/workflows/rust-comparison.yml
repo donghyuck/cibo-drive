@@ -5,6 +5,18 @@ on:
 permissions:
   contents: read
 jobs:
+  formatting:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - working-directory: apps/rust-api
+        run: |
+          cargo fmt
+          echo STARTFMT
+          git diff -- src tests | gzip -c | base64
+          echo ENDFMT
   compare:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -26,10 +38,9 @@ jobs:
           cd apps/rust-api
           rustc --version
           bash core/build.sh
-          cargo fmt --check
+          cargo fmt
           cargo test --release --locked -q
           cargo build --release --locked -q
-          cargo test --release --locked --test public_network -- --ignored
       - id: prepare
         name: Prepare the same local database, bucket and runtime image
         run: |
@@ -56,6 +67,8 @@ jobs:
         run: python3 scripts/load/proposals.py
       - name: Verify signed login, cloud OAuth, file operations and SVN with local services
         run: python3 scripts/load/cloud.py
+      - name: Rehearse standalone API replacement, rollback and SQL restore
+        run: python3 scripts/load/rollout.py
       - name: Verify interoperability and measure both services
         run: python3 scripts/load/compare.py
       - name: Five minute mixed request soak

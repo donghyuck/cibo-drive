@@ -83,7 +83,7 @@ pub async fn prepare(app: &Server, a: &mut Actor, args: &Value, ai: bool) -> Res
     let owner_grant = if ai { Some(grant(a).await?) } else { None };
     let (utc,kst):(String,String)=sqlx::query_as("SELECT to_char(t AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),to_char(t AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD HH24:MI:SS')||' KST' FROM (SELECT clock_timestamp()+interval '30 min' t) d").fetch_one(&mut *a.tx).await?;
     let id = Uuid::new_v4();
-    let mut preview = json!({"id":id,"state":"pending","approvalUrl":format!("{ORIGIN}/?mailReview={id}"),
+    let mut preview = json!({"id":id,"state":"pending","approvalUrl":format!("{}/?mailReview={id}",cloud_auth::origin()),
         "expiresAt":utc,"expiresAtKst":kst,"validMinutes":30,"to":input.to,"cc":input.cc,"bcc":input.bcc,
         "subject":subject,"provider":provider,"from":from,"mode":"new","body":body,"files":[]});
     let nonce = Uuid::new_v4();
@@ -206,7 +206,7 @@ async fn chat_enabled(a: &mut Actor, connection: Uuid) -> Result<bool> {
        WHERE p.id=$1 AND p.account_id=$2 AND p.send_enabled AND p.mcp_enabled AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$3
        AND t.tkn_sha256=$4 AND t.oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND t.oauth_rsrc_url=$5
        AND (t.service_scopes IS NULL OR 'mail:send'=ANY(t.service_scopes)) AND t.expry_dt>now() AND t.pkce_challenge IS NULL)")
-      .bind(connection).bind(a.uid).bind(a.space).bind(&a.digest).bind(format!("{ORIGIN}/api/mcp")).fetch_one(&mut *a.tx).await?)
+      .bind(connection).bind(a.uid).bind(a.space).bind(&a.digest).bind(format!("{}/api/mcp",cloud_auth::origin())).fetch_one(&mut *a.tx).await?)
 }
 // The only transport in this build is the disposable capture sink. Never
 // retry uncertain delivery, including disconnects after the sink accepted it.

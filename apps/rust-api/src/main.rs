@@ -1,4 +1,4 @@
-//! Loopback only. The full server requires a disposable fixture schema.
+//! Independent HTTP API, isolated comparison server and authenticated read worker.
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Path, Query, State},
@@ -54,6 +54,7 @@ mod records;
 mod repositories;
 mod shares;
 mod storage;
+mod runtime;
 mod svn;
 mod team_labels;
 mod web;
@@ -132,6 +133,7 @@ async fn actor(app: &Server, h: &HeaderMap, mcp: bool) -> Result<Actor> {
 }
 async fn resource_actor(app: &Server, h: &HeaderMap, mcp: bool, knowledge: bool) -> Result<Actor> {
     let mut tx = app.pool.begin().await?;
+    let mut resource = None;
     let (sql, key) = if mcp {
         let token = header(h, "authorization")
             .and_then(|s| s.strip_prefix("Bearer "))
@@ -144,17 +146,20 @@ async fn resource_actor(app: &Server, h: &HeaderMap, mcp: bool, knowledge: bool)
             if !token.starts_with("cibo_oauth_") {
                 return Err(Error(Code::UNAUTHORIZED));
             }
-            ("SELECT acnt_idntfr,doc_space_idntfr FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND expry_dt>now() AND pkce_challenge IS NULL AND oauth_clnt_id='cibo-knowledge' AND oauth_rsrc_url='http://127.0.0.1:3000/api/knowledge-mcp' AND NOT original_read_yn AND NOT wrt_aprv_yn AND NOT edit_aprv_yn AND NOT trash_aprv_yn",hash(&format!("{ORIGIN}/api/knowledge-mcp\n{token}")))
+            resource = Some(format!("{}/api/knowledge-mcp", cloud_auth::origin()));
+            ("SELECT acnt_idntfr,doc_space_idntfr FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND expry_dt>now() AND pkce_challenge IS NULL AND oauth_clnt_id='cibo-knowledge' AND oauth_rsrc_url=$2 AND NOT original_read_yn AND NOT wrt_aprv_yn AND NOT edit_aprv_yn AND NOT trash_aprv_yn",hash(&format!("{}/api/knowledge-mcp\n{token}",cloud_auth::origin())))
         } else if token.starts_with("cibo_oauth_") {
-            ("SELECT t.acnt_idntfr,t.doc_space_idntfr FROM mcp_acs_tkn t WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND t.oauth_clnt_id IS NOT NULL AND t.oauth_clnt_id<>'cibo-knowledge' AND t.oauth_rsrc_url='http://127.0.0.1:3000/api/mcp'",hash(&format!("{ORIGIN}/api/mcp\n{token}")))
+            resource = Some(format!("{}/api/mcp", cloud_auth::origin()));
+            ("SELECT t.acnt_idntfr,t.doc_space_idntfr FROM mcp_acs_tkn t WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND t.oauth_clnt_id IS NOT NULL AND t.oauth_clnt_id<>'cibo-knowledge' AND t.oauth_rsrc_url=$2",hash(&format!("{}/api/mcp\n{token}",cloud_auth::origin())))
         } else {
             ("SELECT t.acnt_idntfr,t.doc_space_idntfr FROM mcp_acs_tkn t WHERE t.tkn_sha256=$1 AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND t.oauth_clnt_id IS NULL",hash(token))
         }
     } else {
         ("SELECT s.acnt_idntfr,coalesce(s.active_space_idntfr,(SELECT doc_space_idntfr FROM doc_space_acs_authrt m WHERE m.acnt_idntfr=s.acnt_idntfr AND m.default_yn)) FROM lgn_ssn s WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now()",cookie(h)?)
     };
-    let (uid, space): (Uuid, Option<i32>) = sqlx::query_as(sql)
-        .bind(&key)
+    let mut lookup=sqlx::query_as(sql).bind(&key);
+    if let Some(url)=resource{lookup=lookup.bind(url)}
+    let (uid, space): (Uuid, Option<i32>) = lookup
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(Error(Code::UNAUTHORIZED))?;
@@ -266,14 +271,20 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
 }
 #[tokio::main(worker_threads = 1)]
 async fn main() {
-    let probe = env::args().nth(1).as_deref() == Some("--check-google");
+    let mode=env::args().nth(1);
+    if mode.as_deref()==Some("--healthcheck"){runtime::check().await;return}
+    let standalone=mode.as_deref()==Some("--serve");
+    let probe=mode.as_deref()==Some("--check-google");
+    assert!(matches!(mode.as_deref(),None|Some("--serve"|"--check-google"|"--serve-reads"|"--rehearse")));
+    if standalone{runtime::validate();}
+    if mode.as_deref()==Some("--rehearse"){assert_eq!(var("CIBO_FIXTURE"),"isolated");}
     if probe {
         assert!(env::var_os("CIBO_FIXTURE").is_none());
     }
     let reads = probe || env::args().nth(1).as_deref() == Some("--serve-reads");
     let url = var("DATABASE_URL");
     let endpoint = reqwest::Url::parse(&var("S3_ENDPOINT")).unwrap();
-    let pool = if reads && env::var_os("CIBO_FIXTURE").is_none() {
+    let pool = if (reads || standalone) && env::var_os("CIBO_FIXTURE").is_none() {
         use sqlx::postgres::{PgConnectOptions, PgSslMode};
         assert!(cloud_auth::origin().starts_with("https://") && !login::client_id().is_empty());
         assert!(env::var_os("CIBO_SCHEMA").is_none());
@@ -285,9 +296,9 @@ async fn main() {
             .parse::<PgConnectOptions>()
             .expect("invalid database options")
             .ssl_mode(PgSslMode::VerifyFull)
-            .application_name("cibo-rust-reads");
+            .application_name(if standalone{"cibo-rust-api"}else{"cibo-rust-reads"});
         let pool = PgPoolOptions::new()
-            .max_connections(2)
+            .max_connections(if standalone{8}else{2})
             .acquire_timeout(Duration::from_secs(6))
             .connect_with(options)
             .await
@@ -324,6 +335,14 @@ async fn main() {
             .await
             .unwrap()
     };
+    let (bucket,credentials)=if standalone {
+        let selected=storage::primary(&pool).await.unwrap_or_else(|_|panic!("invalid primary storage binding"));
+        (selected.bucket,selected.credentials)
+    }else{
+        let bucket=Bucket::new(endpoint,UrlStyle::Path,var("S3_BUCKET"),env::var("S3_REGION").unwrap_or_else(|_|"us-east-1".into())).unwrap();
+        let credentials=if reads { Credentials::new("disabled","disabled") }else{Credentials::new(var("S3_ACCESS_KEY_ID"),var("S3_SECRET_ACCESS_KEY"))};
+        (bucket,credentials)
+    };
     let app = Arc::new(Server {
         drafts: Default::default(),
         proposals: Default::default(),
@@ -334,12 +353,8 @@ async fn main() {
             .timeout(Duration::from_secs(60))
             .build()
             .unwrap(),
-        bucket: Bucket::new(endpoint, UrlStyle::Path, var("S3_BUCKET"), "us-east-1").unwrap(),
-        credentials: if reads {
-            Credentials::new("disabled", "disabled")
-        } else {
-            Credentials::new(var("S3_ACCESS_KEY_ID"), var("S3_SECRET_ACCESS_KEY"))
-        },
+        bucket,
+        credentials,
         uploads: Semaphore::new(1),
         capacity: Semaphore::new(9),
     });
@@ -392,7 +407,7 @@ async fn main() {
             .route("/api/mybox-transfer", get(mybox::redeem).put(mybox::redeem))
             .route("/api/mcp-downloads", get(files::redeem))
             .route("/api/oauth/authorize", get(oauth::authorize))
-            .route("/healthz", get(|| async { "ok" }))
+            .route("/healthz", get(runtime::health))
             .route(
                 "/api/config",
                 get(|| async { Json(json!({"clientId":login::client_id()})) }),
@@ -464,11 +479,11 @@ async fn main() {
     .with_state(app);
     let listener = tokio::net::TcpListener::bind(if reads {
         "127.0.0.1:4017"
-    } else {
+    } else if standalone { "0.0.0.0:4000" } else {
         "127.0.0.1:0"
     })
     .await
     .unwrap();
     println!("READY http://{}/api/", listener.local_addr().unwrap());
-    axum::serve(listener, router).await.unwrap();
+    axum::serve(listener, router).with_graceful_shutdown(runtime::shutdown()).await.unwrap();
 }

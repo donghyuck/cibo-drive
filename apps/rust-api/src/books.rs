@@ -62,7 +62,7 @@ pub async fn covers(a: &mut Actor, args: &Value) -> Result<Value> {
 }
 
 fn link(id: &str, rev: i64, segment: &Value, offset: u64, len: usize, reader: bool) -> String {
-    let mut url = format!("{ORIGIN}/?file={id}");
+    let mut url = format!("{}/?file={id}",cloud_auth::origin());
     if segment.is_number() {
         url.push_str(&format!("&segment={segment}&offset={offset}&length={len}"));
         if rev != 0 {
@@ -130,12 +130,12 @@ fn project(book: &Value, args: &Value, work: bool, compact: bool, direct: bool) 
     let mut out = json!({"fileId":id,"root":book["root"],"revision":rev,"name":name,"title":title,"author":book["author"],
         "matchedIn":(["title","toc","body","semantic","selected"].get(rank)),"hasCover":book["cover"]==true,
         "evidence":evidence,"totalSegments":book["segments"],"coverage":if evidence.is_empty(){"no_evidence"}else{"sampled"},
-        "indexStatus":book["idx_stts_cd"],"previewUrl":if reader{link(id,rev,&Value::Null,0,0,true)}else{format!("{ORIGIN}/api/files/{id}")}});
+        "indexStatus":book["idx_stts_cd"],"previewUrl":if reader{link(id,rev,&Value::Null,0,0,true)}else{format!("{}/api/files/{id}",cloud_auth::origin())}});
     if book["idx_stts_cd"] == "ready" && book["idx_mdl_nm"] != rag::model_id() {
         out["indexStatus"] = json!("different_model");
     }
     if args["includeCover"] == true && book["cover"] == true {
-        out["coverUrl"] = json!(format!("{ORIGIN}/api/files/{id}/thumbnail?revision={rev}"));
+        out["coverUrl"] = json!(format!("{}/api/files/{id}/thumbnail?revision={rev}",cloud_auth::origin()));
     }
     if work {
         out["documentType"] = book["document_type"].clone();

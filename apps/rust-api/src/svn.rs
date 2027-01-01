@@ -277,7 +277,7 @@ async fn progress(app: &Server, a: &mut Actor, id: Uuid, op: &str) -> Result<Val
     let mut v = json!({"state":item.state,"expiresAt":item.expires});
     if approval && item.state == "awaiting_approval" {
         v["requiresBrowserApproval"] = json!(true);
-        v["approvalUrl"] = json!(format!("{ORIGIN}/?svnReview={id}"));
+        v["approvalUrl"] = json!(format!("{}/?svnReview={id}",cloud_auth::origin()));
     }
     if op == "inspect" {
         v.as_object_mut()

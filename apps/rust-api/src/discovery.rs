@@ -258,7 +258,7 @@ pub async fn mcp(
                     .bind(args.file_id)
                     .bind(args.folder_id)
                     .bind(limit)
-                    .bind(ORIGIN)
+                    .bind(cloud_auth::origin())
                     .fetch_all(&mut *a.tx)
                     .await?;
             content(json!({"results":rows}))

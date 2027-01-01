@@ -133,6 +133,10 @@ fn from_row(id: i32, row: &Value) -> Result<Target> {
     let c = environment(id).ok_or_else(conflict)?;
     target(&c, &c)
 }
+pub async fn primary(pool:&PgPool)->Result<Target>{
+    let row:Value=sqlx::query_scalar("SELECT to_jsonb(s) FROM object_storage s WHERE storage_id=1 AND NOT EXISTS(SELECT FROM doc_artcl WHERE storage_id<>1 AND s3_objt_key IS NOT NULL)").fetch_one(pool).await?;
+    from_row(1,&row)
+}
 pub async fn resolve(app: &Server, id: i32) -> Result<Target> {
     let row:Value=sqlx::query_scalar("SELECT to_jsonb(s) FROM object_storage s WHERE storage_id=$1 AND (storage_id=1 OR connection_state='active')").bind(id).fetch_one(&app.pool).await?;
     from_row(id, &row)

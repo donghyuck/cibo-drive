@@ -55,7 +55,7 @@ async fn toggle(
         query
             .bind(token)
             .bind(a.space)
-            .bind(format!("{ORIGIN}/api/mcp"))
+            .bind(format!("{}/api/mcp",cloud_auth::origin()))
     } else {
         query.bind(args["enabled"].as_bool().ok_or(Error(Code::BAD_REQUEST))?)
     };
@@ -92,7 +92,7 @@ async fn tokens(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>
        FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND (doc_space_idntfr=$2 OR personal_mail_yn)
        AND (service_scopes IS NULL OR 'mail:send'=ANY(service_scopes)) AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND oauth_rsrc_url=$3
        AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now() ORDER BY reg_dt DESC")
-       .bind(a.uid).bind(a.space).bind(format!("{ORIGIN}/api/mcp")).fetch_all(&mut *a.tx).await?;
+       .bind(a.uid).bind(a.space).bind(format!("{}/api/mcp",cloud_auth::origin())).fetch_all(&mut *a.tx).await?;
     Ok(Json(rows))
 }
 

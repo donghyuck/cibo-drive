@@ -18,10 +18,10 @@ pub async fn discovery(uri: axum::http::Uri) -> Json<Value> {
     let path = uri.path();
     if path.ends_with("/oauth-authorization-server") {
         return Json(json!({
-            "issuer":ORIGIN, "authorization_response_iss_parameter_supported":true,
-            "authorization_endpoint":format!("{ORIGIN}/api/oauth/authorize"),
-            "registration_endpoint":format!("{ORIGIN}/api/oauth/register"),
-            "token_endpoint":format!("{ORIGIN}/api/oauth/token"),
+            "issuer":cloud_auth::origin(), "authorization_response_iss_parameter_supported":true,
+            "authorization_endpoint":format!("{}/api/oauth/authorize",cloud_auth::origin()),
+            "registration_endpoint":format!("{}/api/oauth/register",cloud_auth::origin()),
+            "token_endpoint":format!("{}/api/oauth/token",cloud_auth::origin()),
             "response_types_supported":["code"],
             "grant_types_supported":["authorization_code","refresh_token"],
             "token_endpoint_auth_methods_supported":["none"],
@@ -32,7 +32,7 @@ pub async fn discovery(uri: axum::http::Uri) -> Json<Value> {
     let resource = if knowledge { "knowledge-mcp" } else { "mcp" };
     let scopes = if knowledge { &SCOPES[..1] } else { &SCOPES[..] };
     Json(json!({
-        "resource":format!("{ORIGIN}/api/{resource}"), "authorization_servers":[ORIGIN],
+        "resource":format!("{}/api/{resource}",cloud_auth::origin()), "authorization_servers":[cloud_auth::origin()],
         "scopes_supported":scopes, "bearer_methods_supported":["header"]
     }))
 }
@@ -91,7 +91,7 @@ pub async fn token(
     }
     let knowledge = client == "cibo-knowledge";
     let resource = format!(
-        "{ORIGIN}/api/{}",
+        "{}/api/{}",cloud_auth::origin(),
         if knowledge { "knowledge-mcp" } else { "mcp" }
     );
     if body.resource.as_ref().is_some_and(|r| r != &resource) {
@@ -226,7 +226,7 @@ fn callback(client: &str, uri: &str) -> bool {
             if client == "cibo-gemini" {
                 return uri == format!("http://localhost:{port}/oauth/callback");
             }
-            let legacy = URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{ORIGIN}/api/mcp")));
+            let legacy = URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{}/api/mcp",cloud_auth::origin())));
             let base = format!("http://127.0.0.1:{port}/callback");
             url.host_str() == Some("127.0.0.1")
                 && (uri == base || uri == format!("{base}/{}", &legacy[..12]))
@@ -300,7 +300,7 @@ pub struct Consent {
 impl Consent {
     fn resource(&self) -> String {
         format!(
-            "{ORIGIN}/api/{}",
+            "{}/api/{}",cloud_auth::origin(),
             if self.client_id == "cibo-knowledge" {
                 "knowledge-mcp"
             } else {
@@ -353,7 +353,7 @@ pub async fn authorize(Query(c): Query<Consent>) -> Result<Response> {
         q.append_pair("scope", &s);
     }
     q.append_pair("cibo_oauth", "1");
-    Ok(axum::response::Redirect::to(&format!("{ORIGIN}/#{}", q.finish())).into_response())
+    Ok(axum::response::Redirect::to(&format!("{}/#{}",cloud_auth::origin(), q.finish())).into_response())
 }
 pub async fn approve(
     State(app): State<App>,
@@ -368,7 +368,7 @@ pub async fn approve(
     redirect
         .query_pairs_mut()
         .append_pair("state", &c.state)
-        .append_pair("iss", ORIGIN);
+        .append_pair("iss", &cloud_auth::origin());
     if v["approve"] == false {
         redirect
             .query_pairs_mut()

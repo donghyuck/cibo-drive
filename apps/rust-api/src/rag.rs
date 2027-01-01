@@ -207,7 +207,7 @@ pub async fn scoped(
         let name = r["name"].as_str().unwrap_or("").to_lowercase();
         let len = r["text"].as_str().unwrap_or("").chars().count();
         let mut url = format!(
-            "{ORIGIN}/?file={id}&segment={}&offset={}&length={len}",
+            "{}/?file={id}&segment={}&offset={}&length={len}",cloud_auth::origin(),
             r["segment"], r["offset"]
         );
         let reader = name.ends_with(".pdf") || name.ends_with(".md");
@@ -222,7 +222,7 @@ pub async fn scoped(
             json!({"resultIndex":i,"location":location,"markdown":format!("[{location}]({url})")}),
         );
         r["previewUrl"] = json!(url);
-        r["downloadUrl"] = json!(format!("{ORIGIN}/api/files/{id}"));
+        r["downloadUrl"] = json!(format!("{}/api/files/{id}",cloud_auth::origin()));
         let unit = if matches!(r["unit"].as_str(), Some("page" | "chapter")) {
             "start"
         } else {
