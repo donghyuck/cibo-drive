@@ -544,7 +544,26 @@ def account_contract():
         values=dict(status='active',role='editor',teamRole='editor',access=True,purge=True)
         rust.call(key,values,403)
         rust.call(key,dict(values,teamRole='viewer'),400,Cookie=admin)
+        purge="trash/purge/"
+        item=json.loads(node.upload("purge.txt",b"purge"))["id"]
+        prefix="entries/"+item+"/"
+        impact=json.loads(node.call(prefix+"impact"))
+        node.call(prefix+"trash",dict(impactToken=impact["token"]),204)
+        target=dict(scope="selected",id=item)
+        rust.call(purge+"preview",target,403)
         rust.call(key,values,204,Cookie=admin)
+        expected=json.loads(node.call(purge+"preview",target))
+        preview=json.loads(rust.call(purge+"preview",target))
+        rust.call(purge+"confirm",dict(target,token=expected.pop("token")),409)
+        confirm=dict(target,token=preview.pop("token"))
+        assert expected==preview and preview["bytes"]==5
+        rust.call(key,dict(values,purge=False),204,Cookie=admin)
+        rust.call(purge+"confirm",confirm,403)
+        rust.call(key,values,204,Cookie=admin)
+        assert json.loads(rust.call(purge+"confirm",confirm))==dict(queued=1)
+        rust.call(purge+"confirm",confirm,409)
+        assert not json.loads(node.call("trash"))
+        print("PURGE MATCH preview, revocation, invalid and replayed signatures, queue",flush=True)
         assert account()['purge'] is True
         rust.call('me/withdraw',dict(id=uid,action='withdraw',email='wrong@example.invalid'),409)
         result=json.loads(rust.call('me/withdraw',dict(id=uid,action='withdraw',email=email)))

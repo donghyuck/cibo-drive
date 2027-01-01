@@ -47,6 +47,7 @@ mod models;
 mod mybox;
 mod oauth;
 mod operations;
+mod purge;
 mod rag;
 mod records;
 mod repositories;
@@ -405,6 +406,7 @@ async fn main() {
             .merge(cloud::routes())
             .merge(grants::routes())
             .merge(management::routes())
+            .merge(purge::routes())
             .merge(models::routes())
             .merge(operations::routes())
             .merge(team_labels::routes())

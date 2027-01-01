@@ -5,6 +5,8 @@ use crate::cloud_auth::{
 use axum::{body::Bytes, extract::MatchedPath, routing::delete};
 use url::Url;
 
+#[path="bindings.rs"]
+mod bindings;
 const FOLDER: &str = "application/vnd.google-apps.folder";
 const FIELDS: &str =
     "id,name,parents,mimeType,trashed,capabilities,size,version,createdTime,modifiedTime";
@@ -755,6 +757,7 @@ async fn handle(
 }
 pub fn routes() -> Router<App> {
     Router::new()
+        .merge(bindings::routes())
         .route("/api/personal-drives/trash", get(trash))
         .route("/api/personal-drives/google/{id}/folder", get(handle))
         .route("/api/personal-drives/google/{id}/picker", get(handle))

@@ -4,7 +4,7 @@ use cloud_auth::bad;
 use std::path::PathBuf;
 use tokio::fs;
 
-async fn read(path: PathBuf) -> Result<Value> {
+pub(super) async fn read(path: PathBuf) -> Result<Value> {
     match fs::read(path).await {
         Ok(buf) => serde_json::from_slice(&buf).map_err(|_| Error(Code::INTERNAL_SERVER_ERROR)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),

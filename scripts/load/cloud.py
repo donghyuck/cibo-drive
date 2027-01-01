@@ -174,6 +174,11 @@ def test(server):
         client.call("me",Cookie=session,status=401)
         print("OIDC PASS signed login, issuer, audience, validity, email, fixture user, signature and logout",flush=True)
 
+        login=dict(address="https://svn.example.invalid/repo",username="reader",password="fixture")
+        client.call("personal-svn/test",dict(login,address="https://other.invalid/repo"),403)
+        client.call("personal-svn/test",login,204)
+        saved=json.loads(client.call("personal-svn",login,201))
+        assert saved in json.loads(node.call("personal-svn"))["connections"]
         for provider in ["google","onedrive"]:
             google=provider=="google"
             status,h,data=raw("personal-drives/start",dict(provider=provider,write=True),ctx["member"])
@@ -206,6 +211,33 @@ def test(server):
             assert [x["id"] for x in get("folder")["entries"]]==["file"]
             client.call(path+"open?item=outside",status=404)
             client.call(path+"folder?root=elsewhere",status=404)
+            if google:
+                body=dict(connectionId=saved["id"],path="")
+                addr=path+"svn?root=selected&folder=selected"
+                client.call(path+"svn?root=selected&folder=outside",body,404)
+                link=json.loads(client.call(addr,body,201))
+                client.call(addr,body,409)
+                base=path+"svn/"+link["id"]
+                def binding():
+                    result=get("svn")
+                    assert result==json.loads(node.call(path+"svn"))
+                    return result["bindings"][0]
+                assert not binding()["reviewEnabled"]
+                client.call(base+"/history-access",dict(enabled=True),404)
+                client.call(base+"/review-access",dict(enabled=True))
+                client.call(base+"/history-access",dict(enabled=True))
+                assert binding()["historyEnabled"]
+                client.call(base+"/wbs-access",dict(fileId="file"),403)
+                client.call(base+"/wbs-access",dict(fileId=None))
+                opts=dict(rules=["*.tmp","*.tmp"],generation=link["generation"])
+                client.call(base+"/ignore",dict(opts,rules=["../bad"]),400)
+                assert json.loads(client.call(base+"/ignore",opts))==dict(rules=["*.tmp"])
+                client.call(base+"/ignore",opts,409)
+                client.call(base+"/review-access",dict(enabled=False))
+                assert not binding()["historyEnabled"]
+                client.call(base,method="DELETE",status=204)
+                assert get("svn")==dict(bindings=[])
+                print("GOOGLE SVN MATCH ownership, ancestry, overlap, grants, ignore version and revoke",flush=True)
             assert raw(path+"open?item=file",None,ctx["member"])[0]==303
             if not google:
                 assert get("permissions")["canCreateFiles"]
@@ -228,11 +260,6 @@ def test(server):
                 assert json.loads(client.call(trash_url))["items"]==[]
             print("CLOUD PASS",provider,"PKCE, replay, refresh, folder scope, bytes and version checks",flush=True)
         assert server.refresh==2
-        login=dict(address="https://svn.example.invalid/repo",username="reader",password="fixture")
-        client.call("personal-svn/test",dict(login,address="https://other.invalid/repo"),403)
-        client.call("personal-svn/test",login,204)
-        saved=json.loads(client.call("personal-svn",login,201))
-        assert saved in json.loads(node.call("personal-svn"))["connections"]
         path="personal-svn/"+saved["id"]
         assert json.loads(client.call(path+"/history",{}))["revisions"]==[dict(revision="9",author="reader",date="today",message="a & b")]
         assert json.loads(client.call(path+"/directories"))["directories"]==["docs"]

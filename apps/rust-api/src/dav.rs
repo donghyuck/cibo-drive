@@ -306,13 +306,7 @@ async fn list(
     Query(q): Query<Dir>,
 ) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let (address,username,encrypted):(String,String,String)=sqlx::query_as("SELECT address,username,sealed_password FROM personal_svn_connection WHERE id=$1 AND account_id=$2 FOR SHARE").bind(id).bind(a.uid).fetch_one(&mut *a.tx).await?;
-    let mut login = Login {
-        address,
-        username,
-        password: String::new(),
-    };
-    login.password = open(&context(a.uid, id, &login), &encrypted)?;
+    let login=credentials(&mut a,id).await?;
     Ok(Json(
         read(
             &app,
@@ -330,4 +324,20 @@ pub fn routes() -> Router<App> {
         .route("/api/personal-svn/test", post(connect))
         .route("/api/personal-svn/{id}/directories", get(list))
         .route("/api/personal-svn/{id}/history", post(list))
+}
+
+async fn credentials(a:&mut Actor,id:Uuid)->Result<Login>{
+    let (address,username,encrypted):(String,String,String)=sqlx::query_as("SELECT address,username,sealed_password FROM personal_svn_connection WHERE id=$1 AND account_id=$2 FOR SHARE").bind(id).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let mut login = Login {
+        address,
+        username,
+        password: String::new(),
+    };
+    login.password = open(&context(a.uid, id, &login), &encrypted)?;
+    Ok(login)
+}
+pub(super) async fn check_dir(app:&Server,a:&mut Actor,id:Uuid,path:&str)->Result<()>{
+    let login=credentials(a,id).await?;
+    read(app,&login,Some(path),20).await?;
+    Ok(())
 }
