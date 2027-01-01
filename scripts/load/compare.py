@@ -462,6 +462,18 @@ def contract(candidate):
         current=json.loads(node.call(policy,Cookie=admin))['policy']
         assert current['mode']=='blocked'
         node.call(policy,dict(before,version=current['version']),Cookie=admin)
+        for path in ('files/'+saved['id']+'/catalog','keywords/relations?keyword=Pilot'):
+            assert json.loads(node.call(path))==json.loads(rust.call(path)),path
+        path='files/'+saved['id']+'/catalog'
+        rust.call(path,dict(documentType=None,project='trial'),403)
+        rust.call(path,dict(documentType=None,project='trial'),204,Cookie=admin)
+        assert json.loads(node.call(path))['project']=='trial'
+        rust.call(path,dict(documentType=None,project=None),204,Cookie=admin)
+        rust.call('notes/'+note['id']+'/author-avatar',status=404)
+        for client in (node,rust):
+            with urllib.request.urlopen(urllib.request.Request(client.base+'me/access-events',headers={'Cookie':admin}),timeout=3) as event:
+                assert event.readline()==b'retry: 2000\n' and event.readline()==b'data: refresh\n'
+        print("CATALOG AND EVENTS MATCH",candidate,flush=True)
         print("AI POLICY MATCH",candidate,flush=True)
         print("INDEX ADMIN MATCH",candidate,"scoped lists, usage, stale revisions, ISBN setting and catalog queue",flush=True)
         rust.call('logout',{},204)
@@ -530,10 +542,12 @@ def run(kind,count,rounds,trial):
             peak=round(int((group/'memory.peak').read_text())/MIB,1))),flush=True)
         assert not oom
         if rounds>1:
-            for mode in ('me','web','mcp'):
+            for mode in ('me','web','mcp','roots'):
                 def read(_):
                     start=time.monotonic()
-                    if mode=='me':
+                    if mode=='roots':
+                        assert json.loads(client.call('storage-roots'))[0]['id']==client.ctx['root']
+                    elif mode=='me':
                         assert json.loads(client.call('me'))==client.ctx['actor']
                     else:
                         assert len(client.search(mode,'.txt'))==25
@@ -559,5 +573,5 @@ if __name__=='__main__':
             assert client.search('mcp','restart.txt')[0]['id']==saved['id']
         print('RESTART passed',kind,flush=True)
     for i,(count,rounds) in enumerate([(1,1),(3,1),(5,1),(5,5),(5,5)]):
-        for kind in (('node','rust','hybrid') if i%2==0 else ('hybrid','rust','node')):
+        for kind in (('node','rust','hybrid','reads') if i%2==0 else ('reads','hybrid','rust','node')):
             run(kind,count,rounds,i)

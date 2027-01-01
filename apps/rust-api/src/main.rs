@@ -24,6 +24,7 @@ use uuid::Uuid;
 mod ai;
 mod backup;
 mod books;
+mod catalog;
 mod cloud;
 mod cloud_auth;
 mod dav;
@@ -381,6 +382,7 @@ async fn main() {
                 post(oauth::token).layer(DefaultBodyLimit::max(8192)),
             )
             .merge(web::routes())
+            .merge(catalog::routes())
             .merge(mybox::routes())
             .merge(entries::routes())
             .merge(ai::routes())

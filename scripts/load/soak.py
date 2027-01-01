@@ -37,5 +37,5 @@ def soak(kind):
 
 if __name__ == '__main__':
     assert os.getenv('GITHUB_ACTIONS') == 'true' and RUST.exists()
-    with futures.ThreadPoolExecutor(3) as pool:
-        list(pool.map(soak,['node','hybrid','rust']))
+    with futures.ThreadPoolExecutor(4) as pool:
+        list(pool.map(soak,['node','hybrid','rust','reads']))
