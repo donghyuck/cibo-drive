@@ -1,0 +1,77 @@
+name: Container switch and recovery
+on:
+  push:
+    branches: [test/rollout-c91b9a0]
+
+permissions:
+  contents: read
+
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CIBO_STATIC_EXPORT: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      CIBO_SELF_CHECK: 'no'
+      CIBO_TEST_NODE: cibo-api:test-8230fda
+      CIBO_TEST_WEB: cibo-web:test-154d14f
+      CIBO_TEST_WEB_IMAGE: cibo-web:test-154d14f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c91b9a0283b49791a3328f193a1aa1734faa8d5c
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Verify source and compile the candidate
+        run: |
+          git rev-parse HEAD
+          git diff --exit-code 8230fda997bb37cb33c57d7da8dbeaf835a9d991 HEAD -- apps
+          npm ci --no-audit --no-fund
+          npm run build
+          python3 deploy/tests/test_resources.py
+          python3 deploy/tests/test_release_pressure.py
+      - name: Prepare the previous API and Caddy images in the runner
+        run: |
+          mkdir "$RUNNER_TEMP/base" "$RUNNER_TEMP/caddy"
+          git archive 8230fda997bb37cb33c57d7da8dbeaf835a9d991 | tar -x -C "$RUNNER_TEMP/base"
+          cd "$RUNNER_TEMP/base"
+          # Include the HWPX helper copied by the runtime Dockerfile.
+          { cat .dockerignore; echo '!apps/api/extraction/hwpx_copy.py'; } > deploy/Dockerfile.dockerignore
+          docker build --target api -f deploy/Dockerfile -t "$CIBO_TEST_NODE" .
+          cd "$RUNNER_TEMP/caddy"
+          sed -n '/^FROM caddy:/p' "$GITHUB_WORKSPACE/deploy/Dockerfile" > Dockerfile
+          cp "$GITHUB_WORKSPACE/deploy/Caddyfile" .
+          echo 'COPY Caddyfile /etc/caddy/Caddyfile' >> Dockerfile
+          docker build -t "$CIBO_TEST_WEB" .
+          docker pull postgres:17-alpine
+      - name: API swap, failed promotion, manual rollback and reuse
+        run: python3 -u deploy/tests/api-release.py
+      - name: API switch and rollback under a shared 1 GiB limit
+        if: ${{ !cancelled() }}
+        run: sh deploy/tests/shared-memory.sh
+      - name: Verify 1 GiB build and low memory guards
+        if: ${{ !cancelled() }}
+        run: docker run --rm --network none --memory 1g --memory-swap 1g -v "$PWD/deploy:/test:ro" --entrypoint python3 "$CIBO_TEST_NODE" /test/tests/memory.py
+      - name: Prepare a distinct earlier web build and test HTTPS switch and recovery
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir "$RUNNER_TEMP/older"
+          git archive 154d14f9de07a8206764e78c2e58562e771a2c49 | tar -x -C "$RUNNER_TEMP/older"
+          (cd "$RUNNER_TEMP/older" && npm ci --no-audit --no-fund && npm run build -w @cibo/web)
+          cp -R "$RUNNER_TEMP/older/apps/web/out" "$RUNNER_TEMP/caddy/site"
+          echo 'COPY site /srv' >> "$RUNNER_TEMP/caddy/Dockerfile"
+          docker build -t "$CIBO_TEST_WEB" "$RUNNER_TEMP/caddy"
+          cp .env.example .env
+          docker compose up -d --wait
+          # On Linux host-gateway points at the Docker bridge. Bind only there.
+          bridge=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+          test -n "$bridge"
+          sed -i "s/server=app.listen(0,'127.0.0.1')/server=app.listen(0,'$bridge')/" apps/api/src/web-release.integration.test.ts
+          npm run test:web-release
+      - name: Stop the isolated development stack
+        if: always()
+        run: test ! -e .env || docker compose down -v
