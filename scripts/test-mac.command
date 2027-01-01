@@ -26,7 +26,7 @@ node -v
 # Include edits and new source files, never copy .env, Git metadata, caches or credentials.
 git ls-files -co --exclude-standard -z -- package.json package-lock.json apps/api/{src,extraction/hwpx_copy.py,fixtures,migrations,package.json,tsconfig.json} \
   apps/web/package.json apps/rust-api/{Cargo.toml,Cargo.lock,src,core,tests} scripts/recovery/{storage.mjs,storage.d.mts} scripts/load/surface.mjs \
-  deploy/tests/test_release_pressure.py deploy/tests/test_resources.py deploy/{api-release.py,.env.example,compose.yml,compose.backup.yml,storage/compose.yml,storage/.env.example} |
+  deploy/tests/test_release_pressure.py deploy/tests/test_resources.py deploy/{api-release.py,.env.example,compose.yml,compose.rust.yml,compose.backup.yml,storage/compose.yml,storage/.env.example} |
   rsync -a --from0 --files-from=- ./ "$dir/work/"
 if [[ -d node_modules ]]; then ln -s "$PWD/node_modules" "$dir/work/node_modules"; fi
 cd "$dir/work"

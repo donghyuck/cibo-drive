@@ -37,6 +37,9 @@ def archive(entries):
 
 def test(seed,service,candidate,settings,db,docker,image):
     assert os.environ['GITHUB_ACTIONS']=='true'
+    subprocess.run(['docker','run','--rm','--network','none','--memory','256m','--memory-swap','256m',
+        '--entrypoint','/opt/codec/bin/python','-v',str(Path('apps/api/extraction/test_extract.py').resolve())+':/opt/codec/test_extract.py:ro',
+        '-w','/opt/codec',image,'-B','-m','unittest','test_extract'],check=True)
     ctx=seed()
     assert re.fullmatch(r'bench_[0-9a-f]{32}',ctx['schema'])
     secondary=json.loads(setup(ctx,'create'))
@@ -62,6 +65,24 @@ def test(seed,service,candidate,settings,db,docker,image):
         for item,expected in items:
             status,passages,thumb=rows[item['id']]
             assert status=='ready' and thumb and expected in passages[0]['text'],(expected,status,thumb)
+    # Exercise a legacy record, a still-referenced key and a disposable queue
+    # entry in the secondary bucket. No production schema is reachable here.
+    setup(ctx,'maintenance',items[0][0]['id'])
+    with candidate(ctx,settings,worker=True):
+        schema=ctx['schema']
+        for _ in range(70):
+            outcome=db('psql','-U','cibo','-d','cibo','-At','-v','ON_ERROR_STOP=1','-c',f"""SELECT
+                (SELECT count(*) FROM {schema}.doc_artcl_txt t JOIN {schema}.doc_artcl f USING(artcl_idntfr)
+                 WHERE storage_id=91 AND catalog_rev_no=cn_ver_no AND catalog_json->>'coverage'='sampled'
+                       AND jsonb_array_length(srch_sctn_list)>0),
+                (SELECT count(*) FROM {schema}.objt_del_wait WHERE storage_id=91),
+                (SELECT count(*) FROM {schema}.objt_del_wait q JOIN {schema}.doc_artcl a
+                 ON a.s3_objt_key::text=q.s3_objt_key AND a.storage_id=q.storage_id
+                 WHERE q.storage_id=91 AND del_after_dt>now())""").strip()
+            if outcome==b'4|1|1':break
+            time.sleep(.5)
+        assert outcome==b'4|1|1',outcome
+    print('STANDALONE MATCH classification, passage rebuild, cleanup and reference protection',flush=True)
     with candidate(ctx,settings) as rust:
         for (item,_),(_,data,_) in zip(items,values):rust.verify(item,data)
     print('STANDALONE MATCH secondary bucket, write hold, Rust worker, DOCX, HWPX, XLSX, PDF, restart',flush=True)

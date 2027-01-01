@@ -27,6 +27,7 @@ mod app_files;
 mod backup;
 mod books;
 mod catalog;
+mod classify;
 mod cloud;
 mod cloud_auth;
 mod dav;

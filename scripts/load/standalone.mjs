@@ -25,6 +25,11 @@ try{
    await s3.send(new HeadObjectCommand({Bucket:bucket,Key:f.s3_objt_key}));
    await assert.rejects(s3.send(new HeadObjectCommand({Bucket:process.env.S3_BUCKET,Key:f.s3_objt_key})),e=>e.$metadata.httpStatusCode===404);
    await db.query('UPDATE object_storage SET writes_paused=true WHERE storage_id=91');
+ }else if(action==='maintenance'){
+   await db.query('UPDATE object_storage SET writes_paused=false WHERE storage_id=91');
+   await db.query('UPDATE doc_artcl_txt SET srch_sctn_list=NULL,catalog_req_yn=true WHERE artcl_idntfr=$1',[file]);
+   await db.query('INSERT INTO objt_del_wait(storage_id,s3_objt_key,del_after_dt) SELECT storage_id,s3_objt_key::text,now() FROM doc_artcl WHERE artcl_idntfr=$1 AND storage_id=91',[file]);
+   await db.query('INSERT INTO objt_del_wait(storage_id,s3_objt_key,del_after_dt) VALUES(91,$1,now())',[randomUUID()]);
  }else if(action==='personal'){
    const token='cibo_oauth_'+randomBytes(32).toString('base64url');
    const resource='http://127.0.0.1:3000/api/mcp';

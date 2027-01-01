@@ -494,36 +494,77 @@ async fn permission(
 
 // Reuse the same drive checks as the grant screen. A link only permits the
 // exact workbook, inside the selected folder and below the current drive root.
-pub(crate) async fn workbook(app:&Server,a:&mut Actor,g:&Value)->Result<Value>{
-    let id=records::id(&g["drive"])?;
-    let file=valid(string(&g["wbs"])?,true)?;
-    let root=string(&g["root"])?;
-    let mut owner=management::Account{uid:a.uid,space:Some(a.space),tx:app.pool.begin().await?};
-    let drive=Drive::load(app,&mut owner,id,"/google/").await?;
-    if !drive.roots.iter().any(|v|v["id"]==root){return Err(denied());}
-    let chain=drive.chain(app,root,file).await?;
-    let at=chain.iter().position(|v|v["id"]==g["folder"]).ok_or_else(denied)?;
-    let info=chain.last().ok_or_else(denied)?;
-    let size=info["size"].as_u64().or_else(||info["size"].as_str()?.parse().ok()).filter(|n|*n>0&&*n<=MAX as u64).ok_or_else(denied)?;
-    if at+1>=chain.len()||info["version"].is_null()||info["capabilities"]["canDownload"]!=true||
-        info["mimeType"]!="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"||
-        !string(&info["name"])?.to_ascii_lowercase().ends_with(".xlsx"){return Err(denied());}
-    let ignore=g["state"].get("ignore").map(rules).transpose()?.unwrap_or_default();
-    let mut path=vec![];
-    for part in &chain[at+1..]{
-        let name=string(&part["name"])?;
-        path.push(name);
-        if name.starts_with('.')||name.contains('/')||ignored(&ignore,&path.join("/"),drive.folder(part)){return Err(denied());}
+pub(crate) async fn workbook(app: &Server, a: &mut Actor, g: &Value) -> Result<Value> {
+    let id = records::id(&g["drive"])?;
+    let file = valid(string(&g["wbs"])?, true)?;
+    let root = string(&g["root"])?;
+    let mut owner = management::Account {
+        uid: a.uid,
+        space: Some(a.space),
+        tx: app.pool.begin().await?,
+    };
+    let drive = Drive::load(app, &mut owner, id, "/google/").await?;
+    if !drive.roots.iter().any(|v| v["id"] == root) {
+        return Err(denied());
     }
-    let r=app.http.get(drive.base(file)?).bearer_auth(&drive.access).query(&[("alt","media")]).send().await?;
-    let bytes=auth::bytes(r,size as usize).await?;
-    if bytes.len()!=size as usize||drive.chain(app,root,file).await?!=chain{return Err(conflict());}
+    let chain = drive.chain(app, root, file).await?;
+    let at = chain
+        .iter()
+        .position(|v| v["id"] == g["folder"])
+        .ok_or_else(denied)?;
+    let info = chain.last().ok_or_else(denied)?;
+    let size = info["size"]
+        .as_u64()
+        .or_else(|| info["size"].as_str()?.parse().ok())
+        .filter(|n| *n > 0 && *n <= MAX as u64)
+        .ok_or_else(denied)?;
+    if at + 1 >= chain.len()
+        || info["version"].is_null()
+        || info["capabilities"]["canDownload"] != true
+        || info["mimeType"] != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        || !string(&info["name"])?
+            .to_ascii_lowercase()
+            .ends_with(".xlsx")
+    {
+        return Err(denied());
+    }
+    let ignore = g["state"]
+        .get("ignore")
+        .map(rules)
+        .transpose()?
+        .unwrap_or_default();
+    let mut path = vec![];
+    for part in &chain[at + 1..] {
+        let name = string(&part["name"])?;
+        path.push(name);
+        if name.starts_with('.')
+            || name.contains('/')
+            || ignored(&ignore, &path.join("/"), drive.folder(part))
+        {
+            return Err(denied());
+        }
+    }
+    let r = app
+        .http
+        .get(drive.base(file)?)
+        .bearer_auth(&drive.access)
+        .query(&[("alt", "media")])
+        .send()
+        .await?;
+    let bytes = auth::bytes(r, size as usize).await?;
+    if bytes.len() != size as usize || drive.chain(app, root, file).await? != chain {
+        return Err(conflict());
+    }
     owner.tx.commit().await?;
-    let mut tmp=tokio::fs::File::from_std(tempfile::tempfile()?);
+    let mut tmp = tokio::fs::File::from_std(tempfile::tempfile()?);
     tmp.write_all(&bytes).await?;
     tmp.flush().await?;
     drop(bytes);
-    let data=extraction::decode(tmp.into_std().await,".xlsx".into(),"--wbs").await?;
-    if !data["rows"].is_array(){return Err(bad());}
-    Ok(json!({"id":file,"version":info["version"],"path":format!("{}/{}",string(&g["label"])?,path.join("/")),"rows":data["rows"]}))
+    let data = extraction::decode(tmp.into_std().await, ".xlsx".into(), "--wbs").await?;
+    if !data["rows"].is_array() {
+        return Err(bad());
+    }
+    Ok(
+        json!({"id":file,"version":info["version"],"path":format!("{}/{}",string(&g["label"])?,path.join("/")),"rows":data["rows"]}),
+    )
 }

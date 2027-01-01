@@ -87,7 +87,7 @@ pub fn passages(source: &[Value]) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-async fn original(
+pub(crate) async fn original(
     app: &Server,
     store: i32,
     key: Uuid,
@@ -266,6 +266,16 @@ pub async fn run(app: App) {
                     Err(Error(c)) => eprintln!("document worker deferred ({c})"),
                 }
             }
+            for result in [
+                rebuild(&app).await,
+                classify::next(&app).await,
+                dispose(&app).await,
+            ] {
+                match result {
+                    Ok(v) => work |= v,
+                    Err(Error(c)) => eprintln!("document maintenance deferred ({c})"),
+                }
+            }
         }
         if !work {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -282,4 +292,65 @@ fn retains_source_coordinates() {
     assert_eq!(v[1]["start"], 20);
     assert_eq!(v[1]["cells"][0]["offset"], 800);
     assert_eq!(v[1]["cells"][0]["length"], 2);
+}
+
+async fn rebuild(app: &Server) -> Result<bool> {
+    let mut tx = app.pool.begin().await?;
+    let row:Option<(Uuid,Value)>=sqlx::query_as("SELECT artcl_idntfr,src_sctn_list FROM doc_artcl_txt WHERE prcs_stts_cd='ready' AND srch_sctn_list IS NULL ORDER BY artcl_idntfr LIMIT 1 FOR UPDATE SKIP LOCKED").fetch_optional(&mut *tx).await?;
+    let Some((id, source)) = row else {
+        return Ok(false);
+    };
+    let parts = passages(source.as_array().ok_or_else(upstream)?)?;
+    sqlx::query("UPDATE doc_artcl_txt SET srch_sctn_list=$2 WHERE artcl_idntfr=$1")
+        .bind(id)
+        .bind(Value::Array(parts))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+// Serialize disposal with backup snapshots and retain failed entries for retry.
+async fn dispose(app: &Server) -> Result<bool> {
+    let mut tx = app.pool.begin().await?;
+    let row:Option<(i32,String)>=sqlx::query_as("SELECT storage_id,s3_objt_key FROM objt_del_wait WHERE del_after_dt<=now() ORDER BY del_after_dt LIMIT 1 FOR UPDATE SKIP LOCKED").fetch_optional(&mut *tx).await?;
+    let Some((store, key)) = row else {
+        return Ok(false);
+    };
+    if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock(73041,16)")
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Ok(false);
+    }
+    let mut done = false;
+    if let Ok(object) = Uuid::try_parse(&key) {
+        let live:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM doc_artcl WHERE storage_id=$1 AND s3_objt_key=$2 UNION ALL SELECT 1 FROM doc_artcl_ver WHERE storage_id=$1 AND s3_objt_key=$2)").bind(store).bind(object).fetch_one(&mut *tx).await?;
+        if !live && object.to_string() == key {
+            if let Ok(target) = storage::resolve(app, store).await {
+                let url = target
+                    .bucket
+                    .delete_object(Some(&target.credentials), &key)
+                    .sign(Duration::from_secs(60));
+                done = app
+                    .http
+                    .delete(url)
+                    .send()
+                    .await
+                    .is_ok_and(|r| r.status().is_success());
+            }
+        }
+    }
+    let update = if done {
+        "DELETE FROM objt_del_wait WHERE storage_id=$1 AND s3_objt_key=$2"
+    } else {
+        "UPDATE objt_del_wait SET del_after_dt=now()+interval '1 minute' WHERE storage_id=$1 AND s3_objt_key=$2"
+    };
+    sqlx::query(update)
+        .bind(store)
+        .bind(key)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
 }

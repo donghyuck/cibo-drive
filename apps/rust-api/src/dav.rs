@@ -745,16 +745,31 @@ pub(super) async fn save_folder(
 #[path = "pull.rs"]
 pub(crate) mod pull;
 
-pub(crate) async fn label_history(app:&Server,a:&Actor,g:&Value)->Result<Value>{
-    if g["history"]!=true{return Err(denied());}
-    let mut owner=management::Account{uid:a.uid,space:Some(a.space),tx:app.pool.begin().await?};
-    let mut login=credentials(&mut owner,records::id(&g["svn"])?).await?;
-    let mut url=target(&login.address)?;
-    let dir=g["directory"].as_str().ok_or_else(bad)?;
-    if !dir.is_empty(){
-        for part in dir.split('/'){if part.is_empty()||part.contains('%'){return Err(bad());}decode(part)?;}
-        url.path_segments_mut().map_err(|_|bad())?.pop_if_empty().extend(dir.split('/')).push("");
+pub(crate) async fn label_history(app: &Server, a: &Actor, g: &Value) -> Result<Value> {
+    if g["history"] != true {
+        return Err(denied());
     }
-    login.address=url.to_string();
-    read(app,&login,None,20).await
+    let mut owner = management::Account {
+        uid: a.uid,
+        space: Some(a.space),
+        tx: app.pool.begin().await?,
+    };
+    let mut login = credentials(&mut owner, records::id(&g["svn"])?).await?;
+    let mut url = target(&login.address)?;
+    let dir = g["directory"].as_str().ok_or_else(bad)?;
+    if !dir.is_empty() {
+        for part in dir.split('/') {
+            if part.is_empty() || part.contains('%') {
+                return Err(bad());
+            }
+            decode(part)?;
+        }
+        url.path_segments_mut()
+            .map_err(|_| bad())?
+            .pop_if_empty()
+            .extend(dir.split('/'))
+            .push("");
+    }
+    login.address = url.to_string();
+    read(app, &login, None, 20).await
 }
