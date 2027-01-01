@@ -239,7 +239,7 @@ def anonymous_inventory(node, rust):
     print('ANONYMOUS DIFFERENCES',differences,flush=True)
     assert not failures,failures
     assert not differences,differences
-    assert present>=122,present
+    assert present>=188,present
 
 
 def contract(candidate):
@@ -636,9 +636,9 @@ if __name__=='__main__':
         raise SystemExit('Requires an isolated GitHub Linux runner')
     account_contract()
     restore_contract()
-    for candidate in ('rust','hybrid'):
+    for candidate in ('rust','hybrid','reads'):
         contract(candidate)
-    for kind in ('node','hybrid','rust'):
+    for kind in ('node','hybrid','rust','reads'):
         ctx=seed()
         with service(kind,ctx) as (client,_,_):
             saved=json.loads(client.upload('restart.txt',b'restart'))

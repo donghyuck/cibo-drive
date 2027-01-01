@@ -85,7 +85,12 @@ pub async fn knowledge_get(State(app): State<App>, h: HeaderMap) -> Result<Code>
     Ok(Code::METHOD_NOT_ALLOWED)
 }
 
-pub async fn mcp(State(app): State<App>, h: HeaderMap, path: axum::extract::MatchedPath, Json(r): Json<Value>) -> Result<Response> {
+pub async fn mcp(
+    State(app): State<App>,
+    h: HeaderMap,
+    path: axum::extract::MatchedPath,
+    Json(r): Json<Value>,
+) -> Result<Response> {
     let knowledge = path.as_str() == "/api/knowledge-mcp";
     let mut a = resource_actor(&app, &h, true, knowledge).await?;
     let id = &r["id"];
@@ -99,8 +104,11 @@ pub async fn mcp(State(app): State<App>, h: HeaderMap, path: axum::extract::Matc
     if r.get("id").is_none() {
         return Ok(Code::ACCEPTED.into_response());
     }
-    let mut tools = if knowledge || r["method"]=="tools/list" {
-        records::catalog(&a).into_iter().cloned().collect::<Vec<_>>()
+    let mut tools = if knowledge || r["method"] == "tools/list" {
+        records::catalog(&a)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
@@ -122,7 +130,9 @@ pub async fn mcp(State(app): State<App>, h: HeaderMap, path: axum::extract::Matc
         }
     }
     let result = match r["method"].as_str().unwrap() {
-        "initialize" if knowledge => json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"cibo-knowledge","title":"Cibo Knowledge","version":"1.0.0"}}),
+        "initialize" if knowledge => {
+            json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"cibo-knowledge","title":"Cibo Knowledge","version":"1.0.0"}})
+        }
         "initialize" => {
             json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"cibo-drive-lab","version":env!("CARGO_PKG_VERSION")}})
         }

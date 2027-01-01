@@ -423,7 +423,10 @@ async fn main() {
             .route("/api/logout", post(logout))
             .route("/api/search", get(discovery::search))
             .route("/api/mcp", post(discovery::mcp))
-            .route("/api/knowledge-mcp", post(discovery::mcp).get(discovery::knowledge_get))
+            .route(
+                "/api/knowledge-mcp",
+                post(discovery::mcp).get(discovery::knowledge_get),
+            )
             .route("/api/files", post(files::upload))
             .route("/api/files/{id}/preview", get(files::preview))
             .route("/api/files/{id}/text/retry", post(files::retry))

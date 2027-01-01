@@ -18,6 +18,10 @@ with service('node',ctx) as (node,_,_),service('reads',ctx) as (client,group,_):
                 break
         time.sleep(.1)
     check('config','','rust')
+    check('config?probe=1','',None)
+    for key in ('keywords','document-types','storage-roots','upload-policy'):
+        check(key,ctx['member'],'rust')
+        client.call(key,Cookie=ctx['expired'],status=401)
     client.call('team/storage',Cookie=ctx['admin'],status=403)
     subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],ctx['root'],ctx['actor']['id'],'membership'],check=True)
     for path in ['admin/storage','team/storage','document-types','storage-roots','upload-policy','keywords']:
