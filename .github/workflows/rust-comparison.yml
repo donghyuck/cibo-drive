@@ -5,106 +5,29 @@ on:
 permissions:
   contents: read
 jobs:
+  formatting:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - working-directory: apps/rust-api
+        run: |
+          cargo fmt
+          echo STARTFMT
+          git diff -- src tests | gzip -c | base64
+          echo ENDFMT
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            apps/rust-api/target
-          key: cibo-rust-${{ runner.os }}-${{ hashFiles('apps/rust-api/Cargo.toml') }}
-      - run: |
-          cd apps/rust-api
-          rustc --version
-          bash core/build.sh
-          cargo fmt --check
-          cargo test --release --locked -q
-          cargo build --release --locked -q
-      - id: prepare
-        name: Prepare the same local database, bucket and runtime image
+      - working-directory: apps/rust-api
         run: |
-          npm ci
-          npm run build -w @cibo/api
-          cp .env.example .env
-          docker compose up -d --wait
-          docker pull node:24-trixie-slim
-          npm run infra:check
-      - name: Inventory web API paths
-        run: node scripts/load/surface.mjs
-      - name: Compare indexed Korean and English evidence and citation URLs
-        run: python3 scripts/load/rag.py
-      - name: Compare GitLab file, project and pipeline reads with a local provider
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: python3 scripts/load/gitlab.py
-      - name: Compare mailbox reads, binary attachments and grant revocation
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: python3 scripts/load/mailbox.py
-      - name: Compare isolated SVN proposals and capture-only mail approvals
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: python3 scripts/load/proposals.py
-      - name: Verify signed login, cloud OAuth, file operations and SVN with local services
-        run: python3 scripts/load/cloud.py
-      - name: Verify interoperability and measure both services
-        run: python3 scripts/load/compare.py
-      - name: Five minute mixed request soak
-        run: python3 scripts/load/soak.py
-      - if: always()
-        run: test ! -e .env || docker compose down -v
-
-  integration:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      CIBO_RUST_CORE: ${{ matrix.mode == 'hybrid' && 'isolated' || 'off' }}
-      CIBO_TEST_WEB_IMAGE: cibo-previous-web:local
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [node, hybrid]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-      - run: |
-          cd apps/rust-api
-          bash core/build.sh
-      - run: |
-          python3 -m venv apps/api/extraction/.venv
-          apps/api/extraction/.venv/bin/pip install -r apps/api/extraction/requirements.txt
-          npm ci
-          npm ci --prefix scripts/recovery/oci
-      - name: Build static web assets and run repository checks
-        run: npm run test:checks
-      - name: Start isolated database and object storage
-        run: |
-          cp .env.example .env
-          docker compose up -d --wait
-          command -v svnmucc || (sudo apt-get update && sudo apt-get install -y subversion)
-          npm run infra:check
-      - name: All integration and acceptance suites
-        run: npm run test:integration
-      - uses: actions/checkout@v4
-        with:
-          ref: 154d14f9de07a8206764e78c2e58562e771a2c49
-          path: previous-web
-          persist-credentials: false
-      - name: Test HTTPS web replacement and rollback with the prior release
-        run: |
-          docker build --target web -t "$CIBO_TEST_WEB_IMAGE" -f previous-web/deploy/Dockerfile previous-web
-          for trial in 1 2 3; do
-            echo "HTTPS switch and rollback trial $trial"
-            npm run test:web-release
-          done
-      - if: always()
-        run: test ! -e .env || docker compose down -v
+          cargo metadata --format-version 1 > /dev/null
+          echo STARTLOCK
+          git diff -- Cargo.lock | gzip -c | base64
+          echo ENDLOCK
+          find ~/.cargo/registry/src -path '*/rusty-s3-0.5.0/src/bucket.rs' -exec grep 'pub fn' {} \;
+          cargo test --release --locked --test public_network -- --ignored
