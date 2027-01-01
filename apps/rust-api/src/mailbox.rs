@@ -124,14 +124,27 @@ fn addresses(raw: &str, k: &str) -> Vec<String> {
         .collect()
 }
 fn envelope(raw: &str, uid: u32) -> Result<(Value, Option<String>)> {
-    let parsed=MessageParser::default().parse(raw.as_bytes()).ok_or_else(unsupported)?;
-    let subject=parsed.subject().unwrap_or("");
-    let from=addresses(raw,"from");
-    let to=addresses(raw,"to");
-    let date=if let Some(d)=parsed.date(){
-        let t=time::OffsetDateTime::from_unix_timestamp(d.to_timestamp()).map_err(|_|unsupported())?;
-        Some(format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z",t.year(),t.month() as u8,t.day(),t.hour(),t.minute(),t.second()))
-    }else{None};
+    let parsed = MessageParser::default()
+        .parse(raw.as_bytes())
+        .ok_or_else(unsupported)?;
+    let subject = parsed.subject().unwrap_or("");
+    let from = addresses(raw, "from");
+    let to = addresses(raw, "to");
+    let date = if let Some(d) = parsed.date() {
+        let t = time::OffsetDateTime::from_unix_timestamp(d.to_timestamp())
+            .map_err(|_| unsupported())?;
+        Some(format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z",
+            t.year(),
+            t.month() as u8,
+            t.day(),
+            t.hour(),
+            t.minute(),
+            t.second()
+        ))
+    } else {
+        None
+    };
     let id = header_field(raw, "message-id");
     let names = |items: &[String]| {
         items

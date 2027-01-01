@@ -500,16 +500,25 @@ async fn resolve(
     if v["revision"] != current || format!("{:x}", Sha256::digest(&draft)) != draft_hash {
         return Err(changed());
     }
-    let base=original_bytes(&app,old_key,&old_hash).await?;
-    let team=original_bytes(&app,key,&digest).await?;
-    let output=if xlsx{
-        let choices=v["choices"].clone();
-        tokio::task::spawn_blocking(move||workbook::merge(&base,&draft,&team,&issue,&choices)).await.map_err(|_|changed())??
-    }else{
-        reconcile(std::str::from_utf8(&base).map_err(|_|changed())?,std::str::from_utf8(&draft).map_err(|_|changed())?,std::str::from_utf8(&team).map_err(|_|changed())?,&issue,&v["choices"])?.into_bytes()
+    let base = original_bytes(&app, old_key, &old_hash).await?;
+    let team = original_bytes(&app, key, &digest).await?;
+    let output = if xlsx {
+        let choices = v["choices"].clone();
+        tokio::task::spawn_blocking(move || workbook::merge(&base, &draft, &team, &issue, &choices))
+            .await
+            .map_err(|_| changed())??
+    } else {
+        reconcile(
+            std::str::from_utf8(&base).map_err(|_| changed())?,
+            std::str::from_utf8(&draft).map_err(|_| changed())?,
+            std::str::from_utf8(&team).map_err(|_| changed())?,
+            &issue,
+            &v["choices"],
+        )?
+        .into_bytes()
     };
-    let size=output.len() as i64;
-    let sha=format!("{:x}",Sha256::digest(&output));
+    let size = output.len() as i64;
+    let sha = format!("{:x}", Sha256::digest(&output));
     let mut revision = current;
     if sha != digest {
         let key = Uuid::new_v4();

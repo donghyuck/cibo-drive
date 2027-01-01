@@ -436,6 +436,18 @@ def test(server):
         client.call(commit+review["id"]+"/reject",{},204)
         client.call(commit+review["id"]+"/reject",{},409)
         assert json.loads(node.call(commit[:-1]))["history"][0]["status"]=="rejected"
+        trial=json.loads(client.call(commit+"preview",dict(request,itemIds=[new["id"]])))
+        approve=commit+trial["id"]+"/approve"
+        verify=commit+trial["id"]+"/verify"
+        selected=dict(groups=[new["id"]],confirmed=True)
+        client.call(verify,{},409)
+        client.call(approve,dict(selected,confirmed=False),409)
+        client.call(approve,dict(selected,groups=[]),400)
+        client.call(approve,dict(selected,groups=[saved["id"]]),409)
+        assert json.loads(client.call(approve,selected,202))["status"]=="uncertain"
+        client.call(approve,selected,409)
+        assert json.loads(client.call(verify,{},202))["status"]=="uncertain"
+        print("SVN NO SUBMIT MATCH confirmation, scope, uncertain receipt, verify without retry",flush=True)
         print("SVN REVIEW MATCH read-only status, scoped preview and rejection",flush=True)
         print("SVN PULL MATCH bytes, revision, explicit trash, stale token and replay",flush=True)
         print("SVN FOLDER MATCH create, conflict, path lock, update and Node read",flush=True)

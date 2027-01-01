@@ -132,7 +132,9 @@ fn message(id: Uuid, mail: &Value, files: Vec<(String, Vec<u8>)>) -> Result<Mess
         )
         .message_id(Some(format!("<{id}@cibo.invalid>")))
         .subject(mail["subject"].as_str().ok_or_else(bad)?);
-    if let Some(reply)=mail["inReplyTo"].as_str(){b=b.in_reply_to(reply.to_owned())}
+    if let Some(reply) = mail["inReplyTo"].as_str() {
+        b = b.in_reply_to(reply.to_owned())
+    }
     for key in ["to", "cc", "bcc"] {
         for target in mail[key].as_array().ok_or_else(bad)? {
             let addr = target

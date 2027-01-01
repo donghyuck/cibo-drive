@@ -1,5 +1,6 @@
 // Inventory of declared API paths. A matching path says nothing about semantics.
 import express from 'express';
+import { reviewer } from '../../apps/api/dist/reviewer.js';
 import { driveRouter } from '../../apps/api/dist/drive.js';
 import { readFileSync, readdirSync } from 'node:fs';
 
@@ -49,6 +50,9 @@ try {
     db: {}, clientId: 'test', masterSubject: 'sample', origin: 'http://127.0.0.1:3000',
     bucket: 'local', s3: {}, serverEnv: {},
   }), '/api');
+  if (process.argv.includes('--application')) {
+    scan(reviewer('https://drive.example.invalid', async () => { throw Error('No outbound mail'); }), '/api');
+  }
 } finally {
   express.Router.prototype.use = use;
 }
