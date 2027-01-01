@@ -26,9 +26,11 @@ mod discovery;
 mod draft;
 mod files;
 mod gitlab;
+mod grants;
 mod labels;
 mod library;
 mod login;
+mod metadata;
 mod mailbox;
 mod oauth;
 mod rag;
@@ -270,6 +272,8 @@ async fn main() {
             post(oauth::token).layer(DefaultBodyLimit::max(8192)),
         )
         .merge(web::routes())
+        .merge(grants::routes())
+        .merge(metadata::routes())
         .merge(draft::routes())
         .merge(library::routes())
         .merge(mailbox::routes())

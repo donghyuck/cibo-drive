@@ -37,6 +37,8 @@ jobs:
           docker compose up -d --wait
           docker pull node:24-trixie-slim
           npm run infra:check
+      - name: Inventory web API paths
+        run: node scripts/load/surface.mjs
       - name: Compare indexed Korean and English evidence and citation URLs
         run: python3 scripts/load/rag.py
       - name: Compare GitLab file, project and pipeline reads with a local provider

@@ -224,7 +224,10 @@ def contract(candidate):
         errors=[]
         subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],saved['id'],ctx['actor']['id'],'catalog'],check=True)
         assert json.loads(node.call('keywords'))==[dict(key='pilot',label='Pilot',count=1)]
-        for path in ('keywords','search?keyword=PILOT','search?keyword=alias','personal-mail','personal-drives','personal-drives/auth-notices','gitlab','document-types','storage-roots',
+        for path in ('personal-svn','personal-mail/sending','personal-mail/chat-send-connections',
+                     'recent-files?ids='+saved['id']+','+saved['id']+',474d2008-6672-455c-8c13-984590b436d6',
+                     'files/'+saved['id']+'/info','question-status','question-status?file='+saved['id'],
+                     'keywords','search?keyword=PILOT','search?keyword=alias','personal-mail','personal-drives','personal-drives/auth-notices','gitlab','document-types','storage-roots',
                      'upload-policy','files/'+saved['id']+'/versions','files/'+saved['id']+'/text'):
             try:
                 expected=json.loads(node.call(path))
@@ -284,6 +287,21 @@ def contract(candidate):
         print('DIRECTORY MATCH',candidate,'folder, destinations, notes, stale edit, delete, session and team',flush=True)
         assert mail_contract(node)==mail_contract(rust)
         print('MAIL MATCH',candidate,'draft, review, reject, duplicate addresses',flush=True)
+        for client in (node,rust):
+            client.call('recent-files?ids=bad',status=400)
+            client.call('files/'+saved['id']+'/chapters',status=404)
+        demo=next(x for x in json.loads(node.call('personal-mail'))['connections'] if x['address']=='demo@example.invalid')
+        path='personal-mail/'+demo['id']
+        for suffix,body in [('/attachments',{'enabled':True}),('/drive-attachments',{'enabled':True}),
+                            ('/chat-send',{'tokenId':None}),('/send',{'enabled':False}),('',{'enabled':False})]:
+            updated=json.loads(rust.call(path+suffix,body,method='PATCH'))
+            assert updated==json.loads(node.call(path+suffix,body,method='PATCH'))
+        assert not any(updated[k] for k in ('sendEnabled','attachmentEnabled','driveAttachmentEnabled','chatSendEnabled','mcpEnabled'))
+        for client in (node,rust):
+            client.call(path+'/send',{'enabled':True},403,method='PATCH')
+        rust.call(path,None,204,method='DELETE')
+        assert [x['address'] for x in json.loads(node.call('personal-mail'))['connections']]==['hidden@example.invalid']
+        print('GRANTS MATCH',candidate,'attachment, chat, revoke, refusal and disconnect',flush=True)
         rust.call('logout',{},204)
         node.call('me',status=401)
         rust.call('me',status=401)

@@ -51,7 +51,7 @@ async fn types(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>>
      || CASE WHEN EXISTS(SELECT FROM user_acnt WHERE acnt_idntfr=$1 AND role_cd='admin') THEN jsonb_build_object('terms',clsfc_term_list) ELSE '{}'::jsonb END
      FROM doc_type_def ORDER BY (doc_type_cd='unclassified'),doc_type_nm,doc_type_cd").bind(a.uid).fetch_all(&mut *a.tx).await?))
 }
-fn configured() -> bool {
+pub fn configured() -> bool {
     env::var("CIBO_STORAGE_MASTER_KEY")
         .is_ok_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
 }
