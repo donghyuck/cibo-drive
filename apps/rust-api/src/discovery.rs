@@ -179,7 +179,7 @@ pub async fn mcp(
         let filename = json!({"type":"string","minLength":1,"maxLength":200});
         let sha = json!({"type":"string","pattern":"^[a-f0-9]{64}$"});
         let mut add = |name: &str, description: &str, properties: Value, required: &[&str]| {
-            tools.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":false,"idempotentHint":false,"destructiveHint":false}}))
+            tools.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":false,"idempotentHint":false,"destructiveHint":false,"openWorldHint":false}}))
         };
         if writable {
             add("prepare_file_upload","Prepare an exact binary upload to the team drive. PUT bytes to uploadUrl with the private bearer in _meta. Never display the token.",json!({"jobId":uuid,"parentId":uuid,"name":filename,"sha256":sha,"size":{"type":"integer","minimum":0,"maximum":67108864}}),&["name","size","sha256"]);
