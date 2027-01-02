@@ -1,7 +1,7 @@
 import Script from 'next/script';
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import { LanguageProvider } from './drive-language';
+import { LanguageProvider } from '../src/shared/i18n/drive-language';
 import './theme.css';
 import './style.css';
 import './drive-interface.css';
@@ -19,7 +19,7 @@ import './ui-system.css';
 import './assistant-guide.css';
 import './collections.css';
 import './oauth-consent.css';
-import {DriveTooltips} from './drive-tooltips';
+import {DriveTooltips} from '../src/features/workspace/drive-tooltips';
 
 export const metadata: Metadata = {
   title: 'Cibo Drive',

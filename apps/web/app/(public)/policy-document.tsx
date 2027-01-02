@@ -1,5 +1,5 @@
 'use client';
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../drive-language';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../src/shared/i18n/drive-language';
 import {ListTree} from 'lucide-react';
 import type { ReactNode } from 'react';
 

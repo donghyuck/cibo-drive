@@ -21,7 +21,15 @@
         "name": "next"
       }
     ],
-    "allowJs": true
+    "allowJs": true,
+    "paths": {
+      "@cibo/demo": [
+        "./src/features/workspace/demo-disabled.ts"
+      ],
+      "@cibo/demo-api": [
+        "./src/shared/api/demo-disabled.ts"
+      ]
+    }
   },
   "include": [
     "next-env.d.ts",

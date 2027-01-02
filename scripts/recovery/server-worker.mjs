@@ -72,41 +72,53 @@ function runBackup(retentionDays) {
   ]);
 }
 
-export async function tick(
-  settings = defaultSettings,
-  now = Date.now(),
-  run = runBackup,
-) {
-  const statusFile = settings + '/status/latest.json';
-  const requestFile = settings + '/requested';
-  const policy = await read(settings + '/policy.json');
-  const slot = dueSlot(policy, now);
-  const state = (await read(statusFile)) ?? {};
+function referencePlan({policy, state, now, manual}) {
+  const slot = dueSlot(policy, Date.parse(now));
   const scheduled = scheduledState(state);
-  const manual = await optional(() => stat(requestFile));
   const sameSlot = Date.parse(scheduled?.slot) === Date.parse(slot);
   const due =
     slot &&
     (!sameSlot ||
       (scheduled.outcome !== 'success' &&
         scheduled.attempts < 3 &&
-        now - Date.parse(scheduled.startedAt) >= 15 * 60000));
+        Date.parse(now) - Date.parse(scheduled.startedAt) >= 15 * 60000));
   if (!manual && !due) return;
-  const next = {
-    lastSuccess: state.lastSuccess,
-    scheduled,
-    startedAt: new Date(now).toISOString(),
-    finishedAt: null,
-    outcome: 'running',
+  return {
     trigger: due ? 'scheduled' : 'manual',
-  };
-  if (due)
-    next.scheduled = {
+    scheduled: due ? {
       slot,
       attempts: sameSlot ? scheduled.attempts + 1 : 1,
-      startedAt: next.startedAt,
+      startedAt: now,
       outcome: 'running',
-    };
+    } : scheduled,
+  };
+}
+
+export async function tick(
+  settings = defaultSettings,
+  now = Date.now(),
+  run = runBackup,
+  planner = referencePlan,
+) {
+  const statusFile = settings + '/status/latest.json';
+  const requestFile = settings + '/requested';
+  const policy = await read(settings + '/policy.json');
+  const state = (await read(statusFile)) ?? {};
+  const manual = Boolean(await optional(() => stat(requestFile)));
+  const startedAt = new Date(now).toISOString();
+  const plan = await planner({policy, state, now:startedAt, manual});
+  if (plan == null) return;
+  const due = plan.trigger === 'scheduled';
+  if (due ? !plan.scheduled?.slot : plan.trigger !== 'manual' || !manual)
+    throw new Error('Invalid backup scheduling decision');
+  const next = {
+    lastSuccess: state.lastSuccess,
+    scheduled: plan.scheduled ?? undefined,
+    startedAt,
+    finishedAt: null,
+    outcome: 'running',
+    trigger: plan.trigger,
+  };
   await save(statusFile, next);
   try {
     await run(policy?.retentionDays === undefined ? 14 : policy.retentionDays);

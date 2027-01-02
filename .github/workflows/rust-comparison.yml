@@ -1,0 +1,245 @@
+name: Rust and Node transfer comparison
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &rust_paths
+      - 'apps/rust-api/**'
+      - 'apps/api/**'
+      - 'scripts/load/**'
+      - 'scripts/native/**'
+      - 'scripts/contracts/**'
+      - 'scripts/test-integration.mjs'
+      - 'scripts/migrate.psql'
+      - 'scripts/check-migrations.sh'
+      - 'scripts/check-native-backup.sh'
+      - 'compose.yml'
+      - 'scripts/recovery/**'
+      - 'deploy/**'
+      - '.github/workflows/rust-comparison.yml'
+  push:
+    branches: [main, rust/standalone-parity, rust/mcp-compat]
+    paths: *rust_paths
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/rust-api/target
+          key: cibo-rust-${{ runner.os }}-${{ hashFiles('apps/rust-api/Cargo.lock') }}
+      - run: |
+          python3 deploy/tests/test_release_pressure.py
+          python3 deploy/tests/test_resources.py
+          cd apps/rust-api
+          rustc --version
+          bash core/build.sh
+          cargo fmt --check
+          cargo clippy --release --locked --tests --no-deps -- -D warnings
+          cargo test --release --locked -q
+          cargo build --release --locked -q
+      - name: Build local and OCI backup workers and check dependencies
+        run: |
+          bash deploy/build-native-backup.sh local
+          bash deploy/build-native-backup.sh remote
+      - name: Check backup scheduling against the reference worker
+        run: node scripts/recovery/compare-plans.mjs
+      - name: Verify independent database upgrades and restore
+        run: bash scripts/check-migrations.sh
+      - id: prepare
+        name: Prepare the same local database, bucket and runtime image
+        run: |
+          npm ci
+          npm run build -w @cibo/api
+          node apps/api/compat/http.mjs --application
+          node apps/api/compat/proposal.mjs
+          node apps/api/compat/check-migrations.mjs
+          node apps/api/compat/export-comparison.mjs
+          node apps/api/compat/export-indexing.mjs
+          cp .env.example .env
+          docker compose up -d --wait
+          docker pull node:24-trixie-slim
+          npm run infra:check
+      - name: Restore encrypted native backups for two teams with the reference reader
+        env:
+          CIBO_FIXTURE: isolated
+          CIBO_NATIVE_BACKUP: "true"
+          CIBO_STATIC_EXPORT: "true"
+          CIBO_EXTRACT_PYTHON: ${{ github.workspace }}/apps/api/extraction/.venv/bin/python
+        run: |
+          python3 -m venv apps/api/extraction/.venv
+          apps/api/extraction/.venv/bin/pip install -r apps/api/extraction/requirements.txt
+          npm run build -w @cibo/web
+          sudo apt-get update
+          sudo apt-get install -y age postgresql-client
+          # Use the same pinned client version as the disposable database.
+          tools=$(mktemp -d)
+          image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q db)")
+          cat > "$tools/pg_dump" <<'SH'
+          #!/bin/bash
+          set -eu
+          dir=$(dirname "${!#}")
+          exec docker run --rm --network host --user "$(id -u):$(id -g)" \
+            -e PGHOST -e PGPORT -e PGDATABASE -e PGUSER -e PGPASSWORD -e PGSSLMODE \
+            -v "$dir:$dir" --entrypoint "$(basename "$0")" IMAGE_ID "$@"
+          SH
+          sed -i "s/IMAGE_ID/$image/" "$tools/pg_dump"
+          chmod +x "$tools/pg_dump"
+          ln -s pg_dump "$tools/pg_restore"
+          export PATH="$tools:$PATH"
+          export PATH="$PWD/apps/rust-api/target/release:$PATH"
+          node --test scripts/recovery/native-schema.test.mjs
+          node --env-file=.env --import tsx --test apps/api/compat/two-team-restore.integration.mjs
+      - name: Start Rust after fresh and repeated isolated migrations
+        run: npm run test:rust
+      - name: Check native reads, authorization and automatic fallback
+        run: python3 scripts/load/reads.py
+      - name: Inventory web API paths
+        run: node scripts/load/surface.mjs --application
+      - name: Compare isolated Atlas login, consent and simulated approvals
+        run: python3 scripts/load/reviewer.py
+      - name: Compare indexed Korean and English evidence and citation URLs
+        run: python3 scripts/load/rag.py
+      - name: Compare GitLab file, project and pipeline reads with a local provider
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 scripts/load/gitlab.py
+      - name: Compare mailbox reads, binary attachments and grant revocation
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 scripts/load/mailbox.py
+      - name: Compare isolated SVN proposals and capture-only mail approvals
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 scripts/load/proposals.py
+      - name: Verify signed login, cloud OAuth, file operations and SVN with local services
+        run: python3 scripts/load/cloud.py
+      - name: Rehearse standalone API replacement, rollback and SQL restore
+        run: python3 scripts/load/rollout.py
+      - name: Verify interoperability and measure both services
+        env:
+          CIBO_BENCHMARK_DIR: ${{ runner.temp }}/cibo-results
+        run: python3 scripts/load/compare.py
+      - name: Five minute mixed request soak
+        env:
+          CIBO_BENCHMARK_DIR: ${{ runner.temp }}/cibo-results
+        run: python3 scripts/load/soak.py
+      - name: Preserve numeric latency summaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: latency-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cibo-results/summary.jsonl
+          if-no-files-found: error
+          retention-days: 90
+      - name: Preserve the tested standalone API and worker image
+        run: |
+          image=$(docker image inspect --format '{{.Id}}' cibo-standalone:isolated)
+          docker image save -o standalone.tar "$image"
+          python3 - "$image" <<'PYTHON'
+          import runpy, sys, tarfile
+          with tarfile.open('standalone.tar', 'r:') as archive:
+              ids = runpy.run_path('deploy/api-release.py')['archive_ids'](archive)
+              assert sys.argv[1] in ids
+              print("Standalone image", *ids)
+          PYTHON
+          sha256sum standalone.tar | tee standalone.tar.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: standalone-${{ github.sha }}
+          path: |
+            standalone.tar
+            standalone.tar.sha256
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 1
+      - if: always()
+        run: test ! -e .env || docker compose down -v
+
+  package:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/rust-api/target
+          key: cibo-package-${{ runner.os }}-${{ hashFiles('apps/rust-api/Cargo.lock') }}
+      - run: bash deploy/build-rust-candidate.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-candidate
+          path: candidate.tar
+          retention-days: 3
+          compression-level: 1
+
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CIBO_RUST_CORE: ${{ matrix.mode == 'hybrid' && 'isolated' || 'off' }}
+      CIBO_TEST_WEB_IMAGE: cibo-previous-web:local
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [node, hybrid]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: |
+          python3 deploy/tests/test_release_pressure.py
+          cd apps/rust-api
+          bash core/build.sh
+      - run: |
+          python3 -m venv apps/api/extraction/.venv
+          apps/api/extraction/.venv/bin/pip install -r apps/api/extraction/requirements.txt
+          npm ci
+          npm ci --prefix scripts/recovery/oci
+      - name: Build static web assets and run repository checks
+        run: npm run test:checks
+      - name: Archive tested public site
+        if: matrix.mode == 'node'
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-site-${{ github.sha }}
+          path: apps/web/out/
+          if-no-files-found: error
+          retention-days: 3
+      - name: Start isolated database and object storage
+        run: |
+          cp .env.example .env
+          docker compose up -d --wait
+          command -v svnmucc || (sudo apt-get update && sudo apt-get install -y subversion)
+          npm run infra:check
+      - name: All integration and acceptance suites
+        run: npm run test:integration
+      - uses: actions/checkout@v4
+        with:
+          ref: 154d14f9de07a8206764e78c2e58562e771a2c49
+          path: previous-web
+          persist-credentials: false
+      - name: Test HTTPS web replacement and rollback with the prior release
+        run: |
+          docker build --target web -t "$CIBO_TEST_WEB_IMAGE" -f previous-web/deploy/Dockerfile previous-web
+          for trial in 1 2 3; do
+            echo "HTTPS switch and rollback trial $trial"
+            npm run test:web-release
+          done
+      - if: always()
+        run: test ! -e .env || docker compose down -v

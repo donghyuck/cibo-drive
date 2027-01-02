@@ -11,10 +11,17 @@
 !apps/api/migrations/
 !apps/api/migrations/**
 !apps/web/scripts/
-!apps/web/scripts/pdf-assets.mjs
+!apps/web/scripts/**
+!apps/web/public/
+!apps/web/public/**
+!apps/web/src/
+!apps/web/src/**
+!apps/web/design-preview/
+!apps/web/design-preview/**
 !apps/web/app/
 !apps/web/app/**
 !apps/web/next.config.ts
+!apps/web/tsconfig.preview.json
 !deploy/
 !deploy/Caddyfile
 !apps/api/extraction/
@@ -24,6 +31,7 @@ apps/api/extraction/**
 !apps/api/extraction/ebook.py
 !apps/api/extraction/thumbnail.py
 !apps/api/extraction/rework.py
+!apps/api/extraction/hwpx_copy.py
 
 !scripts/
 !scripts/package-chatgpt-plugin.py

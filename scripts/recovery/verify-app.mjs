@@ -6,32 +6,24 @@ import express from 'express';
 import { chromium } from 'playwright-core';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { driveRouter } from '../../apps/api/src/drive.ts';
-import { tree } from '../../apps/api/src/drive-reads.ts';
-import { digest } from './state.mjs';
+import {readFileSync} from 'node:fs';
+import {proxyRust, port} from '../native/gateway.mjs';
+import {digest} from './state.mjs';
 
-export async function verifyApp(db, s3, bucket, manifest, resolveStorage) {
+export function verifyApp(db, base, manifest) {
+  const tree = readFileSync(new URL('../../apps/rust-api/src/platform/sql/tree.sql', import.meta.url),'utf8');
+  return checkRestored(db, manifest, tree, user => [user.doc_space_idntfr,user.acnt_idntfr,true],
+    port, app => app.use(proxyRust(base)));
+}
+
+export async function checkRestored(db, manifest, tree, params, listenPort, mount) {
   const app = express(),
-    server = app.listen(0, '127.0.0.1');
+    server = app.listen(listenPort, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   let browser, client;
   try {
-    app.use(
-      '/api',
-      driveRouter({
-        origin,
-        db,
-        s3,
-        bucket,
-        resolveStorage,
-        clientId: 'rehearsal',
-        masterSubject: '',
-        verify: async () => {
-          throw Error('Offline rehearsal');
-        },
-      }),
-    );
+    mount(app, origin);
     app.use(
       express.static(
         fileURLToPath(new URL('../../apps/web/out/', import.meta.url)),
@@ -54,7 +46,7 @@ export async function verifyApp(db, s3, bucket, manifest, resolveStorage) {
       [createHash('sha256').update(session).digest('hex'), user.acnt_idntfr],
     );
     browser = await chromium.launch({ channel: 'chrome' });
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: 'ko-KR' });
     await page.context().addCookies([
       {
         name: 'cibo_session',
@@ -90,7 +82,7 @@ export async function verifyApp(db, s3, bucket, manifest, resolveStorage) {
       await db.query(
         tree +
           ' SELECT artcl_idntfr id,artcl_nm name,path,ids FROM tree WHERE s3_objt_key IS NOT NULL',
-        [user.doc_space_idntfr],
+        params(user),
       )
     ).rows;
     assert.ok(files.length, 'At least one accessible document is required');

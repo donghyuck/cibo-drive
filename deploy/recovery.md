@@ -1,5 +1,7 @@
 # 백업·복원 및 전환 연습
 
+복원 연습 장비에 psql과 Chrome을 설치하고 저장소 루트에서 `cargo build --release --locked --manifest-path apps/rust-api/Cargo.toml`로 Rust API를 빌드하세요. 로컬 3000번 포트가 비어 있어야 합니다.
+
 ## 백업 범위와 복원 지점
 
 `backup.mjs`는 현재 Cibo DB의 public 스키마에서 내보낸 동일한 읽기 전용 스냅샷으로 pg_dump, 업무 테이블 지문, 복사할 객체 키 목록을 만든다. 각 저장소에서 해당 목록의 객체만 읽는다. 휴지통 원본도 복원 대상이다. 버킷 전체를 나열하거나 기존 Google Drive 자료를 검색하지 않는다.
@@ -18,7 +20,7 @@ CIBO_STATIC_EXPORT=true npm run build
 mkdir -p "$HOME/.local/share/cibo-drive/backups"
 archive="$HOME/.local/share/cibo-drive/backups/cibo-$(date -u +%Y%m%dT%H%M%SZ)"
 node --env-file=.env scripts/recovery/backup.mjs "$archive"
-node --import tsx scripts/recovery/rehearse.mjs "$archive"
+node scripts/recovery/rehearse.mjs "$archive"
 ```
 
 백업은 새 디렉터리에만 쓴다. 모든 객체의 크기 및 SHA-256 검사 후 마지막에 생성되는 `manifest.json`이 완료 표시다. 형식 3은 `database.dump`, `manifest.json`, `objects/<storageId>/<객체 키>`를 담는다. 원본과 이전 버전 각각의 저장소 ID·객체 키·크기·SHA-256을 검증한다. 형식 1·2는 기존 경로 `objects/<객체 키>`에서 읽고 OCI(ID 1)에 매핑한다. 소유자 전용 권한의 **암호화되지 않은** 사본이므로 별도 보관소로 반출할 때는 암호화한다. 자격증명, 아카이브, manifest를 Git에 넣지 않는다.
@@ -29,7 +31,7 @@ node --import tsx scripts/recovery/rehearse.mjs "$archive"
 
 API와 워커, 예약 백업 스크립트를 같은 변경으로 배포한다. 기존 OCI에서 첫 예약 백업을 생성하고 복원 연습을 마친 뒤 다른 저장소에 파일을 넣는다. 휴지통의 구형 백업 포함 목록은 ID 1 자료에만 적용된다. 복원 연습은 저장소별 별도 버킷에 객체를 적재하며, 삭제 대기열은 이전과 같이 스키마만 복원한다.
 
-회귀 시험은 로컬 PostgreSQL·S3, Chrome, `age` 및 PostgreSQL 호환 클라이언트가 필요하다. 정적 웹을 빌드한 뒤 로컬 시험 서비스의 환경 파일로 `node --env-file=.env --import tsx --test scripts/recovery/storage-compat.integration.mjs`를 실행한다. 임의 이름의 DB와 버킷을 만들어 구형 두 형식 및 암호화된 예약 백업을 복원하고 종료 시 정리한다.
+회귀 시험은 로컬 PostgreSQL·S3, Chrome, `age` 및 PostgreSQL 호환 클라이언트가 필요하다. 정적 웹을 빌드한 뒤 로컬 시험 서비스의 환경 파일로 `node --env-file=.env --import tsx --test apps/api/compat/storage-compat.integration.mjs`를 실행한다. 임의 이름의 DB와 버킷을 만들어 구형 두 형식 및 암호화된 예약 백업을 복원하고 종료 시 정리한다.
 
 ## macOS 정기 백업
 
@@ -56,7 +58,7 @@ launchctl kickstart "gui/$(id -u)/org.cibo-drive.backup"
 ```sh
 archive=$(mktemp -d)
 age -d -i "$keys/backup.agekey" "$store/cibo-YYYYMMDDTHHMMSSZ.tar.gz.age" | tar -xzf - -C "$archive"
-node --import tsx scripts/recovery/rehearse.mjs "$archive"
+node scripts/recovery/rehearse.mjs "$archive"
 ```
 
 Google 재로그인과 Codex 재승인을 확인할 때는 같은 복원본을 승인된 HTTPS 주소의 격리 배포에 연결한다. Google로 다시 로그인하고 Codex에서 새 연결을 승인한 뒤, 문서 질문과 출처 링크를 확인한다. 복구 시간을 복호화 시작부터 출처 확인까지 기록한다.
@@ -86,7 +88,7 @@ Google 재로그인과 Codex 재승인을 확인할 때는 같은 복원본을 �
 
 ```sh
 CIBO_REHEARSAL_VERSION_FILE="$file_id" CIBO_REHEARSAL_SOURCE_REVISION="$revision" \
-  node --import tsx scripts/recovery/rehearse.mjs "$archive"
+  node scripts/recovery/rehearse.mjs "$archive"
 ```
 
 `verified.json`의 `checks.restoredVersion`에서 원본 번호와 새 최신 번호, 웹으로 다시 받은 바이트 수와 SHA-256을 확인한다. 파일 ID를 지정하지 않으면 일반 읽기 검증을 수행한다.
@@ -117,3 +119,19 @@ CIBO_REHEARSAL_VERSION_FILE="$file_id" CIBO_REHEARSAL_SOURCE_REVISION="$revision
 ### 운영관리 등록 이후 복원 환경의 버킷 매핑
 
 운영관리에서 등록한 버킷 위치와 암호화된 인증 정보는 DB 덤프에 포함됩니다. 운영 위치로 재개할 때는 원래 마스터 키가 필요합니다. **별도 환경으로 복원할 때는 API·추출 워커·백업 작업을 시작하기 전에** 세 프로세스 모두에 `CIBO_STORAGE_BINDING_MODE=recovery`를 설정합니다. OCI ID 1의 `S3_*`와 다른 ID의 `CIBO_STORAGE_<ID>_S3_*`를 복원용 버킷·자격증명으로 지정합니다. Compose에서는 추가 ID의 변수를 해당 서비스의 environment 또는 전용 env_file로 전달합니다. 이 모드에서는 DB에 남아 있는 운영 버킷 인증 정보를 사용하지 않으며 매핑이 빠진 ID의 작업은 실패합니다. 운영관리 연결 변경도 중지됩니다. 빈 활성 루트 역시 복원 버킷을 준비해야 첫 업로드가 가능합니다.
+
+
+## Rust 백업 워커 검증
+
+기존 워커와 동일한 최신 DB 스키마에서만 사용한다. 이전 스키마에는 기존 내보내기 도구를 사용한다. 새 워커는 버전 3 매니페스트와 현재·이전 문서 원본을 생성하고 기존 `pg_dump`, `tar`, `age` 도구를 사용한다. 복원은 기존 복구 도구로 검증한다. DB의 테이블 목록이 내장된 범위와 다르면 백업을 중단한다.
+
+Linux에서 Cargo와 Docker로 후보 이미지를 빌드한다. 빌드 명령은 이미지를 로컬에 저장하며 실행 중인 워커를 교체하지 않는다.
+
+| 명령 | 용도 |
+| --- | --- |
+| `bash deploy/build-native-backup.sh local` | 로컬 암호화 보관 전용. Node.js가 포함되지 않는다. |
+| `bash deploy/build-native-backup.sh remote` | OCI 전송용. 기존 OCI SDK와 Node.js 전송 도구를 포함한다. |
+
+`CIBO_BACKUP_BUCKET`을 설정한 경우에는 remote 이미지를 사용한다. 두 워커를 같은 볼륨에서 동시에 실행하지 않는다. 기존 워커와 Rust 워커 모두 `/archives/.worker` 잠금을 사용한다. 스케줄과 결과는 `/settings` 아래 기존 파일 형식을 유지한다.
+
+Mac에서는 Docker Desktop, Node.js 24, Python 3, age를 준비하고 저장소 루트에서 `bash scripts/test-mac.command --transition`을 실행한다. 이 검사는 운영 계정이나 OCI 업로드를 사용하지 않는다. 실제 서비스 전환 전에는 별도 환경에서 두 팀의 원본·버전·벡터·권한 복원과 이미지 교체·롤백 시험 결과를 확인한다.
