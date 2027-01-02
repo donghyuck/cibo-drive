@@ -1,10 +1,10 @@
-import {SearchInput} from './ui-controls';
-import { UiMessage, useDriveLocale } from './drive-language';
+import {SearchInput} from '../../shared/ui/ui-controls';
+import { UiMessage, useDriveLocale } from '../../shared/i18n/drive-language';
 import { useEffect, useState } from 'react';
 import { ChevronRight, Plus, ArrowLeft, Check } from 'lucide-react';
-import { PluginConnectDialog } from './plugin-directory';
-import { DriveFolderIcon } from './drive-folder-icon';
-import { api, post } from './drive-api';
+import { PluginConnectDialog } from '../workspace/plugin-directory';
+import { DriveFolderIcon } from '../workspace/drive-folder-icon';
+import { api, post } from '../../shared/api/drive-api';
 import type { Connection } from './personal-drives';
 
 type Root = Connection['roots'][number];

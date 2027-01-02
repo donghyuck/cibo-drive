@@ -1,8 +1,8 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from '../../shared/i18n/drive-language';
 import { useEffect, useState, type FormEvent } from 'react';
 import { BookOpen, BrainCircuit, Layers3 } from 'lucide-react';
-import { api, post } from './drive-api';
-import { SettingSwitch } from './setting-switch';
+import { api, post } from '../../shared/api/drive-api';
+import { SettingSwitch } from '../../shared/ui/setting-switch';
 
 type Kind = 'embedding' | 'inference';
 type Profile = {

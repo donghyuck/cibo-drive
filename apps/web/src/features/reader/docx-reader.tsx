@@ -1,7 +1,7 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import { LoadingStatus } from './loading-status';
+import { LoadingStatus } from '../workspace/loading-status';
 import {ContentEdges,ScrollEdges} from './content-edges';
 import {prepareDocx} from './docx-package';
 import {docxText} from './docx-text';

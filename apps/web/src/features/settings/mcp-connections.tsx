@@ -1,12 +1,12 @@
-import {ChatGPTWebGuide} from './chatgpt-web-guide';
-import {AssistantGuide, ConnectionPath} from './assistant-guide';
-import type {PluginCategory} from './plugin-directory';
-import {Accordion, Dropdown} from './ui-controls';
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
+import {ChatGPTWebGuide} from '../workspace/chatgpt-web-guide';
+import {AssistantGuide, ConnectionPath} from '../workspace/assistant-guide';
+import type {PluginCategory} from '../workspace/plugin-directory';
+import {Accordion, Dropdown} from '../../shared/ui/ui-controls';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
 import { useEffect, useState } from 'react';
 import { Copy, Terminal, Plug2, Download, ExternalLink } from 'lucide-react';
-import chatgptPlugin from './chatgpt-plugin.json';
-import { api, post } from './drive-api';
+import chatgptPlugin from '../../../app/chatgpt-plugin.json';
+import { api, post } from '../../shared/api/drive-api';
 
 type Connection = {
   id: string;

@@ -1,5 +1,5 @@
-import {SearchInput} from './ui-controls';
-import { UiMessage, useDriveLocale } from './drive-language';
+import {SearchInput} from '../../shared/ui/ui-controls';
+import { UiMessage, useDriveLocale } from '../../shared/i18n/drive-language';
 import { Check, ChevronDown, ChevronRight, CircleMinus, Ellipsis, ExternalLink, LoaderCircle, Plus, Search, Settings, X } from 'lucide-react';
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { OperationNoticeContext } from './operation-toast';

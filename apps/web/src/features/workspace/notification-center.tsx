@@ -1,7 +1,7 @@
 import {useEffect,useId,useRef,useState} from 'react';
 import {Bell,TriangleAlert,UsersRound,X,RefreshCw} from 'lucide-react';
-import {api} from './drive-api';
-import {useDriveLocale} from './drive-language';
+import {api} from '../../shared/api/drive-api';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
 
 type BackupStatus={startedAt:string;outcome:string};
 type DriveNotice={id:string;provider:string;rootName:string|null;auth:{state:'expiring'|'reauth_required';expiresAt:string|null}};

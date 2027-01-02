@@ -1,10 +1,10 @@
 'use client';
 
 import {useState} from 'react';
-import {websiteURL} from './chatgpt-plugin.json';
-import './chatgpt-web-guide.css';
+import {websiteURL} from '../../../app/chatgpt-plugin.json';
+import '../../../app/chatgpt-web-guide.css';
 import {Copy, Download, ExternalLink} from 'lucide-react';
-import {useDriveLocale} from './drive-language';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
 
 export function ChatGPTWebGuide({expanded=false}:{expanded?:boolean}) {
   const {label}=useDriveLocale();

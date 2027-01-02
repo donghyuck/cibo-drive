@@ -1,6 +1,6 @@
-import {Progress} from './ui-controls';
+import {Progress} from '../../shared/ui/ui-controls';
 import type { UploadIssue, UploadStep } from "./upload-batch";
-import { useDriveLocale } from "./drive-language";
+import { useDriveLocale } from "../../shared/i18n/drive-language";
 
 export type UploadFailure = { issues: UploadIssue[]; target: string };
 

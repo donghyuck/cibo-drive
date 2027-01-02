@@ -1,8 +1,8 @@
-import {Dropdown} from './ui-controls';
-import {CloseButton} from './workspace-buttons';
+import {Dropdown} from '../../shared/ui/ui-controls';
+import {CloseButton} from '../../shared/ui/workspace-buttons';
 import { ChartColumn, SlidersHorizontal, Database, Languages, Tags, DatabaseBackup, ListChecks, Plug, SunMoon, UserRound, UsersRound } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
-import { useDriveLocale } from './drive-language';
+import { useDriveLocale } from '../../shared/i18n/drive-language';
 
 export type SettingsPanel = 'plugins' | 'profile' | 'theme' | 'language' | 'mcp' | 'accounts' | 'document-types' | 'indexing' | 'storage' | 'team-storage' | 'backup' | 'usage' | 'models';
 const groups = [

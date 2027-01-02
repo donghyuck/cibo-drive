@@ -1,19 +1,19 @@
 import {LabelDetails} from './drive-labels';
 import {EntryTools} from './entry-tools';
-import {SvnDetailsStatus} from './svn-commit';
-import {AiHistory} from './ai-history';
-import {AiFolderSettings} from './ai-folder-settings';
+import {SvnDetailsStatus} from '../svn/svn-commit';
+import {AiHistory} from '../workspace/ai-history';
+import {AiFolderSettings} from '../settings/ai-folder-settings';
 import {useEffect,useId,useRef,useState} from 'react';
-import {DocumentNotes} from './document-notes';
+import {DocumentNotes} from '../reader/document-notes';
 import {FileText,NotebookPen,X} from 'lucide-react';
 import type {Folder as DriveFolder} from './file-browser';
-import {StoragePermissions} from './storage-permissions';
-import {SvnFolderActions} from './svn-folder-actions';
+import {StoragePermissions} from '../settings/storage-permissions';
+import {SvnFolderActions} from '../svn/svn-folder-actions';
 import {TeamThumbnail} from './team-thumbnail';
 import {FileInformation} from './file-information';
-import {DocumentCatalog} from './catalog-fields';
+import {DocumentCatalog} from '../workspace/catalog-fields';
 import {fileSize, fileType} from './file-table';
-import {useDriveLocale} from './drive-language';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
 
 type Item = DriveFolder['entries'][number];
 function SvnFolderDetails({accountId,svn,id,name,writable,uploadAllowed,updated}:{accountId:string;svn:NonNullable<Item['svn']>;id:string;name:string;writable:boolean;uploadAllowed:boolean;updated?:()=>void}) {

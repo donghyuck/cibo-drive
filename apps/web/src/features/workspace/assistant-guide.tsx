@@ -2,7 +2,7 @@
 
 import {useState} from 'react';
 import {ArrowRight, Cloud, FolderOpen, GitBranch, Mail, MessagesSquare, ShieldCheck} from 'lucide-react';
-import {useDriveLocale} from './drive-language';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
 import type {PluginCategory} from './plugin-directory';
 
 type GuideProps = {

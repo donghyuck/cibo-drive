@@ -1,6 +1,6 @@
 'use client';
 
-import { useDriveLocale } from './drive-language';
+import { useDriveLocale } from '../i18n/drive-language';
 import { createContext, useContext, useEffect, useState, type CSSProperties } from 'react';
 import { Moon, Sun } from 'lucide-react';
 

@@ -1,9 +1,9 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
-import { SettingSwitch } from './setting-switch';
-import {EditButton} from './workspace-buttons';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
+import { SettingSwitch } from '../../shared/ui/setting-switch';
+import {EditButton} from '../../shared/ui/workspace-buttons';
 import { useContext, useRef, useState } from 'react';
-import { CatalogTypes } from './catalog-fields';
-import { api, post } from './drive-api';
+import { CatalogTypes } from '../workspace/catalog-fields';
+import { api, post } from '../../shared/api/drive-api';
 
 const blank = {name:'', description:'', terms:'', active:true};
 

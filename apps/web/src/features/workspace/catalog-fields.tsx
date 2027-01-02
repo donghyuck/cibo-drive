@@ -1,8 +1,8 @@
-import {Dropdown} from './ui-controls';
-import { UiMessage, useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from './drive-language';
+import {Dropdown} from '../../shared/ui/ui-controls';
+import { UiMessage, useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from '../../shared/i18n/drive-language';
 import { LoadingStatus } from './loading-status';
 import { createContext, useContext, useEffect, useState } from 'react';
-import { api, post } from './drive-api';
+import { api, post } from '../../shared/api/drive-api';
 
 export const catalogLabels = {
   book: '도서',
@@ -15,7 +15,8 @@ export const catalogLabels = {
   operations: '운영 문서',
   unclassified: '미분류',
 } as const;
-export type CatalogType = string;
+import type { CatalogType } from '../../shared/types/drive';
+export type { CatalogType } from '../../shared/types/drive';
 export type CatalogTypeDefinition = {id: string; name: string; description: string; terms: string[]; active: boolean};
 export const CatalogTypes = createContext<CatalogTypeDefinition[]>([]);
 export function useCatalogLabel() {

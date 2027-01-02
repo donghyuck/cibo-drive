@@ -1,7 +1,7 @@
-import {MyboxIcon} from './mybox';
+import {MyboxIcon} from '../personal-drive/mybox';
 import {GoogleDriveLogo} from './google-drive-logo';
 import { Database } from 'lucide-react';
-import { OneDriveLogo } from '../design-preview/onedrive-logo';
+import { OneDriveLogo } from '../../shared/ui/onedrive-logo';
 
 export function storageProvider(provider: string | null) {
   switch (provider) {

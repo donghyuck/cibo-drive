@@ -1,9 +1,9 @@
 'use client';
-import {Dropdown} from './ui-controls';
+import {Dropdown} from '../ui/ui-controls';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import {packageVersion} from './chatgpt-plugin.json';
-import ko from './locales/ko.json';
-import en from './locales/en.json';
+import {packageVersion} from '../../../app/chatgpt-plugin.json';
+import ko from '../../../app/locales/ko.json';
+import en from '../../../app/locales/en.json';
 
 export type DriveLanguage = 'ko' | 'en';
 type LanguagePreference = DriveLanguage | 'auto';

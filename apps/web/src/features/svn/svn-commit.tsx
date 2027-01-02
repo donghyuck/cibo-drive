@@ -1,6 +1,6 @@
 import {SvnFileUpdate} from './svn-file-update';
-import {Dropdown} from './ui-controls';
-import { useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from './drive-language';
+import {Dropdown} from '../../shared/ui/ui-controls';
+import { useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from '../../shared/i18n/drive-language';
 import { SyncMeter } from './svn-progress';
 import { useSyncTask } from './svn-sync-task';
 import {
@@ -27,9 +27,9 @@ import {
   Plus,
   X,
 } from 'lucide-react';
-import { api, post } from './drive-api';
-import { DriveFolderIcon } from './drive-folder-icon';
-import { DocumentIcon } from './document-art';
+import { api, post } from '../../shared/api/drive-api';
+import { DriveFolderIcon } from '../workspace/drive-folder-icon';
+import { DocumentIcon } from '../reader/document-art';
 import {
   directRemote,
   pullRange,
@@ -1199,7 +1199,7 @@ function ReviewDialog({ m }: { m: Model }) {
   );
 }
 
-type Entry = import('./file-browser').Folder['entries'][number];
+type Entry = import('../team-drive/file-browser').Folder['entries'][number];
 
 // Virtual entries are view models only. They never enter Drive selection or mutation state.
 export function SvnListing({

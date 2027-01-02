@@ -1,10 +1,10 @@
-import { UiMessage, useDriveLocale } from './drive-language';
+import { UiMessage, useDriveLocale } from '../../shared/i18n/drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { Settings2 } from 'lucide-react';
-import { api } from './drive-api';
-import { RepositoryPicker } from './empty-team-folder';
+import { api } from '../../shared/api/drive-api';
+import { RepositoryPicker } from '../team-drive/empty-team-folder';
 import type { SyncSettings } from './svn-directory-picker';
-import { CloseButton } from './workspace-buttons';
+import { CloseButton } from '../../shared/ui/workspace-buttons';
 
 export function SvnFolderActions({
   id,

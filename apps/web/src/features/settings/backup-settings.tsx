@@ -1,11 +1,11 @@
-import {usePage} from './list-controls';
-import {Dropdown} from './ui-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
-import {formatStorageBytes} from './storage-usage';
-import { ContentSkeleton } from './content-skeleton';
-import { SettingSwitch } from './setting-switch';
+import {usePage} from '../workspace/list-controls';
+import {Dropdown} from '../../shared/ui/ui-controls';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
+import {formatStorageBytes} from '../workspace/storage-usage';
+import { ContentSkeleton } from '../../shared/ui/content-skeleton';
+import { SettingSwitch } from '../../shared/ui/setting-switch';
 import { useEffect, useState } from 'react';
-import { api, post } from './drive-api';
+import { api, post } from '../../shared/api/drive-api';
 
 type Policy = {
   enabled: boolean;

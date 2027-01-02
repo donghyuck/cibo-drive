@@ -1,12 +1,12 @@
 import {useEffect, useState} from 'react';
 import {Cloud, Mail, GitBranch, Users, Copy, ChevronDown, RefreshCw, ShieldCheck} from 'lucide-react';
 import {AssistantGuide, ConnectionPath} from './assistant-guide';
-import {useDriveLocale} from './drive-language';
-import {Accordion} from './ui-controls';
-import {api,post} from './drive-api';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
+import {Accordion} from '../../shared/ui/ui-controls';
+import {api,post} from '../../shared/api/drive-api';
 import {onboardingKey} from './first-use';
 import type {PluginCategory} from './plugin-directory';
-import type {Connection} from './personal-drives';
+import type {Connection} from '../personal-drive/personal-drives';
 
 type Source = 'storage'|'mail'|'version'|'team';
 type Check = 'loading'|'error'|'empty'|'permission'|'ready';

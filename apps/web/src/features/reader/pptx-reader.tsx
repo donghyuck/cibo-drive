@@ -1,8 +1,8 @@
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ContentEdges } from './content-edges';
-import { LoadingStatus } from './loading-status';
+import { LoadingStatus } from '../workspace/loading-status';
 
 type Page = { index: number; total: number };
 

@@ -1,8 +1,8 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
-import { LoadingStatus } from './loading-status';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
+import { LoadingStatus } from '../workspace/loading-status';
 import { useEffect, useState } from 'react';
 import { History as HistoryIcon, RotateCcw } from 'lucide-react';
-import { api, post } from './drive-api';
+import { api, post } from '../../shared/api/drive-api';
 
 type Version = {
   revision: number;

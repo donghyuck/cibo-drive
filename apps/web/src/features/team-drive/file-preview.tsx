@@ -1,22 +1,22 @@
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
-import { PreviewCloseButton } from './preview-close-button';
-import { LoadingStatus } from './loading-status';
-import {ScrollEdges} from './content-edges';
-import { DocumentCatalog } from './catalog-fields';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
+import { PreviewCloseButton } from '../workspace/preview-close-button';
+import { LoadingStatus } from '../workspace/loading-status';
+import {ScrollEdges} from '../reader/content-edges';
+import { DocumentCatalog } from '../workspace/catalog-fields';
 import { FileInformation } from './file-information';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Moon, Sun, ArrowDownToLine, Ellipsis, ExternalLink, FileText, FolderOpen, X, Info, Maximize2, Minimize2 } from 'lucide-react';
-import type { EvidenceHit } from './evidence-search';
+import type { EvidenceHit } from '../search/evidence-search';
 import { FileVersions } from './file-versions';
-import { DocumentSources, sourceLocation } from './document-sources';
-import { EpubReader } from './epub-reader';
+import { DocumentSources, sourceLocation } from '../reader/document-sources';
+import { EpubReader } from '../reader/epub-reader';
 import dynamic from 'next/dynamic';
-import { api } from './drive-api';
-import { MarkdownReader } from './markdown-reader';
+import { api } from '../../shared/api/drive-api';
+import { MarkdownReader } from '../reader/markdown-reader';
 
-const PdfReader = dynamic(() => import('./pdf-reader').then(mod=>mod.PdfReader),{ssr:false, loading:()=> <LoadingStatus preview><LocalizedUiText id="ui.preparing-preview"/></LoadingStatus>});
-const PptxReader = dynamic(() => import('./pptx-reader').then(mod=>mod.PptxReader),{ssr:false, loading:()=> <LoadingStatus preview><LocalizedUiText id="ui.preparing-preview"/></LoadingStatus>});
-const DocxReader = dynamic(() => import('./docx-reader').then(mod=>mod.DocxReader),{ssr:false, loading:()=> <LoadingStatus preview><LocalizedUiText id="ui.preparing-preview"/></LoadingStatus>});
+const PdfReader = dynamic(() => import('../reader/pdf-reader').then(mod=>mod.PdfReader),{ssr:false, loading:()=> <LoadingStatus preview><LocalizedUiText id="ui.preparing-preview"/></LoadingStatus>});
+const PptxReader = dynamic(() => import('../reader/pptx-reader').then(mod=>mod.PptxReader),{ssr:false, loading:()=> <LoadingStatus preview><LocalizedUiText id="ui.preparing-preview"/></LoadingStatus>});
+const DocxReader = dynamic(() => import('../reader/docx-reader').then(mod=>mod.DocxReader),{ssr:false, loading:()=> <LoadingStatus preview><LocalizedUiText id="ui.preparing-preview"/></LoadingStatus>});
 type Preview =
   | { kind: 'docx'; blob: Blob }
   | { kind: 'pptx'; blob: Blob }

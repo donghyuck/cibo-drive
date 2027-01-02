@@ -1,9 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
 import {ArrowLeft,Folder,ArrowRightLeft,X} from 'lucide-react';
-import {api,post} from './drive-api';
-import {connectionPath} from './personal-folder-links';
-import type {Connection} from './personal-drives';
-import {useDriveLocale} from './drive-language';
+import {api,post} from '../../shared/api/drive-api';
+import {connectionPath} from '../personal-drive/personal-folder-links';
+import type {Connection} from '../personal-drive/personal-drives';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
 type Item={id:string;name:string;folder:boolean;available?:boolean;size:number|null};
 type Root={drive:Connection;root:{name:string;id:string}};
 export function DriveCopy({parent,title,files,canImport,close,done}:{parent:string;title:string;files:Item[];canImport:boolean;close:()=>void;done:(name:string)=>void}){

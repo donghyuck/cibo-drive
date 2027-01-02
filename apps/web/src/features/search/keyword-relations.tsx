@@ -1,6 +1,6 @@
 import {useEffect, useId, useRef, useState} from 'react';
-import {api} from './drive-api';
-import {useDriveLocale} from './drive-language';
+import {api} from '../../shared/api/drive-api';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
 
 type Topic = {key:string; label:string; count:number};
 type Relation = Topic & {shared:number; children?:Topic[]};

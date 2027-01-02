@@ -32,7 +32,7 @@ export async function apiResponse(path: string, init?: RequestInit) {
 }
 export async function api(path: string, init?: RequestInit) {
   if (process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true') {
-    const { previewApi } = await import('../design-preview/api');
+    const { previewApi } = await import('@cibo/demo-api');
     return previewApi(path, init);
   }
   const res = await apiResponse(path, init);

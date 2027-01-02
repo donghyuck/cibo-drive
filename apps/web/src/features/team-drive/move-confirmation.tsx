@@ -1,6 +1,6 @@
-import { UiMessage, UiText as LocalizedUiText } from './drive-language';
+import { UiMessage, UiText as LocalizedUiText } from '../../shared/i18n/drive-language';
 import { useEffect, useRef, useState } from 'react';
-import { post } from './drive-api';
+import { post } from '../../shared/api/drive-api';
 
 export type MoveRequest = {
   item: { id: string; name: string };

@@ -1,63 +1,62 @@
-import {DetailNavigation, PagedRows} from './list-controls';
-import {Dropdown} from './ui-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
-import {DriveCopy} from './drive-copy';
-import {RepositoryFileImport} from './repository-file-import';
-import {DriveLabelScope,LabelButton,LabelMarks,CurrentLabels} from './drive-labels';
-import {SvnFileCommit,SvnListing,SvnOnlyLabel,SvnRemoteEntry,SvnItemPull,SvnScope,SvnBar,SvnMark} from './svn-commit';
+import { FileCards } from './file-cards';
+import { useFileView } from './use-file-view';
+import { DetailNavigation,PagedRows } from '../workspace/list-controls';
+import { Dropdown } from '../../shared/ui/ui-controls';
+import { UiMessage,UiText as LocalizedUiText,useDriveLocale as useUiLocale,useDriveLocale } from '../../shared/i18n/drive-language';
+import { DriveCopy } from './drive-copy';
+import { RepositoryFileImport } from '../workspace/repository-file-import';
+import { DriveLabelScope,LabelButton,CurrentLabels } from './drive-labels';
+import { SvnFileCommit,SvnListing,SvnRemoteEntry,SvnItemPull,SvnScope,SvnBar } from '../svn/svn-commit';
 import { NotebookText } from 'lucide-react';
-import {TeamDocumentDetails} from './team-document-details';
-import {TeamDrivePicker} from './team-drive-picker';
-import {PathPicker} from './path-picker';
-import {useAnchoredPopover} from './anchored-popover';
-import {TeamSelectionActions} from './team-selection-actions';
-import { DocumentArt } from './document-art';
-import {CloseButton} from './workspace-buttons';
-import {UploadProgressButton,type UploadState} from './upload-progress-button';
-import type { StorageRoot } from './storage-settings';
-import { ListFileInformation, listFileInfoId } from './file-information';
-import { ContentSkeleton } from './content-skeleton';
-import { KeywordExplorer } from './keyword-explorer';
-import { LoadingStatus } from './loading-status';
-import { BibliographyBatch } from './bibliography-batch';
-import { OperationNoticeContext } from './operation-toast';
-import { CatalogOptions, CatalogTypes, FileKeywords, keywordKey, useCatalogLabel, matchesCatalog } from './catalog-fields';
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
+import { TeamDocumentDetails } from './team-document-details';
+import { TeamDrivePicker } from './team-drive-picker';
+import { PathPicker } from './path-picker';
+import { useAnchoredPopover } from '../../shared/ui/anchored-popover';
+import { TeamSelectionActions } from './team-selection-actions';
+import { CloseButton } from '../../shared/ui/workspace-buttons';
+import { UploadProgressButton,type UploadState } from './upload-progress-button';
+import type { StorageRoot } from '../settings/storage-settings';
+import { ListFileInformation,listFileInfoId } from './file-information';
+import { ContentSkeleton } from '../../shared/ui/content-skeleton';
+import { KeywordExplorer } from '../search/keyword-explorer';
+import { LoadingStatus } from '../workspace/loading-status';
+import { BibliographyBatch } from '../workspace/bibliography-batch';
+import { OperationNoticeContext } from '../workspace/operation-toast';
+import { CatalogOptions,CatalogTypes,keywordKey,useCatalogLabel,matchesCatalog } from '../workspace/catalog-fields';
+import { useContext,useEffect,useId,useLayoutEffect,useRef,useState,type DragEvent,type ReactNode,type HTMLAttributes } from 'react';
 import {
-  Eye,
-  Info,
-  FolderInput, Link2,
-  Ellipsis,
-  ChevronRight,
-  Folder as FolderIcon,
-  FolderPlus,
-  Home,
-  ArrowUp,
-  Search,
-  Upload,
+Info,
+FolderInput,Link2,
+Ellipsis,
+ChevronRight,
+Folder as FolderIcon,
+FolderPlus,
+Home,
+ArrowUp,
+Search,
+Upload
 } from 'lucide-react';
-import { FileActions, type FileAction } from './file-actions';
+import { FileActions,type FileAction } from './file-actions';
 import { TeamShareDialog } from './team-share-dialog';
-import { EntryTools, type DriveItem } from './entry-tools';
+import { EntryTools,type DriveItem } from './entry-tools';
 import { TrashPage } from './trash-page';
-import { MoveConfirmation, type MoveRequest } from './move-confirmation';
-import { EvidenceSearch, type EvidenceHit } from './evidence-search';
-import { EmptyTeamFolder, ImportRepositoryDialog } from './empty-team-folder';
-import { FirstQuestion } from './first-question';
-import {recordRecentDocument,recentDocuments,type RecentFileState} from './recent-documents';
+import { MoveConfirmation,type MoveRequest } from './move-confirmation';
+import { EvidenceSearch,type EvidenceHit } from '../search/evidence-search';
+import { EmptyTeamFolder,ImportRepositoryDialog } from './empty-team-folder';
+import { FirstQuestion } from '../workspace/first-question';
+import { recordRecentDocument,recentDocuments,type RecentFileState } from '../workspace/recent-documents';
 import { FilePreview } from './file-preview';
-import { api, post, uploadFile, filePreviewUrl } from './drive-api';
-import {uploadBatch, type UploadStep} from './upload-batch';
-import { UploadFeedback, type UploadFailure } from './upload-feedback';
-import type { WorkspaceView } from './sidebar';
-import { indexLabels } from './index-operations';
-import {DriveHeader,DriveDisplay,DriveTypes,DriveSearch,type DriveTab} from './drive-header';
-import { FileTable, fileSize, fileType, type FileSortKey } from './file-table';
+import { api,post,uploadFile,filePreviewUrl } from '../../shared/api/drive-api';
+import { uploadBatch,type UploadStep } from './upload-batch';
+import { UploadFeedback,type UploadFailure } from './upload-feedback';
+import type { WorkspaceView } from '../workspace/sidebar';
+import { DriveHeader,DriveDisplay,DriveTypes,DriveSearch,type DriveTab } from '../workspace/drive-header';
+import { FileTable,fileSize,fileType } from './file-table';
 
 
-import type { Folder, FolderPath, FolderSvnSummary } from '../src/folder';
-export type { Folder, FolderPath, FolderSvnSummary } from '../src/folder';
-import { useFirstQuestion } from './use-first-question';
+import type { Folder,FolderPath } from '../../folder';
+import { useFirstQuestion } from '../workspace/use-first-question';
+export type { Folder, FolderPath, FolderSvnSummary } from '../../folder';
 
 function folderAncestors(path?: FolderPath): Folder['current'][] | undefined {
   const names = path?.location;
@@ -66,7 +65,8 @@ function folderAncestors(path?: FolderPath): Folder['current'][] | undefined {
   return ids.map((id, index) => ({id, name:names[index], parent_id:ids[index-1] ?? null}));
 }
 
-import {designPreview,markRecent,recentIds,locations} from '../design-preview/locations';
+import { designPreview } from '../../shared/preferences';
+import { markRecent,recentIds,locations } from '@cibo/demo';
 export function FileBrowser({
   previewScope,searchFolder,personalPreview,connectionTrigger,
   initial, recentScope,
@@ -216,36 +216,7 @@ export function FileBrowser({
     }
   }
 
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('전체');
-  const [descending, setDescending] = useState(false);
-  const [grid, setGrid] = useState(() => {
-    try {
-      const savedView = localStorage.getItem('cibo-view');
-      if (savedView==='grid' || savedView==='list') return savedView==='grid';
-      return !window.matchMedia('(max-width: 760px)').matches;
-    } catch { return true; }
-  });
-  const [sortKey, setSortKey] = useState<FileSortKey>('name');
-  const [desktopList, setDesktopList] = useState(false);
-  useEffect(() => {
-    const media = window.matchMedia(teamView ? '(min-width: 761px)' : '(min-width: 900px)');
-    const update = () => setDesktopList(media.matches);
-    media.addEventListener('change', update);
-    update();
-    return () => media.removeEventListener('change', update);
-  }, [teamView]);
-  function setSort(key: FileSortKey) {
-    setRecentSorted(true);
-    setDescending(key === sortKey ? !descending : key === 'date' || key === 'size');
-    setSortKey(key);
-  }
-  function chooseView(cards: boolean) {
-    setGrid(cards);
-    try {
-      localStorage.setItem('cibo-view', cards ? 'grid' : 'list');
-    } catch {}
-  }
+  const { query, setQuery, filter, setFilter, descending, setDescending, grid, setGrid, sortKey, setSortKey, desktopList, setSort, chooseView } = useFileView(teamView, setRecentSorted);
   const [uploadStep,setUploadStep]=useState<UploadStep>();
   const [uploadState,setUploadState]=useState<UploadState>('idle');
   const [failedUpload,setFailedUpload]=useState<(UploadFailure & {parent: string})|null>(null);
@@ -996,110 +967,11 @@ export function FileBrowser({
             team={teamView} selectAll={teamView?<input type="checkbox" aria-label={localizedUi("ui.select-all")} checked={ids.length>0 && picked===ids.length} disabled={!ids.length}
               ref={node=>{if(node)node.indeterminate=picked>0 && picked<ids.length}} onChange={e=>checkPage(e.target.checked)}/>:undefined} selection={teamView || selecting ? selectionControl : undefined} sort={setSort} rowProps={rowBindings} open={entryButton} noteAction={noteAction} actions={entryActions} />
         ) : (
-          <>
-            <div className={'list-head' + (grid ? ' hide' : '')}>
-              <span><LocalizedUiText id="ui.name"/></span>
-              <span><LocalizedUiText id="ui.type"/></span>
-              <span><LocalizedUiText id="ui.size"/></span>
-              <span><LocalizedUiText id="ui.added"/></span>
-              <span />
-            </div>
-            <ul className={grid ? 'items grid' : 'items'} data-catalog-selecting={(teamView || selecting) || undefined}>
-              {pageRows.map((item) => {
-                const type = fileType(item);
-                const inside = (
-                  <>
-                    <span data-svn={item.folder && item.svn && !grid ? true : undefined}
-                      className={
-                        'file-icon ' +
-                        (item.folder
-                          ? 'folder'
-                          : type === 'PDF'
-                            ? 'pdf'
-                            : 'doc')
-                      }
-                    >
-                      {item.folder ? (grid ? <span className="cover-glyph" data-svn={item.svn?true:undefined} aria-hidden="true"><FolderIcon/></span> : <FolderIcon/>)
-                        : <DocumentArt name={item.name} className={type==='PPTX' ? 'art-thumbnail slide-cover' : 'art-thumbnail'}
-                            src={item.thumbnail?.image ? '/api/files/'+item.id+'/thumbnail' : undefined}/>}
-                    </span>
-                    <span className="filename">
-                      <span>{!item.location && <SvnMark name={item.name} folder={item.folder}/>}{item.name}</span>
-                      {item.svnOnly&&<SvnOnlyLabel/>}
-                      {!!item.location?.length && <small className="search-entry-location">{item.location.join(' / ')}</small>}
-                      {item.note_match && <small className="search-entry-location" title={item.note_match.snippet}><LocalizedUiText id="ui.matched-in-note"/> {item.note_match.title}<br/>{item.note_match.snippet}</small>}
-                      {!teamView && !item.folder && <FileKeywords keywords={item.keywords} />}
-                      {item.folder && item.file_count !== undefined && (
-                        <small className="folder-count">
-                          {item.file_count === 0
-                            ? localizedUi("ui.no-file")
-                            : localizedUi("ui.0-files-including-descendants", item.file_count)}
-                        </small>
-                      )}
-                    </span>
-                    <LabelMarks item={item}/>
-                    {(!item.folder||!teamFolder)&&<span className="kind">{type}
-                      {grid && !item.folder && <> · {fileSize(item.size)}</>}
-                      {item.knowledge_state && grid && <small className="file-state" data-state={item.knowledge_state}>{indexLabels[item.knowledge_state]}</small>}
-                    </span>}
-                    <span className="entry-meta">
-                      <span
-                        aria-label={localizedUi("ui.size")}
-                        title={
-                          item.size == null
-                            ? undefined
-                            : item.size.toLocaleString() + localizedUi("ui.bytes-2")
-                        }
-                      >
-                        {fileSize(item.size)}
-                      </span>
-                      {!item.svnOnly&&<time
-                        aria-label={localizedUi("ui.added")}
-                        dateTime={item.registered_at ?? undefined}
-                        title={
-                          item.registered_at
-                            ? new Date(item.registered_at).toLocaleString(
-                                label('ko-KR','en-US'),
-                              )
-                            : undefined
-                        }
-                      >
-                        {item.registered_at
-                          ? new Date(item.registered_at).toLocaleDateString(
-                              label('ko-KR','en-US'),
-                            )
-                          : '—'}
-                      </time>}
-                      {teamView && !grid && !item.folder && <span className="entry-format">{type}</span>}
-                    </span>
-                    <span className="row-action">
-                      {item.folder ? <ChevronRight /> : <Eye />}
-                    </span>
-                  </>
-                );
-                if (grid) return <li key={item.id} {...rowBindings(item)} className="file-grid-card" data-picked={teamView && selected.includes(item.id) || undefined}>
-                  {teamView && !item.svnOnly && <label className="td-tile-pick"><input type="checkbox" aria-label={item.name+localizedUi("ui.select-3")} checked={selected.includes(item.id)} onChange={e=>{setInspectedId(undefined);setSelected(e.target.checked?[...selected,item.id]:selected.filter(id=>id!==item.id))}}/></label>}
-                  {selecting && !item.folder && <span className="catalog-selection-cell">{selectionControl(item)}</span>}
-                  {entryButton(item,inside)}
-                  <footer className="file-grid-footer">
-                    <span>{item.svnOnly?'SVN':item.registered_at ? localizedUi("ui.added-2")+new Date(item.registered_at).toLocaleDateString(label('ko-KR','en-US')) : item.folder ? '' : localizedUi("ui.no-added-date")}</span>
-                    {!item.folder&&!item.svnOnly&&!searchQuery&&<SvnFileCommit items={[item]} row/>}{noteAction(item)}{entryActions(item)}
-                  </footer>
-                </li>;
-                return (
-                  <li
-                    key={item.id}
-                    {...rowBindings(item)}
-                    className={writable ? 'manageable' : undefined}
-                  >
-                    {(teamView || selecting) && <span className="catalog-selection-cell">{selectionControl(item)}</span>}
-                    {entryButton(item, inside)}
-                    {!item.folder&&!item.svnOnly&&!searchQuery&&<SvnFileCommit items={[item]} row/>}{noteAction(item)}{entryActions(item)}
-                  </li>
-                );
-              })}
-            </ul>
-          </>
+          <FileCards {...{
+            pageRows, grid, teamView, selecting, teamFolder, writable, searchQuery,
+            selected, setSelected, setInspectedId, rowBindings, selectionControl,
+            entryButton, noteAction, entryActions,
+          }}/>
         ) : recent ? <p role="status">{label('이 위치에서 최근에 연 파일이 없습니다.','No recent files here.')}</p> : teamFolder && !recent && writable && current.parent_id && !folder.entries.length && !searchQuery && !appliedFilterCount
           ? null : (
           <div className="empty">

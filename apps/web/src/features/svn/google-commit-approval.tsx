@@ -1,7 +1,7 @@
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
 import { useState, useEffect, useRef } from 'react';
 import { X, GitCommitHorizontal } from 'lucide-react';
-import { api, post } from './drive-api';
+import { api, post } from '../../shared/api/drive-api';
 
 type Proposal = {
   state: string;

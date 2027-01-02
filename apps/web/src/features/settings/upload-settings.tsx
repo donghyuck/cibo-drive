@@ -1,7 +1,7 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 import { useEffect, useState } from 'react';
-import { api, post } from './drive-api';
-import {formatStorageBytes} from './storage-usage';
+import { api, post } from '../../shared/api/drive-api';
+import {formatStorageBytes} from '../workspace/storage-usage';
 
 export function UploadSettings({onSaved}: {onSaved?: (limitMiB:number) => void}) {
   const {t:localizedUi,label}=useUiLocale();

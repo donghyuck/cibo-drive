@@ -1,11 +1,11 @@
 'use client';
-import {useDriveAppearance} from '../drive-theme';
-import {ContentSkeleton} from '../content-skeleton';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale } from '../drive-language';
+import {useDriveAppearance} from '../../src/shared/theme/drive-theme';
+import {ContentSkeleton} from '../../src/shared/ui/content-skeleton';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale } from '../../src/shared/i18n/drive-language';
 
 import {useEffect,useState} from 'react';
-import {api,filePreviewUrl} from '../drive-api';
-import {NoteContent,type DocumentNote} from '../document-notes';
+import {api,filePreviewUrl} from '../../src/shared/api/drive-api';
+import {NoteContent,type DocumentNote} from '../../src/features/reader/document-notes';
 
 export default function NotePage() {
   const theme=useDriveAppearance();

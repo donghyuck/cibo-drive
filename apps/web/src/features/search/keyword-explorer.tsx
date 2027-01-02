@@ -1,13 +1,13 @@
-import {Dropdown, SearchInput} from './ui-controls';
-import { UiText as LocalizedUiText, useDriveLocale } from './drive-language';
-import { LoadingImage } from './loading-image';
-import keywordWelcome from './keyword-welcome.webp';
+import {Dropdown, SearchInput} from '../../shared/ui/ui-controls';
+import { UiText as LocalizedUiText, useDriveLocale } from '../../shared/i18n/drive-language';
+import { LoadingImage } from '../../shared/ui/loading-image';
+import keywordWelcome from '../../../app/keyword-welcome.webp';
 import { Check, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { api } from './drive-api';
-import { keywordKey } from './catalog-fields';
-import { ContentSkeleton } from './content-skeleton';
-import { WorkspaceHero } from './workspace-hero';
+import { api } from '../../shared/api/drive-api';
+import { keywordKey } from '../workspace/catalog-fields';
+import { ContentSkeleton } from '../../shared/ui/content-skeleton';
+import { WorkspaceHero } from '../workspace/workspace-hero';
 import { KeywordRelations } from './keyword-relations';
 
 type KeywordCount = {key: string; label: string; count: number};

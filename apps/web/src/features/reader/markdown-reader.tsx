@@ -1,6 +1,6 @@
-import {SearchInput} from './ui-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
-import { LoadingStatus } from './loading-status';
+import {SearchInput} from '../../shared/ui/ui-controls';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
+import { LoadingStatus } from '../workspace/loading-status';
 import {ScrollEdges} from './content-edges';
 import { ReaderOutline } from './reader-outline';
 import {ReaderSearchMenu} from './reader-search-menu';
@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { uniqueQuoteRange } from './rendered-text-range';
-import { CitedText, type Citation } from './cited-text';
+import { CitedText, type Citation } from '../workspace/cited-text';
 
 type Source = Citation & { start: number; unit: string; fullText: string };
 const lineProps = (node?: {

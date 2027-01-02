@@ -1,4 +1,4 @@
-import {Dropdown, SearchInput} from './ui-controls';
+import {Dropdown, SearchInput} from '../../shared/ui/ui-controls';
 import type { ComponentProps, ReactNode } from 'react';
 import {
   Search, X, ArrowDownAZ,
@@ -9,9 +9,9 @@ import {
   RefreshCw,
   SlidersHorizontal,
 } from 'lucide-react';
-import { useDriveLocale } from './drive-language';
-import { FileLayoutSwitch } from './workspace-buttons';
-import type { FileSortKey } from './file-table';
+import { useDriveLocale } from '../../shared/i18n/drive-language';
+import { FileLayoutSwitch } from '../../shared/ui/workspace-buttons';
+import type { FileSortKey } from '../team-drive/file-table';
 import { WorkspaceHero } from './workspace-hero';
 
 export type DriveTab = 'files' | 'recent';

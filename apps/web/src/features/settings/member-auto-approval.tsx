@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
-import {api,post} from './drive-api';
-import {useDriveLocale} from './drive-language';
+import {api,post} from '../../shared/api/drive-api';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
 
 type Account={id:string;email:string;status:string};
 type Inbox={spaces:{id:number;name:string}[];invites:{id:string;recipient:string;name:string;expires_at:string}[]};

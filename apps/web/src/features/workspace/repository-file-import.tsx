@@ -1,12 +1,12 @@
-import {Dropdown, SearchInput} from './ui-controls';
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
+import {Dropdown, SearchInput} from '../../shared/ui/ui-controls';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, FolderOpen, ArrowLeft, FolderInput } from 'lucide-react';
-import { api, post } from './drive-api';
-import { DocumentIcon } from './document-art';
+import { api, post } from '../../shared/api/drive-api';
+import { DocumentIcon } from '../reader/document-art';
 import { DriveFolderIcon } from './drive-folder-icon';
-import { CloseButton } from './workspace-buttons';
-import { fileSize } from './file-table';
+import { CloseButton } from '../../shared/ui/workspace-buttons';
+import { fileSize } from '../team-drive/file-table';
 
 type Provider = 'gitlab' | 'svn';
 type Repo = { id: string; label: string };

@@ -1,8 +1,8 @@
-import {Dropdown} from './ui-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
+import {Dropdown} from '../../shared/ui/ui-controls';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRightLeft, Pencil, Trash2, X } from 'lucide-react';
-import { api, post } from './drive-api';
+import { api, post } from '../../shared/api/drive-api';
 
 export type DriveItem = {
   id: string;

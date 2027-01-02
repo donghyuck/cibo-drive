@@ -1,10 +1,10 @@
-import { UiMessage, useDriveLocale } from './drive-language';
+import { UiMessage, useDriveLocale } from '../../shared/i18n/drive-language';
 import { useContext, useEffect, useState, type FormEvent } from 'react';
-import { api, post } from './drive-api';
-import { ContentSkeleton } from './content-skeleton';
-import { OperationNoticeContext } from './operation-toast';
-import { PluginBrowseActions, PluginConnectDialog, PluginConnectionRow, PluginDirectoryEmpty } from './plugin-directory';
-import { LoadingStatus } from './loading-status';
+import { api, post } from '../../shared/api/drive-api';
+import { ContentSkeleton } from '../../shared/ui/content-skeleton';
+import { OperationNoticeContext } from '../workspace/operation-toast';
+import { PluginBrowseActions, PluginConnectDialog, PluginConnectionRow, PluginDirectoryEmpty } from '../workspace/plugin-directory';
+import { LoadingStatus } from '../workspace/loading-status';
 
 type Connection = { id: string; address: string; username: string };
 type Revision = { revision: string; author: string; date: string; message: string };

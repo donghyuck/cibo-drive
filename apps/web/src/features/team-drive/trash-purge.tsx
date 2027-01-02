@@ -1,7 +1,7 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
-import { LoadingStatus } from './loading-status';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
+import { LoadingStatus } from '../workspace/loading-status';
 import { useEffect, useState } from 'react';
-import { post } from './drive-api';
+import { post } from '../../shared/api/drive-api';
 
 type Preview = {
   path: string[] | null;

@@ -1,9 +1,9 @@
 import {useEffect, useId, useRef, useState} from 'react';
 import {Check, ChevronDown, ChevronRight, Folder, GitBranch, Link2, Upload} from 'lucide-react';
-import {useDriveLocale} from './drive-language';
-import {SvnDirectoryPicker,type SyncSettings} from './svn-directory-picker';
-import {api} from './drive-api';
-import {CloseButton} from './workspace-buttons';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
+import {SvnDirectoryPicker,type SyncSettings} from '../svn/svn-directory-picker';
+import {api} from '../../shared/api/drive-api';
+import {CloseButton} from '../../shared/ui/workspace-buttons';
 
 const providers = [
   {name:'SVN',icon:'subversion'},

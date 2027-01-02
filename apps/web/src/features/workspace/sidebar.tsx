@@ -1,12 +1,13 @@
-import {Dropdown} from './ui-controls';
-import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
-import {MyboxIcon} from './mybox';
+import {Dropdown} from '../../shared/ui/ui-controls';
+import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from '../../shared/i18n/drive-language';
+import {MyboxIcon} from '../personal-drive/mybox';
 import {GoogleDriveLogo} from './google-drive-logo';
-import { LoadingImage } from './loading-image';
+import { LoadingImage } from '../../shared/ui/loading-image';
 
-import {locations,designPreview} from '../design-preview/locations';
-import type {PersonalHomeRoot} from '../design-preview/drive-workspace';
-import type { StorageRoot } from './storage-settings';
+import { locations } from '@cibo/demo';
+import { designPreview } from '../../shared/preferences';
+import { type PersonalHomeRoot } from './drive-home';
+import type { StorageRoot } from '../settings/storage-settings';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ArrowUpRight,
@@ -31,7 +32,7 @@ import {
   X,
 } from 'lucide-react';
 
-import type { PersonalWorkspace } from './personal-drives';
+import type { PersonalWorkspace } from '../personal-drive/personal-drives';
 
 export type WorkspaceView = 'files' | 'keywords' | 'evidence' | 'trash' | PersonalWorkspace;
 type SidebarProps = {

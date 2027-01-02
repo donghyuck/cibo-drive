@@ -1,6 +1,6 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 import {createPortal} from 'react-dom';
-import { LoadingStatus } from './loading-status';
+import { LoadingStatus } from '../workspace/loading-status';
 import { ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
 import {
   useContext,
@@ -10,10 +10,10 @@ import {
   useLayoutEffect,
 } from 'react';
 import { ReaderOutline } from './reader-outline';
-import { DriveTheme } from './drive-theme';
+import { DriveTheme } from '../../shared/theme/drive-theme';
 import { leafAt, firstTextOnLeaf, textPosition, rangeAtPosition, type TextPosition } from './book-pagination';
-import { CitedText } from './cited-text';
-import { api, post } from './drive-api';
+import { CitedText } from '../workspace/cited-text';
+import { api, post } from '../../shared/api/drive-api';
 
 type Chapter = {
   number: number;

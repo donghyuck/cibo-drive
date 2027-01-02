@@ -1,12 +1,12 @@
-import { useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from '../app/drive-language';
-import {CloseButton} from '../app/workspace-buttons';
-import {StorageProviderIcon,storageProvider} from '../app/storage-provider';
-import type {StorageRoot} from '../app/storage-settings';
-import {StorageUsage} from '../app/storage-usage';
-import {sampleStorageCapacity} from './storage-capacity';
+import { useDriveLocale as useUiLocale, UiText as LocalizedUiText, useDriveLocale } from '../../shared/i18n/drive-language';
+import {CloseButton} from '../../shared/ui/workspace-buttons';
+import {StorageProviderIcon,storageProvider} from './storage-provider';
+import type {StorageRoot} from '../settings/storage-settings';
+import {StorageUsage} from './storage-usage';
+import { sampleStorageCapacity } from '@cibo/demo';
 import {useEffect,useId,useRef,useState,type ReactNode} from 'react';
 import {Settings2} from 'lucide-react';
-import {designPreview} from './locations';
+import { designPreview } from '../../shared/preferences';
 
 export function DriveConnectionLayout({connection,permissions,management,children}:{
   connection?:Pick<StorageRoot,'id'|'name'|'provider'> & {personal?:boolean;agent?:boolean};

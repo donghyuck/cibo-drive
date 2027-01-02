@@ -1,10 +1,10 @@
 'use client';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 
 import {useEffect,useState} from 'react';
 import {UserRound} from 'lucide-react';
-import {api,post} from './drive-api';
-import {LoadingImage} from './loading-image';
+import {api,post} from '../../shared/api/drive-api';
+import {LoadingImage} from '../../shared/ui/loading-image';
 
 export type DocumentNote={
   id:string;fileId:string;fileName:string;authorId:string|null;author:string|null;authorPicture?:string|null;

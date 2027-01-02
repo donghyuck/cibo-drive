@@ -1,7 +1,7 @@
-import {Dropdown} from './ui-controls';
-import { UiMessage, useDriveLocale } from './drive-language';
+import {Dropdown} from '../../shared/ui/ui-controls';
+import { UiMessage, useDriveLocale } from '../../shared/i18n/drive-language';
 import { useEffect, useId, useRef, useState } from 'react';
-import { api } from './drive-api';
+import { api } from '../../shared/api/drive-api';
 import { LoadingStatus } from './loading-status';
 
 type Format = 'epub' | 'pdf';

@@ -1,4 +1,4 @@
-import { useDriveLocale as useUiLocale, UiText as LocalizedUiText } from './drive-language';
+import { useDriveLocale as useUiLocale, UiText as LocalizedUiText } from '../../shared/i18n/drive-language';
 import {LabelButton} from './drive-labels';
 import { useEffect, useRef } from 'react';
 import {

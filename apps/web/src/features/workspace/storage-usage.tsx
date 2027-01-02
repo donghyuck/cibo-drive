@@ -1,5 +1,5 @@
-import {Progress} from './ui-controls';
-import { useDriveLocale, useDriveLocale as useUiLocale } from './drive-language';
+import {Progress} from '../../shared/ui/ui-controls';
+import { useDriveLocale, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 export type StorageCapacity = { usedBytes: number; totalBytes?: number };
 
 export function formatStorageBytes(bytes: number, maximumFractionDigits=1) {

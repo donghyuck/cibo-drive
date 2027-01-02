@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown } from 'lucide-react';
-import { useDriveLocale } from './drive-language';
-import { PluginConnectDialog } from './plugin-directory';
+import { useDriveLocale } from '../../shared/i18n/drive-language';
+import { PluginConnectDialog } from '../workspace/plugin-directory';
 
 type Props = {
   name: string;

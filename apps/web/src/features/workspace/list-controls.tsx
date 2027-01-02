@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {ChevronLeft,ChevronRight,ChevronDown,ChevronUp} from 'lucide-react';
-import {useDriveLocale} from './drive-language';
-import {Dropdown,IconButton} from './ui-controls';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
+import {Dropdown,IconButton} from '../../shared/ui/ui-controls';
 
 export function usePage<T>(rows:T[],scope='',initial=25) {
   const [size,setSize]=useState(initial);

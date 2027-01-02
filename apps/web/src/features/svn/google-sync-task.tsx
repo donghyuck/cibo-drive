@@ -1,8 +1,8 @@
-import {Progress} from './ui-controls';
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
+import {Progress} from '../../shared/ui/ui-controls';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, CheckCircle2, AlertTriangle, X } from 'lucide-react';
-import { api } from './drive-api';
+import { api } from '../../shared/api/drive-api';
 import type { Choice, Outcome } from './google-svn';
 
 const phases = {

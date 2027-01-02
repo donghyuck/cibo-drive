@@ -1,4 +1,4 @@
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
 import { useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ListTree } from 'lucide-react';

@@ -1,8 +1,8 @@
-import {Progress} from './ui-controls';
+import {Progress} from '../../shared/ui/ui-controls';
 import { useEffect, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
-import { apiResponse } from './drive-api';
-import { useDriveLocale } from './drive-language';
+import { apiResponse } from '../../shared/api/drive-api';
+import { useDriveLocale } from '../../shared/i18n/drive-language';
 
 type Step = {
   phase:

@@ -1,12 +1,12 @@
-import {ButtonGroup, Dropdown} from './ui-controls';
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
-import {MailDialog} from './mail-approval';
-import {SvnFileCommit} from './svn-commit';
+import {ButtonGroup, Dropdown} from '../../shared/ui/ui-controls';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
+import {MailDialog} from '../mail/mail-approval';
+import {SvnFileCommit} from '../svn/svn-commit';
 import {LabelButton} from './drive-labels';
-import {downloadZip} from './download-zip';
+import {downloadZip} from '../workspace/download-zip';
 import {useState} from 'react';
 import {Mail,Download,Eye,FolderInput,Link,Share2,RefreshCw,X} from 'lucide-react';
-import {api,filePreviewUrl,post} from './drive-api';
+import {api,filePreviewUrl,post} from '../../shared/api/drive-api';
 import type {Folder} from './file-browser';
 
 type Item=Folder['entries'][number];

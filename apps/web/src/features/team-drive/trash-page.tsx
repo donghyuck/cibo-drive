@@ -1,14 +1,14 @@
-import {useListLayout} from './list-controls';
-import {FileLayoutSwitch} from './workspace-buttons';
-import {usePage} from './list-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
-import { ContentSkeleton } from './content-skeleton';
+import {useListLayout} from '../workspace/list-controls';
+import {FileLayoutSwitch} from '../../shared/ui/workspace-buttons';
+import {usePage} from '../workspace/list-controls';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
+import { ContentSkeleton } from '../../shared/ui/content-skeleton';
 import { ArrowLeft, ExternalLink, FileText, Folder, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { api } from './drive-api';
+import { api } from '../../shared/api/drive-api';
 import type { DriveItem } from './entry-tools';
 import { TrashPurge } from './trash-purge';
-import { WorkspaceHero } from './workspace-hero';
+import { WorkspaceHero } from '../workspace/workspace-hero';
 
 export function TrashPage({canPurge,writable,refreshKey,restore,onPurged,onBack}: {
   canPurge: boolean;

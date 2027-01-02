@@ -1,12 +1,12 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
-import { PreviewCloseButton } from './preview-close-button';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
+import { PreviewCloseButton } from '../workspace/preview-close-button';
 import dynamic from 'next/dynamic';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import { LoadingStatus } from './loading-status';
-import {apiResponse} from './drive-api';
+import { LoadingStatus } from '../workspace/loading-status';
+import {apiResponse} from '../../shared/api/drive-api';
 import {ExternalLink,Info} from 'lucide-react';
 
-const DocxReader=dynamic(()=>import('./docx-reader').then(m=>m.DocxReader),{ssr:false, loading:()=> <LoadingStatus preview><LocalizedUiText id="ui.preparing-preview"/></LoadingStatus>});
+const DocxReader=dynamic(()=>import('../reader/docx-reader').then(m=>m.DocxReader),{ssr:false, loading:()=> <LoadingStatus preview><LocalizedUiText id="ui.preparing-preview"/></LoadingStatus>});
 
 export function PersonalDocumentPreview({name,type,url,original,media,information,toggleInfo,close}:{name:string;type:'docx'|'pdf'|'image'|'text';url:string;original:string;media:ReactNode;information?:ReactNode;toggleInfo:()=>void;close:()=>void}){
   const {t:localizedUi}=useUiLocale();

@@ -1,17 +1,17 @@
-import {Dropdown} from './ui-controls';
-import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
-import { LoadingImage } from './loading-image';
-import knowledgeWelcome from './search-cibo.webp';
-import type { StorageRoot } from './storage-settings';
+import {Dropdown} from '../../shared/ui/ui-controls';
+import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from '../../shared/i18n/drive-language';
+import { LoadingImage } from '../../shared/ui/loading-image';
+import knowledgeWelcome from '../../../app/search-cibo.webp';
+import type { StorageRoot } from '../settings/storage-settings';
 import { EvidenceTranslation } from './evidence-translation';
-import { ContentSkeleton } from './content-skeleton';
-import { WorkspaceHero } from './workspace-hero';
-import { CatalogTypes } from './catalog-fields';
+import { ContentSkeleton } from '../../shared/ui/content-skeleton';
+import { WorkspaceHero } from '../workspace/workspace-hero';
+import { CatalogTypes } from '../workspace/catalog-fields';
 import { EvidenceTypeMenu } from './evidence-type-menu';
 import { useContext, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ArrowUpRight, ArrowUp, ChevronDown, LoaderCircle, Square } from 'lucide-react';
-import { api } from './drive-api';
-import { sourceLocation, type Section } from './document-sources';
+import { api } from '../../shared/api/drive-api';
+import { sourceLocation, type Section } from '../reader/document-sources';
 
 export type EvidenceHit = Section & {
   fileId: string;
@@ -46,8 +46,9 @@ type SearchTurn = { question: string } & (
   | { state: 'federated'; batches: SourceBatch[] }
 );
 
-import {designPreview,locations,folders} from '../design-preview/locations';
-import {AgentSelection} from '../design-preview/drive-workspace';
+import { designPreview } from '../../shared/preferences';
+import { locations, folders } from '@cibo/demo';
+import { AgentSelection } from '@cibo/demo';
 export function EvidenceSearch({
   previewScope,
   active,

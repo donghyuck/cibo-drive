@@ -3,8 +3,8 @@
 import { useState } from 'react';
 import { Download, ExternalLink, Copy } from 'lucide-react';
 import { PolicyDocument } from './policy-document';
-import { useDriveLocale } from '../drive-language';
-import { ChatGPTWebGuide } from '../chatgpt-web-guide';
+import { useDriveLocale } from '../../src/shared/i18n/drive-language';
+import { ChatGPTWebGuide } from '../../src/features/workspace/chatgpt-web-guide';
 import {Manual} from './showcase';
 import plugin from '../chatgpt-plugin.json';
 

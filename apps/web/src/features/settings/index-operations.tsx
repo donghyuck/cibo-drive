@@ -1,26 +1,11 @@
-import {Dropdown} from './ui-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
-import { ContentSkeleton } from './content-skeleton';
+import {Dropdown} from '../../shared/ui/ui-controls';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from '../../shared/i18n/drive-language';
+import { ContentSkeleton } from '../../shared/ui/content-skeleton';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, post } from './drive-api';
+import { api, post } from '../../shared/api/drive-api';
 
-export const indexLabels = {
-  extraction_failed: '본문 추출 실패',
-  empty: '추출할 본문 없음',
-  missing: '미지원 형식',
-  unindexed:'색인 대기열 미등록',
-  encrypted:'암호화 · 원본 보호',
-  ocr:'OCR 필요',
-  hwp:'HWP 추출기 필요',
-  archive:'압축파일 · 내부 추출 필요',
-  extracting: '본문 추출 대기 또는 처리 중',
-  splitting: '검색 문단 생성 대기',
-  failed: '임베딩 실패',
-  disabled: '임베딩 모델 미설정',
-  ready: '색인 완료',
-  model_changed: '모델 변경으로 재색인 대기',
-  pending: '임베딩 대기 또는 처리 중',
-};
+import { indexLabels } from '../../shared/types/drive';
+export { indexLabels } from '../../shared/types/drive';
 type Entry = {
   revision:number;
   id: string;

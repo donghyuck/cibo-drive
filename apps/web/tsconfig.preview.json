@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@cibo/demo": [
+        "./design-preview/entry.ts"
+      ],
+      "@cibo/demo-api": [
+        "./design-preview/api.ts"
+      ]
+    }
+  }
+}

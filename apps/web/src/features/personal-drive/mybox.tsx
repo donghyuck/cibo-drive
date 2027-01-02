@@ -1,9 +1,9 @@
-import { UiMessage, useDriveLocale } from './drive-language';
+import { UiMessage, useDriveLocale } from '../../shared/i18n/drive-language';
 import { useState } from 'react';
 import type { Connection } from './personal-drives';
-import { post } from './drive-api';
-import { PluginConnectDialog } from './plugin-directory';
-import { SettingSwitch } from './setting-switch';
+import { post } from '../../shared/api/drive-api';
+import { PluginConnectDialog } from '../workspace/plugin-directory';
+import { SettingSwitch } from '../../shared/ui/setting-switch';
 
 export function MyboxIcon() {
   return (

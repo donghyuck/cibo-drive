@@ -1,7 +1,7 @@
-import { UiMessage, useDriveLocale } from './drive-language';
+import { UiMessage, useDriveLocale } from '../../shared/i18n/drive-language';
 import {useEffect,useState} from 'react';
 import {ChevronDown,ChevronRight,Folder,Check} from 'lucide-react';
-import {api} from './drive-api';
+import {api} from '../../shared/api/drive-api';
 
 export type SyncSettings={connectionId:string;address:string;path:string;create:boolean;update:boolean;delete:boolean;push?:{create:boolean;update:boolean;delete:boolean}};
 type Props={connectionId:string;name:string;path:string;selected:string|null;select:(path:string)=>void;root?:boolean};

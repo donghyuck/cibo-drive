@@ -1,7 +1,7 @@
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
-import {LabelButton} from './drive-labels';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
+import {LabelButton} from '../team-drive/drive-labels';
 import {Ellipsis,Info} from 'lucide-react';
-import {useAnchoredPopover} from './anchored-popover';
+import {useAnchoredPopover} from '../../shared/ui/anchored-popover';
 
 export function PersonalRowMenu({id,google=false,hidePreview=false,name,inspect,open,folder,original,download,rename,replace,move,trash}:{
   id:string;google?:boolean;hidePreview?:boolean;name:string;inspect:()=>void;open:()=>void;folder:boolean;original?:string;download?:string;

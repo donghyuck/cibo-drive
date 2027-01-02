@@ -1,7 +1,7 @@
-import {Dropdown, SearchInput} from './ui-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
+import {Dropdown, SearchInput} from '../../shared/ui/ui-controls';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 import { useState, useRef, useEffect } from 'react';
-import { DocumentIcon } from './document-art';
+import { DocumentIcon } from '../reader/document-art';
 import {
   ArrowLeft,
   Folder,
@@ -12,9 +12,9 @@ import {
   X,
   Check,
 } from 'lucide-react';
-import { CloseButton } from './workspace-buttons';
-import { api, post } from './drive-api';
-import { fileSize } from './file-table';
+import { CloseButton } from '../../shared/ui/workspace-buttons';
+import { api, post } from '../../shared/api/drive-api';
+import { fileSize } from '../team-drive/file-table';
 
 type Item = {
   path?: string[];

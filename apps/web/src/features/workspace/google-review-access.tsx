@@ -1,9 +1,9 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from '../../shared/i18n/drive-language';
 import { DriveFolderIcon } from './drive-folder-icon';
 import { useEffect, useState } from 'react';
 import { GitBranch } from 'lucide-react';
-import { api, post } from './drive-api';
-import { SettingSwitch } from './setting-switch';
+import { api, post } from '../../shared/api/drive-api';
+import { SettingSwitch } from '../../shared/ui/setting-switch';
 import { PluginConnectDialog } from './plugin-directory';
 
 type Binding = {

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { currentTeam, post } from './drive-api';
+import { currentTeam, post } from '../../shared/api/drive-api';
 import { streamBatch, type SyncProgress } from './svn-progress';
 import type { Change } from './svn-review-model';
 

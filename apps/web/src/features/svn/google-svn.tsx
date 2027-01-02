@@ -1,6 +1,6 @@
 import {SvnFileUpdate} from './svn-file-update';
-import {Dropdown, SearchInput} from './ui-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
+import {Dropdown, SearchInput} from '../../shared/ui/ui-controls';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from '../../shared/i18n/drive-language';
 import { CommitPanel, useGoogleCommit } from './google-commit';
 import {
   GoogleProgress,
@@ -8,10 +8,10 @@ import {
   useGoogleTask,
   type GoogleTask,
 } from './google-sync-task';
-import { DocumentIcon } from './document-art';
-import { DriveFolderIcon } from './drive-folder-icon';
-import { GoogleReviewSwitch, GoogleCommitAccess } from './google-review-access';
-import { useAnchoredPopover } from './anchored-popover';
+import { DocumentIcon } from '../reader/document-art';
+import { DriveFolderIcon } from '../workspace/drive-folder-icon';
+import { GoogleReviewSwitch, GoogleCommitAccess } from '../workspace/google-review-access';
+import { useAnchoredPopover } from '../../shared/ui/anchored-popover';
 import { useEffect, useRef, useState } from 'react';
 import {
   GitBranch,
@@ -25,9 +25,9 @@ import {
   Link2,
   X,
 } from 'lucide-react';
-import { api, post } from './drive-api';
+import { api, post } from '../../shared/api/drive-api';
 import { SvnDirectoryPicker } from './svn-directory-picker';
-import { fileSize } from './file-table';
+import { fileSize } from '../team-drive/file-table';
 
 export type GoogleBinding = {
   task?: GoogleTask;

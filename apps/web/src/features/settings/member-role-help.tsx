@@ -1,4 +1,4 @@
-import {useDriveLocale} from './drive-language';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
 
 type Role = 'viewer' | 'editor' | 'admin';
 

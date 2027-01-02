@@ -1,9 +1,9 @@
 import Link from 'next/link';
-import { LoadingImage } from '../loading-image';
+import { LoadingImage } from '../../src/shared/ui/loading-image';
 import type { ReactNode } from 'react';
 import { PublicNavigation } from './public-navigation';
 import { PublicTheme } from './public-theme';
-import { UiText } from '../drive-language';
+import { UiText } from '../../src/shared/i18n/drive-language';
 import './public.css';
 
 export default function PublicLayout({ children }: { children: ReactNode }) {

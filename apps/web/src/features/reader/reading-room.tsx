@@ -1,12 +1,12 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
-import {ContentSkeleton} from './content-skeleton';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
+import {ContentSkeleton} from '../../shared/ui/content-skeleton';
 import { DocumentSources } from './document-sources';
-import type { EvidenceHit } from './evidence-search';
+import type { EvidenceHit } from '../search/evidence-search';
 import { useCallback, useEffect, useState } from 'react';
-import { api } from './drive-api';
+import { api } from '../../shared/api/drive-api';
 import { MarkdownReader } from './markdown-reader';
 import { EpubReader } from './epub-reader';
-import type { Citation } from './cited-text';
+import type { Citation } from '../workspace/cited-text';
 import dynamic from 'next/dynamic';
 
 const PdfReader = dynamic(

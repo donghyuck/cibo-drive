@@ -1,6 +1,4 @@
-import type { RootPermissions } from '../app/storage-settings';
-import type { CatalogType } from '../app/catalog-fields';
-import type { indexLabels } from '../app/index-operations';
+import type { RootPermissions, CatalogType, indexLabels } from './shared/types/drive';
 
 export type FolderPath = {location?: string[]; ancestor_ids?: string[]};
 export type FolderSvnSummary = {push?:{create:boolean;update:boolean;delete:boolean};canDisconnect?:boolean;repository:string;address?:string;path:string;create:boolean;update:boolean;delete:boolean};

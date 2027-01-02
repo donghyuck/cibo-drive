@@ -1,6 +1,6 @@
-import {DriveHeader,type DriveActions} from '../app/drive-header';
+import {DriveHeader,type DriveActions} from './drive-header';
 import type {ComponentProps, DOMAttributes, ReactNode} from 'react';
-import {WorkspaceHero} from '../app/workspace-hero';
+import {WorkspaceHero} from './workspace-hero';
 
 export function WorkspacePage({driveList=false,driveActions,title, scene, breadcrumb, action, dragHandlers, children}:{
   driveList?:boolean; driveActions?:DriveActions; title:string;

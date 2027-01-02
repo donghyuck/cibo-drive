@@ -1,4 +1,4 @@
-import {apiResponse} from './drive-api';
+import {apiResponse} from '../../shared/api/drive-api';
 
 export async function downloadZip(items:{name:string;path:string}[],filename:string){
     const {ZipWriter,BlobWriter}=await import('@zip.js/zip.js');

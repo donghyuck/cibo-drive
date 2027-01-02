@@ -1,8 +1,8 @@
 'use client';
-import {DriveTheme} from '../drive-theme';
+import {DriveTheme} from '../../src/shared/theme/drive-theme';
 import {useContext,useRef,useState,useEffect,type ReactNode} from 'react';
 import {ArrowRight,ChevronLeft,ChevronRight,Check,Copy,Folder,Link2,MessagesSquare,CalendarDays,X,Maximize2,Mail,GitBranch,ShieldCheck,Tag} from 'lucide-react';
-import {useDriveLocale} from '../drive-language';
+import {useDriveLocale} from '../../src/shared/i18n/drive-language';
 
 const shots = {
   search:['지식 검색 · 초기 계획서와 수정 계획서의 근거 비교','Knowledge search · Compare passages in two plans'],

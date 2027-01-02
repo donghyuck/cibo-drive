@@ -1,8 +1,8 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 import { useEffect, useState } from 'react';
-import type { DriveLanguage } from './drive-language';
-import { CitedText, type Citation } from './cited-text';
-import { api, post } from './drive-api';
+import type { DriveLanguage } from '../../shared/i18n/drive-language';
+import { CitedText, type Citation } from '../workspace/cited-text';
+import { api, post } from '../../shared/api/drive-api';
 
 export type Section = {
   unit: 'page' | 'paragraph' | 'line' | 'chapter';

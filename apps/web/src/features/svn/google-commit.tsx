@@ -1,6 +1,6 @@
-import { UiMessage, useDriveLocale as useUiLocale, UiText as LocalizedUiText } from './drive-language';
+import { UiMessage, useDriveLocale as useUiLocale, UiText as LocalizedUiText } from '../../shared/i18n/drive-language';
 import { useEffect, useState, useRef } from 'react';
-import { api, post } from './drive-api';
+import { api, post } from '../../shared/api/drive-api';
 const labels = {
   add: '추가',
   modify: '수정',

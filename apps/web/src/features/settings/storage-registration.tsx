@@ -1,7 +1,7 @@
-import {Dropdown} from './ui-controls';
+import {Dropdown} from '../../shared/ui/ui-controls';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api } from './drive-api';
-import { useDriveLocale } from './drive-language';
+import { api } from '../../shared/api/drive-api';
+import { useDriveLocale } from '../../shared/i18n/drive-language';
 
 export function CredentialsFields() {
   return (

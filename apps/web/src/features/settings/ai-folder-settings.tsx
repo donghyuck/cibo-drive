@@ -1,7 +1,7 @@
-import {Dropdown} from './ui-controls';
-import { UiMessage, useDriveLocale } from './drive-language';
+import {Dropdown} from '../../shared/ui/ui-controls';
+import { UiMessage, useDriveLocale } from '../../shared/i18n/drive-language';
 import { useEffect, useState } from 'react';
-import { api, post } from './drive-api';
+import { api, post } from '../../shared/api/drive-api';
 
 const operations = ['create', 'update', 'delete'] as const;
 type Rights = Record<(typeof operations)[number], boolean>;

@@ -1,4 +1,4 @@
-import { LoadingImage } from '../app/loading-image';
+import { LoadingImage } from './loading-image';
 import {Cloud} from 'lucide-react';
 
 export function OneDriveLogo() {

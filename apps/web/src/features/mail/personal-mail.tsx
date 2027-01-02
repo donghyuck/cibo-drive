@@ -1,13 +1,13 @@
-import {Dropdown} from './ui-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
+import {Dropdown} from '../../shared/ui/ui-controls';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 import {MailDialog} from './mail-approval';
-import { OperationNoticeContext } from './operation-toast';
-import { ContentSkeleton } from './content-skeleton';
-import { SettingSwitch } from './setting-switch';
+import { OperationNoticeContext } from '../workspace/operation-toast';
+import { ContentSkeleton } from '../../shared/ui/content-skeleton';
+import { SettingSwitch } from '../../shared/ui/setting-switch';
 import { useContext, useEffect, useState } from 'react';
 
-import { api, post } from './drive-api';
-import { PluginBrowseActions, PluginConnectDialog, PluginConnectionProgress, PluginConnectionRow, PluginDirectoryEmpty } from './plugin-directory';
+import { api, post } from '../../shared/api/drive-api';
+import { PluginBrowseActions, PluginConnectDialog, PluginConnectionProgress, PluginConnectionRow, PluginDirectoryEmpty } from '../workspace/plugin-directory';
 
 type Connection = {
   id: string;

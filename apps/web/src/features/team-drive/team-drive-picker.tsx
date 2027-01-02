@@ -1,8 +1,8 @@
 import {Check,ChevronDown} from 'lucide-react';
-import {useAnchoredPopover} from './anchored-popover';
-import {StorageProviderIcon,storageProvider} from './storage-provider';
-import {useDriveLocale} from './drive-language';
-import type {StorageRoot} from './storage-settings';
+import {useAnchoredPopover} from '../../shared/ui/anchored-popover';
+import {StorageProviderIcon,storageProvider} from '../workspace/storage-provider';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
+import type {StorageRoot} from '../settings/storage-settings';
 
 export function TeamDrivePicker({roots,current,disabled,choose,personal=false}:{personal?:boolean;roots:Pick<StorageRoot,'id'|'provider'|'folderName'>[];current:string;disabled:boolean;choose:(id:string)=>void}){
   const p=useAnchoredPopover('start'),{label}=useDriveLocale();

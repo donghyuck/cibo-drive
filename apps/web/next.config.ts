@@ -2,7 +2,13 @@ import type { NextConfig } from 'next';
 
 const staticExport = process.env.CIBO_STATIC_EXPORT === 'true';
 
+const preview = process.env.NEXT_PUBLIC_CIBO_DESIGN_PREVIEW === 'true';
 const config: NextConfig = {
+  typescript: { tsconfigPath: preview ? 'tsconfig.preview.json' : 'tsconfig.json' },
+  turbopack: preview ? { resolveAlias: {
+    '@cibo/demo': './design-preview/entry.ts',
+    '@cibo/demo-api': './design-preview/api.ts',
+  } } : {},
   output: staticExport ? 'export' : 'standalone',
   poweredByHeader: false,
   devIndicators: { position: 'bottom-right' },

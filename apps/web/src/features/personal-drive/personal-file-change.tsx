@@ -1,6 +1,6 @@
-import { UiMessage, useDriveLocale as useUiLocale, UiText as LocalizedUiText } from './drive-language';
+import { UiMessage, useDriveLocale as useUiLocale, UiText as LocalizedUiText } from '../../shared/i18n/drive-language';
 import {useEffect,useRef,useState} from 'react';
-import {api} from './drive-api';
+import {api} from '../../shared/api/drive-api';
 
 type Item={id:string;name:string;trashVersion?:string|null};
 type Place={id:string;name:string;folder:boolean};

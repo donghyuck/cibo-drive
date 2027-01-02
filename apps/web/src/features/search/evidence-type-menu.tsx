@@ -1,7 +1,7 @@
 import { Check, ChevronDown, Files, Layers } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { useCatalogLabel, type CatalogTypeDefinition } from './catalog-fields';
-import { useDriveLocale } from './drive-language';
+import { useCatalogLabel, type CatalogTypeDefinition } from '../workspace/catalog-fields';
+import { useDriveLocale } from '../../shared/i18n/drive-language';
 
 export function EvidenceTypeMenu({definitions, selected, onSelect, onOpen}: {
   definitions: CatalogTypeDefinition[];

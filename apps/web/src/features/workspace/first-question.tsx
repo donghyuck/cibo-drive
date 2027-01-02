@@ -1,10 +1,10 @@
-import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
+import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from '../../shared/i18n/drive-language';
 import { LoadingStatus } from './loading-status';
 import { useEffect, useId, useRef, useState } from 'react';
-import { CloseButton } from './workspace-buttons';
+import { CloseButton } from '../../shared/ui/workspace-buttons';
 import { ChevronDown } from 'lucide-react';
 
-import { api } from './drive-api';
+import { api } from '../../shared/api/drive-api';
 
 type Status = {
   connection: 'verified' | 'approved' | 'unconnected';

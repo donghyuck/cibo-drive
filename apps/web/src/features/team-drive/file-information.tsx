@@ -1,11 +1,11 @@
-import { UiMessage, useDriveLocale } from './drive-language';
+import { UiMessage, useDriveLocale } from '../../shared/i18n/drive-language';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import {CloseButton} from './workspace-buttons';
-import { DocumentCatalog } from './catalog-fields';
-import { ContentSkeleton } from './content-skeleton';
-import { api } from './drive-api';
+import {CloseButton} from '../../shared/ui/workspace-buttons';
+import { DocumentCatalog } from '../workspace/catalog-fields';
+import { ContentSkeleton } from '../../shared/ui/content-skeleton';
+import { api } from '../../shared/api/drive-api';
 import { fileSize } from './file-table';
-import { indexLabels } from './index-operations';
+import { indexLabels } from '../settings/index-operations';
 
 type FileReference = {id: string; name: string};
 type FileInfo = {

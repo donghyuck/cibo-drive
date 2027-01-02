@@ -1,6 +1,6 @@
-import {Dropdown, SearchInput} from './ui-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
-import { SettingSwitch } from './setting-switch';
+import {Dropdown, SearchInput} from '../../shared/ui/ui-controls';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
+import { SettingSwitch } from '../../shared/ui/setting-switch';
 import { useEffect, useState } from 'react';
 import {
   Folder,
@@ -10,14 +10,14 @@ import {
   Plus,
   Search, Tags,
 } from 'lucide-react';
-import { api, post } from './drive-api';
+import { api, post } from '../../shared/api/drive-api';
 import {
   PluginBrowseActions,
   PluginConnectDialog,
   PluginConnectionRow,
   PluginDirectoryEmpty,
   type PluginView,
-} from './plugin-directory';
+} from '../workspace/plugin-directory';
 type Project = {
   bindingId: string;
   connectionId: string;

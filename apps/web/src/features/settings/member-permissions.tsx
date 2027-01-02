@@ -1,4 +1,4 @@
-import { useDriveLocale as useUiLocale, UiText as LocalizedUiText } from './drive-language';
+import { useDriveLocale as useUiLocale, UiText as LocalizedUiText } from '../../shared/i18n/drive-language';
 export type DrivePermission = {
   storageId:number;name:string;provider:string|null;
   read:boolean;create:boolean;update:boolean;delete:boolean;

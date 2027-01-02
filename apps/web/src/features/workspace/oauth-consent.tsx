@@ -1,8 +1,8 @@
 import {useEffect, useState} from 'react';
-import {api} from './drive-api';
+import {api} from '../../shared/api/drive-api';
 import {ArrowRight, BookOpen, Check, FileDown, FilePenLine, FolderPlus, ShieldCheck, Trash2} from 'lucide-react';
-import {useDriveLocale, UiMessage} from './drive-language';
-import {Button} from './ui-controls';
+import {useDriveLocale, UiMessage} from '../../shared/i18n/drive-language';
+import {Button} from '../../shared/ui/ui-controls';
 
 const clients: Record<string,string> = {
   'cibo-chatgpt':'ChatGPT', 'cibo-knowledge':'Cibo Knowledge',

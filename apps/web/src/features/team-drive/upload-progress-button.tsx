@@ -1,5 +1,5 @@
 import {Check,LoaderCircle,RotateCcw,Upload} from 'lucide-react';
-import {useDriveLocale} from './drive-language';
+import {useDriveLocale} from '../../shared/i18n/drive-language';
 
 export type UploadState='idle'|'pending'|'done'|'failed';
 export function UploadProgressButton({state,disabled,title,onClick}:{

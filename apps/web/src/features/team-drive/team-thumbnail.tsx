@@ -1,5 +1,5 @@
-import {DriveFolderIcon} from './drive-folder-icon';
-import {DocumentArt} from './document-art';
+import {DriveFolderIcon} from '../workspace/drive-folder-icon';
+import {DocumentArt} from '../reader/document-art';
 import type {Folder} from './file-browser';
 
 export function TeamThumbnail({item,tile=false}:{item:Folder['entries'][number];tile?:boolean}){

@@ -1,8 +1,8 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
-import { SettingSwitch } from './setting-switch';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
+import { SettingSwitch } from '../../shared/ui/setting-switch';
 import { useEffect, useRef, useState } from 'react';
 import { Copy, RefreshCw, X } from 'lucide-react';
-import { api, post } from './drive-api';
+import { api, post } from '../../shared/api/drive-api';
 
 type Share = {
   id: string;

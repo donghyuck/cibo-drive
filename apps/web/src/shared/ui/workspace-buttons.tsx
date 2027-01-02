@@ -1,4 +1,4 @@
-import { useDriveLocale as useUiLocale, useDriveLocale } from './drive-language';
+import { useDriveLocale as useUiLocale, useDriveLocale } from '../i18n/drive-language';
 import {ToggleGroup} from './ui-controls';
 import type { ComponentProps } from 'react';
 import { LayoutGrid, List, Pencil, X } from 'lucide-react';

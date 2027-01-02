@@ -1,4 +1,4 @@
-import {useDriveLocale as useUiLocale} from './drive-language';
+import {useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
 import {ChevronLeft,ChevronRight} from 'lucide-react';
 import {useEffect,useState,type RefObject} from 'react';
 

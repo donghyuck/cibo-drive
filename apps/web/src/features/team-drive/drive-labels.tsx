@@ -1,4 +1,4 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 import {
   createContext,
   useContext,
@@ -18,8 +18,8 @@ import {
   GitBranch,
   Search,
 } from 'lucide-react';
-import { useAnchoredPopover } from './anchored-popover';
-import { api, currentTeam } from './drive-api';
+import { useAnchoredPopover } from '../../shared/ui/anchored-popover';
+import { api, currentTeam } from '../../shared/api/drive-api';
 
 const palette = {
   teal: '청록',

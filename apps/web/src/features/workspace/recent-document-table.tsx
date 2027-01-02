@@ -1,13 +1,13 @@
 import {useListLayout} from './list-controls';
-import {FileLayoutSwitch} from './workspace-buttons';
+import {FileLayoutSwitch} from '../../shared/ui/workspace-buttons';
 import {usePage} from './list-controls';
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
 import {useEffect,useRef,useState} from 'react';
-import {api} from './drive-api';
-import {fileSize} from './file-table';
-import {DocumentArt} from './document-art';
+import {api} from '../../shared/api/drive-api';
+import {fileSize} from '../team-drive/file-table';
+import {DocumentArt} from '../reader/document-art';
 import type {AvailableRecentFile,RecentDocument,RecentFileState} from './recent-documents';
-import {sourceUrl} from '../design-preview/locations';
+import { sourceUrl } from '../../shared/preferences';
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const recentFilesUrl=(ids:string)=>'recent-files?'+new URLSearchParams({ids});

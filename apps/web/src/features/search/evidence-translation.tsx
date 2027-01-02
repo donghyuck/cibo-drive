@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useDriveLocale } from './drive-language';
+import { useDriveLocale } from '../../shared/i18n/drive-language';
 
 type Availability = 'available' | 'downloadable' | 'downloading' | 'unavailable';
 type DetectResult = {detectedLanguage: string; confidence: number};

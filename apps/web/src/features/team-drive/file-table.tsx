@@ -1,9 +1,9 @@
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
-import {formatStorageBytes} from './storage-usage';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
+import {formatStorageBytes} from '../workspace/storage-usage';
 import {LabelMarks} from './drive-labels';
-import {SvnMark,SvnOnlyLabel} from './svn-commit';
-import { DriveFolderIcon } from './drive-folder-icon';
-import { DocumentArt } from './document-art';
+import {SvnMark,SvnOnlyLabel} from '../svn/svn-commit';
+import { DriveFolderIcon } from '../workspace/drive-folder-icon';
+import { DocumentArt } from '../reader/document-art';
 import {
   useEffect,
   useRef,
@@ -16,7 +16,7 @@ import {
   ArrowUp,
   ArrowUpDown,
 } from 'lucide-react';
-import { FileKeywords, useCatalogLabel } from './catalog-fields';
+import { FileKeywords, useCatalogLabel } from '../workspace/catalog-fields';
 import type { Folder } from './file-browser';
 
 type Entry = Folder['entries'][number] & {svnLinked?:boolean};

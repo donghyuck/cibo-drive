@@ -1,6 +1,6 @@
-import { UiMessage, useDriveLocale as useUiLocale } from './drive-language';
+import { UiMessage, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 import { createContext, useEffect, useRef, useState } from 'react';
-import {IconButton} from './ui-controls';
+import {IconButton} from '../../shared/ui/ui-controls';
 import { X, CircleCheck, CircleAlert, TriangleAlert, Info } from 'lucide-react';
 
 const noticeIcons = {success:CircleCheck,info:Info,warning:TriangleAlert,error:CircleAlert};

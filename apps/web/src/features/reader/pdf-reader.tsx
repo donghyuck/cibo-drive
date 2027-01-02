@@ -1,8 +1,8 @@
-import {SearchInput} from './ui-controls';
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from './drive-language';
+import {SearchInput} from '../../shared/ui/ui-controls';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../../shared/i18n/drive-language';
 import {createPortal} from 'react-dom';
 import {ReaderSearchMenu} from './reader-search-menu';
-import { LoadingStatus } from './loading-status';
+import { LoadingStatus } from '../workspace/loading-status';
 import {ContentEdges} from './content-edges';
 import {ChevronUp,ChevronDown,MoveHorizontal,Search,CornerDownLeft} from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
@@ -15,7 +15,7 @@ import {
   type RenderTask,
 } from 'pdfjs-dist';
 import { fold, uniqueQuoteRange } from './rendered-text-range';
-import { CitedText, type Citation } from './cited-text';
+import { CitedText, type Citation } from '../workspace/cited-text';
 import { ReaderOutline } from './reader-outline';
 
 const assets = '/pdfjs/' + version + '/';

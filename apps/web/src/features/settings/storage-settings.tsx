@@ -1,10 +1,10 @@
-import {ContentSkeleton} from './content-skeleton';
+import {ContentSkeleton} from '../../shared/ui/content-skeleton';
 import { ChevronDown, KeyRound, Pencil, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, post } from './drive-api';
-import { useDriveLocale } from './drive-language';
-import { StorageProviderIcon, storageProvider } from './storage-provider';
-import { StorageUsage } from './storage-usage';
+import { api, post } from '../../shared/api/drive-api';
+import { useDriveLocale } from '../../shared/i18n/drive-language';
+import { StorageProviderIcon, storageProvider } from '../workspace/storage-provider';
+import { StorageUsage } from '../workspace/storage-usage';
 import { CredentialsFields, StorageRegistration } from './storage-registration';
 
 type Store = {
@@ -21,16 +21,8 @@ type Store = {
   configurationSource: 'database' | 'environment' | 'recovery';
   canImportEnvironment: boolean;
 };
-export type RootPermissions = {read:boolean;create:boolean;update:boolean;delete:boolean};
-export type StorageRoot = {
-  id: string;
-  storageId: number;
-  name: string;
-  folderName: string;
-  writesPaused?: boolean;
-  provider: string | null;
-  permissions?: RootPermissions;
-};
+import type { RootPermissions, StorageRoot } from '../../shared/types/drive';
+export type { RootPermissions, StorageRoot } from '../../shared/types/drive';
 
 export function StorageSettings({
   onRootsChanged,

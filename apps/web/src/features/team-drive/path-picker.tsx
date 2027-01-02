@@ -1,6 +1,6 @@
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from './drive-language';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
 import {ArrowUp,ChevronDown,Folder,FolderPlus,Upload} from 'lucide-react';
-import {useAnchoredPopover} from './anchored-popover';
+import {useAnchoredPopover} from '../../shared/ui/anchored-popover';
 type Place={id:string;name:string};
 export function PathPicker({name,ancestors,childrenFolders,navigate,create,upload,disabled}:{name:string;ancestors:Place[];childrenFolders:Place[];navigate:(id:string)=>void;create?:()=>void;upload?:()=>void;disabled?:boolean}){
   const {t:localizedUi}=useUiLocale();

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LoadingImage } from './loading-image';
+import { LoadingImage } from '../../shared/ui/loading-image';
 
 const colors: Record<string, string> = {
   DOCX: '#205aba',

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CheckCircle2, Clock3, RefreshCw } from 'lucide-react';
-import { useDriveLocale } from './drive-language';
+import { useDriveLocale } from '../../shared/i18n/drive-language';
 
 type ApprovalResult = {status: 'pending' | 'active' | 'suspended'; space_id: number | null};
 

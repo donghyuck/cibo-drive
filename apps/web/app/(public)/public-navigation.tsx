@@ -2,8 +2,8 @@
 import { useLayoutEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LanguageSelector, useDriveLocale } from '../drive-language';
-import { ThemeSwitch } from '../drive-theme';
+import { LanguageSelector, useDriveLocale } from '../../src/shared/i18n/drive-language';
+import { ThemeSwitch } from '../../src/shared/theme/drive-theme';
 
 export function PublicNavigation() {
   const path = usePathname().replace(/\.html$/, '');
