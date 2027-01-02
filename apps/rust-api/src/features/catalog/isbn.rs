@@ -1,4 +1,5 @@
 //! Enrich a single unambiguous edition only. Never transmit titles or document text.
+use crate::features::catalog::repo;
 use crate::*;
 use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
@@ -389,7 +390,11 @@ async fn lookup(app: &Server, tx: &mut Tx, id: &str) -> Result<Option<Value>> {
         if provider == NL && token.is_empty() {
             continue;
         }
-        let cached:Option<Option<Value>>=sqlx::query_scalar("SELECT record FROM catalog_isbn_lookup WHERE provider=$1 AND isbn=$2 AND expires_at>now()").bind(provider).bind(id).fetch_optional(&mut **tx).await?;
+        let cached: Option<Option<Value>> = repo::cached_isbn()
+            .bind(provider)
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
         if let Some(v) = cached {
             if v.is_some() {
                 return Ok(v);
@@ -400,8 +405,12 @@ async fn lookup(app: &Server, tx: &mut Tx, id: &str) -> Result<Option<Value>> {
             continue;
         };
         let book = record(provider, id, &raw);
-        sqlx::query("INSERT INTO catalog_isbn_lookup(provider,isbn,record,expires_at) VALUES($1,$2,$3,now()+CASE WHEN $3::jsonb IS NULL THEN interval '1 day' ELSE interval '30 days' END) ON CONFLICT(provider,isbn) DO UPDATE SET record=excluded.record,expires_at=excluded.expires_at")
-            .bind(provider).bind(id).bind(&book).execute(&mut **tx).await?;
+        repo::cache_isbn()
+            .bind(provider)
+            .bind(id)
+            .bind(&book)
+            .execute(&mut **tx)
+            .await?;
         if book.is_some() {
             return Ok(book);
         }
@@ -465,9 +474,10 @@ pub async fn update(
     result: &mut Value,
     format: &str,
 ) -> Result<()> {
-    let parts:Vec<(i32,Value)>=sqlx::query_as("SELECT (n-1)::int,part FROM doc_artcl_txt t CROSS JOIN LATERAL jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY AS e(part,n)
-      WHERE t.artcl_idntfr=$1 AND (n<=12 OR part->>'text' ~* 'isbn|97[89][0-9 -]{10,}') ORDER BY n LIMIT 60")
-        .bind(records::id(&job["id"])?).fetch_all(&mut **tx).await?;
+    let parts: Vec<(i32, Value)> = repo::isbn_segments()
+        .bind(records::id(&job["id"])?)
+        .fetch_all(&mut **tx)
+        .await?;
     let mut info = extract(&parts, &result["embeddedBibliography"], format);
     let filename = text(&job["name"]).rsplit_once('.').map_or("", |v| v.0);
     let ids = list(&info["candidates"]);
@@ -482,10 +492,7 @@ pub async fn update(
         })
         .map(str::to_owned);
     if let Some(id) = id {
-        if sqlx::query_scalar::<_, bool>("SELECT enabled FROM catalog_isbn_setting WHERE singleton")
-            .fetch_one(&mut **tx)
-            .await?
-        {
+        if repo::isbn_enabled(tx).await? {
             let previous = &job["existing"]["bibliography"]["external"];
             let book = lookup(app, tx, &id)
                 .await?

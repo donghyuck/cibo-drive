@@ -1,5 +1,6 @@
 //! Bind every literal excerpt to one file revision and passage. Never treat a
 //! heading or a question as proof of a value.
+use crate::features::search::repo;
 use crate::*;
 use cloud_auth::bad;
 use std::collections::HashSet;
@@ -415,10 +416,8 @@ pub async fn identity(a: &mut Actor, hint: &Value) -> Result<Value> {
         }
         json!({"index":0,"terms":rules,"phrase":keys.join("")})
     };
-    sqlx::query("SET LOCAL statement_timeout='8s'")
-        .execute(&mut *a.tx)
-        .await?;
-    let mut matches: Vec<Value> = sqlx::query_scalar(include_str!("sql/comparison-targets.sql"))
+    repo::limit_identity(&mut a.tx).await?;
+    let mut matches: Vec<Value> = repo::identity()
         .bind(a.space)
         .bind(json!([selector]))
         .bind(&a.digest)

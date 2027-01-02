@@ -1,6 +1,7 @@
 use crate::cloud_auth::{
     self as auth, bad, denied, endpoint, request, string, upstream, GOOGLE, MS,
 };
+use crate::features::personal_drive::repo;
 use crate::*;
 use axum::{body::Bytes, extract::MatchedPath, routing::delete};
 use url::Url;
@@ -377,7 +378,15 @@ impl Drive {
                 .iter()
                 .position(|r| r["id"] == old)
                 .ok_or_else(missing)?;
-            if self.google&&sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM google_svn_binding WHERE drive_id=$1 AND root_id=$2)").bind(self.id).bind(&old).fetch_one(&mut *a.tx).await?{return Err(conflict())}
+            if self.google
+                && repo::bound_folder()
+                    .bind(self.id)
+                    .bind(&old)
+                    .fetch_one(&mut *a.tx)
+                    .await?
+            {
+                return Err(conflict());
+            }
             self.roots.remove(n);
             if let Some(v) = next {
                 self.roots.insert(n, v)
@@ -389,8 +398,15 @@ impl Drive {
             return Err(conflict());
         }
         let first = self.roots.first();
-        sqlx::query("UPDATE personal_drive_connection SET root_id=$2,root_name=$3,additional_roots=$4 WHERE id=$1 AND account_id=$5").bind(self.id).bind(first.and_then(|v|v["id"].as_str())).bind(first.and_then(|v|v["name"].as_str())).bind(json!(self.roots.iter().skip(1).collect::<Vec<_>>())).bind(a.uid).execute(&mut *a.tx).await?;
-        sqlx::query_scalar::<_, Value>(include_str!("../../platform/sql/connections.sql"))
+        repo::save_roots()
+            .bind(self.id)
+            .bind(first.and_then(|v| v["id"].as_str()))
+            .bind(first.and_then(|v| v["name"].as_str()))
+            .bind(json!(self.roots.iter().skip(1).collect::<Vec<_>>()))
+            .bind(a.uid)
+            .execute(&mut *a.tx)
+            .await?;
+        repo::connections()
             .bind(a.uid)
             .fetch_all(&mut *a.tx)
             .await?
@@ -509,7 +525,11 @@ impl Drive {
         root: &str,
     ) -> Result<std::collections::HashSet<String>> {
         let mut protected = std::collections::HashSet::from([root.to_owned()]);
-        let ids:Vec<String>=sqlx::query_scalar("SELECT x->>'id' FROM personal_drive_connection d CROSS JOIN LATERAL jsonb_array_elements(jsonb_build_array(jsonb_build_object('id',d.root_id))||d.additional_roots) AS x WHERE d.account_id=$1 AND d.provider='onedrive' AND d.provider_identity_hash=$2 AND x->>'id' IS NOT NULL").bind(a.uid).bind(&self.identity).fetch_all(&mut *a.tx).await?;
+        let ids: Vec<String> = repo::protected_folders()
+            .bind(a.uid)
+            .bind(&self.identity)
+            .fetch_all(&mut *a.tx)
+            .await?;
         for mut id in ids {
             let mut seen = std::collections::HashSet::new();
             while !protected.contains(&id) {
@@ -668,7 +688,7 @@ impl Drive {
                 b = b.header("if-match", version)
             }
             if trash && !self.google {
-                let result = sqlx::query(include_str!("sql/remember-trash.sql"))
+                let result = repo::import_file()
                     .bind(self.id)
                     .bind(id)
                     .bind(&root)
@@ -796,7 +816,7 @@ async fn handle(
     a.tx.commit().await?;
     let mut a = management::member(&app, &h, false).await?;
     if op == "root" || op == "folder" && method == axum::http::Method::DELETE {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,857129))")
+        repo::lock_connection()
             .bind(a.uid.to_string())
             .execute(&mut *a.tx)
             .await?;
@@ -903,7 +923,7 @@ async fn trash(
         return Err(bad());
     }
     type Record = (Uuid, String, String, String, bool, String);
-    let rows: Vec<Record> = sqlx::query_as(include_str!("sql/recent-trash.sql"))
+    let rows: Vec<Record> = repo::trash_item()
         .bind(a.uid)
         .bind(21_i64)
         .bind(page.offset)

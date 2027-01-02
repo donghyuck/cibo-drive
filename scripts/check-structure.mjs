@@ -61,3 +61,25 @@ function walk(file) {
 }
 files.forEach(walk);
 console.log('Checked module boundaries and static import cycles in', files.length, 'files');
+
+// Keep SQL definitions in the feature that owns them. Nested modules such as
+// SVN pull and push implementations must respect the same boundary as routes.
+const featureRoot = 'apps/rust-api/src/features';
+const rustFiles = globSync(featureRoot + '/**/*.rs');
+const features = new Set();
+for (const file of rustFiles) {
+  const [feature, module] = file.slice(featureRoot.length + 1).split('/');
+  if (feature === 'mod.rs') continue;
+  features.add(feature);
+  if (module === 'repo.rs' || module === 'repo') continue;
+  const code = readFileSync(file, 'utf8');
+  assert(!/\bsqlx::query(?:_as|_scalar)?\b/.test(code), file + ' should define SQL in its repository');
+}
+for (const feature of features) {
+  for (const layer of ['repo', 'service']) {
+    const base = join(featureRoot, feature, layer);
+    assert(rustFiles.includes(base + '.rs') || rustFiles.includes(join(base, 'mod.rs')),
+      feature + ' is missing its ' + layer + ' module');
+  }
+}
+console.log('Checked Rust service and repository boundaries in', features.size, 'features');

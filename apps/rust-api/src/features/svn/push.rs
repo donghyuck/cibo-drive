@@ -1,6 +1,7 @@
 // Outbound reviews are bound to the team, personal credentials and SVN snapshot.
 // An ambiguous outcome is reconciled by operation id, never resubmitted.
 use super::*;
+use crate::features::svn::repo;
 use unicode_normalization::UnicodeNormalization;
 
 fn under(path: &str, dir: &str) -> bool {
@@ -212,15 +213,15 @@ async fn evaluate(
     let _slot = SLOTS
         .try_acquire()
         .map_err(|_| Error(Code::TOO_MANY_REQUESTS))?;
-    let link:Value=sqlx::query_scalar(concat!(include_str!("../../platform/sql/tree.sql"),"SELECT jsonb_build_object('binding',p.connection_id,'path',p.directory,'uuid',p.repository_uuid,'base',p.sync_baseline,
-        'push',jsonb_build_array(p.push_create AND drive_root_allowed($2,$1,d.storage_id,'create'),p.push_update AND drive_root_allowed($2,$1,d.storage_id,'update'),p.push_delete AND drive_root_allowed($2,$1,d.storage_id,'delete')),
-        'pull',jsonb_build_array(p.allow_create AND drive_root_allowed($2,$1,d.storage_id,'create'),p.allow_update AND drive_root_allowed($2,$1,d.storage_id,'update'),p.allow_delete AND drive_root_allowed($2,$1,d.storage_id,'delete')))
-        FROM tree d JOIN svn_folder_policy p ON p.folder_id=d.artcl_idntfr AND p.space_id=$1
-        JOIN personal_svn_connection src ON src.id=p.connection_id
-        JOIN personal_svn_connection own ON own.id=$5 AND own.address=src.address AND own.account_id=$2
-        JOIN doc_space_acs_authrt m ON m.doc_space_idntfr=p.space_id AND m.acnt_idntfr=$2
-        WHERE d.artcl_idntfr=$4 AND m.team_role_cd IN ('admin','editor') FOR SHARE OF p,src,own,m"))
-        .bind(a.space).bind(a.uid).bind(false).bind(folder).bind(conn).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+    let link: Value = repo::push_binding()
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(false)
+        .bind(folder)
+        .bind(conn)
+        .fetch_optional(&mut *a.tx)
+        .await?
+        .ok_or_else(denied)?;
     let binding = records::id(&link["binding"])?;
     let dir = link["path"].as_str().ok_or_else(conflict)?;
     let push: [bool; 3] = serde_json::from_value(link["push"].clone()).map_err(|_| conflict())?;
@@ -262,12 +263,20 @@ async fn evaluate(
     a.tx = owner.tx;
     let files = local(&mut a, folder, true, true).await?;
     let ids: Vec<_> = files.iter().map(|f| f.id).collect();
-    let rows:Vec<(Uuid,Option<i64>,Option<String>)>=sqlx::query_as("SELECT d.artcl_idntfr,d.file_sz::bigint,(SELECT u.user_eml_addr FROM chg_hstry h JOIN user_acnt u ON u.acnt_idntfr=h.oprtr_acnt_idntfr WHERE h.trgt_idntfr=d.artcl_idntfr ORDER BY h.chg_hstry_sn DESC LIMIT 1) FROM doc_artcl d WHERE d.doc_space_idntfr=$1 AND d.artcl_idntfr=ANY($2)").bind(a.space).bind(&ids).fetch_all(&mut *a.tx).await?;
+    let rows: Vec<(Uuid, Option<i64>, Option<String>)> = repo::changes()
+        .bind(a.space)
+        .bind(&ids)
+        .fetch_all(&mut *a.tx)
+        .await?;
     let meta = rows
         .into_iter()
         .map(|(id, n, s)| (id, (n, s)))
         .collect::<HashMap<_, _>>();
-    let deleted:Vec<Uuid>=sqlx::query_scalar("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND artcl_idntfr=ANY($2) AND del_grp_idntfr IS NOT NULL").bind(a.space).bind(base.iter().map(|f|f.id).collect::<Vec<_>>()).fetch_all(&mut *a.tx).await?;
+    let deleted: Vec<Uuid> = repo::deleted()
+        .bind(a.space)
+        .bind(base.iter().map(|f| f.id).collect::<Vec<_>>())
+        .fetch_all(&mut *a.tx)
+        .await?;
     let mut send = send_plan(
         &base,
         &files,
@@ -322,11 +331,25 @@ async fn evaluate(
                         etag: r.etag.clone(),
                     });
                 }
-                sqlx::query("UPDATE ai_event SET svn_revision=$2 WHERE file_id=$1 AND svn_revision IS NULL AND restored_at IS NULL AND after_state->>'sha256' IS NOT DISTINCT FROM $3 AND job_id IN (SELECT id FROM ai_job WHERE space_id=$4)")
-                    .bind(file).bind(found).bind(digest).bind(a.space).execute(&mut *a.tx).await?;
+                repo::mark_events()
+                    .bind(file)
+                    .bind(found)
+                    .bind(digest)
+                    .bind(a.space)
+                    .execute(&mut *a.tx)
+                    .await?;
             }
-            sqlx::query("UPDATE svn_commit_review SET status='done',revision=$2,completed_at=now() WHERE id=$1").bind(id).bind(found).execute(&mut *a.tx).await?;
-            sqlx::query("UPDATE svn_folder_policy SET sync_baseline=$2,repository_uuid=$3 WHERE folder_id=$1").bind(folder).bind(json!(next)).bind(uuid.to_string()).execute(&mut *a.tx).await?;
+            repo::mark_review()
+                .bind(id)
+                .bind(found)
+                .execute(&mut *a.tx)
+                .await?;
+            repo::push_baseline()
+                .bind(folder)
+                .bind(json!(next))
+                .bind(uuid.to_string())
+                .execute(&mut *a.tx)
+                .await?;
             a.tx.commit().await?;
             return Ok(Json(json!({"status":"done","id":id,"revision":found,"applied":changes.len(),"skipped":0})).into_response());
         }
@@ -364,8 +387,12 @@ async fn evaluate(
                 continue;
             }
             let file = records::id(&c["id"])?;
-            let (storage,key,size):(i32,Uuid,i64)=sqlx::query_as("SELECT storage_id,s3_objt_key,file_sz FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND cn_ver_no=$3 AND del_grp_idntfr IS NULL FOR SHARE")
-                .bind(file).bind(a.space).bind(c["revision"].as_i64().ok_or_else(conflict)? as i32).fetch_one(&mut *a.tx).await?;
+            let (storage, key, size): (i32, Uuid, i64) = repo::push_target()
+                .bind(file)
+                .bind(a.space)
+                .bind(c["revision"].as_i64().ok_or_else(conflict)? as i32)
+                .fetch_one(&mut *a.tx)
+                .await?;
             if !(0..=16777216).contains(&size) || total + size as usize > 33554432 {
                 return Err(Error(Code::PAYLOAD_TOO_LARGE));
             }
@@ -387,8 +414,12 @@ async fn evaluate(
             total += content.len();
             data.insert(file, content);
         }
-        let n=sqlx::query("UPDATE svn_commit_review SET status='running',approved_at=now(),changes=$2 WHERE id=$1 AND status='pending' AND expires_at>clock_timestamp()")
-            .bind(id).bind(json!(approved)).execute(&mut *a.tx).await?.rows_affected();
+        let n = repo::update_review()
+            .bind(id)
+            .bind(json!(approved))
+            .execute(&mut *a.tx)
+            .await?
+            .rows_affected();
         if n != 1 {
             return Err(conflict());
         }
@@ -397,12 +428,7 @@ async fn evaluate(
             .await
             .is_err()
         {
-            sqlx::query(
-                "UPDATE svn_commit_review SET status='uncertain' WHERE id=$1 AND status='running'",
-            )
-            .bind(id)
-            .execute(&app.pool)
-            .await?;
+            repo::cancel_review().bind(id).execute(&app.pool).await?;
         }
         return Ok(uncertain(id));
     }
@@ -433,9 +459,19 @@ async fn evaluate(
             }
             send.retain(|c| records::id(&c["id"]).is_ok_and(|id| ids.contains(&id)));
         }
-        let (review,expires):(Uuid,String)=sqlx::query_as(r#"INSERT INTO svn_commit_review(folder_id,space_id,actor,connection_id,binding_id,directory,repository_uuid,base_revision,message,changes)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id,to_char(expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#)
-            .bind(folder).bind(a.space).bind(a.uid).bind(conn).bind(binding).bind(dir).bind(uuid.to_string()).bind(rev).bind(message).bind(json!(send)).fetch_one(&mut *a.tx).await?;
+        let (review, expires): (Uuid, String) = repo::insert_review()
+            .bind(folder)
+            .bind(a.space)
+            .bind(a.uid)
+            .bind(conn)
+            .bind(binding)
+            .bind(dir)
+            .bind(uuid.to_string())
+            .bind(rev)
+            .bind(message)
+            .bind(json!(send))
+            .fetch_one(&mut *a.tx)
+            .await?;
         a.tx.commit().await?;
         return Ok(Json(json!({"id":review,"expires_at":expires,"changes":send,"account":login.username,"revision":rev,"message":message})).into_response());
     }
@@ -497,11 +533,7 @@ async fn evaluate(
             reason(row, "연결 소유자만 가져올 수 있습니다.")
         }
     }
-    let now: String = sqlx::query_scalar(
-        r#"SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#,
-    )
-    .fetch_one(&mut *a.tx)
-    .await?;
+    let now: String = repo::review_time(&mut a.tx).await?;
     Ok(Json(json!({"revision":info.map(|i|i.1),"canPull":can_pull,"canPush":can_push,"fileUpdates":updates,"receive":receive,"send":send,"checkedAt":now})).into_response())
 }
 #[path = "commit.rs"]
@@ -518,8 +550,7 @@ pub(crate) async fn decide(
 ) -> Result<Response> {
     let mut a = actor(&app, &h, false).await?;
     if action == "reject" {
-        let changed=sqlx::query("UPDATE svn_commit_review SET status='rejected' WHERE id=$1 AND folder_id=$2 AND actor=$3 AND space_id=$4 AND status='pending'")
-            .bind(id).bind(folder).bind(a.uid).bind(a.space).execute(&mut *a.tx).await?;
+        let changed = repo::decide_review(&mut a.tx, id, folder, a.uid, a.space).await?;
         if changed.rows_affected() != 1 {
             return Err(conflict());
         }
@@ -551,12 +582,10 @@ async fn review(
     request: &Value,
     verify: bool,
 ) -> Result<Response> {
-    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
-        .bind(a.space)
-        .fetch_one(&mut *a.tx)
-        .await?;
-    let mut v:Value=sqlx::query_scalar("SELECT jsonb_build_object('connectionId',connection_id,'binding',binding_id,'dir',directory,'uuid',repository_uuid,'base',base_revision,'message',message,'changes',changes,'status',status,'valid',expires_at>now()) FROM svn_commit_review WHERE id=$1 AND folder_id=$2 AND actor=$3 AND space_id=$4 FOR UPDATE")
-        .bind(id).bind(folder).bind(a.uid).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(conflict)?;
+    repo::lock_review(&mut a.tx, a.space).await?;
+    let mut v: Value = repo::review(&mut a.tx, id, folder, a.uid, a.space)
+        .await?
+        .ok_or_else(conflict)?;
     if verify {
         if !matches!(v["status"].as_str(), Some("running" | "uncertain")) {
             return Err(conflict());

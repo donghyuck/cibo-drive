@@ -1,3 +1,4 @@
+use crate::features::team_drive::repo;
 use crate::*;
 use axum::{body::Bytes, extract::MatchedPath, routing::delete};
 use cloud_auth::{bad, denied};
@@ -6,8 +7,16 @@ fn missing() -> Error {
 }
 async fn access(app: &Server, h: &HeaderMap, file: Uuid, write: bool) -> Result<(Actor, bool)> {
     let mut a = actor(app, h, false).await?;
-    let admin:bool=sqlx::query_scalar("SELECT team_role_cd='admin' FROM doc_space_acs_authrt WHERE doc_space_idntfr=$1 AND acnt_idntfr=$2 AND team_role_cd IN ('admin','editor') FOR SHARE").bind(a.space).bind(a.uid).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
-    let allowed:bool=sqlx::query_scalar("SELECT drive_root_allowed($3,$2,storage_id,$4) FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NOT NULL AND del_grp_idntfr IS NULL FOR SHARE").bind(file).bind(a.space).bind(a.uid).bind(if write{"update"}else{"read"}).fetch_one(&mut *a.tx).await?;
+    let admin: bool = repo::share_role(&mut a.tx, a.space, a.uid)
+        .await?
+        .ok_or_else(denied)?;
+    let allowed: bool = repo::share_access()
+        .bind(file)
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(if write { "update" } else { "read" })
+        .fetch_one(&mut *a.tx)
+        .await?;
     if !allowed {
         return Err(denied());
     }
@@ -20,7 +29,7 @@ async fn list(
 ) -> Result<Json<Vec<Value>>> {
     let (mut a, admin) = access(&app, &h, id, false).await?;
     Ok(Json(
-        sqlx::query_scalar(include_str!("sql/share-list.sql"))
+        repo::list_shares()
             .bind(id)
             .bind(a.space)
             .bind(a.uid)
@@ -46,7 +55,7 @@ async fn create(
         })
         .ok_or_else(bad)?;
     let download = v["allowDownload"].as_bool().ok_or_else(bad)?;
-    if !sqlx::query_scalar::<_, bool>("SELECT $1::text::timestamptz>clock_timestamp()")
+    if !repo::future()
         .bind(expires)
         .fetch_one(&mut *a.tx)
         .await
@@ -55,7 +64,7 @@ async fn create(
         return Err(bad());
     }
     let token = cloud_auth::nonce();
-    let id: Uuid = sqlx::query_scalar(include_str!("sql/share-create.sql"))
+    let id: Uuid = repo::create_share()
         .bind(file)
         .bind(a.space)
         .bind(a.uid)
@@ -77,7 +86,7 @@ async fn revoke(
     Path((file, id)): Path<(Uuid, Uuid)>,
 ) -> Result<Code> {
     let (mut a, admin) = access(&app, &h, file, true).await?;
-    sqlx::query("UPDATE team_file_share SET revoked_at=coalesce(revoked_at,now()) WHERE id=$1 AND file_id=$2 AND space_id=$3 AND (creator_id=$4 OR $5) RETURNING id").bind(id).bind(file).bind(a.space).bind(a.uid).bind(admin).fetch_one(&mut *a.tx).await?;
+    repo::revoke_share(&mut a.tx, id, file, a.space, a.uid, admin).await?;
     a.tx.commit().await?;
     Ok(Code::NO_CONTENT)
 }
@@ -115,14 +124,14 @@ async fn guest(
         .transpose()?
         .unwrap_or(0) as i32;
     let mut tx = app.pool.begin().await?;
-    let row: Value = sqlx::query_scalar(include_str!("sql/share-guest.sql"))
+    let row: Value = repo::guest()
         .bind(hash(token))
         .bind(download)
         .bind(offset)
         .fetch_one(&mut *tx)
         .await?;
     let allowed = row["valid"] == true && (!download || row["allow_download"] == true);
-    sqlx::query("INSERT INTO team_file_share_access(share_id,action,allowed) VALUES ($1,$2,$3)")
+    repo::log_guest()
         .bind(records::id(&row["id"])?)
         .bind(if download { "download" } else { "view" })
         .bind(allowed)

@@ -88,3 +88,7 @@ pub(super) async fn remove(a: &mut Actor, id: Uuid) -> Result<u64> {
     .await?;
     Ok(changed.rows_affected())
 }
+
+pub(super) async fn picture(a: &mut Actor, note: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar(concat!(include_str!("../../platform/sql/tree.sql"),"SELECT u.prfl_img_url FROM tree f JOIN document_note d ON d.file_id=f.artcl_idntfr JOIN user_acnt u ON u.acnt_idntfr=d.author_id WHERE f.s3_objt_key IS NOT NULL AND d.id=$4")).bind(a.space).bind(a.uid).bind(WEB_AI_FILTER).bind(note).fetch_one(&mut *a.tx).await
+}

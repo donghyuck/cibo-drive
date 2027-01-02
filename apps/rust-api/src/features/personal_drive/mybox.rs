@@ -1,4 +1,5 @@
 // MYBOX credentials stay on the API origin. Signed transfer URLs never get a bearer token.
+use crate::features::personal_drive::repo;
 use crate::*;
 use axum::{body::Bytes, extract::MatchedPath, http::Method};
 use cloud_auth::{bad, bytes, context, endpoint, open, request, seal, string, upstream};
@@ -241,7 +242,7 @@ impl Remote<'_> {
     }
 }
 pub async fn list(a: &mut Account) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar(include_str!("sql/box-list.sql"))
+    Ok(repo::mybox_list()
         .bind(a.uid)
         .bind(a.space)
         .fetch_all(&mut *a.tx)
@@ -268,7 +269,7 @@ async fn expiry(a: &mut Account, v: &Value, new: bool) -> Result<Option<String>>
                 && (s.ends_with('Z') || s.get(11..).is_some_and(|s| s.contains(['+', '-'])))
         })
         .ok_or_else(bad)?;
-    let future = sqlx::query_scalar::<_, bool>("SELECT $1::text::timestamptz>clock_timestamp()")
+    let future = repo::future()
         .bind(s)
         .fetch_one(&mut *a.tx)
         .await
@@ -306,7 +307,7 @@ async fn connect(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> 
         return Err(upstream());
     }
     let until = expiry(&mut a, &v["expiresAt"], true).await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,857129))")
+    repo::lock_mybox()
         .bind(a.uid.to_string())
         .execute(&mut *a.tx)
         .await?;
@@ -332,20 +333,38 @@ async fn connect(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> 
                 return Err(missing());
             }
         }
-        let n=sqlx::query("UPDATE personal_drive_connection SET sealed_token=$2,credential_expires_at=$3::text::timestamptz,credential_revision=credential_revision+1,reauth_required=false,auth_checked_at=now(),mybox_revision=mybox_revision+1 WHERE id=$1 AND provider='mybox' AND account_id=$4 AND mybox_revision=$5").bind(id).bind(seal(&context("mybox",a.uid,id),token)?).bind(until).bind(a.uid).bind(revision(&v)?).execute(&mut *a.tx).await?;
+        let n = repo::update_mybox()
+            .bind(id)
+            .bind(seal(&context("mybox", a.uid, id), token)?)
+            .bind(until)
+            .bind(a.uid)
+            .bind(revision(&v)?)
+            .execute(&mut *a.tx)
+            .await?;
         if n.rows_affected() != 1 {
             return Err(stale());
         }
         return finish(a, id, Code::OK).await;
     }
     if let Some(replace) = v.get("replace") {
-        let result=sqlx::query("DELETE FROM personal_drive_connection WHERE account_id=$1 AND id=$2 AND provider='mybox' AND mybox_revision=$3").bind(a.uid).bind(records::id(replace)?).bind(revision(&v)?).execute(&mut *a.tx).await?;
+        let result = repo::remove_mybox()
+            .bind(a.uid)
+            .bind(records::id(replace)?)
+            .bind(revision(&v)?)
+            .execute(&mut *a.tx)
+            .await?;
         if result.rows_affected() != 1 {
             return Err(stale());
         }
     }
     let id = Uuid::new_v4();
-    let n=sqlx::query("INSERT INTO personal_drive_connection(id,account_id,provider,sealed_token,credential_expires_at,auth_checked_at) SELECT $1,$2,'mybox',$3,$4::text::timestamptz,now() WHERE (SELECT count(*) FROM personal_drive_connection WHERE account_id=$2)<8").bind(id).bind(a.uid).bind(seal(&context("mybox",a.uid,id),token)?).bind(until).execute(&mut *a.tx).await?;
+    let n = repo::insert_mybox()
+        .bind(id)
+        .bind(a.uid)
+        .bind(seal(&context("mybox", a.uid, id), token)?)
+        .bind(until)
+        .execute(&mut *a.tx)
+        .await?;
     if n.rows_affected() != 1 {
         return Err(stale());
     }
@@ -361,7 +380,13 @@ fn version(id: Uuid, rev: i32, root: &str, f: &Value) -> String {
     )
 }
 async fn check(a: &mut Account, id: Uuid, rev: i32) -> Result<()> {
-    sqlx::query("SELECT 1 FROM personal_drive_connection WHERE id=$1 AND account_id=$2 AND provider='mybox' AND mybox_revision=$3 FOR SHARE").bind(id).bind(a.uid).bind(rev).fetch_optional(&mut *a.tx).await?.ok_or_else(stale)?;
+    repo::verify_mybox()
+        .bind(id)
+        .bind(a.uid)
+        .bind(rev)
+        .fetch_optional(&mut *a.tx)
+        .await?
+        .ok_or_else(stale)?;
     Ok(())
 }
 async fn handle(
@@ -394,7 +419,20 @@ pub(crate) async fn operation(
     data: Bytes,
 ) -> Result<Response> {
     let a = management::member(&app, &h, false).await?;
-    with_account(app, h, DriveRequest {op, method, id, q, data}, a, None).await
+    with_account(
+        app,
+        h,
+        DriveRequest {
+            op,
+            method,
+            id,
+            q,
+            data,
+        },
+        a,
+        None,
+    )
+    .await
 }
 struct DriveRequest<'a> {
     op: &'a str,
@@ -402,7 +440,6 @@ struct DriveRequest<'a> {
     id: Uuid,
     q: HashMap<String, String>,
     data: Bytes,
-
 }
 async fn with_account(
     app: App,
@@ -411,7 +448,13 @@ async fn with_account(
     mut a: Account,
     expected: Option<String>,
 ) -> Result<Response> {
-    let DriveRequest { op, method, id, q, data } = input;
+    let DriveRequest {
+        op,
+        method,
+        id,
+        q,
+        data,
+    } = input;
     if !enabled() {
         return Err(missing());
     }
@@ -429,7 +472,9 @@ async fn with_account(
     } else {
         serde_json::from_slice(&data).map_err(|_| bad())?
     };
-    let (sealed,rev,mut grants):(String,i32,Value)=sqlx::query_as("SELECT sealed_token,mybox_revision,mybox_grants FROM personal_drive_connection WHERE id=$1 AND account_id=$2 AND provider='mybox'").bind(id).bind(a.uid).fetch_optional(&mut *a.tx).await?.ok_or_else(missing)?;
+    let (sealed, rev, mut grants): (String, i32, Value) = repo::mybox_account(&mut a.tx, id, a.uid)
+        .await?
+        .ok_or_else(missing)?;
     let row = list(&mut a)
         .await?
         .into_iter()
@@ -440,7 +485,13 @@ async fn with_account(
     }
     if op == "expiry" {
         let until = expiry(&mut a, &v["expiresAt"], false).await?;
-        let n=sqlx::query("UPDATE personal_drive_connection SET credential_expires_at=$3::text::timestamptz WHERE id=$1 AND account_id=$2 AND provider='mybox' AND mybox_revision=$4").bind(id).bind(a.uid).bind(until).bind(revision(&v)?).execute(&mut *a.tx).await?;
+        let n = repo::mybox_preferences()
+            .bind(id)
+            .bind(a.uid)
+            .bind(until)
+            .bind(revision(&v)?)
+            .execute(&mut *a.tx)
+            .await?;
         if n.rows_affected() != 1 {
             return Err(missing());
         }
@@ -508,7 +559,16 @@ async fn with_account(
             }
         }
         let first = roots.first();
-        let n=sqlx::query("UPDATE personal_drive_connection SET root_id=$3,root_name=$4,additional_roots=$5,mybox_grants=$6,mybox_revision=mybox_revision+1 WHERE id=$1 AND account_id=$2 AND mybox_revision=$7 AND provider='mybox'").bind(id).bind(a.uid).bind(first.and_then(|f|f["id"].as_str())).bind(first.and_then(|f|f["name"].as_str())).bind(json!(roots.iter().skip(1).collect::<Vec<_>>())).bind(grants).bind(rev).execute(&mut *a.tx).await?;
+        let n = repo::mybox_roots()
+            .bind(id)
+            .bind(a.uid)
+            .bind(first.and_then(|f| f["id"].as_str()))
+            .bind(first.and_then(|f| f["name"].as_str()))
+            .bind(json!(roots.iter().skip(1).collect::<Vec<_>>()))
+            .bind(grants)
+            .bind(rev)
+            .execute(&mut *a.tx)
+            .await?;
         if n.rows_affected() != 1 {
             return Err(stale());
         }
@@ -557,7 +617,12 @@ async fn with_account(
                     .iter()
                     .filter_map(|f| f["id"].as_str())
                     .collect::<Vec<_>>();
-                let labels:Vec<(String,Uuid)>=sqlx::query_as("SELECT a.item_id,a.label_id FROM personal_item_label a JOIN drive_label l ON l.id=a.label_id WHERE l.space_id=$1 AND a.drive_id=$2 AND a.item_id=ANY($3::text[])").bind(a.space).bind(id).bind(ids).fetch_all(&mut *a.tx).await?;
+                let labels: Vec<(String, Uuid)> = repo::item_labels()
+                    .bind(a.space)
+                    .bind(id)
+                    .bind(ids)
+                    .fetch_all(&mut *a.tx)
+                    .await?;
                 for (item, label) in labels {
                     if let Some(f) = items.iter_mut().find(|f| f["id"] == item) {
                         if f["labelIds"].is_null() {
@@ -825,17 +890,16 @@ impl Ticket {
         if !enabled() {
             return Err(missing());
         }
-        sqlx::query_as("SELECT d.mybox_revision,d.sealed_token FROM personal_drive_connection d
-        JOIN mcp_acs_tkn t ON t.acnt_idntfr=d.account_id
-        JOIN user_acnt a ON a.acnt_idntfr=t.acnt_idntfr
-        JOIN doc_space_acs_authrt m ON m.acnt_idntfr=t.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr
-        WHERE d.id=$1 AND d.account_id=$2 AND t.doc_space_idntfr=$3 AND t.tkn_sha256=$4
-        AND t.expry_dt>clock_timestamp() AND t.pkce_challenge IS NULL AND a.acnt_stts_cd='active'
-        AND d.provider='mybox' AND NOT d.reauth_required AND (d.credential_expires_at IS NULL OR d.credential_expires_at>now())
-        AND (NOT $6 OR t.wrt_aprv_yn)
-        AND (t.service_scopes IS NULL OR ('storage:read'=ANY(t.service_scopes) AND (NOT $6 OR 'storage:write'=ANY(t.service_scopes))))
-        AND EXISTS(SELECT 1 FROM jsonb_array_elements(d.mybox_grants) g WHERE (g->>'space')::int=$3 AND g->>'root'=$5 AND (g->>(CASE WHEN $6 THEN 'create' ELSE 'readOriginal' END))::boolean)
-        FOR SHARE OF d,t,a,m").bind(self.drive).bind(self.uid).bind(self.space).bind(&self.digest).bind(&self.root).bind(self.upload.is_some()).fetch_optional(&mut **tx).await?.ok_or_else(cloud_auth::denied)
+        repo::authorize_transfer()
+            .bind(self.drive)
+            .bind(self.uid)
+            .bind(self.space)
+            .bind(&self.digest)
+            .bind(&self.root)
+            .bind(self.upload.is_some())
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or_else(cloud_auth::denied)
     }
 }
 pub(crate) async fn issue(app: &App, a: &mut Actor, v: &Value, write: bool) -> Result<Value> {
@@ -959,7 +1023,20 @@ pub(crate) async fn redeem(
     if !t.live() || t.authorize(&mut a.tx).await?.0 != t.revision {
         return Err(denied());
     }
-    let mut response = with_account(app, h, DriveRequest {op, method, id: t.drive, q, data}, a, Some(t.stamp)).await?;
+    let mut response = with_account(
+        app,
+        h,
+        DriveRequest {
+            op,
+            method,
+            id: t.drive,
+            q,
+            data,
+        },
+        a,
+        Some(t.stamp),
+    )
+    .await?;
     response
         .headers_mut()
         .insert("cache-control", "private, no-store".parse().unwrap());
@@ -971,19 +1048,21 @@ pub(crate) async fn folders(a: &mut Actor, label: Option<Uuid>) -> Result<Vec<Va
         return Ok(vec![]);
     }
     let space = label.map(|_| a.space);
-    Ok(sqlx::query_scalar("SELECT jsonb_build_object('drive',d.id,'root',r->>'id','name',r->>'name','create',g->'create','readOriginal',coalesce(g->'readOriginal','false'::jsonb))
-        FROM personal_drive_connection d CROSS JOIN LATERAL jsonb_array_elements(d.mybox_grants) g
-        CROSS JOIN LATERAL jsonb_array_elements(jsonb_build_array(jsonb_build_object('id',root_id,'name',root_name))||additional_roots) r
-        WHERE d.account_id=$1 AND d.provider='mybox' AND d.root_id IS NOT NULL AND NOT d.reauth_required
-          AND (d.credential_expires_at IS NULL OR d.credential_expires_at>clock_timestamp())
-          AND (g->>'space')::int IS NOT DISTINCT FROM $2 AND g->>'root'=r->>'id'
-          AND ($3::uuid IS NULL OR EXISTS(SELECT FROM personal_item_label l JOIN drive_label b ON b.id=l.label_id WHERE b.space_id=$2 AND l.drive_id=d.id AND l.item_id=r->>'id' AND b.id=$3))
-        ORDER BY d.created_at,d.id").bind(a.uid).bind(space).bind(label).fetch_all(&mut *a.tx).await?)
+    Ok(repo::transfer_folders()
+        .bind(a.uid)
+        .bind(space)
+        .bind(label)
+        .fetch_all(&mut *a.tx)
+        .await?)
 }
 
 async fn reader<'a>(app: &'a Server, a: &mut Actor, id: Uuid) -> Result<Remote<'a>> {
-    let sealed:String=sqlx::query_scalar("SELECT sealed_token FROM personal_drive_connection WHERE id=$1 AND account_id=$2 AND provider='mybox' AND NOT reauth_required AND (credential_expires_at IS NULL OR credential_expires_at>now()) FOR SHARE")
-        .bind(id).bind(a.uid).fetch_optional(&mut *a.tx).await?.ok_or_else(missing)?;
+    let sealed: String = repo::reader_key()
+        .bind(id)
+        .bind(a.uid)
+        .fetch_optional(&mut *a.tx)
+        .await?
+        .ok_or_else(missing)?;
     Ok(Remote {
         app,
         token: open(&context("mybox", a.uid, id), &sealed)?,

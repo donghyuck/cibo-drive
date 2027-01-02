@@ -1,18 +1,6 @@
+use super::service::{callback, valid_scope, PORTAL, SCOPES};
+use crate::features::oauth::repo;
 use crate::*;
-
-const SCOPES: [&str; 11] = [
-    "documents:read",
-    "documents:write",
-    "documents:edit",
-    "documents:trash",
-    "mail:read",
-    "mail:draft",
-    "mail:send",
-    "repository:read",
-    "repository:write",
-    "storage:read",
-    "storage:write",
-];
 
 pub async fn discovery(uri: axum::http::Uri) -> Json<Value> {
     let path = uri.path();
@@ -61,18 +49,6 @@ pub struct Exchange {
 
 fn invalid(reason: &str) -> Response {
     (Code::BAD_REQUEST, Json(json!({"error":reason}))).into_response()
-}
-
-fn valid_scope(request: &str) -> bool {
-    let values: Vec<_> = request.split(' ').collect();
-    let has = |s: &str| values.contains(&s);
-    values.iter().all(|v| SCOPES.contains(v))
-        && has("documents:read")
-        && (!(has("documents:trash") || has("documents:edit")) || has("documents:write"))
-        && (!has("mail:send") || has("mail:draft"))
-        && (!has("mail:draft") || has("mail:read"))
-        && (!has("repository:write") || (has("repository:read") && has("storage:read")))
-        && (!has("storage:write") || has("storage:read"))
 }
 
 pub async fn token(
@@ -143,22 +119,25 @@ pub async fn token(
     let digest = hash(&proof);
     let mut tx = app.pool.begin().await?;
     type GrantRow = (Uuid, bool, bool, bool, Option<Vec<String>>);
-    let grant: Option<GrantRow> =
-        sqlx::query_as(include_str!("sql/rotate.sql"))
-            .bind(&digest)
-            .bind(&resource)
-            .bind(hash(&format!("{resource}\n{access}")))
-            .bind(hash(&next))
-            .bind(client)
-            .bind(refresh)
-            .bind(URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())))
-            .bind(body.redirect_uri)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let grant: Option<GrantRow> = repo::exchange()
+        .bind(&digest)
+        .bind(&resource)
+        .bind(hash(&format!("{resource}\n{access}")))
+        .bind(hash(&next))
+        .bind(client)
+        .bind(refresh)
+        .bind(URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())))
+        .bind(body.redirect_uri)
+        .fetch_optional(&mut *tx)
+        .await?;
     let Some((id, write, edit, trash, services)) = grant else {
         if refresh {
-            sqlx::query("DELETE FROM mcp_acs_tkn t USING mcp_rfrsh_tkn_hstry h WHERE h.rfrsh_tkn_sha256=$1 AND t.tkn_idntfr=h.tkn_idntfr AND t.oauth_rsrc_url=$2 AND t.oauth_clnt_id=$3 AND t.rfrsh_expry_dt>now()")
-                .bind(digest).bind(resource).bind(client).execute(&mut *tx).await?;
+            repo::revoke_token()
+                .bind(digest)
+                .bind(resource)
+                .bind(client)
+                .execute(&mut *tx)
+                .await?;
             tx.commit().await?;
         }
         return Ok(invalid("invalid_grant"));
@@ -199,7 +178,7 @@ pub async fn token(
         }
     }
     if refresh {
-        sqlx::query("INSERT INTO mcp_rfrsh_tkn_hstry(rfrsh_tkn_sha256,tkn_idntfr) VALUES ($1,$2)")
+        repo::remember_refresh()
             .bind(digest)
             .bind(id)
             .execute(&mut *tx)
@@ -209,44 +188,6 @@ pub async fn token(
     Ok(Json(json!({"access_token":access,"refresh_token":next,"token_type":"Bearer","expires_in":3600,"scope":granted.join(" ")})).into_response())
 }
 
-const PORTAL: &str = "https://chatgpt.com/connector/oauth/PlsfTqf2suSu";
-fn callback(client: &str, uri: &str) -> bool {
-    let Ok(url) = url::Url::parse(uri) else {
-        return false;
-    };
-    let connector = "https://chatgpt.com/connector_platform_oauth_redirect";
-    match client {
-        "cibo-chatgpt" => uri == PORTAL || uri == connector,
-        "cibo-knowledge" => uri == connector,
-        "cibo-claude" => uri == "https://claude.ai/api/mcp/auth_callback",
-        "cibo-codex" | "cibo-gemini" => {
-            let Some((_, tail)) = uri.split_once("://") else {
-                return false;
-            };
-            let Some((_, addr)) = tail.split_once(':') else {
-                return false;
-            };
-            let Some((port, _)) = addr.split_once('/') else {
-                return false;
-            };
-            if port.starts_with('0')
-                || !port.bytes().all(|b| b.is_ascii_digit())
-                || port.parse::<u16>().is_err()
-            {
-                return false;
-            }
-            if client == "cibo-gemini" {
-                return uri == format!("http://localhost:{port}/oauth/callback");
-            }
-            let legacy =
-                URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{}/api/mcp", cloud_auth::origin())));
-            let base = format!("http://127.0.0.1:{port}/callback");
-            url.host_str() == Some("127.0.0.1")
-                && (uri == base || uri == format!("{base}/{}", &legacy[..12]))
-        }
-        _ => false,
-    }
-}
 pub async fn register(
     input: std::result::Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
@@ -479,29 +420,42 @@ pub async fn approve(
         }
     );
     // Serialize token quota checks without upgrading shared account locks.
-    sqlx::query("SELECT pg_advisory_xact_lock(73041,hashtext($1))")
+    repo::lock_tokens()
         .bind(a.uid.to_string())
         .execute(&mut *a.tx)
         .await?;
     if let Some(space) = a.space {
-        sqlx::query("SELECT 1 FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2 AND (NOT $3 OR team_role_cd IN ('admin','editor')) FOR SHARE").bind(a.uid).bind(space).bind(write).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+        repo::verify_grant()
+            .bind(a.uid)
+            .bind(space)
+            .bind(write)
+            .fetch_optional(&mut *a.tx)
+            .await?
+            .ok_or_else(denied)?;
     }
-    sqlx::query(
-        "DELETE FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND coalesce(rfrsh_expry_dt,expry_dt)<=now()",
-    )
-    .bind(a.uid)
-    .execute(&mut *a.tx)
-    .await?;
-    if sqlx::query_scalar::<_, i64>("SELECT count(*) FROM mcp_acs_tkn WHERE acnt_idntfr=$1")
-        .bind(a.uid)
-        .fetch_one(&mut *a.tx)
-        .await?
-        >= 10
-    {
+    repo::prune_tokens(&mut a.tx, a.uid).await?;
+    if repo::token_count(&mut a.tx, a.uid).await? >= 10 {
         return Err(Error(Code::CONFLICT));
     }
     let code = secret();
-    sqlx::query("INSERT INTO mcp_acs_tkn(acnt_idntfr,doc_space_idntfr,tkn_nm,tkn_sha256,expry_dt,oauth_rsrc_url,oauth_redirect_url,pkce_challenge,oauth_clnt_id,wrt_aprv_yn,edit_aprv_yn,trash_aprv_yn,original_read_yn,personal_mail_yn,service_scopes,personal_naver_yn) VALUES($1,$2,$8,$3,now()+interval '3 minutes',$4,$5,$6,$7,$9,$10,$11,$12,$13,$14,$15)").bind(a.uid).bind(a.space).bind(hash(&code)).bind(c.resource()).bind(&c.redirect_uri).bind(&c.code_challenge).bind(&c.client_id).bind(label).bind(write).bind(edit).bind(trash).bind(!knowledge&&originals).bind(personal).bind(grants).bind(a.space.is_none()&&personal&&v["approveNaverMail"]==true).execute(&mut *a.tx).await?;
+    repo::issue_token()
+        .bind(a.uid)
+        .bind(a.space)
+        .bind(hash(&code))
+        .bind(c.resource())
+        .bind(&c.redirect_uri)
+        .bind(&c.code_challenge)
+        .bind(&c.client_id)
+        .bind(label)
+        .bind(write)
+        .bind(edit)
+        .bind(trash)
+        .bind(!knowledge && originals)
+        .bind(personal)
+        .bind(grants)
+        .bind(a.space.is_none() && personal && v["approveNaverMail"] == true)
+        .execute(&mut *a.tx)
+        .await?;
     a.tx.commit().await?;
     redirect.query_pairs_mut().append_pair("code", &code);
     Ok(Json(json!({"redirect":redirect.as_str()})))

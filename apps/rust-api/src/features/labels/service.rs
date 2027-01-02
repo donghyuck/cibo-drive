@@ -1,3 +1,4 @@
+use crate::features::labels::repo;
 use crate::*;
 use cloud_auth::bad;
 use std::time::Instant;
@@ -60,8 +61,13 @@ pub async fn query(app: &Server, a: &mut Actor, args: &Value, evidence: bool) ->
     }
     let full = week.is_some_and(|w| w["mode"] != "wbs_gitlab");
     let id = records::id(&label["id"])?;
-    let mut team:Vec<Value>=sqlx::query_scalar(concat!(include_str!("../../platform/sql/tree.sql")," SELECT jsonb_build_object('id',f.artcl_idntfr,'path',f.path,'folder',f.s3_objt_key IS NULL) FROM tree f JOIN team_item_label tl ON tl.item_id=f.artcl_idntfr WHERE tl.space_id=$1 AND tl.label_id=$4 LIMIT 51"))
-        .bind(a.space).bind(a.uid).bind(true).bind(id).fetch_all(&mut *a.tx).await?;
+    let mut team: Vec<Value> = repo::team_items()
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(true)
+        .bind(id)
+        .fetch_all(&mut *a.tx)
+        .await?;
     let more = team.len() > 50;
     team.truncate(50);
     let weekly_question = week.filter(|_| full).map(|w| {
@@ -293,8 +299,11 @@ pub async fn query(app: &Server, a: &mut Actor, args: &Value, evidence: bool) ->
         }
         return Ok(response);
     }
-    let google:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('bindingId',b.id,'folder',b.mcp_review_label,'directory',b.directory) FROM google_svn_binding b JOIN personal_drive_connection d ON d.id=b.drive_id JOIN personal_item_label l ON l.drive_id=d.id AND l.item_id=b.folder_id WHERE d.account_id=$1 AND l.label_id=$2 AND b.mcp_review_label IS NOT NULL")
-        .bind(a.uid).bind(id).fetch_all(&mut *a.tx).await?;
+    let google: Vec<Value> = repo::linked_items()
+        .bind(a.uid)
+        .bind(id)
+        .fetch_all(&mut *a.tx)
+        .await?;
     let mut projects = records::projects(a, true).await?;
     projects.retain(|p| {
         p["labels"]
@@ -313,8 +322,11 @@ pub async fn query(app: &Server, a: &mut Actor, args: &Value, evidence: bool) ->
 }
 
 async fn resolve_label(a: &mut Actor, q: &str) -> Result<Vec<Value>> {
-    let labels:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'aliases',aliases,'description',description,'inherit',inherit) FROM drive_label WHERE space_id=$1 AND (lower(name)=lower(normalize($2::text,NFC)) OR EXISTS(SELECT FROM unnest(aliases) a WHERE lower(a)=lower(normalize($2::text,NFC))))")
-       .bind(a.space).bind(q).fetch_all(&mut *a.tx).await?;
+    let labels: Vec<Value> = repo::resolve_label()
+        .bind(a.space)
+        .bind(q)
+        .fetch_all(&mut *a.tx)
+        .await?;
     Ok(labels)
 }
 
@@ -334,16 +346,14 @@ fn collect_revisions(hits: &Value, outside: bool, checked: &mut Vec<Revision>) -
 // Only a user-requested outside search can add an unlinked file. The path must
 // contain the label or an alias, and the normal tree and AI policy still apply.
 async fn team_rows(a: &mut Actor, label: Uuid, ids: Option<Vec<Uuid>>) -> Result<Vec<Revision>> {
-    Ok(sqlx::query_as(concat!(include_str!("../../platform/sql/tree.sql"),"
-      SELECT f.artcl_idntfr,f.cn_ver_no::bigint,EXISTS(
-        SELECT FROM team_item_label t WHERE t.space_id=$1 AND t.label_id=l.id
-          AND (t.item_id=f.artcl_idntfr OR (l.inherit AND t.item_id=ANY(f.ids)))
-      ) FROM tree f JOIN drive_label l ON l.id=$4 AND l.space_id=$1
-      WHERE f.s3_objt_key IS NOT NULL AND CASE WHEN $5::uuid[] IS NOT NULL THEN f.artcl_idntfr=ANY($5)
-        ELSE EXISTS(SELECT FROM unnest(array_prepend(l.name,l.aliases)) n
-          WHERE btrim(n)<>'' AND strpos(lower(normalize(array_to_string(f.path,'/'))),lower(normalize(n)))>0) END
-      ORDER BY f.artcl_idntfr LIMIT 51"))
-      .bind(a.space).bind(a.uid).bind(true).bind(label).bind(ids).fetch_all(&mut *a.tx).await?)
+    Ok(repo::revisions()
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(true)
+        .bind(label)
+        .bind(ids)
+        .fetch_all(&mut *a.tx)
+        .await?)
 }
 
 async fn linked(a: &mut Actor, label: &Value) -> Result<Vec<Value>> {
@@ -531,18 +541,7 @@ fn cells(v: &Value) -> &[Value] {
 }
 
 async fn bindings(a: &mut Actor, label: Uuid) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',b.id,'drive',d.id,'root',b.root_id,'label',b.mcp_review_label,'folder',b.folder_id,'wbs',b.mcp_wbs_file,'directory',b.directory,'history',b.mcp_history,'state',jsonb_build_object('ignore',coalesce(b.sync_state->'ignore','[]'::jsonb)),'svn',s.id,'revision',b.xmin::text,'identity',d.provider_identity_hash,'peer',s.xmin::text)
-      FROM google_svn_binding b JOIN personal_drive_connection d ON d.id=b.drive_id
-      JOIN personal_svn_connection s ON s.id=b.svn_id AND s.account_id=d.account_id
-      JOIN personal_item_label l ON l.drive_id=d.id AND l.item_id=b.folder_id
-      JOIN drive_label x ON x.id=l.label_id AND x.space_id=$2
-      JOIN mcp_acs_tkn t ON t.acnt_idntfr=d.account_id AND t.doc_space_idntfr=x.space_id
-      JOIN doc_space_acs_authrt m ON m.acnt_idntfr=d.account_id AND m.doc_space_idntfr=x.space_id
-      WHERE d.account_id=$1 AND x.id=$3 AND t.tkn_sha256=$4 AND t.expry_dt>clock_timestamp() AND t.pkce_challenge IS NULL
-        AND (t.service_scopes IS NULL OR t.service_scopes @> ARRAY['storage:read','repository:read'])
-        AND d.provider='google' AND b.mcp_review_label IS NOT NULL
-        AND (d.root_id=b.root_id OR d.additional_roots @> jsonb_build_array(jsonb_build_object('id',b.root_id))) ORDER BY b.id")
-       .bind(a.uid).bind(a.space).bind(label).bind(&a.digest).fetch_all(&mut *a.tx).await?)
+    Ok(repo::bindings(&mut a.tx, a.uid, a.space, label, &a.digest).await?)
 }
 
 async fn mail_source(a: &mut Actor, label: &Value, m: &Value, weekly: bool) -> Result<Value> {

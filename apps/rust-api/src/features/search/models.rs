@@ -1,4 +1,5 @@
 // Model configuration and verified connections. Test processes can only contact loopback.
+use crate::features::search::repo;
 use crate::*;
 use cloud_auth::{bad, open, seal};
 
@@ -53,12 +54,10 @@ fn legacy_context() -> Result<String> {
     .to_string())
 }
 async fn stored(tx: &mut Tx) -> Result<Option<String>> {
-    Ok(
-        sqlx::query_scalar("SELECT sealed_key FROM embedding_secret WHERE singleton AND model=$1")
-            .bind(legacy_context()?)
-            .fetch_optional(&mut **tx)
-            .await?,
-    )
+    Ok(repo::secret()
+        .bind(legacy_context()?)
+        .fetch_optional(&mut **tx)
+        .await?)
 }
 async fn legacy(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let mut a = management::member(&app, &h, true).await?;
@@ -92,11 +91,7 @@ fn context(kind: &str, url: &reqwest::Url) -> String {
 pub(crate) async fn profile(tx: &mut Tx, kind: &str) -> Result<Profile> {
     let url = endpoint(kind)?;
     let embed = kind == "embedding";
-    let row: Option<Value> =
-        sqlx::query_scalar("SELECT to_jsonb(m) FROM model_setting m WHERE kind=$1")
-            .bind(kind)
-            .fetch_optional(&mut **tx)
-            .await?;
+    let row: Option<Value> = repo::profile().bind(kind).fetch_optional(&mut **tx).await?;
     let row = row.unwrap_or(Value::Null);
     if !row.is_null() && row["endpoint"] != url.as_str() {
         return Err(conflict());
@@ -167,9 +162,7 @@ async fn list(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let mut a = management::member(&app, &h, true).await?;
     let embedding = profile(&mut a.tx, "embedding").await?.public;
     let inference = profile(&mut a.tx, "inference").await?.public;
-    let isbn: bool = sqlx::query_scalar("SELECT enabled FROM catalog_isbn_setting WHERE singleton")
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let isbn: bool = repo::isbn_enabled(&mut a.tx).await?;
     Ok(Json(
         json!({"embedding":embedding,"inference":inference,"isbnEnrichment":isbn}),
     ))
@@ -254,25 +247,17 @@ async fn set_key(State(app): State<App>, h: HeaderMap, Json(body): Json<Value>) 
     let aad = legacy_context()?;
     let sealed = seal(&aad, key)?;
     let model = setting("CIBO_EMBED_MODEL", "");
-    sqlx::query("LOCK TABLE model_setting IN SHARE ROW EXCLUSIVE MODE")
-        .execute(&mut *a.tx)
-        .await?;
-    let managed: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT FROM model_setting WHERE kind='embedding')")
-            .fetch_one(&mut *a.tx)
-            .await?;
+    repo::lock_models(&mut a.tx).await?;
+    let managed: bool = repo::has_model(&mut a.tx).await?;
     if managed || model != "text-embedding-3-small" || dim()? != 1536 {
         return Err(conflict());
     }
     verify(&app, &endpoint("embedding")?, &model, 1536, key).await?;
-    sqlx::query(
-        "INSERT INTO embedding_secret(singleton,model,sealed_key) VALUES(true,$1,$2)
-       ON CONFLICT(singleton) DO UPDATE SET model=EXCLUDED.model,sealed_key=EXCLUDED.sealed_key",
-    )
-    .bind(aad)
-    .bind(sealed)
-    .execute(&mut *a.tx)
-    .await?;
+    repo::save_key()
+        .bind(aad)
+        .bind(sealed)
+        .execute(&mut *a.tx)
+        .await?;
     a.tx.commit().await?;
     reload(&app).await?;
     Ok(Code::NO_CONTENT)
@@ -334,14 +319,18 @@ async fn save(
     } else {
         Some(seal(&context(&kind, &old.url), &v.key)?)
     };
-    let saved = sqlx::query("INSERT INTO model_setting(kind,revision,endpoint,enabled,model,dimensions,input_rate,output_rate,sealed_key)
-        VALUES($1,1,$2,$3,$4,$5,$6::float8,$7::float8,$8)
-        ON CONFLICT(kind) DO UPDATE SET revision=model_setting.revision+1,enabled=EXCLUDED.enabled,model=EXCLUDED.model,
-        dimensions=EXCLUDED.dimensions,input_rate=EXCLUDED.input_rate,output_rate=EXCLUDED.output_rate,sealed_key=EXCLUDED.sealed_key
-        WHERE model_setting.revision=$9 AND model_setting.endpoint=EXCLUDED.endpoint")
-        .bind(&kind).bind(old.url.as_str()).bind(v.enabled).bind(v.model).bind(v.dimensions)
-        .bind(v.input_rate).bind(v.output_rate).bind(sealed).bind(v.revision)
-        .execute(&mut *a.tx).await?;
+    let saved = repo::save_model()
+        .bind(&kind)
+        .bind(old.url.as_str())
+        .bind(v.enabled)
+        .bind(v.model)
+        .bind(v.dimensions)
+        .bind(v.input_rate)
+        .bind(v.output_rate)
+        .bind(sealed)
+        .bind(v.revision)
+        .execute(&mut *a.tx)
+        .await?;
     if saved.rows_affected() != 1 {
         return Err(conflict());
     }

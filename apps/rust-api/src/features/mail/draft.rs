@@ -1,9 +1,9 @@
+pub(crate) use super::service::valid_address;
+use super::service::{account, chat_enabled, grant, threaded, validate};
 // Web and scoped MCP review share one nonce and one delivery state.
+use crate::features::mail::repo;
 use crate::*;
-use std::{
-    collections::{HashMap, HashSet},
-    time::Instant,
-};
+use std::{collections::HashMap, time::Instant};
 use tokio::sync::Mutex;
 
 pub type Store = Mutex<HashMap<Uuid, Draft>>;
@@ -24,146 +24,23 @@ pub struct Draft {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct New {
-    connection_id: Uuid,
-    mode: String,
-    source: Option<Value>,
+pub(super) struct New {
+    pub(super) connection_id: Uuid,
+    pub(super) mode: String,
+    pub(super) source: Option<Value>,
     #[serde(default)]
-    subject: String,
-    body: String,
+    pub(super) subject: String,
+    pub(super) body: String,
     #[serde(default)]
-    to: Vec<String>,
+    pub(super) to: Vec<String>,
     #[serde(default)]
-    cc: Vec<String>,
+    pub(super) cc: Vec<String>,
     #[serde(default)]
-    bcc: Vec<String>,
+    pub(super) bcc: Vec<String>,
     #[serde(default)]
-    file_ids: Vec<Uuid>,
-    from_address: Option<String>,
-    from_provider: Option<String>,
-}
-pub(crate) fn valid_address(s: &str) -> bool {
-    let Some((name, domain)) = s.split_once('@') else {
-        return false;
-    };
-    s.len() <= 254
-        && !name.is_empty()
-        && !name.starts_with('.')
-        && !name.ends_with('.')
-        && !name.contains("..")
-        && name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
-        && domain.contains('.')
-        && domain.split('.').all(|p| {
-            !p.is_empty()
-                && !p.starts_with('-')
-                && !p.ends_with('-')
-                && p.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-        })
-}
-async fn grant(a: &mut Actor) -> Result<Uuid> {
-    Ok(sqlx::query_scalar("SELECT tkn_idntfr FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2 AND doc_space_idntfr IS NOT DISTINCT FROM NULLIF($3,0) AND expry_dt>now() AND pkce_challenge IS NULL")
-        .bind(&a.digest).bind(a.uid).bind(a.space).fetch_one(&mut *a.tx).await?)
-}
-async fn account(a: &mut Actor, id: Uuid) -> Result<(String, String, Uuid, bool)> {
-    sqlx::query_as("SELECT p.provider,p.address,p.send_version,EXISTS(SELECT FROM personal_mail_connection o WHERE o.account_id=p.account_id AND o.id<>p.id AND o.provider=p.provider AND o.mcp_enabled)
-     FROM personal_mail_connection p WHERE p.account_id=$1 AND p.id=$2 AND p.mcp_enabled AND p.send_enabled")
-       .bind(a.uid).bind(id).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::FORBIDDEN))
-}
-async fn threaded(a: &mut Actor, input: &mut New, from: &str, ai: bool) -> Result<Option<String>> {
-    let bad = cloud_auth::bad;
-    if input.mode == "new" {
-        if input.source.is_some() {
-            return Err(bad());
-        }
-        return Ok(None);
-    }
-    let reply = matches!(input.mode.as_str(), "reply" | "replyAll");
-    if (!reply && input.mode != "forward")
-        || (reply && (!input.to.is_empty() || !input.cc.is_empty() || !input.bcc.is_empty()))
-        || (!reply && input.to.is_empty())
-    {
-        return Err(bad());
-    }
-    if ai && !a.allows(&["mail:read"]) {
-        return Err(cloud_auth::denied());
-    }
-    let mut source = input.source.take().ok_or_else(bad)?;
-    if !source.as_object().is_some_and(|s| {
-        s.keys()
-            .all(|k| matches!(k.as_str(), "folder" | "uid" | "uidValidity" | "messageRef"))
-    }) {
-        return Err(bad());
-    }
-    source["connectionId"] = json!(input.connection_id);
-    let original = mailbox::call(a, &source, "read_mail", ai).await?;
-    let subject = original["subject"].as_str().ok_or_else(bad)?;
-    if input.subject.is_empty() {
-        let clean = subject.replace(|c: char| c.is_ascii_control(), " ");
-        let base = clean
-            .split_once(':')
-            .filter(|(prefix, _)| {
-                matches!(prefix.to_ascii_lowercase().as_str(), "re" | "fw" | "fwd")
-            })
-            .map(|(_, s)| s.trim_start())
-            .unwrap_or(&clean);
-        input.subject = format!("{}: {base}", if reply { "Re" } else { "Fwd" });
-    }
-    if reply {
-        let mut seen = HashSet::from([from.to_ascii_lowercase()]);
-        let mut add = |field: &str, out: &mut Vec<String>| -> Result<()> {
-            for v in original[field].as_array().ok_or_else(bad)? {
-                let address = v.as_str().filter(|s| valid_address(s)).ok_or_else(bad)?;
-                if seen.insert(address.to_ascii_lowercase()) {
-                    out.push(address.into())
-                }
-            }
-            Ok(())
-        };
-        add(
-            if original["replyTo"] == json!([]) {
-                "from"
-            } else {
-                "replyTo"
-            },
-            &mut input.to,
-        )?;
-        if input.mode == "replyAll" {
-            add("to", &mut input.cc)?;
-            add("cc", &mut input.cc)?;
-        }
-        if input.to.is_empty() && !input.cc.is_empty() {
-            input.to.push(input.cc.remove(0))
-        }
-        return Ok(original["messageId"]
-            .as_str()
-            .filter(|s| {
-                s.len() <= 502
-                    && s.starts_with('<')
-                    && s.ends_with('>')
-                    && s.len() > 2
-                    && !s[1..s.len() - 1].contains(['<', '>'])
-                    && !s.chars().any(|c| c.is_control() || c.is_whitespace())
-            })
-            .map(str::to_owned));
-    }
-    if original["truncated"] != false {
-        return Err(Error(Code::CONFLICT));
-    }
-    let senders = original["from"]
-        .as_array()
-        .ok_or_else(bad)?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let date = original["date"].as_str().unwrap_or("");
-    let text = original["text"].as_str().ok_or_else(bad)?;
-    input.body.push_str(&format!(
-        "\n\n---- 전달된 메일 ----\n보낸 사람: {senders}\n날짜: {date}\n제목: {subject}\n\n{text}"
-    ));
-    Ok(None)
+    pub(super) file_ids: Vec<Uuid>,
+    pub(super) from_address: Option<String>,
+    pub(super) from_provider: Option<String>,
 }
 pub async fn prepare(app: &Server, a: &mut Actor, args: &Value, ai: bool) -> Result<Value> {
     let mut input: New = serde_json::from_value(args.clone()).map_err(|_| cloud_auth::bad())?;
@@ -187,7 +64,7 @@ pub async fn prepare(app: &Server, a: &mut Actor, args: &Value, ai: bool) -> Res
     let owner_grant = if ai { Some(grant(a).await?) } else { None };
     let (files, attachment_version) =
         delivery::files(a, &input.file_ids, connection, owner_grant).await?;
-    let (utc,kst):(String,String)=sqlx::query_as("SELECT to_char(t AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),to_char(t AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD HH24:MI:SS')||' KST' FROM (SELECT clock_timestamp()+interval '30 min' t) d").fetch_one(&mut *a.tx).await?;
+    let (utc, kst): (String, String) = repo::current_time(&mut a.tx).await?;
     let id = Uuid::new_v4();
     let mut preview = json!({"id":id,"state":"pending","approvalUrl":format!("{}/?mailReview={id}",cloud_auth::origin()),
         "expiresAt":utc,"expiresAtKst":kst,"validMinutes":30,"to":input.to,"cc":input.cc,"bcc":input.bcc,
@@ -323,14 +200,6 @@ pub fn routes() -> Router<App> {
     )
 }
 
-async fn chat_enabled(a: &mut Actor, connection: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_mail_connection p JOIN mcp_acs_tkn t ON t.tkn_idntfr=p.chat_send_token_id
-       WHERE p.id=$1 AND p.account_id=$2 AND p.send_enabled AND p.mcp_enabled AND t.acnt_idntfr=$2 AND t.doc_space_idntfr IS NOT DISTINCT FROM NULLIF($3,0)
-       AND t.tkn_sha256=$4 AND t.oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND t.oauth_rsrc_url=$5
-       AND (t.service_scopes IS NULL OR 'mail:send'=ANY(t.service_scopes)) AND t.expry_dt>now() AND t.pkce_challenge IS NULL)")
-      .bind(connection).bind(a.uid).bind(a.space).bind(&a.digest).bind(format!("{}/api/mcp",cloud_auth::origin())).fetch_one(&mut *a.tx).await?)
-}
-// Never retry uncertain delivery after a disconnect.
 pub async fn send(app: &Server, a: &mut Actor, args: &Value) -> Result<Value> {
     let id = records::id(&args["id"])?;
     let d = find(app, a, id, true).await?;
@@ -382,30 +251,6 @@ async fn dispatch(app: &Server, a: &mut Actor, id: Uuid, d: Draft, chat: bool) -
     Ok(receipt(state))
 }
 
-fn validate(input: &New, limit: usize) -> Result<()> {
-    let subject = input.subject.trim();
-    let body = input.body.trim();
-    let mut seen = HashSet::new();
-    if input.file_ids.len() > 10
-        || input.to.is_empty()
-        || body.is_empty()
-        || body.contains('\0')
-        || body.encode_utf16().count() > limit
-        || subject.is_empty()
-        || subject.encode_utf16().count() > 500
-        || subject.chars().any(|c| c.is_ascii_control())
-        || input.to.len() + input.cc.len() + input.bcc.len() > 30
-        || input
-            .to
-            .iter()
-            .chain(&input.cc)
-            .chain(&input.bcc)
-            .any(|s| !valid_address(s) || !seen.insert(s.to_ascii_lowercase()))
-    {
-        return Err(Error(Code::BAD_REQUEST));
-    }
-    Ok(())
-}
 async fn edit(
     State(app): State<App>,
     h: HeaderMap,

@@ -1,3 +1,4 @@
+use crate::features::reader::repo;
 use crate::*;
 use std::collections::HashSet;
 
@@ -49,15 +50,16 @@ pub async fn covers(a: &mut Actor, args: &Value) -> Result<Value> {
         ids.push(records::id(&item["fileId"])?);
         revisions.push(number(item, "revision", -1, 0, i32::MAX as i64)? as i32);
     }
-    let found:Value=sqlx::query_scalar(concat!(include_str!("../../platform/sql/tree.sql"),"
-      SELECT coalesce(jsonb_object_agg(a.artcl_idntfr,CASE WHEN $6 THEN replace(encode(t.thmb_img,'base64'),chr(10),'') END),'{}'::jsonb)
-      FROM tree a JOIN unnest($4::uuid[],$5::int[]) requested(id,rev) ON a.artcl_idntfr=requested.id AND a.cn_ver_no=requested.rev
-      LEFT JOIN doc_artcl_txt t USING(artcl_idntfr)
-      WHERE a.s3_objt_key IS NOT NULL AND lower(a.artcl_nm) ~ '[.](pdf|epub|docx|pptx|md|txt)$'
-      AND EXISTS(SELECT FROM mcp_acs_tkn t WHERE t.tkn_sha256=$7 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$1
-        AND t.expry_dt>now() AND t.pkce_challenge IS NULL)"))
-      .bind(a.space).bind(a.uid).bind(true).bind(ids).bind(revisions).bind(args["includeImages"]!=false).bind(&a.digest)
-      .fetch_one(&mut *a.tx).await?;
+    let found: Value = repo::covers()
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(true)
+        .bind(ids)
+        .bind(revisions)
+        .bind(args["includeImages"] != false)
+        .bind(&a.digest)
+        .fetch_one(&mut *a.tx)
+        .await?;
     Ok(found)
 }
 
@@ -263,25 +265,9 @@ pub async fn compare(app: &Server, a: &mut Actor, args: &Value, ai: bool) -> Res
         .sqrt();
     let [navigation, prose]: [String; 2] =
         serde_json::from_str(include_str!("book-patterns.json")).unwrap();
-    let sql = if ai {
-        concat!(
-            "SELECT to_jsonb(page) FROM (",
-            include_str!("sql/book-mcp.sql"),
-            include_str!("sql/books.sql"),
-            ") page"
-        )
-    } else {
-        concat!(
-            "SELECT to_jsonb(page) FROM (",
-            include_str!("sql/book-web.sql"),
-            include_str!("sql/books.sql"),
-            ") page"
-        )
-    };
-    sqlx::query("SET LOCAL statement_timeout='8s'")
-        .execute(&mut *a.tx)
-        .await?;
-    let page: Value = sqlx::query_scalar(sql)
+
+    repo::limit_query(&mut a.tx).await?;
+    let page: Value = repo::compare(ai)
         .bind(a.space)
         .bind(vector)
         .bind(folder)

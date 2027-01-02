@@ -64,9 +64,8 @@ async fn avatar(State(app): State<App>, h: HeaderMap, Path(note): Path<Uuid>) ->
         LazyLock::new(Default::default);
     static FETCH: Semaphore = Semaphore::const_new(6);
     let missing = || Error(Code::NOT_FOUND);
-    let mut a = actor(&app, &h, false).await?;
-    let picture:Option<String>=sqlx::query_scalar(concat!(include_str!("../../platform/sql/tree.sql"),"SELECT u.prfl_img_url FROM tree f JOIN document_note d ON d.file_id=f.artcl_idntfr JOIN user_acnt u ON u.acnt_idntfr=d.author_id WHERE f.s3_objt_key IS NOT NULL AND d.id=$4")).bind(a.space).bind(a.uid).bind(false).bind(note).fetch_one(&mut *a.tx).await?;
-    a.tx.commit().await?;
+    let a = actor(&app, &h, false).await?;
+    let picture = super::service::picture(a, note).await?;
     let mut url = url::Url::parse(&picture.filter(|s| s.len() <= 2048).ok_or_else(missing)?)
         .map_err(|_| missing())?;
     if url.scheme() != "https"

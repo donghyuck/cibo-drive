@@ -1,15 +1,7 @@
+use super::service::{centroid, text};
+use crate::features::catalog::repo;
 use crate::*;
 use cloud_auth::{bad, denied};
-fn text(v: &Value) -> Result<&str> {
-    v.as_str()
-        .filter(|s| {
-            !s.trim().is_empty()
-                && s.encode_utf16().count() <= 80
-                && !s.chars().any(char::is_control)
-        })
-        .map(str::trim)
-        .ok_or_else(bad)
-}
 async fn save(
     State(app): State<App>,
     h: HeaderMap,
@@ -17,7 +9,9 @@ async fn save(
     Json(v): Json<Value>,
 ) -> Result<Code> {
     let mut a = actor(&app, &h, false).await?;
-    sqlx::query("SELECT 1 FROM doc_space_acs_authrt WHERE doc_space_idntfr=$1 AND acnt_idntfr=$2 AND team_role_cd='admin' FOR SHARE").bind(a.space).bind(a.uid).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+    repo::verify_editor(&mut a.tx, a.space, a.uid)
+        .await?
+        .ok_or_else(denied)?;
     let kind = match v.get("documentType").ok_or_else(bad)? {
         Value::Null => None,
         Value::String(s)
@@ -35,17 +29,28 @@ async fn save(
         Value::Null => None,
         s => Some(text(s)?),
     };
-    let permitted:bool=sqlx::query_scalar(concat!(include_str!("../../platform/sql/tree.sql"),"SELECT drive_root_allowed($2,$1,storage_id,'update') FROM tree WHERE artcl_idntfr=$4 AND s3_objt_key IS NOT NULL")).bind(a.space).bind(a.uid).bind(false).bind(id).fetch_one(&mut *a.tx).await?;
+    let permitted: bool = repo::drive_access(&mut a.tx, a.space, a.uid, id).await?;
     if !permitted {
         return Err(denied());
     }
-    if sqlx::query("UPDATE doc_artcl SET manual_doc_type=$3,project_nm=normalize($4::text,NFC) WHERE doc_space_idntfr=$1 AND artcl_idntfr=$2 AND del_grp_idntfr IS NULL AND ($3::text IS NULL OR manual_doc_type=$3 OR EXISTS(SELECT 1 FROM doc_type_def WHERE doc_type_cd=$3 AND use_yn))").bind(a.space).bind(id).bind(kind).bind(project).execute(&mut *a.tx).await?.rows_affected()!=1{return Err(bad())}
+    if repo::save_catalog()
+        .bind(a.space)
+        .bind(id)
+        .bind(kind)
+        .bind(project)
+        .execute(&mut *a.tx)
+        .await?
+        .rows_affected()
+        != 1
+    {
+        return Err(bad());
+    }
     a.tx.commit().await?;
     Ok(Code::NO_CONTENT)
 }
 async fn read(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let mut row:Value=sqlx::query_scalar(concat!(include_str!("../../platform/sql/tree.sql"),"SELECT jsonb_build_object('name',f.artcl_nm,'revision',f.cn_ver_no,'type',coalesce(f.manual_doc_type,CASE WHEN t.catalog_rev_no=f.cn_ver_no THEN t.catalog_json->>'type' END,CASE WHEN lower(f.artcl_nm) LIKE '%.epub' THEN 'book' END,'unclassified'),'manualType',f.manual_doc_type,'project',d.project_nm,'catalog',CASE WHEN t.catalog_rev_no=f.cn_ver_no THEN t.catalog_json END,'queued',coalesce(t.catalog_req_yn,false),'catalogError',t.catalog_fail_rsn,'canReprocess',coalesce(t.prcs_stts_cd='ready' AND jsonb_array_length(t.src_sctn_list)>0,false)) FROM tree f JOIN doc_artcl d USING(artcl_idntfr) LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE f.artcl_idntfr=$4 AND f.s3_objt_key IS NOT NULL")).bind(a.space).bind(a.uid).bind(false).bind(id).fetch_one(&mut *a.tx).await?;
+    let mut row: Value = repo::read_catalog(&mut a.tx, a.space, a.uid, id).await?;
     let catalog = row
         .as_object_mut()
         .unwrap()
@@ -104,28 +109,6 @@ async fn read(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Res
     row["topicModelOutcome"] = catalog["topicModelOutcome"].clone();
     Ok(Json(row))
 }
-fn norm(v: &[f64]) -> f64 {
-    v.iter().map(|x| x * x).sum::<f64>().sqrt()
-}
-fn centroid(v: &Value) -> Vec<f64> {
-    let rows: Vec<Vec<f64>> = serde_json::from_value(v.clone()).unwrap_or_default();
-    let mut sum = vec![0.0; rows.first().map_or(0, Vec::len)];
-    for values in rows {
-        let n = norm(&values);
-        if n.is_finite() && n > 0.0 && sum.len() == values.len() {
-            for (s, x) in sum.iter_mut().zip(values) {
-                *s += x / n
-            }
-        }
-    }
-    let n = norm(&sum);
-    if n > 0.0 {
-        sum.iter_mut().for_each(|s| *s /= n);
-        sum
-    } else {
-        vec![]
-    }
-}
 #[derive(Deserialize)]
 struct Filter {
     keyword: String,
@@ -143,37 +126,22 @@ async fn related(
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase();
-    let term: String = sqlx::query_scalar("SELECT normalize($1::text,NFC)")
+    let term: String = repo::normalize_terms()
         .bind(term)
         .fetch_one(&mut *a.tx)
         .await?;
     if let Some(folder) = q.folder {
-        sqlx::query(concat!(
-            include_str!("../../platform/sql/tree.sql"),
-            "SELECT 1 FROM tree WHERE artcl_idntfr=$4 AND s3_objt_key IS NULL"
-        ))
+        repo::verify_related(&mut a.tx, a.space, a.uid, folder).await?;
+    }
+    let rows: Vec<Value> = repo::related_books()
         .bind(a.space)
         .bind(a.uid)
         .bind(false)
-        .bind(folder)
-        .fetch_one(&mut *a.tx)
+        .bind(q.folder)
+        .bind(&term)
+        .bind(rag::enabled().then(rag::model_id))
+        .fetch_all(&mut *a.tx)
         .await?;
-    }
-    let rows: Vec<Value> = sqlx::query_scalar(concat!(
-        "SELECT to_jsonb(x) FROM (",
-        include_str!("../../platform/sql/tree.sql"),
-        include_str!("../../platform/sql/topic-files.sql"),
-        include_str!("sql/relations.sql"),
-        ") x"
-    ))
-    .bind(a.space)
-    .bind(a.uid)
-    .bind(false)
-    .bind(q.folder)
-    .bind(&term)
-    .bind(rag::enabled().then(rag::model_id))
-    .fetch_all(&mut *a.tx)
-    .await?;
     let Some(center) = rows.iter().find(|r| r["key"] == term) else {
         return Ok(Json(json!({"center":null,"related":[]})));
     };

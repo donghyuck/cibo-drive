@@ -2,6 +2,7 @@ pub(crate) mod cloud_auth;
 pub(crate) mod runtime;
 pub(crate) mod session;
 pub(crate) mod state;
+pub(crate) mod statements;
 pub(crate) mod storage;
 
 use super::*;

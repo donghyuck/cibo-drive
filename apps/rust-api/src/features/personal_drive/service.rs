@@ -1,3 +1,4 @@
+use crate::features::personal_drive::repo;
 use crate::*;
 use cloud_auth::{
     bad, bytes, context, denied, endpoint, nonce, open, request, string, upstream, GOOGLE_APP,
@@ -18,12 +19,18 @@ fn safe_id(s: &str) -> Result<&str> {
 }
 
 pub(crate) async fn check(a: &mut Actor, write: bool) -> Result<()> {
-    sqlx::query("SELECT 1 FROM mcp_acs_tkn t JOIN user_acnt u USING(acnt_idntfr) WHERE t.tkn_sha256=$1 AND t.acnt_idntfr=$2 AND u.acnt_stts_cd='active' AND t.oauth_clnt_id='cibo-chatgpt' AND t.doc_space_idntfr IS NULL AND t.pkce_challenge IS NULL AND t.expry_dt>clock_timestamp() AND 'storage:read'=ANY(t.service_scopes) AND (NOT $3 OR 'storage:write'=ANY(t.service_scopes))")
-        .bind(&a.digest).bind(a.uid).bind(write).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+    repo::app_grant()
+        .bind(&a.digest)
+        .bind(a.uid)
+        .bind(write)
+        .fetch_optional(&mut *a.tx)
+        .await?
+        .ok_or_else(denied)?;
     Ok(())
 }
 async fn folders(a: &mut Actor) -> Result<Value> {
-    let rows:Vec<(Uuid,String,String,Option<String>)>=sqlx::query_as("SELECT id,sealed_token,root_id,root_name FROM personal_drive_connection WHERE account_id=$1 AND provider='google' AND NOT reauth_required AND root_id IS NOT NULL ORDER BY created_at,id").bind(a.uid).fetch_all(&mut *a.tx).await?;
+    let rows: Vec<(Uuid, String, String, Option<String>)> =
+        repo::app_folders(&mut a.tx, a.uid).await?;
     let mut folders = vec![];
     for (id, sealed, root, name) in rows {
         let t: Value = serde_json::from_str(&open(&context("google", a.uid, id), &sealed)?)
@@ -239,12 +246,10 @@ pub(crate) async fn call(app: &App, a: &mut Actor, op: &str, args: &Value) -> Re
         }
         text.as_bytes().to_vec()
     };
-    if !sqlx::query_scalar::<_, bool>(
-        "SELECT pg_try_advisory_xact_lock(hashtextextended($1,857130))",
-    )
-    .bind(json!([root, name]).to_string())
-    .fetch_one(&mut *a.tx)
-    .await?
+    if !repo::lock_app()
+        .bind(json!([root, name]).to_string())
+        .fetch_one(&mut *a.tx)
+        .await?
     {
         return Err(Error(Code::CONFLICT));
     }
@@ -281,9 +286,8 @@ pub(crate) async fn call(app: &App, a: &mut Actor, op: &str, args: &Value) -> Re
     let saved=request(app.http.post(endpoint("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,sha256Checksum")).bearer_auth(&token).header("content-type",format!("multipart/related; boundary={boundary}")).body(body)).await?;
     let file = safe_id(string(&saved["id"]).map_err(|_| upstream())?)?;
     let expected_size = data.len().to_string();
-    let verified = saved["name"] == name
-        && saved["size"] == expected_size
-        && saved["sha256Checksum"] == sha;
+    let verified =
+        saved["name"] == name && saved["size"] == expected_size && saved["sha256Checksum"] == sha;
     if binary {
         return Ok(
             json!({"created":true,"id":file,"name":name,"sourceSha256":sha,"size":data.len(),"sha256":saved["sha256Checksum"],"verified":verified}),

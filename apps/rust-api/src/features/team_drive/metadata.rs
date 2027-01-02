@@ -1,3 +1,4 @@
+use crate::features::team_drive::repo;
 use crate::*;
 
 #[derive(Deserialize)]
@@ -11,36 +12,16 @@ async fn status(
     Query(q): Query<StatusQuery>,
 ) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let connection: String = sqlx::query_scalar(
-        "SELECT CASE WHEN max(frst_inq_dt) IS NOT NULL THEN 'verified'
-         WHEN count(*)>0 THEN 'approved' ELSE 'unconnected' END
-         FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2
-         AND oauth_clnt_id='cibo-chatgpt' AND pkce_challenge IS NULL
-         AND coalesce(rfrsh_expry_dt,expry_dt)>now()",
-    )
-    .bind(a.uid)
-    .bind(a.space)
-    .fetch_one(&mut *a.tx)
-    .await?;
+    let connection: String = repo::token_status(&mut a.tx, a.uid, a.space).await?;
     let document: Value = if let Some(id) = q.file {
-        sqlx::query_scalar(concat!(
-            include_str!("../../platform/sql/tree.sql"),
-            "SELECT jsonb_build_object('id',f.artcl_idntfr,'name',f.artcl_nm,'state',
-             CASE WHEN $5::text IS NULL THEN 'disabled'
-              WHEN t.prcs_stts_cd='failed' OR t.idx_stts_cd='failed' THEN 'failed'
-              WHEN t.prcs_stts_cd='empty' THEN 'empty'
-              WHEN t.prcs_stts_cd='ready' AND t.idx_stts_cd='ready' AND t.idx_mdl_nm=$5 THEN 'ready'
-              ELSE 'pending' END)
-             FROM tree f LEFT JOIN doc_artcl_txt t USING(artcl_idntfr)
-             WHERE f.artcl_idntfr=$4 AND f.s3_objt_key IS NOT NULL"
-        ))
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(id)
-        .bind(rag::enabled().then(rag::model_id))
-        .fetch_one(&mut *a.tx)
-        .await?
+        repo::status()
+            .bind(a.space)
+            .bind(a.uid)
+            .bind(false)
+            .bind(id)
+            .bind(rag::enabled().then(rag::model_id))
+            .fetch_one(&mut *a.tx)
+            .await?
     } else {
         Value::Null
     };
@@ -49,17 +30,14 @@ async fn status(
 
 async fn info(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let data = sqlx::query_scalar(concat!(
-        include_str!("../../platform/sql/tree.sql"),
-        include_str!("sql/file_info.sql")
-    ))
-    .bind(a.space)
-    .bind(a.uid)
-    .bind(false)
-    .bind(id)
-    .bind(rag::enabled().then(rag::model_id))
-    .fetch_one(&mut *a.tx)
-    .await?;
+    let data = repo::info()
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(false)
+        .bind(id)
+        .bind(rag::enabled().then(rag::model_id))
+        .fetch_one(&mut *a.tx)
+        .await?;
     Ok(Json(data))
 }
 
@@ -84,16 +62,13 @@ async fn recent(
             ids.push(id);
         }
     }
-    let data = sqlx::query_scalar(concat!(
-        include_str!("../../platform/sql/tree.sql"),
-        include_str!("sql/recent.sql")
-    ))
-    .bind(a.space)
-    .bind(a.uid)
-    .bind(false)
-    .bind(ids)
-    .fetch_all(&mut *a.tx)
-    .await?;
+    let data = repo::recent()
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(false)
+        .bind(ids)
+        .fetch_all(&mut *a.tx)
+        .await?;
     Ok(Json(data))
 }
 
@@ -103,16 +78,13 @@ async fn chapters(
     Path(id): Path<Uuid>,
 ) -> Result<(Code, Json<Value>)> {
     let mut a = actor(&app, &h, false).await?;
-    let data: Value = sqlx::query_scalar(concat!(
-        include_str!("../../platform/sql/tree.sql"),
-        include_str!("sql/chapters.sql")
-    ))
-    .bind(a.space)
-    .bind(a.uid)
-    .bind(false)
-    .bind(id)
-    .fetch_one(&mut *a.tx)
-    .await?;
+    let data: Value = repo::chapters()
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(false)
+        .bind(id)
+        .fetch_one(&mut *a.tx)
+        .await?;
     let code = if data["status"] == "processing" {
         Code::ACCEPTED
     } else {

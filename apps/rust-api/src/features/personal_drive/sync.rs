@@ -1,5 +1,6 @@
 // Google / SVN comparisons never infer a deletion from an absent remote entry.
 use super::*;
+use crate::features::personal_drive::repo;
 use dav::pull::Remote;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -166,18 +167,22 @@ impl Link {
         writing: bool,
     ) -> Result<Self> {
         if writing
-            && !sqlx::query_scalar::<_, bool>(
-                "SELECT pg_try_advisory_xact_lock(hashtextextended($1,5987))",
-            )
-            .bind(binding.to_string())
-            .fetch_one(&mut *a.tx)
-            .await?
+            && !repo::lock_sync()
+                .bind(binding.to_string())
+                .fetch_one(&mut *a.tx)
+                .await?
         {
             return Err(conflict());
         }
         let drive = Drive::load(app, a, id, "/google/").await?;
         let root = drive.root(q)?;
-        let (folder,svn,dir,state,base,pending):(String,Uuid,String,Value,Value,bool)=sqlx::query_as("SELECT folder_id,svn_id,directory,sync_state,baseline,commit_log->0 IS NOT NULL AND commit_log->0->>'revision' IS NULL FROM google_svn_binding WHERE id=$1 AND drive_id=$2 AND root_id=$3 FOR UPDATE").bind(binding).bind(id).bind(&root).fetch_one(&mut *a.tx).await?;
+        let (folder, svn, dir, state, base, pending): (String, Uuid, String, Value, Value, bool) =
+            repo::sync_binding()
+                .bind(binding)
+                .bind(id)
+                .bind(&root)
+                .fetch_one(&mut *a.tx)
+                .await?;
         if writing && pending {
             return Err(conflict());
         }
@@ -527,7 +532,14 @@ impl Link {
         }
         let mut state = self.state.clone();
         state["staged"] = json!(staged);
-        let n=sqlx::query("UPDATE google_svn_binding SET sync_state=$1 WHERE id=$2 AND drive_id=$3 AND root_id=$4 AND sync_state=$5").bind(state).bind(self.binding).bind(self.drive.id).bind(&self.root).bind(&self.state).execute(&mut *a.tx).await?;
+        let n = repo::apply_sync()
+            .bind(state)
+            .bind(self.binding)
+            .bind(self.drive.id)
+            .bind(&self.root)
+            .bind(&self.state)
+            .execute(&mut *a.tx)
+            .await?;
         if n.rows_affected() != 1 {
             return Err(conflict());
         }
@@ -562,8 +574,15 @@ async fn execute(
     let result = if apply {
         link.apply(&app, &mut a, &v, comparison).await?
     } else {
-        let at:String=sqlx::query_scalar(r#"UPDATE google_svn_binding SET checked_at=now(),baseline=$1 WHERE id=$2 AND drive_id=$3 AND root_id=$4 AND sync_state=$5 AND baseline=$6 RETURNING to_char(checked_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#)
-            .bind(json!(comparison.baseline)).bind(binding).bind(id).bind(&link.root).bind(&link.state).bind(&link.base).fetch_one(&mut *a.tx).await?;
+        let at: String = repo::finish_sync()
+            .bind(json!(comparison.baseline))
+            .bind(binding)
+            .bind(id)
+            .bind(&link.root)
+            .bind(&link.state)
+            .bind(&link.base)
+            .fetch_one(&mut *a.tx)
+            .await?;
         comparison.output["checkedAt"] = json!(at);
         comparison.output
     };
@@ -611,7 +630,7 @@ pub(super) async fn handle(
         return Err(bad());
     }
     let root = selected(&roots(&mut a, id).await?, &q)?;
-    sqlx::query("SELECT 1 FROM google_svn_binding WHERE drive_id=$1 AND id=$2 AND root_id=$3")
+    repo::verify_sync()
         .bind(id)
         .bind(binding)
         .bind(&root)
@@ -753,13 +772,11 @@ async fn prepare(
     }
     let (uuid, rev) = dav::repository_info(app, a, l.svn, &l.dir).await?;
     let revision = rev.ok_or_else(upstream)?;
-    let (address, author): (String, String) = sqlx::query_as(
-        "SELECT address,username FROM personal_svn_connection WHERE id=$1 AND account_id=$2",
-    )
-    .bind(l.svn)
-    .bind(a.uid)
-    .fetch_one(&mut *a.tx)
-    .await?;
+    let (address, author): (String, String) = repo::svn_account()
+        .bind(l.svn)
+        .bind(a.uid)
+        .fetch_one(&mut *a.tx)
+        .await?;
     let target = hash(&json!([binding, address, l.dir, uuid]).to_string());
     let grant = hash(&json!([target, a.uid, l.folder, l.svn, author]).to_string());
     let enabled = l
@@ -1036,19 +1053,29 @@ async fn approve(
         return Err(conflict());
     }
     if let Some(t) = token {
-        sqlx::query("SELECT 1 FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND acnt_idntfr=$2 AND expry_dt>now() AND pkce_challenge IS NULL AND (service_scopes IS NULL OR service_scopes @> ARRAY['repository:read','repository:write','storage:read']::text[]) FOR SHARE")
-            .bind(t).bind(a.uid).fetch_one(&mut *a.tx).await?;
+        repo::verify_approval()
+            .bind(t)
+            .bind(a.uid)
+            .fetch_one(&mut *a.tx)
+            .await?;
     }
-    sqlx::query("SELECT 1 FROM lgn_ssn WHERE ssn_tkn_sha256=$1 AND acnt_idntfr=$2 AND expry_dt>now() FOR SHARE").bind(session).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    repo::verify_session()
+        .bind(session)
+        .bind(a.uid)
+        .fetch_one(&mut *a.tx)
+        .await?;
     let revision = p.view["revision"].as_i64().ok_or_else(conflict)?;
     let id = Uuid::new_v4();
-    let at: String = sqlx::query_scalar(
-        "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
-    )
-    .fetch_one(&mut *a.tx)
-    .await?;
+    let at: String = repo::approval_time(&mut a.tx).await?;
     let record = json!({"id":id,"before":revision,"author":p.view["author"],"target":p.target,"entries":entries,"message":input.message.trim(),"at":at,"skipped":0,"runtime":"rust"});
-    let row=sqlx::query("UPDATE google_svn_binding SET commit_log=jsonb_build_array($2::jsonb)||(commit_log - 19) WHERE id=$1 AND drive_id=$3 AND root_id=$4 AND sync_state=$5 AND (commit_log->0 IS NULL OR commit_log->0->>'revision' IS NOT NULL)").bind(binding).bind(&record).bind(drive).bind(&p.root).bind(&l.state).execute(&mut *a.tx).await?;
+    let row = repo::save_review()
+        .bind(binding)
+        .bind(&record)
+        .bind(drive)
+        .bind(&p.root)
+        .bind(&l.state)
+        .execute(&mut *a.tx)
+        .await?;
     if row.rows_affected() != 1
         || PLANS
             .lock()
@@ -1095,18 +1122,18 @@ async fn reconcile(
     expected: Option<Uuid>,
 ) -> Result<Value> {
     let l = Link::load(app, a, drive, q, binding, false).await?;
-    let record: Option<Value> =
-        sqlx::query_scalar("SELECT commit_log->0 FROM google_svn_binding WHERE id=$1")
-            .bind(binding)
-            .fetch_one(&mut *a.tx)
-            .await?;
+    let record: Option<Value> = repo::commit_state(&mut a.tx, binding).await?;
     let r = record.ok_or_else(conflict)?;
     let id = records::id(&r["id"])?;
     if expected.is_some_and(|v| v != id) || r["runtime"] != "rust" || !r["revision"].is_null() {
         return Err(conflict());
     }
     let (uuid, _) = dav::repository_info(app, a, l.svn, &l.dir).await?;
-    let (address,author):(String,String)=sqlx::query_as("SELECT address,username FROM personal_svn_connection WHERE id=$1 AND account_id=$2 FOR SHARE").bind(l.svn).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let (address, author): (String, String) = repo::reconciliation_account()
+        .bind(l.svn)
+        .bind(a.uid)
+        .fetch_one(&mut *a.tx)
+        .await?;
     if r["target"] != hash(&json!([binding, address, l.dir, uuid]).to_string())
         || r["author"] != author
     {
@@ -1152,8 +1179,14 @@ async fn reconcile(
             baseline.push(json!({"id":e["driveId"],"path":e["path"],"hash":e["hash"],"folder":item.folder,"etag":item.etag}));
         }
     }
-    let updated=sqlx::query("UPDATE google_svn_binding SET baseline=$2,sync_state=$3,commit_log=jsonb_set(commit_log,'{0,revision}',to_jsonb($4::bigint)),checked_at=NULL WHERE id=$1 AND commit_log->0=$5")
-        .bind(binding).bind(json!(baseline)).bind(state).bind(revision).bind(&r).execute(&mut *a.tx).await?;
+    let updated = repo::reconcile()
+        .bind(binding)
+        .bind(json!(baseline))
+        .bind(state)
+        .bind(revision)
+        .bind(&r)
+        .execute(&mut *a.tx)
+        .await?;
     if updated.rows_affected() != 1 {
         return Err(conflict());
     }
@@ -1204,7 +1237,7 @@ pub(crate) async fn proposal(
         let c = timeout(Duration::from_secs(90), l.compare(app))
             .await
             .map_err(|_| upstream())??;
-        let at:String=sqlx::query_scalar("SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')").fetch_one(&mut *a.tx).await?;
+        let at: String = repo::proposal_time(&mut a.tx).await?;
         a.tx.commit().await?;
         Ok(json!({"rows":c.output["rows"],"hasExclusions":!l.exclude.is_empty(),"checkedAt":at}))
     }
@@ -1221,9 +1254,13 @@ pub(crate) async fn confirm(
     uid: Uuid,
     token: &str,
     input: Confirmation<'_>,
-
 ) -> Result<Value> {
-    let Confirmation { id, review, message, version } = input;
+    let Confirmation {
+        id,
+        review,
+        message,
+        version,
+    } = input;
     let _slot = SLOTS
         .try_acquire()
         .map_err(|_| Error(Code::TOO_MANY_REQUESTS))?;
@@ -1237,7 +1274,11 @@ pub(crate) async fn confirm(
     if uid != a.uid || plan.owner != uid || plan.scope != format!("proposal:{id}") {
         return Err(missing());
     }
-    sqlx::query("SELECT 1 FROM google_svn_binding WHERE id=$1 AND xmin::text=$2 AND mcp_review_label IS NOT NULL FOR UPDATE").bind(plan.binding).bind(version).fetch_one(&mut *a.tx).await?;
+    repo::verify_confirmation()
+        .bind(plan.binding)
+        .bind(version)
+        .fetch_one(&mut *a.tx)
+        .await?;
     let groups = plan
         .entries
         .iter()
