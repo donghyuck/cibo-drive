@@ -208,12 +208,44 @@ pub async fn mcp(
             return Ok(Json(json!({"jsonrpc":"2.0","id":id,"result":{"isError":true,"content":[{"type":"text","text":"Unknown tool"}]}})).into_response());
         }
     }
-    let result = match r["method"].as_str().unwrap() {
+    const URI: &str = "ui://cibo-drive/book-comparison-v1.html";
+    const MIME: &str = "text/html;profile=mcp-app";
+    let cards = !knowledge && rag::enabled();
+    let method = r["method"].as_str().unwrap();
+    let discovery = [
+        "initialize",
+        "tools/list",
+        "resources/list",
+        "resources/templates/list",
+        "resources/read",
+        "prompts/list",
+    ];
+    if discovery.contains(&method) {
+        eprintln!("mcp discovery: {method}");
+    }
+    let result = match method {
         "initialize" if knowledge => {
             json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"cibo-knowledge","title":"Cibo Knowledge","version":"1.0.0"}})
         }
         "initialize" => {
-            json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"cibo-drive-lab","version":env!("CARGO_PKG_VERSION")}})
+            let mut caps = json!({"tools":{}});
+            if cards {
+                caps["resources"] = json!({});
+            }
+            json!({"protocolVersion":"2025-06-18","capabilities":caps,"serverInfo":{"name":"cibo-drive","title":"Cibo Drive","version":"1.0.0","websiteUrl":cloud_auth::origin()}})
+        }
+        "resources/list" if cards => {
+            json!({"resources":[{"uri":URI,"name":"book-comparison","mimeType":MIME}]})
+        }
+        "resources/templates/list" if cards => json!({"resourceTemplates":[]}),
+        "resources/read" if cards => {
+            if r["params"]["uri"] != URI {
+                return Ok(error(-32002, "Resource not found"));
+            }
+            let origin = serde_json::to_string(&cloud_auth::origin()).unwrap();
+            let html = include_str!("book-cards.html")
+                .replace("__CIBO_ORIGIN_JSON__", &origin.replace('<', "\\u003c"));
+            json!({"contents":[{"uri":URI,"mimeType":MIME,"text":html}]})
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools":tools}),

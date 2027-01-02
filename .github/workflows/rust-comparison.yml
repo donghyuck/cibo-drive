@@ -1,7 +1,7 @@
 name: Rust and Node transfer comparison
 on:
   push:
-    branches: [rust/standalone-parity]
+    branches: [rust/standalone-parity, rust/mcp-compat]
 permissions:
   contents: read
 jobs:
