@@ -57,12 +57,12 @@ try {
   express.Router.prototype.use = use;
 }
 
-for (const file of readdirSync(base).filter(f => f.endsWith('.rs'))) {
+for (const file of readdirSync(base, {recursive: true}).filter(f => f.endsWith('.rs'))) {
   const code = readFileSync(new URL(file, base), 'utf8');
   for (const [, path] of code.matchAll(/\.route\(\s*"(\/api\/[^"]+)"/g)) {
     rust.add(normalize(path));
   }
-  if (file === 'mailbox.rs' && code.includes('format!("/api/personal-mail/{path}"')) {
+  if (file.split('/').pop() === 'mailbox.rs' && code.includes('format!("/api/personal-mail/{path}"')) {
     for (const [, op] of code.matchAll(/\("(\w+)",\s*"(?:list_mail_folders|search_mail|read_mail)"\)/g)) {
       rust.add('/api/personal-mail/' + op);
     }

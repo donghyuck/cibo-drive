@@ -129,7 +129,32 @@ CIBO_EXTRACTION_CPUS=0.75
 
 [서비스별 기본값과 변경 방법](deploy/README.md#서버-자원-설정)에서 웹, 저장소, 백업 설정과 기존 서비스 적용 절차를 확인하세요.
 
-## 로컬에서 실행하기 (Node.js 개발 환경)
+## 로컬에서 Rust API 검사하기
+
+Rust API 단위 테스트에는 Node.js나 Docker가 필요하지 않습니다. 최신 안정 Rust와 rustfmt를 준비하고 저장소 루트에서 실행하세요.
+
+```sh
+bash scripts/test-mac.command --native
+```
+
+Mac에 Rust가 없다면 Docker Desktop을 실행하고 저장소 루트에서 `bash scripts/test-mac.command --rust-only`를 실행하세요. 이 검사에도 Node.js가 필요하지 않습니다.
+
+웹은 Next.js를 사용합니다. 웹 빌드, 기존 API와의 비교, DB 초기화 및 백업·복구 도구에는 아직 Node.js 24가 필요합니다. `--rust`는 Docker 안에서 Rust를 빌드하고 Node.js로 WebAssembly 결과까지 검사합니다.
+
+### 로컬 DB로 Rust 시작 검사하기
+
+아래 개발 환경 준비 후 기본 Compose DB가 실행 중일 때 다음 명령을 사용합니다. 검사 프로그램은 저장소의 `.env.example`에 지정된 로컬 DB에 임시 스키마를 만들고 마이그레이션을 두 번 실행합니다. Rust 서버를 임시 포트에서 실행해 상태와 미인증 요청 거부를 확인한 뒤 서버와 스키마를 정리합니다.
+
+```sh
+npm run build -w @cibo/api
+cargo build --release --locked --manifest-path apps/rust-api/Cargo.toml
+node scripts/load/rust-local.mjs
+node scripts/load/surface.mjs --application
+```
+
+마지막 명령은 API 경로만 비교합니다. 권한과 응답, 교체 및 복구는 별도 CI에서 검사합니다.
+
+### 웹과 비교용 Node.js API 실행하기
 
 Git, Node.js 24, npm, Python 3.10 이상, Docker Compose를 준비합니다. 이미 저장소를 내려받았다면 저장소 루트에서 `npm ci`부터 실행합니다.
 

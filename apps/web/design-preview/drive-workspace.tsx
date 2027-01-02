@@ -19,7 +19,7 @@ import {WorkspacePage} from './workspace-page';
 import {StorageProviderIcon,storageProvider} from '../app/storage-provider';
 import {StorageUsage,formatStorageBytes} from '../app/storage-usage';
 import {sampleStorageCapacity} from './storage-capacity';
-import type {FolderPath} from '../app/file-browser';
+import type {FolderPath} from '../src/folder';
 import type {StorageRoot} from '../app/storage-settings';
 import docs from './documents.json';
 import {designPreview,locations,makeLocation,markRecent,originFor,pathFor,recentIds,save,saved,sourceUrl} from './locations';

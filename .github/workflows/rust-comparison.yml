@@ -1,7 +1,17 @@
 name: Rust and Node transfer comparison
 on:
+  workflow_dispatch:
+  pull_request:
+    paths: &rust_paths
+      - 'apps/rust-api/**'
+      - 'apps/api/**'
+      - 'scripts/load/**'
+      - 'scripts/recovery/**'
+      - 'deploy/**'
+      - '.github/workflows/rust-comparison.yml'
   push:
-    branches: [rust/standalone-parity, rust/mcp-compat]
+    branches: [main, rust/standalone-parity, rust/mcp-compat]
+    paths: *rust_paths
 permissions:
   contents: read
 jobs:
@@ -21,7 +31,7 @@ jobs:
           path: |
             ~/.cargo/registry
             apps/rust-api/target
-          key: cibo-rust-${{ runner.os }}-${{ hashFiles('apps/rust-api/Cargo.toml') }}
+          key: cibo-rust-${{ runner.os }}-${{ hashFiles('apps/rust-api/Cargo.lock') }}
       - run: |
           python3 deploy/tests/test_release_pressure.py
           python3 deploy/tests/test_resources.py
@@ -40,6 +50,8 @@ jobs:
           docker compose up -d --wait
           docker pull node:24-trixie-slim
           npm run infra:check
+      - name: Start Rust after fresh and repeated isolated migrations
+        run: node scripts/load/rust-local.mjs
       - name: Check native reads, authorization and automatic fallback
         run: python3 scripts/load/reads.py
       - name: Inventory web API paths
