@@ -27,10 +27,14 @@ jobs:
       - name: Check preview export in a separate output directory
         run: |
           mv apps/web/out "$RUNNER_TEMP/production-site"
-          bash apps/web/design-preview/build.sh
+          # Reuse the production prebuild assets. Repacking the ZIP would change its timestamps.
+          CIBO_STATIC_EXPORT=true NEXT_PUBLIC_CIBO_DESIGN_PREVIEW=true npm --ignore-scripts run build -w @cibo/web
           node scripts/check-web-preview.mjs --preview
           mv apps/web/out "$RUNNER_TEMP/preview-site"
           mv "$RUNNER_TEMP/production-site" apps/web/out
+          for zip in apps/web/public/downloads/cibo-drive-*.zip; do
+            cmp "$zip" "apps/web/out/downloads/$(basename "$zip")"
+          done
       - name: Start development storage
         run: |
           cp .env.example .env
