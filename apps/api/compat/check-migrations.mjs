@@ -2,10 +2,10 @@
 // Actual execution, upgrades and rollback are covered by check-migrations.sh.
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
-import {migrate} from '../../apps/api/dist/database.js';
+import {migrate} from '../dist/database.js';
 
-const directory = new URL('../../apps/api/migrations/', import.meta.url);
-const source = readFileSync(new URL('../migrate.psql', import.meta.url), 'utf8');
+const directory = new URL('../migrations/', import.meta.url);
+const source = readFileSync(new URL('../../../scripts/migrate.psql', import.meta.url), 'utf8');
 const files = readdirSync(directory).filter(file => file.endsWith('.sql')).sort();
 const included = [...source.matchAll(/\\ir \.\.\/apps\/api\/migrations\/(\S+)/g)].map(m => m[1]);
 assert.deepEqual(included, files);

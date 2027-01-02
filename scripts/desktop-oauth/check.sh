@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run after building @cibo/api. Uses only a temporary local account and loopback.
+# Requires the Rust release binary, psql, Compose stack and free port 3000. Uses only a temporary local account and loopback.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cli=${CIBO_TEST_CLI:-/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex}
@@ -26,7 +26,7 @@ JSON
 export ATLAS_LOCAL=$(openssl rand -hex 22)
 node "$here/server.mjs" "$CODEX_HOME/local-origin" &
 pid=$!
-for i in {1..50}; do test -s local-origin && break; sleep .2; done
+for i in {1..150}; do test -s local-origin && break; sleep .2; done
 node "$here/boundaries.mjs"
 python3 - <<'PY'
 import pathlib,json

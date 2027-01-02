@@ -1,6 +1,6 @@
 // Materialize the parameterized indexing query from the built reference API.
-import { indexOperations } from '../../apps/api/dist/index-operations.js';
-import { referenceQuery } from './reference-query.mjs';
+import { indexOperations } from '../dist/index-operations.js';
+import { referenceQuery } from '../../../scripts/load/reference-query.mjs';
 import assert from 'node:assert/strict';
 const db = {async query(sql, params) {
   assert.equal(params.length, 7);

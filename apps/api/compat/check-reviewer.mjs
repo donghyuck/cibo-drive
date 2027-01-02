@@ -1,8 +1,8 @@
-import {oauthProtocolRoutes} from '../apps/api/dist/mcp-oauth.js';
+import {oauthProtocolRoutes} from '../dist/mcp-oauth.js';
 import express from 'express';
 import assert from 'node:assert/strict';
 import {randomBytes,createHash} from 'node:crypto';
-import {reviewer,reviewSender} from '../apps/api/dist/reviewer.js';
+import {reviewer,reviewSender} from '../dist/reviewer.js';
 const origin='https://cibo-drive.duckdns.org',email='mcp-review@theaicompany.org';
 const password=randomBytes(32).toString("base64url");
 let code,cookie='';
@@ -268,9 +268,9 @@ try{
 async function selfCheck(value){
  const {default:pg}=await import('pg');
  const {ImapFlow}=await import('imapflow');
- const {openSecret}=await import('../scripts/recovery/storage.mjs');
- const {mailContext}=await import('../apps/api/dist/personal-mail.js');
- const {smtpEndpoint,deliver}=await import('../apps/api/dist/mail-outbox.js');
+ const {openSecret}=await import('../../../scripts/recovery/storage.mjs');
+ const {mailContext}=await import('../dist/personal-mail.js');
+ const {smtpEndpoint,deliver}=await import('../dist/mail-outbox.js');
  const db=new pg.Pool({connectionString:process.env.DATABASE_URL});
  const address='dhson@podosw.com';
  try{

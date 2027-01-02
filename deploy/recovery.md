@@ -1,5 +1,7 @@
 # 백업·복원 및 전환 연습
 
+복원 연습 장비에 psql과 Chrome을 설치하고 저장소 루트에서 `cargo build --release --locked --manifest-path apps/rust-api/Cargo.toml`로 Rust API를 빌드하세요. 로컬 3000번 포트가 비어 있어야 합니다.
+
 ## 백업 범위와 복원 지점
 
 `backup.mjs`는 현재 Cibo DB의 public 스키마에서 내보낸 동일한 읽기 전용 스냅샷으로 pg_dump, 업무 테이블 지문, 복사할 객체 키 목록을 만든다. 각 저장소에서 해당 목록의 객체만 읽는다. 휴지통 원본도 복원 대상이다. 버킷 전체를 나열하거나 기존 Google Drive 자료를 검색하지 않는다.
@@ -18,7 +20,7 @@ CIBO_STATIC_EXPORT=true npm run build
 mkdir -p "$HOME/.local/share/cibo-drive/backups"
 archive="$HOME/.local/share/cibo-drive/backups/cibo-$(date -u +%Y%m%dT%H%M%SZ)"
 node --env-file=.env scripts/recovery/backup.mjs "$archive"
-node --import tsx scripts/recovery/rehearse.mjs "$archive"
+node scripts/recovery/rehearse.mjs "$archive"
 ```
 
 백업은 새 디렉터리에만 쓴다. 모든 객체의 크기 및 SHA-256 검사 후 마지막에 생성되는 `manifest.json`이 완료 표시다. 형식 3은 `database.dump`, `manifest.json`, `objects/<storageId>/<객체 키>`를 담는다. 원본과 이전 버전 각각의 저장소 ID·객체 키·크기·SHA-256을 검증한다. 형식 1·2는 기존 경로 `objects/<객체 키>`에서 읽고 OCI(ID 1)에 매핑한다. 소유자 전용 권한의 **암호화되지 않은** 사본이므로 별도 보관소로 반출할 때는 암호화한다. 자격증명, 아카이브, manifest를 Git에 넣지 않는다.
@@ -29,7 +31,7 @@ node --import tsx scripts/recovery/rehearse.mjs "$archive"
 
 API와 워커, 예약 백업 스크립트를 같은 변경으로 배포한다. 기존 OCI에서 첫 예약 백업을 생성하고 복원 연습을 마친 뒤 다른 저장소에 파일을 넣는다. 휴지통의 구형 백업 포함 목록은 ID 1 자료에만 적용된다. 복원 연습은 저장소별 별도 버킷에 객체를 적재하며, 삭제 대기열은 이전과 같이 스키마만 복원한다.
 
-회귀 시험은 로컬 PostgreSQL·S3, Chrome, `age` 및 PostgreSQL 호환 클라이언트가 필요하다. 정적 웹을 빌드한 뒤 로컬 시험 서비스의 환경 파일로 `node --env-file=.env --import tsx --test scripts/recovery/storage-compat.integration.mjs`를 실행한다. 임의 이름의 DB와 버킷을 만들어 구형 두 형식 및 암호화된 예약 백업을 복원하고 종료 시 정리한다.
+회귀 시험은 로컬 PostgreSQL·S3, Chrome, `age` 및 PostgreSQL 호환 클라이언트가 필요하다. 정적 웹을 빌드한 뒤 로컬 시험 서비스의 환경 파일로 `node --env-file=.env --import tsx --test apps/api/compat/storage-compat.integration.mjs`를 실행한다. 임의 이름의 DB와 버킷을 만들어 구형 두 형식 및 암호화된 예약 백업을 복원하고 종료 시 정리한다.
 
 ## macOS 정기 백업
 
@@ -56,7 +58,7 @@ launchctl kickstart "gui/$(id -u)/org.cibo-drive.backup"
 ```sh
 archive=$(mktemp -d)
 age -d -i "$keys/backup.agekey" "$store/cibo-YYYYMMDDTHHMMSSZ.tar.gz.age" | tar -xzf - -C "$archive"
-node --import tsx scripts/recovery/rehearse.mjs "$archive"
+node scripts/recovery/rehearse.mjs "$archive"
 ```
 
 Google 재로그인과 Codex 재승인을 확인할 때는 같은 복원본을 승인된 HTTPS 주소의 격리 배포에 연결한다. Google로 다시 로그인하고 Codex에서 새 연결을 승인한 뒤, 문서 질문과 출처 링크를 확인한다. 복구 시간을 복호화 시작부터 출처 확인까지 기록한다.
@@ -86,7 +88,7 @@ Google 재로그인과 Codex 재승인을 확인할 때는 같은 복원본을 �
 
 ```sh
 CIBO_REHEARSAL_VERSION_FILE="$file_id" CIBO_REHEARSAL_SOURCE_REVISION="$revision" \
-  node --import tsx scripts/recovery/rehearse.mjs "$archive"
+  node scripts/recovery/rehearse.mjs "$archive"
 ```
 
 `verified.json`의 `checks.restoredVersion`에서 원본 번호와 새 최신 번호, 웹으로 다시 받은 바이트 수와 SHA-256을 확인한다. 파일 ID를 지정하지 않으면 일반 읽기 검증을 수행한다.

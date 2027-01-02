@@ -12,7 +12,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { command } from './state.mjs';
 import { loadArchive, restoreSnapshot } from './restore-snapshot.mjs';
-import { migrate } from '../../apps/api/src/database.ts';
+import { migrateFixture, launchRust } from '../native/fixture.mjs';
 import { verifyApp } from './verify-app.mjs';
 
 process.umask(0o077);
@@ -92,6 +92,8 @@ try {
   await waitReady(() => admin.query('SELECT 1'));
   await waitReady(() => s3.send(new HeadBucketCommand({ Bucket: bucket })));
   await admin.query("CREATE ROLE cibo LOGIN PASSWORD '" + appPassword + "'");
+  await admin.query('CREATE ROLE cibo_drive_scoped NOLOGIN NOSUPERUSER NOBYPASSRLS');
+  await admin.query('GRANT cibo_drive_scoped TO cibo');
   await admin.query('CREATE DATABASE cibo OWNER cibo');
   const url = 'postgresql://cibo:' + appPassword + '@' + addr + '/cibo';
   const resolveStorage = id => ({ s3, bucket: id === 1 ? bucket : bucket + '-' + id });
@@ -99,10 +101,20 @@ try {
     assert.ok(Number.isSafeInteger(id) && id > 0);
     if (id !== 1) await s3.send(new CreateBucketCommand({Bucket: resolveStorage(id).bucket}));
   }
-  db = new pg.Pool({ connectionString: url });
+  db = new pg.Pool({ connectionString: url, max:1 });
   const restored = await restoreSnapshot(dir, m, db, url, resolveStorage);
-  await migrate(db);
-  const checks = await verifyApp(db, s3, bucket, m, resolveStorage);
+  const schema = 'bench_' + randomUUID().replaceAll('-', '');
+  await db.query('ALTER SCHEMA public RENAME TO ' + schema);
+  await db.end();
+  db = new pg.Pool({connectionString:url, options:'-c search_path=' + schema});
+  await migrateFixture(url, schema);
+  const ids = new Set([1, ...(m.storageIds ?? objects.map(f => m.version === 3 ? f.storageId : 1))]);
+  const stores = new Map([...ids].map(id => [id, {endpoint,region:'us-east-1',
+    bucket:resolveStorage(id).bucket,access,secret}]));
+  const api = await launchRust({url,schema,stores});
+  let checks;
+  try { checks = await verifyApp(db, api.base, m); }
+  finally { await api.stop(); }
   const report = {
     snapshot: m.at,
     verifiedAt: new Date().toISOString(),

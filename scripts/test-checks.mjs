@@ -23,6 +23,6 @@ npm('run', 'build');
 const { packageVersion } = JSON.parse(readFileSync('apps/web/app/chatgpt-plugin.json', 'utf8'));
 const zip = 'apps/web/out/downloads/cibo-drive-' + packageVersion + '.zip';
 run('unzip', '-tq', zip);
-node('--import', 'tsx', 'scripts/check-oauth-local.mjs', zip);
-node('scripts/check-reviewer.mjs');
+node('--import', 'tsx', 'apps/api/compat/check-oauth-local.mjs', zip);
+node('apps/api/compat/check-reviewer.mjs');
 npm('run', 'test:ui');

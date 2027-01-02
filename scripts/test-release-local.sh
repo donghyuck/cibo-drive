@@ -100,11 +100,11 @@ check_stage() {
   fi
 }
 if [[ ${1:-} == --web-mcp-only ]]; then
-  node --env-file=.env --import tsx --test apps/api/src/web-mcp.acceptance.test.ts
+  npm run test:acceptance
   echo 'Web/MCP acceptance passed. No deployment tests requested.'
   exit 0
 elif [[ ${1:-} == --web-mcp-and-release ]]; then
-  check_stage web-mcp node --env-file=.env --import tsx --test apps/api/src/web-mcp.acceptance.test.ts
+  check_stage web-mcp npm run test:acceptance
 else
   check_stage integration npm run test:integration
 fi

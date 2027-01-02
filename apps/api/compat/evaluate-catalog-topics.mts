@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
-import { catalogTopicModel } from '../apps/api/src/catalog-topic-model.js';
-import { deriveCatalog } from '../apps/api/src/document-catalog.js';
-import type { Segment } from '../apps/api/src/passages.js';
+import { catalogTopicModel } from '../src/catalog-topic-model.js';
+import { deriveCatalog } from '../src/document-catalog.js';
+import type { Segment } from '../src/passages.js';
 
 const examples = [
   {

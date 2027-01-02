@@ -31,7 +31,7 @@ def docker(*args):
 
 def seed():
     schema = 'bench_' + uuid.uuid4().hex
-    result = subprocess.check_output(['node', '--env-file=.env', 'scripts/load/server.mjs'],
+    result = subprocess.check_output(['node', '--env-file=.env', 'apps/api/compat/server.mjs'],
         env={**os.environ, 'CIBO_FIXTURE':'isolated', 'CIBO_MODE':'seed', 'CIBO_SCHEMA':schema}, text=True)
     ctx = json.loads(next(x[8:] for x in result.splitlines() if x.startswith('FIXTURE ')))
     return dict(ctx, schema=schema, assertion=secrets.token_hex(32))
@@ -40,7 +40,7 @@ def seed():
 @contextlib.contextmanager
 def service(kind, ctx):
     # Same filesystem and kernel accounting for both processes. No sidecar in either cgroup.
-    cmd = ['node','--max-old-space-size=112','scripts/load/server.mjs'] if kind in ('node','hybrid','reads') else ['/app/apps/rust-api/target/release/cibo-rust-api']
+    cmd = ['node','--max-old-space-size=112','apps/api/compat/server.mjs'] if kind in ('node','hybrid','reads') else ['/app/apps/rust-api/target/release/cibo-rust-api']
     cid = docker('run','-d','--network','host','--user','node','--cpus','1','--memory','232m','--memory-swap','232m',
         '--env-file','.env','-e','CIBO_NATIVE_READS='+('on' if kind=='reads' else 'off'),'-e','CIBO_EMBED_MODEL=fixture','-e','CIBO_EMBED_DIMENSIONS=3','-e','CIBO_CAPTURE_PORT='+str(ctx.get('capture','')),'-e','CIBO_SVN_PORT='+str(ctx.get('capture','')),'-e','CIBO_IMAP_PORT='+str(ctx.get('imap','')),'-e','CIBO_MAIL_SOURCE='+str(ctx.get('source','')),'-e','CIBO_GITLAB_PORT='+str(ctx.get('gitlab','')),'-e','CIBO_EMBED_PORT='+str(ctx.get('port','')),'-e','CIBO_RUST_CORE='+('isolated' if kind=='hybrid' else 'off'),'-e','CIBO_MODE=serve','-e','CIBO_FIXTURE=isolated','-e','CIBO_SCHEMA='+ctx['schema'],
         *(['-e','CIBO_STORAGE_MASTER_KEY='+'63'*32] if ctx.get('imap') else []),

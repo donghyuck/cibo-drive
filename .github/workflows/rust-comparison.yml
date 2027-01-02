@@ -6,6 +6,9 @@ on:
       - 'apps/rust-api/**'
       - 'apps/api/**'
       - 'scripts/load/**'
+      - 'scripts/native/**'
+      - 'scripts/contracts/**'
+      - 'scripts/test-integration.mjs'
       - 'scripts/migrate.psql'
       - 'scripts/check-migrations.sh'
       - 'scripts/check-native-backup.sh'
@@ -58,9 +61,11 @@ jobs:
         run: |
           npm ci
           npm run build -w @cibo/api
-          node scripts/load/check-migrations.mjs
-          node scripts/load/export-comparison.mjs
-          node scripts/load/export-indexing.mjs
+          node apps/api/compat/http.mjs --application
+          node apps/api/compat/proposal.mjs
+          node apps/api/compat/check-migrations.mjs
+          node apps/api/compat/export-comparison.mjs
+          node apps/api/compat/export-indexing.mjs
           cp .env.example .env
           docker compose up -d --wait
           docker pull node:24-trixie-slim
@@ -76,7 +81,7 @@ jobs:
           apps/api/extraction/.venv/bin/pip install -r apps/api/extraction/requirements.txt
           npm run build -w @cibo/web
           sudo apt-get update
-          sudo apt-get install -y age
+          sudo apt-get install -y age postgresql-client
           # Use the same pinned client version as the disposable database.
           tools=$(mktemp -d)
           image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q db)")
@@ -94,9 +99,9 @@ jobs:
           export PATH="$tools:$PATH"
           export PATH="$PWD/apps/rust-api/target/release:$PATH"
           node --test scripts/recovery/native-schema.test.mjs
-          node --env-file=.env --import tsx --test scripts/recovery/two-team-restore.integration.mjs
+          node --env-file=.env --import tsx --test apps/api/compat/two-team-restore.integration.mjs
       - name: Start Rust after fresh and repeated isolated migrations
-        run: node scripts/load/rust-local.mjs
+        run: npm run test:rust
       - name: Check native reads, authorization and automatic fallback
         run: python3 scripts/load/reads.py
       - name: Inventory web API paths

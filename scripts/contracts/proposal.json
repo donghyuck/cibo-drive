@@ -1,0 +1,63 @@
+{
+  "review": {
+    "bindingId": "11111111-1111-4111-8111-111111111111",
+    "checkedAt": "2027-01-01T00:00:00.000Z",
+    "hasExclusions": false,
+    "counts": {
+      "receive": 1,
+      "send": 1,
+      "check": 0,
+      "same": 0
+    },
+    "related": 1,
+    "totalChanges": 2,
+    "items": [
+      {
+        "path": "Pilot.txt",
+        "folder": false,
+        "status": "send",
+        "reason": "Google Drive에만 있음",
+        "relevant": true
+      }
+    ],
+    "snapshot": "d59e90b34f9f609c6849ee8b7158e3319ebab3815bc25b8c175c85c577bb5cf2",
+    "nextOffset": 1,
+    "excludesHidden": true
+  },
+  "prepared": {
+    "state": "prepared",
+    "revision": "123",
+    "folder": "Pilot",
+    "directory": "docs",
+    "message": "Example review",
+    "entries": [
+      {
+        "path": "Pilot.txt",
+        "action": "add",
+        "folder": false
+      }
+    ]
+  },
+  "approval": {
+    "state": "awaiting_approval",
+    "requiresBrowserApproval": true
+  },
+  "details": {
+    "author": "tester",
+    "revision": "123",
+    "folder": "Pilot",
+    "directory": "docs",
+    "message": "Example review",
+    "entries": [
+      {
+        "path": "Pilot.txt",
+        "action": "add",
+        "folder": false
+      }
+    ],
+    "state": "awaiting_approval"
+  },
+  "rejected": {
+    "state": "rejected"
+  }
+}

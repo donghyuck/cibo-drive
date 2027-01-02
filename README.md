@@ -156,13 +156,14 @@ DB 이전·복원만 확인하려면 Docker Desktop에서 `bash scripts/check-mi
 아래 개발 환경 준비 후 기본 Compose DB가 실행 중일 때 다음 명령을 사용합니다. 검사 프로그램은 저장소의 `.env.example`에 지정된 로컬 DB에 임시 스키마를 만들고 마이그레이션을 두 번 실행합니다. Rust 서버를 임시 포트에서 실행해 상태와 미인증 요청 거부를 확인한 뒤 서버와 스키마를 정리합니다.
 
 ```sh
-npm run build -w @cibo/api
+npm ci
+docker compose up -d --wait
 cargo build --release --locked --manifest-path apps/rust-api/Cargo.toml
-node scripts/load/rust-local.mjs
+npm run test:rust
 node scripts/load/surface.mjs --application
 ```
 
-마지막 명령은 API 경로와 HTTP 메서드 선언을 비교합니다. 권한과 응답, 교체 및 복구는 별도 CI에서 검사합니다.
+이 검사에는 Rust, psql, Python 3, Node.js 24와 Docker Compose가 필요합니다. Node.js는 검사 도구를 실행하며 서버는 Rust만 사용합니다. `test:rust`는 임시 계정으로 OAuth와 MCP 호출도 검사합니다. 마지막 명령은 저장된 HTTP 계약과 Rust의 경로 및 메서드 선언을 비교합니다. CI에서는 `apps/api/compat`의 기존 Node.js 비교 검사도 실행합니다. 권한과 응답, 교체 및 복구는 별도 CI에서 검사합니다.
 
 ### 웹과 비교용 Node.js API 실행하기
 

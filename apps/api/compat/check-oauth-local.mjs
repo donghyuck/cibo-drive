@@ -3,8 +3,8 @@ import {Socket} from 'node:net'
 import {randomBytes,createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {oauthProtocolRoutes,oauthConsentRoutes,oauthDiscovery} from '../apps/api/src/mcp-oauth.ts'
-import {mcpEndpoint} from '../apps/api/src/user-mcp.ts'
+import {oauthProtocolRoutes,oauthConsentRoutes,oauthDiscovery} from '../src/mcp-oauth.ts'
+import {mcpEndpoint} from '../src/user-mcp.ts'
 const config=JSON.parse(execFileSync('unzip',['-p',process.argv[2],'mcp.json'])).mcpServers['cibo-drive']
 const origin=new URL(config.url).origin
 // In-memory test double for SQL and signed-in user. No production credentials or network.
@@ -218,7 +218,7 @@ for(const name of extraTools){
 console.log('Basic grant: rejected before argument validation:',extraTools.length,'write: insufficient_scope')
 
 // A fresh personal-only ChatGPT grant. Exercise actual MCP dispatch, never external services.
-const {tokenRoutes}=await import('../apps/api/src/user-mcp.ts')
+const {tokenRoutes}=await import('../src/user-mcp.ts')
 const links=new Map()
 const original=db.query.bind(db)
 
