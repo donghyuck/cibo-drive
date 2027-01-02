@@ -1,8 +1,13 @@
-use crate::platform::statements::{Rows, Scalar, Statement};
+use crate::platform::statements::Params;
 use crate::*;
 
-pub(super) fn create_connection<'q>() -> Statement<'q> {
-    sqlx::query("INSERT INTO personal_svn_connection(id,account_id,address,username,sealed_password) VALUES($1,$2,$3,$4,$5)")
+pub(super) async fn create_connection(
+    db: &mut sqlx::PgConnection,
+    params: Params<5>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("INSERT INTO personal_svn_connection(id,account_id,address,username,sealed_password) VALUES($1,$2,$3,$4,$5)",params.0)
+        .execute(db)
+        .await
 }
 
 pub(super) async fn credentials(
@@ -57,12 +62,22 @@ pub(super) async fn lock_policy(
         .await
 }
 
-pub(super) fn verify_child<'q>() -> Statement<'q> {
-    sqlx::query("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL")
+pub(super) async fn verify_child(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<Option<sqlx::postgres::PgRow>> {
+    sqlx::query_with("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL",params.0)
+        .fetch_optional(db)
+        .await
 }
 
-pub(super) fn create_folder<'q>() -> Scalar<'q, Uuid> {
-    sqlx::query_scalar("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,storage_id,creatr_acnt_idntfr) VALUES($1,$2,$3,$4,$5) RETURNING artcl_idntfr")
+pub(super) async fn create_folder(
+    db: &mut sqlx::PgConnection,
+    params: Params<5>,
+) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar_with("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,storage_id,creatr_acnt_idntfr) VALUES($1,$2,$3,$4,$5) RETURNING artcl_idntfr",params.0)
+        .fetch_one(db)
+        .await
 }
 
 pub(super) async fn log_folder(
@@ -99,15 +114,23 @@ pub(super) async fn check_review(
     .await
 }
 
-pub(super) fn save_policy<'q>() -> Statement<'q> {
-    sqlx::query("INSERT INTO svn_folder_policy(folder_id,space_id,connection_id,directory,allow_create,allow_update,allow_delete,push_create,push_update,push_delete)
+pub(super) async fn save_policy(
+    db: &mut sqlx::PgConnection,
+    params: Params<10>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("INSERT INTO svn_folder_policy(folder_id,space_id,connection_id,directory,allow_create,allow_update,allow_delete,push_create,push_update,push_delete)
         VALUES($1,$2,$3,$4,$5,$6,$7,coalesce($8,false),coalesce($9,false),coalesce($10,false))
         ON CONFLICT(folder_id) DO UPDATE SET allow_create=excluded.allow_create,allow_update=excluded.allow_update,allow_delete=excluded.allow_delete,
-        push_create=coalesce($8,svn_folder_policy.push_create),push_update=coalesce($9,svn_folder_policy.push_update),push_delete=coalesce($10,svn_folder_policy.push_delete)")
+        push_create=coalesce($8,svn_folder_policy.push_create),push_update=coalesce($9,svn_folder_policy.push_update),push_delete=coalesce($10,svn_folder_policy.push_delete)",params.0)
+        .execute(db)
+        .await
 }
 
-pub(super) fn local_tree<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar(
+pub(super) async fn local_tree(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<Vec<Value>> {
+    sqlx::query_scalar_with(
         r#"WITH RECURSIVE visible AS (
       SELECT a.artcl_idntfr AS id,a.up_artcl_idntfr AS parent,a.artcl_nm AS name,a.s3_objt_key IS NULL AS folder,a.cn_ver_no AS revision,a.file_sha256 AS hash,
       EXISTS(SELECT 1 FROM svn_folder_policy p WHERE p.folder_id=a.artcl_idntfr) AS nested
@@ -117,8 +140,9 @@ pub(super) fn local_tree<'q>() -> Scalar<'q, Value> {
         SELECT v.*,name::text AS path FROM visible v WHERE parent=$1
         UNION ALL SELECT v.*,i.path||'/'||v.name FROM visible v JOIN items i ON v.parent=i.id WHERE $4 AND i.folder AND NOT i.nested
       ) SELECT jsonb_build_object('id',i.id,'path',i.path,'folder',i.folder,'hash',i.hash,'revision',i.revision,'nested',i.nested,'childCount',n,'hasChildren',n>0)
-      FROM items i CROSS JOIN LATERAL (SELECT count(*) AS n FROM doc_artcl child WHERE child.up_artcl_idntfr=i.id AND child.del_grp_idntfr IS NULL) c LIMIT 2001"#,
-    )
+      FROM items i CROSS JOIN LATERAL (SELECT count(*) AS n FROM doc_artcl child WHERE child.up_artcl_idntfr=i.id AND child.del_grp_idntfr IS NULL) c LIMIT 2001"#,params.0)
+        .fetch_all(db)
+        .await
 }
 
 pub(super) async fn verify_pull(
@@ -163,32 +187,70 @@ pub(super) async fn pull_target(
         .await
 }
 
-pub(super) fn save_baseline<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar("UPDATE svn_folder_policy SET sync_baseline=$1 WHERE folder_id=$2 AND space_id=$3 RETURNING sync_baseline")
+pub(super) async fn save_baseline(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<Value> {
+    sqlx::query_scalar_with("UPDATE svn_folder_policy SET sync_baseline=$1 WHERE folder_id=$2 AND space_id=$3 RETURNING sync_baseline",params.0)
+        .fetch_one(db)
+        .await
 }
 
-pub(super) fn queue_cleanup<'q>() -> Statement<'q> {
-    sqlx::query("INSERT INTO objt_del_wait(storage_id,s3_objt_key,del_after_dt) VALUES($2,$1,now()) ON CONFLICT DO NOTHING")
+pub(super) async fn queue_cleanup(
+    db: &PgPool,
+    params: Params<2>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("INSERT INTO objt_del_wait(storage_id,s3_objt_key,del_after_dt) VALUES($2,$1,now()) ON CONFLICT DO NOTHING",params.0)
+        .execute(db)
+        .await
 }
 
-pub(super) fn can_create<'q>() -> Scalar<'q, bool> {
-    sqlx::query_scalar("SELECT drive_root_allowed($1,$2,$5,$3) FROM doc_artcl WHERE artcl_idntfr=$4 AND doc_space_idntfr=$2 AND storage_id=$5 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL FOR SHARE")
+pub(super) async fn can_create(
+    db: &mut sqlx::PgConnection,
+    params: Params<5>,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar_with("SELECT drive_root_allowed($1,$2,$5,$3) FROM doc_artcl WHERE artcl_idntfr=$4 AND doc_space_idntfr=$2 AND storage_id=$5 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL FOR SHARE",params.0)
+        .fetch_one(db)
+        .await
 }
 
-pub(super) fn lock_file<'q>() -> Statement<'q> {
-    sqlx::query("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL")
+pub(super) async fn lock_file(
+    db: &mut sqlx::PgConnection,
+    params: Params<1>,
+) -> sqlx::Result<Option<sqlx::postgres::PgRow>> {
+    sqlx::query_with(
+        "SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL",
+        params.0,
+    )
+    .fetch_optional(db)
+    .await
 }
 
-pub(super) fn update_file<'q>() -> Statement<'q> {
-    sqlx::query("UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,cn_ver_no=cn_ver_no+1,rstr_src_ver_no=NULL WHERE artcl_idntfr=$1 AND cn_ver_no=$5 AND storage_id=$7 AND up_artcl_idntfr=$6 AND del_grp_idntfr IS NULL")
+pub(super) async fn update_file(
+    db: &mut sqlx::PgConnection,
+    params: Params<7>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,cn_ver_no=cn_ver_no+1,rstr_src_ver_no=NULL WHERE artcl_idntfr=$1 AND cn_ver_no=$5 AND storage_id=$7 AND up_artcl_idntfr=$6 AND del_grp_idntfr IS NULL",params.0)
+        .execute(db)
+        .await
 }
 
-pub(super) fn clear_text<'q>() -> Statement<'q> {
-    sqlx::query("DELETE FROM doc_artcl_txt WHERE artcl_idntfr=$1")
+pub(super) async fn clear_text(
+    db: &mut sqlx::PgConnection,
+    params: Params<1>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("DELETE FROM doc_artcl_txt WHERE artcl_idntfr=$1", params.0)
+        .execute(db)
+        .await
 }
 
-pub(super) fn insert_file<'q>() -> Scalar<'q, Uuid> {
-    sqlx::query_scalar("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz,file_sha256,storage_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING artcl_idntfr")
+pub(super) async fn insert_file(
+    db: &mut sqlx::PgConnection,
+    params: Params<8>,
+) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar_with("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz,file_sha256,storage_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING artcl_idntfr",params.0)
+        .fetch_one(db)
+        .await
 }
 
 pub(super) async fn queue_text(
@@ -201,62 +263,124 @@ pub(super) async fn queue_text(
         .await
 }
 
-pub(super) fn log_change<'q>() -> Statement<'q> {
-    sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,$2,$3)")
+pub(super) async fn log_change(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with(
+        "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,$2,$3)",
+        params.0,
+    )
+    .execute(db)
+    .await
 }
 
-pub(super) fn push_binding<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar(concat!(include_str!("../../platform/sql/tree.sql"),"SELECT jsonb_build_object('binding',p.connection_id,'path',p.directory,'uuid',p.repository_uuid,'base',p.sync_baseline,
+pub(super) async fn push_binding(
+    db: &mut sqlx::PgConnection,
+    params: Params<5>,
+) -> sqlx::Result<Option<Value>> {
+    sqlx::query_scalar_with(concat!(include_str!("../../platform/sql/tree.sql"),"SELECT jsonb_build_object('binding',p.connection_id,'path',p.directory,'uuid',p.repository_uuid,'base',p.sync_baseline,
         'push',jsonb_build_array(p.push_create AND drive_root_allowed($2,$1,d.storage_id,'create'),p.push_update AND drive_root_allowed($2,$1,d.storage_id,'update'),p.push_delete AND drive_root_allowed($2,$1,d.storage_id,'delete')),
         'pull',jsonb_build_array(p.allow_create AND drive_root_allowed($2,$1,d.storage_id,'create'),p.allow_update AND drive_root_allowed($2,$1,d.storage_id,'update'),p.allow_delete AND drive_root_allowed($2,$1,d.storage_id,'delete')))
         FROM tree d JOIN svn_folder_policy p ON p.folder_id=d.artcl_idntfr AND p.space_id=$1
         JOIN personal_svn_connection src ON src.id=p.connection_id
         JOIN personal_svn_connection own ON own.id=$5 AND own.address=src.address AND own.account_id=$2
         JOIN doc_space_acs_authrt m ON m.doc_space_idntfr=p.space_id AND m.acnt_idntfr=$2
-        WHERE d.artcl_idntfr=$4 AND m.team_role_cd IN ('admin','editor') FOR SHARE OF p,src,own,m"))
+        WHERE d.artcl_idntfr=$4 AND m.team_role_cd IN ('admin','editor') FOR SHARE OF p,src,own,m"),params.0)
+        .fetch_optional(db)
+        .await
 }
 
-pub(super) fn changes<'q>() -> Rows<'q, (Uuid, Option<i64>, Option<String>)> {
-    sqlx::query_as("SELECT d.artcl_idntfr,d.file_sz::bigint,(SELECT u.user_eml_addr FROM chg_hstry h JOIN user_acnt u ON u.acnt_idntfr=h.oprtr_acnt_idntfr WHERE h.trgt_idntfr=d.artcl_idntfr ORDER BY h.chg_hstry_sn DESC LIMIT 1) FROM doc_artcl d WHERE d.doc_space_idntfr=$1 AND d.artcl_idntfr=ANY($2)")
+pub(super) async fn changes(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<Vec<(Uuid, Option<i64>, Option<String>)>> {
+    sqlx::query_as_with("SELECT d.artcl_idntfr,d.file_sz::bigint,(SELECT u.user_eml_addr FROM chg_hstry h JOIN user_acnt u ON u.acnt_idntfr=h.oprtr_acnt_idntfr WHERE h.trgt_idntfr=d.artcl_idntfr ORDER BY h.chg_hstry_sn DESC LIMIT 1) FROM doc_artcl d WHERE d.doc_space_idntfr=$1 AND d.artcl_idntfr=ANY($2)",params.0)
+        .fetch_all(db)
+        .await
 }
 
-pub(super) fn deleted<'q>() -> Scalar<'q, Uuid> {
-    sqlx::query_scalar("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND artcl_idntfr=ANY($2) AND del_grp_idntfr IS NOT NULL")
+pub(super) async fn deleted(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar_with("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND artcl_idntfr=ANY($2) AND del_grp_idntfr IS NOT NULL",params.0)
+        .fetch_all(db)
+        .await
 }
 
-pub(super) fn mark_events<'q>() -> Statement<'q> {
-    sqlx::query("UPDATE ai_event SET svn_revision=$2 WHERE file_id=$1 AND svn_revision IS NULL AND restored_at IS NULL AND after_state->>'sha256' IS NOT DISTINCT FROM $3 AND job_id IN (SELECT id FROM ai_job WHERE space_id=$4)")
+pub(super) async fn mark_events(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("UPDATE ai_event SET svn_revision=$2 WHERE file_id=$1 AND svn_revision IS NULL AND restored_at IS NULL AND after_state->>'sha256' IS NOT DISTINCT FROM $3 AND job_id IN (SELECT id FROM ai_job WHERE space_id=$4)",params.0)
+        .execute(db)
+        .await
 }
 
-pub(super) fn mark_review<'q>() -> Statement<'q> {
-    sqlx::query(
+pub(super) async fn mark_review(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with(
         "UPDATE svn_commit_review SET status='done',revision=$2,completed_at=now() WHERE id=$1",
+        params.0,
     )
+    .execute(db)
+    .await
 }
 
-pub(super) fn push_baseline<'q>() -> Statement<'q> {
-    sqlx::query(
+pub(super) async fn push_baseline(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with(
         "UPDATE svn_folder_policy SET sync_baseline=$2,repository_uuid=$3 WHERE folder_id=$1",
+        params.0,
     )
+    .execute(db)
+    .await
 }
 
-pub(super) fn push_target<'q>() -> Rows<'q, (i32, Uuid, i64)> {
-    sqlx::query_as("SELECT storage_id,s3_objt_key,file_sz FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND cn_ver_no=$3 AND del_grp_idntfr IS NULL FOR SHARE")
+pub(super) async fn push_target(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<(i32, Uuid, i64)> {
+    sqlx::query_as_with("SELECT storage_id,s3_objt_key,file_sz FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND cn_ver_no=$3 AND del_grp_idntfr IS NULL FOR SHARE",params.0)
+        .fetch_one(db)
+        .await
 }
 
-pub(super) fn update_review<'q>() -> Statement<'q> {
-    sqlx::query("UPDATE svn_commit_review SET status='running',approved_at=now(),changes=$2 WHERE id=$1 AND status='pending' AND expires_at>clock_timestamp()")
+pub(super) async fn update_review(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("UPDATE svn_commit_review SET status='running',approved_at=now(),changes=$2 WHERE id=$1 AND status='pending' AND expires_at>clock_timestamp()",params.0)
+        .execute(db)
+        .await
 }
 
-pub(super) fn cancel_review<'q>() -> Statement<'q> {
-    sqlx::query("UPDATE svn_commit_review SET status='uncertain' WHERE id=$1 AND status='running'")
+pub(super) async fn cancel_review(
+    db: &PgPool,
+    params: Params<1>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with(
+        "UPDATE svn_commit_review SET status='uncertain' WHERE id=$1 AND status='running'",
+        params.0,
+    )
+    .execute(db)
+    .await
 }
 
-pub(super) fn insert_review<'q>() -> Rows<'q, (Uuid, String)> {
-    sqlx::query_as(
+pub(super) async fn insert_review(
+    db: &mut sqlx::PgConnection,
+    params: Params<10>,
+) -> sqlx::Result<(Uuid, String)> {
+    sqlx::query_as_with(
         r#"INSERT INTO svn_commit_review(folder_id,space_id,actor,connection_id,binding_id,directory,repository_uuid,base_revision,message,changes)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id,to_char(expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#,
-    )
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id,to_char(expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#,params.0)
+        .fetch_one(db)
+        .await
 }
 
 pub(super) async fn review_time(db: &mut sqlx::PgConnection) -> sqlx::Result<String> {
@@ -319,14 +443,25 @@ pub(super) async fn lock_git(
         .await
 }
 
-pub(super) fn git_account_id<'q>() -> Scalar<'q, Uuid> {
-    sqlx::query_scalar(
+pub(super) async fn git_account_id(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar_with(
         "SELECT id FROM gitlab_connection WHERE account_id=$1 AND origin=$2 AND user_id=$3",
+        params.0,
     )
+    .fetch_optional(db)
+    .await
 }
 
-pub(super) fn insert_git<'q>() -> Statement<'q> {
-    sqlx::query("INSERT INTO gitlab_connection(id,account_id,origin,user_id,username,sealed_token) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET username=excluded.username,sealed_token=excluded.sealed_token WHERE gitlab_connection.account_id=excluded.account_id")
+pub(super) async fn insert_git(
+    db: &mut sqlx::PgConnection,
+    params: Params<6>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("INSERT INTO gitlab_connection(id,account_id,origin,user_id,username,sealed_token) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET username=excluded.username,sealed_token=excluded.sealed_token WHERE gitlab_connection.account_id=excluded.account_id",params.0)
+        .execute(db)
+        .await
 }
 
 pub(super) async fn git_account(
@@ -345,8 +480,13 @@ fn insert_project_sql(conflict: &str) -> String {
     format!("INSERT INTO gitlab_project(connection_id,space_id,project_id,project_path) VALUES($1,$2,$3,$4) ON CONFLICT {conflict} DO UPDATE SET project_path=excluded.project_path RETURNING id")
 }
 
-pub(super) fn configure_project<'q>() -> Scalar<'q, Option<i32>> {
-    sqlx::query_scalar("UPDATE gitlab_project p SET review_enabled=$3 FROM gitlab_connection c WHERE p.id=$1 AND (p.space_id=$2 OR p.space_id IS NULL) AND c.id=p.connection_id AND c.account_id=$4 RETURNING p.space_id")
+pub(super) async fn configure_project(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<Option<i32>> {
+    sqlx::query_scalar_with("UPDATE gitlab_project p SET review_enabled=$3 FROM gitlab_connection c WHERE p.id=$1 AND (p.space_id=$2 OR p.space_id IS NULL) AND c.id=p.connection_id AND c.account_id=$4 RETURNING p.space_id",params.0)
+        .fetch_one(db)
+        .await
 }
 
 pub(super) async fn clear_labels(
@@ -359,19 +499,29 @@ pub(super) async fn clear_labels(
         .await
 }
 
-pub(super) fn link_label<'q>() -> Statement<'q> {
-    sqlx::query("INSERT INTO gitlab_project_label(space_id,project,label) SELECT space_id,$1,id FROM drive_label WHERE space_id=$2 AND id=ANY($3::uuid[])")
+pub(super) async fn link_label(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("INSERT INTO gitlab_project_label(space_id,project,label) SELECT space_id,$1,id FROM drive_label WHERE space_id=$2 AND id=ANY($3::uuid[])",params.0)
+        .execute(db)
+        .await
 }
 
-pub(super) fn grant<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar("SELECT jsonb_build_object('label',b.mcp_review_label,'directory',b.directory,'drive',d.id,
+pub(super) async fn grant(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<Option<Value>> {
+    sqlx::query_scalar_with("SELECT jsonb_build_object('label',b.mcp_review_label,'directory',b.directory,'drive',d.id,
        'root',b.root_id,'folder',b.folder_id,'svn',s.id,'version',b.xmin::text,'baseline',b.baseline)
        FROM google_svn_binding b JOIN personal_drive_connection d ON d.id=b.drive_id
        JOIN personal_svn_connection s ON s.id=b.svn_id AND s.account_id=d.account_id
        JOIN mcp_acs_tkn t ON t.acnt_idntfr=d.account_id JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr)
        WHERE b.id=$1 AND d.account_id=$2 AND d.provider='google' AND b.mcp_review_label IS NOT NULL
        AND t.tkn_sha256=$3 AND t.doc_space_idntfr=$4 AND t.expry_dt>now() AND t.pkce_challenge IS NULL
-       AND (d.root_id=b.root_id OR d.additional_roots @> jsonb_build_array(jsonb_build_object('id',b.root_id)))")
+       AND (d.root_id=b.root_id OR d.additional_roots @> jsonb_build_array(jsonb_build_object('id',b.root_id)))",params.0)
+        .fetch_optional(db)
+        .await
 }
 
 pub(super) async fn proposal_time(db: &mut sqlx::PgConnection) -> sqlx::Result<String> {

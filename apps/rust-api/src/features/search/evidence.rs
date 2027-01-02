@@ -417,13 +417,11 @@ pub async fn identity(a: &mut Actor, hint: &Value) -> Result<Value> {
         json!({"index":0,"terms":rules,"phrase":keys.join("")})
     };
     repo::limit_identity(&mut a.tx).await?;
-    let mut matches: Vec<Value> = repo::identity()
-        .bind(a.space)
-        .bind(json!([selector]))
-        .bind(&a.digest)
-        .bind(a.uid)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let mut matches: Vec<Value> = repo::identity(
+        &mut a.tx,
+        params!(a.space, json!([selector]), &a.digest, a.uid),
+    )
+    .await?;
     for row in &mut matches {
         row.as_object_mut().ok_or_else(bad)?.remove("idx");
     }

@@ -73,7 +73,7 @@ for (const file of rustFiles) {
   features.add(feature);
   if (module === 'repo.rs' || module === 'repo') continue;
   const code = readFileSync(file, 'utf8');
-  assert(!/\bsqlx::query(?:_as|_scalar)?\b/.test(code), file + ' should define SQL in its repository');
+  assert(!/\bsqlx::query\w*\b|\.(?:execute|fetch_one|fetch_optional|fetch_all)\s*\(/.test(code), file + ' should define SQL in its repository');
 }
 for (const feature of features) {
   for (const layer of ['repo', 'service']) {

@@ -14,14 +14,17 @@ async fn status(
     let mut a = actor(&app, &h, false).await?;
     let connection: String = repo::token_status(&mut a.tx, a.uid, a.space).await?;
     let document: Value = if let Some(id) = q.file {
-        repo::status()
-            .bind(a.space)
-            .bind(a.uid)
-            .bind(false)
-            .bind(id)
-            .bind(rag::enabled().then(rag::model_id))
-            .fetch_one(&mut *a.tx)
-            .await?
+        repo::status(
+            &mut a.tx,
+            params!(
+                a.space,
+                a.uid,
+                false,
+                id,
+                rag::enabled().then(rag::model_id)
+            ),
+        )
+        .await?
     } else {
         Value::Null
     };
@@ -30,14 +33,17 @@ async fn status(
 
 async fn info(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let data = repo::info()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(id)
-        .bind(rag::enabled().then(rag::model_id))
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let data = repo::info(
+        &mut a.tx,
+        params!(
+            a.space,
+            a.uid,
+            false,
+            id,
+            rag::enabled().then(rag::model_id)
+        ),
+    )
+    .await?;
     Ok(Json(data))
 }
 
@@ -62,13 +68,7 @@ async fn recent(
             ids.push(id);
         }
     }
-    let data = repo::recent()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(ids)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let data = repo::recent(&mut a.tx, params!(a.space, a.uid, false, ids)).await?;
     Ok(Json(data))
 }
 
@@ -78,13 +78,7 @@ async fn chapters(
     Path(id): Path<Uuid>,
 ) -> Result<(Code, Json<Value>)> {
     let mut a = actor(&app, &h, false).await?;
-    let data: Value = repo::chapters()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(id)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let data: Value = repo::chapters(&mut a.tx, params!(a.space, a.uid, false, id)).await?;
     let code = if data["status"] == "processing" {
         Code::ACCEPTED
     } else {

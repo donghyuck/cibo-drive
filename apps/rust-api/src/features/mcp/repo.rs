@@ -1,19 +1,35 @@
-use crate::platform::statements::{Rows, Scalar, Statement};
+use crate::platform::statements::Params;
 use crate::*;
 
-pub(super) fn search<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar(concat!(
-        include_str!("../../platform/sql/tree.sql"),
-        include_str!("sql/search.sql")
-    ))
+pub(super) async fn search(
+    db: &mut sqlx::PgConnection,
+    params: Params<8>,
+) -> sqlx::Result<Vec<Value>> {
+    sqlx::query_scalar_with(
+        concat!(
+            include_str!("../../platform/sql/tree.sql"),
+            include_str!("sql/search.sql")
+        ),
+        params.0,
+    )
+    .fetch_all(db)
+    .await
 }
 
-pub(super) fn cards<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar(concat!(
-        include_str!("../../platform/sql/tree.sql"),
-        include_str!("../../platform/sql/topic-files.sql"),
-        include_str!("sql/search-cards.sql")
-    ))
+pub(super) async fn cards(
+    db: &mut sqlx::PgConnection,
+    params: Params<10>,
+) -> sqlx::Result<Vec<Value>> {
+    sqlx::query_scalar_with(
+        concat!(
+            include_str!("../../platform/sql/tree.sql"),
+            include_str!("../../platform/sql/topic-files.sql"),
+            include_str!("sql/search-cards.sql")
+        ),
+        params.0,
+    )
+    .fetch_all(db)
+    .await
 }
 
 pub(super) async fn approval(db: &mut sqlx::PgConnection, digest: &str) -> sqlx::Result<bool> {
@@ -29,15 +45,28 @@ pub(super) async fn tools(db: &mut sqlx::PgConnection) -> sqlx::Result<Vec<Value
         .await
 }
 
-pub(super) fn list_files<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar(concat!(
-        include_str!("../../platform/sql/tree.sql"),
-        include_str!("sql/folder.sql")
-    ))
+pub(super) async fn list_files(
+    db: &mut sqlx::PgConnection,
+    params: Params<6>,
+) -> sqlx::Result<Option<Value>> {
+    sqlx::query_scalar_with(
+        concat!(
+            include_str!("../../platform/sql/tree.sql"),
+            include_str!("sql/folder.sql")
+        ),
+        params.0,
+    )
+    .fetch_optional(db)
+    .await
 }
 
-pub(super) fn catalog_entries<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar(include_str!("sql/index-list.sql"))
+pub(super) async fn catalog_entries(
+    db: &mut sqlx::PgConnection,
+    params: Params<7>,
+) -> sqlx::Result<Value> {
+    sqlx::query_scalar_with(include_str!("sql/index-list.sql"), params.0)
+        .fetch_one(db)
+        .await
 }
 
 pub(super) async fn isbn_enabled(db: &mut sqlx::PgConnection) -> sqlx::Result<bool> {
@@ -46,8 +75,16 @@ pub(super) async fn isbn_enabled(db: &mut sqlx::PgConnection) -> sqlx::Result<bo
         .await
 }
 
-pub(super) fn set_isbn<'q>() -> Statement<'q> {
-    sqlx::query("UPDATE catalog_isbn_setting SET enabled=$1 WHERE singleton")
+pub(super) async fn set_isbn(
+    db: &mut sqlx::PgConnection,
+    params: Params<1>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with(
+        "UPDATE catalog_isbn_setting SET enabled=$1 WHERE singleton",
+        params.0,
+    )
+    .execute(db)
+    .await
 }
 
 fn retry_job_sql(update: &str, cond: &str) -> String {
@@ -64,36 +101,67 @@ pub(super) async fn catalog_access(db: &mut sqlx::PgConnection, uid: Uuid) -> sq
     .await
 }
 
-pub(super) fn bibliography<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar(concat!(include_str!("../../platform/sql/tree.sql")," SELECT jsonb_build_object('id',f.artcl_idntfr,'name',f.artcl_nm,'revision',f.cn_ver_no,'location',f.path[1:cardinality(f.path)-1])
+pub(super) async fn bibliography(
+    db: &mut sqlx::PgConnection,
+    params: Params<5>,
+) -> sqlx::Result<Vec<Value>> {
+    sqlx::query_scalar_with(concat!(include_str!("../../platform/sql/tree.sql")," SELECT jsonb_build_object('id',f.artcl_idntfr,'name',f.artcl_nm,'revision',f.cn_ver_no,'location',f.path[1:cardinality(f.path)-1])
  FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr)
  WHERE f.s3_objt_key IS NOT NULL AND lower(right(f.artcl_nm,length($4)+1))='.'||$4 AND t.prcs_stts_cd='ready' AND jsonb_array_length(t.src_sctn_list)>0
  AND NOT t.catalog_req_yn AND t.catalog_fail_rsn IS NULL AND (t.catalog_rev_no IS DISTINCT FROM f.cn_ver_no OR NOT coalesce(t.catalog_json ? 'bibliography',false))
- ORDER BY f.reg_dt,f.artcl_idntfr LIMIT $5"))
+ ORDER BY f.reg_dt,f.artcl_idntfr LIMIT $5"),params.0)
+        .fetch_all(db)
+        .await
 }
 
-pub(super) fn catalog_status<'q>() -> Rows<'q, (i64, i64, i64)> {
-    sqlx::query_as(concat!(include_str!("../../platform/sql/tree.sql")," SELECT count(*) FILTER(WHERE t.catalog_req_yn),count(*) FILTER(WHERE t.catalog_fail_rsn IS NOT NULL),
+pub(super) async fn catalog_status(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<(i64, i64, i64)> {
+    sqlx::query_as_with(concat!(include_str!("../../platform/sql/tree.sql")," SELECT count(*) FILTER(WHERE t.catalog_req_yn),count(*) FILTER(WHERE t.catalog_fail_rsn IS NOT NULL),
  count(*) FILTER(WHERE NOT t.catalog_req_yn AND t.catalog_fail_rsn IS NULL AND t.catalog_rev_no=a.cn_ver_no)
- FROM tree a JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE a.s3_objt_key IS NOT NULL AND a.artcl_idntfr=ANY($4)"))
+ FROM tree a JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE a.s3_objt_key IS NOT NULL AND a.artcl_idntfr=ANY($4)"),params.0)
+        .fetch_one(db)
+        .await
 }
 
-pub(super) fn refresh_candidates<'q>() -> Rows<'q, (Uuid, bool, bool)> {
-    sqlx::query_as(concat!(include_str!("../../platform/sql/tree.sql")," SELECT f.artcl_idntfr,drive_root_allowed($2,$1,f.storage_id,'update'),coalesce(t.ready,false)
+pub(super) async fn refresh_candidates(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<Vec<(Uuid, bool, bool)>> {
+    sqlx::query_as_with(concat!(include_str!("../../platform/sql/tree.sql")," SELECT f.artcl_idntfr,drive_root_allowed($2,$1,f.storage_id,'update'),coalesce(t.ready,false)
  FROM tree f LEFT JOIN LATERAL (SELECT x.prcs_stts_cd='ready' AND jsonb_array_length(x.src_sctn_list)>0 ready FROM doc_artcl_txt x WHERE x.artcl_idntfr=f.artcl_idntfr FOR UPDATE) t ON true
- WHERE f.s3_objt_key IS NOT NULL AND f.artcl_idntfr=ANY($4) ORDER BY f.artcl_idntfr"))
+ WHERE f.s3_objt_key IS NOT NULL AND f.artcl_idntfr=ANY($4) ORDER BY f.artcl_idntfr"),params.0)
+        .fetch_all(db)
+        .await
 }
 
-pub(super) fn refresh_document<'q>() -> Statement<'q> {
-    sqlx::query("UPDATE doc_artcl_txt SET catalog_req_yn=true,catalog_fail_rsn=NULL WHERE artcl_idntfr=ANY($1)")
+pub(super) async fn refresh_document(
+    db: &mut sqlx::PgConnection,
+    params: Params<1>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("UPDATE doc_artcl_txt SET catalog_req_yn=true,catalog_fail_rsn=NULL WHERE artcl_idntfr=ANY($1)",params.0)
+        .execute(db)
+        .await
 }
 
-pub(super) fn lock_space<'q>() -> Statement<'q> {
-    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
+pub(super) async fn lock_space(
+    db: &mut sqlx::PgConnection,
+    params: Params<1>,
+) -> sqlx::Result<sqlx::postgres::PgRow> {
+    sqlx::query_with(
+        "SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE",
+        params.0,
+    )
+    .fetch_one(db)
+    .await
 }
 
-pub(super) fn batch_candidates<'q>() -> Scalar<'q, i64> {
-    sqlx::query_scalar("WITH RECURSIVE tree AS (
+pub(super) async fn batch_candidates(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar_with("WITH RECURSIVE tree AS (
  SELECT d.artcl_idntfr id,d.cn_ver_no revision,d.artcl_nm name,d.s3_objt_key object FROM doc_artcl d JOIN object_storage o USING(storage_id)
  WHERE d.doc_space_idntfr=$1 AND o.owner_space_idntfr=$1 AND d.up_artcl_idntfr IS NULL AND d.del_grp_idntfr IS NULL AND ($2::uuid IS NULL OR d.artcl_idntfr=$2)
  UNION ALL SELECT d.artcl_idntfr,d.cn_ver_no,d.artcl_nm,d.s3_objt_key FROM tree t JOIN doc_artcl d ON d.up_artcl_idntfr=t.id JOIN object_storage o USING(storage_id)
@@ -104,7 +172,9 @@ pub(super) fn batch_candidates<'q>() -> Scalar<'q, i64> {
  retried AS (UPDATE doc_artcl_txt SET prcs_stts_cd='processing',fail_rsn=NULL WHERE artcl_idntfr IN (SELECT id FROM chosen WHERE status='extraction_failed') AND prcs_stts_cd='failed'
  AND coalesce(fail_rsn,'') NOT IN ('암호화된 문서입니다.','암호화된 PDF입니다.') RETURNING 1),
  indexed AS (UPDATE doc_artcl_txt SET idx_stts_cd='pending',idx_fail_rsn=NULL WHERE $4 AND artcl_idntfr IN (SELECT id FROM chosen WHERE status='failed') AND prcs_stts_cd='ready' AND srch_sctn_list IS NOT NULL AND idx_stts_cd='failed' RETURNING 1)
- SELECT (SELECT count(*) FROM added)+(SELECT count(*) FROM retried)+(SELECT count(*) FROM indexed)")
+ SELECT (SELECT count(*) FROM added)+(SELECT count(*) FROM retried)+(SELECT count(*) FROM indexed)",params.0)
+        .fetch_one(db)
+        .await
 }
 
 pub(super) async fn usage(

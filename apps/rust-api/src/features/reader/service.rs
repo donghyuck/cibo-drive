@@ -50,16 +50,19 @@ pub async fn covers(a: &mut Actor, args: &Value) -> Result<Value> {
         ids.push(records::id(&item["fileId"])?);
         revisions.push(number(item, "revision", -1, 0, i32::MAX as i64)? as i32);
     }
-    let found: Value = repo::covers()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(true)
-        .bind(ids)
-        .bind(revisions)
-        .bind(args["includeImages"] != false)
-        .bind(&a.digest)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let found: Value = repo::covers(
+        &mut a.tx,
+        params!(
+            a.space,
+            a.uid,
+            true,
+            ids,
+            revisions,
+            args["includeImages"] != false,
+            &a.digest
+        ),
+    )
+    .await?;
     Ok(found)
 }
 
@@ -267,34 +270,38 @@ pub async fn compare(app: &Server, a: &mut Actor, args: &Value, ai: bool) -> Res
         serde_json::from_str(include_str!("book-patterns.json")).unwrap();
 
     repo::limit_query(&mut a.tx).await?;
-    let page: Value = repo::compare(ai)
-        .bind(a.space)
-        .bind(vector)
-        .bind(folder)
-        .bind(files)
-        .bind(&a.digest)
-        .bind(pattern(&topics))
-        .bind(limit)
-        .bind(offset)
-        .bind(&model)
-        .bind(&terms)
-        .bind(include_toc)
-        .bind(include_cover)
-        .bind(samples)
-        .bind(norm)
-        .bind(work)
-        .bind(types)
-        .bind(args["project"].as_str())
-        .bind(toc)
-        .bind(navigation)
-        .bind(pattern(&terms))
-        .bind(prose)
-        .bind(literals)
-        .bind(keyword)
-        .bind(false)
-        .bind(q)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let page: Value = repo::compare(
+        &mut a.tx,
+        ai,
+        params!(
+            a.space,
+            vector,
+            folder,
+            files,
+            &a.digest,
+            pattern(&topics),
+            limit,
+            offset,
+            &model,
+            &terms,
+            include_toc,
+            include_cover,
+            samples,
+            norm,
+            work,
+            types,
+            args["project"].as_str(),
+            toc,
+            navigation,
+            pattern(&terms),
+            prose,
+            literals,
+            keyword,
+            false,
+            q
+        ),
+    )
+    .await?;
     let books = list(&page["books"])
         .iter()
         .map(|b| project(b, args, work, compact, page["direct_metadata"] == true))

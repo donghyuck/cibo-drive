@@ -61,13 +61,8 @@ pub async fn query(app: &Server, a: &mut Actor, args: &Value, evidence: bool) ->
     }
     let full = week.is_some_and(|w| w["mode"] != "wbs_gitlab");
     let id = records::id(&label["id"])?;
-    let mut team: Vec<Value> = repo::team_items()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(true)
-        .bind(id)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let mut team: Vec<Value> =
+        repo::team_items(&mut a.tx, params!(a.space, a.uid, true, id)).await?;
     let more = team.len() > 50;
     team.truncate(50);
     let weekly_question = week.filter(|_| full).map(|w| {
@@ -299,11 +294,7 @@ pub async fn query(app: &Server, a: &mut Actor, args: &Value, evidence: bool) ->
         }
         return Ok(response);
     }
-    let google: Vec<Value> = repo::linked_items()
-        .bind(a.uid)
-        .bind(id)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let google: Vec<Value> = repo::linked_items(&mut a.tx, params!(a.uid, id)).await?;
     let mut projects = records::projects(a, true).await?;
     projects.retain(|p| {
         p["labels"]
@@ -322,11 +313,7 @@ pub async fn query(app: &Server, a: &mut Actor, args: &Value, evidence: bool) ->
 }
 
 async fn resolve_label(a: &mut Actor, q: &str) -> Result<Vec<Value>> {
-    let labels: Vec<Value> = repo::resolve_label()
-        .bind(a.space)
-        .bind(q)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let labels: Vec<Value> = repo::resolve_label(&mut a.tx, params!(a.space, q)).await?;
     Ok(labels)
 }
 
@@ -346,14 +333,7 @@ fn collect_revisions(hits: &Value, outside: bool, checked: &mut Vec<Revision>) -
 // Only a user-requested outside search can add an unlinked file. The path must
 // contain the label or an alias, and the normal tree and AI policy still apply.
 async fn team_rows(a: &mut Actor, label: Uuid, ids: Option<Vec<Uuid>>) -> Result<Vec<Revision>> {
-    Ok(repo::revisions()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(true)
-        .bind(label)
-        .bind(ids)
-        .fetch_all(&mut *a.tx)
-        .await?)
+    Ok(repo::revisions(&mut a.tx, params!(a.space, a.uid, true, label, ids)).await?)
 }
 
 async fn linked(a: &mut Actor, label: &Value) -> Result<Vec<Value>> {

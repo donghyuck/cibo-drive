@@ -1,20 +1,38 @@
-use crate::platform::statements::{Rows, Scalar, Statement};
+use crate::platform::statements::Params;
 use crate::*;
 
-pub(super) fn team_items<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar(concat!(include_str!("../../platform/sql/tree.sql")," SELECT jsonb_build_object('id',f.artcl_idntfr,'path',f.path,'folder',f.s3_objt_key IS NULL) FROM tree f JOIN team_item_label tl ON tl.item_id=f.artcl_idntfr WHERE tl.space_id=$1 AND tl.label_id=$4 LIMIT 51"))
+pub(super) async fn team_items(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<Vec<Value>> {
+    sqlx::query_scalar_with(concat!(include_str!("../../platform/sql/tree.sql")," SELECT jsonb_build_object('id',f.artcl_idntfr,'path',f.path,'folder',f.s3_objt_key IS NULL) FROM tree f JOIN team_item_label tl ON tl.item_id=f.artcl_idntfr WHERE tl.space_id=$1 AND tl.label_id=$4 LIMIT 51"),params.0)
+        .fetch_all(db)
+        .await
 }
 
-pub(super) fn linked_items<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar("SELECT jsonb_build_object('bindingId',b.id,'folder',b.mcp_review_label,'directory',b.directory) FROM google_svn_binding b JOIN personal_drive_connection d ON d.id=b.drive_id JOIN personal_item_label l ON l.drive_id=d.id AND l.item_id=b.folder_id WHERE d.account_id=$1 AND l.label_id=$2 AND b.mcp_review_label IS NOT NULL")
+pub(super) async fn linked_items(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<Vec<Value>> {
+    sqlx::query_scalar_with("SELECT jsonb_build_object('bindingId',b.id,'folder',b.mcp_review_label,'directory',b.directory) FROM google_svn_binding b JOIN personal_drive_connection d ON d.id=b.drive_id JOIN personal_item_label l ON l.drive_id=d.id AND l.item_id=b.folder_id WHERE d.account_id=$1 AND l.label_id=$2 AND b.mcp_review_label IS NOT NULL",params.0)
+        .fetch_all(db)
+        .await
 }
 
-pub(super) fn resolve_label<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'aliases',aliases,'description',description,'inherit',inherit) FROM drive_label WHERE space_id=$1 AND (lower(name)=lower(normalize($2::text,NFC)) OR EXISTS(SELECT FROM unnest(aliases) a WHERE lower(a)=lower(normalize($2::text,NFC))))")
+pub(super) async fn resolve_label(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<Vec<Value>> {
+    sqlx::query_scalar_with("SELECT jsonb_build_object('id',id,'name',name,'aliases',aliases,'description',description,'inherit',inherit) FROM drive_label WHERE space_id=$1 AND (lower(name)=lower(normalize($2::text,NFC)) OR EXISTS(SELECT FROM unnest(aliases) a WHERE lower(a)=lower(normalize($2::text,NFC))))",params.0)
+        .fetch_all(db)
+        .await
 }
 
-pub(super) fn revisions<'q>() -> Rows<'q, (Uuid, i64, bool)> {
-    sqlx::query_as(concat!(include_str!("../../platform/sql/tree.sql"),"
+pub(super) async fn revisions(
+    db: &mut sqlx::PgConnection,
+    params: Params<5>,
+) -> sqlx::Result<Vec<(Uuid, i64, bool)>> {
+    sqlx::query_as_with(concat!(include_str!("../../platform/sql/tree.sql"),"
       SELECT f.artcl_idntfr,f.cn_ver_no::bigint,EXISTS(
         SELECT FROM team_item_label t WHERE t.space_id=$1 AND t.label_id=l.id
           AND (t.item_id=f.artcl_idntfr OR (l.inherit AND t.item_id=ANY(f.ids)))
@@ -22,7 +40,9 @@ pub(super) fn revisions<'q>() -> Rows<'q, (Uuid, i64, bool)> {
       WHERE f.s3_objt_key IS NOT NULL AND CASE WHEN $5::uuid[] IS NOT NULL THEN f.artcl_idntfr=ANY($5)
         ELSE EXISTS(SELECT FROM unnest(array_prepend(l.name,l.aliases)) n
           WHERE btrim(n)<>'' AND strpos(lower(normalize(array_to_string(f.path,'/'))),lower(normalize(n)))>0) END
-      ORDER BY f.artcl_idntfr LIMIT 51"))
+      ORDER BY f.artcl_idntfr LIMIT 51"),params.0)
+        .fetch_all(db)
+        .await
 }
 
 pub(super) async fn bindings(
@@ -73,13 +93,18 @@ pub(super) async fn role(
         .await
 }
 
-pub(super) fn ancestors<'q>() -> Scalar<'q, Vec<Uuid>> {
-    sqlx::query_scalar("WITH RECURSIVE chain AS (
+pub(super) async fn ancestors(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar_with("WITH RECURSIVE chain AS (
  SELECT artcl_idntfr,up_artcl_idntfr parent,ARRAY[artcl_idntfr] ids FROM doc_artcl
  WHERE doc_space_idntfr=$1 AND artcl_idntfr=$2 AND del_grp_idntfr IS NULL AND drive_root_allowed($3,$1,storage_id,'read')
  UNION ALL SELECT d.artcl_idntfr,d.up_artcl_idntfr,d.artcl_idntfr||c.ids FROM chain c JOIN doc_artcl d ON d.artcl_idntfr=c.parent
  WHERE d.doc_space_idntfr=$1 AND d.del_grp_idntfr IS NULL AND d.s3_objt_key IS NULL AND NOT d.artcl_idntfr=ANY(c.ids)
- AND drive_root_allowed($3,$1,d.storage_id,'read')) SELECT ids FROM chain WHERE parent IS NULL")
+ AND drive_root_allowed($3,$1,d.storage_id,'read')) SELECT ids FROM chain WHERE parent IS NULL",params.0)
+        .fetch_one(db)
+        .await
 }
 
 pub(super) async fn lock_label(
@@ -96,28 +121,43 @@ pub(super) async fn lock_label(
         .await
 }
 
-pub(super) fn assign_item<'q>(assigned: bool) -> Statement<'q> {
-    sqlx::query(if assigned {
+pub(super) async fn assign_item(
+    db: &mut sqlx::PgConnection,
+    assigned: bool,
+    params: Params<3>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with(if assigned {
         "INSERT INTO team_item_label(item_id,label_id,space_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING"
     } else {
         "DELETE FROM team_item_label WHERE item_id=$1 AND label_id=$2 AND space_id=$3"
-    })
+    },params.0)
+        .execute(db)
+        .await
 }
 
-pub(super) fn svn_policy<'q>() -> Rows<'q, (Uuid, String)> {
-    sqlx::query_as("SELECT folder_id,directory FROM svn_folder_policy WHERE space_id=$1 AND folder_id=ANY($2) ORDER BY array_position($2,folder_id) DESC LIMIT 1")
+pub(super) async fn svn_policy(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<Option<(Uuid, String)>> {
+    sqlx::query_as_with("SELECT folder_id,directory FROM svn_folder_policy WHERE space_id=$1 AND folder_id=ANY($2) ORDER BY array_position($2,folder_id) DESC LIMIT 1",params.0)
+        .fetch_optional(db)
+        .await
 }
 
-pub(super) fn context<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar(
+pub(super) async fn context(
+    db: &mut sqlx::PgConnection,
+    params: Params<6>,
+) -> sqlx::Result<Vec<Value>> {
+    sqlx::query_scalar_with(
         r#"SELECT jsonb_build_object('id',id,'name',name,'color',color,'description',description,'inherit',inherit,'aliases',aliases,'revision',revision,
  'editable',$3='admin' OR ($3='editor' AND coalesce(creator=$2,false)),
  'direct',coalesce($5=ANY(src),false),
  'inherited',inherit AND coalesce(src && $4[1:cardinality($4)-1],false),
  'svn',coalesce($6=ANY(src) OR (inherit AND src && $4[1:array_position($4,$6)]),false))
  FROM drive_label l CROSS JOIN LATERAL (SELECT array_agg(item_id) src FROM team_item_label WHERE space_id=$1 AND label_id=l.id AND item_id=ANY($4::uuid[])) links
- WHERE space_id=$1 ORDER BY lower(name),id"#,
-    )
+ WHERE space_id=$1 ORDER BY lower(name),id"#,params.0)
+        .fetch_all(db)
+        .await
 }
 
 pub(super) async fn definition(
@@ -146,16 +186,34 @@ pub(super) async fn delete_label(
         .await
 }
 
-pub(super) fn lock_item<'q>() -> Statement<'q> {
-    sqlx::query("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND up_artcl_idntfr=$2 AND artcl_idntfr=ANY($3) AND del_grp_idntfr IS NULL AND drive_root_allowed($4,$1,storage_id,'read') FOR SHARE")
+pub(super) async fn lock_item(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<Vec<sqlx::postgres::PgRow>> {
+    sqlx::query_with("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND up_artcl_idntfr=$2 AND artcl_idntfr=ANY($3) AND del_grp_idntfr IS NULL AND drive_root_allowed($4,$1,storage_id,'read') FOR SHARE",params.0)
+        .fetch_all(db)
+        .await
 }
 
-pub(super) fn lock_labels<'q>() -> Rows<'q, (Uuid, i32)> {
-    sqlx::query_as("SELECT id,revision FROM drive_label WHERE space_id=$1 AND id=ANY($2)")
+pub(super) async fn lock_labels(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<Vec<(Uuid, i32)>> {
+    sqlx::query_as_with(
+        "SELECT id,revision FROM drive_label WHERE space_id=$1 AND id=ANY($2)",
+        params.0,
+    )
+    .fetch_all(db)
+    .await
 }
 
-pub(super) fn add_label<'q>() -> Statement<'q> {
-    sqlx::query("INSERT INTO team_item_label(item_id,label_id,space_id) SELECT i,l,$3 FROM unnest($1::uuid[]) i CROSS JOIN unnest($2::uuid[]) l ON CONFLICT DO NOTHING")
+pub(super) async fn add_label(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("INSERT INTO team_item_label(item_id,label_id,space_id) SELECT i,l,$3 FROM unnest($1::uuid[]) i CROSS JOIN unnest($2::uuid[]) l ON CONFLICT DO NOTHING",params.0)
+        .execute(db)
+        .await
 }
 
 fn save_label_sql(existing: bool) -> String {

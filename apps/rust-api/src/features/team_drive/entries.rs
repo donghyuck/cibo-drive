@@ -12,23 +12,14 @@ async fn trash(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>>
     repo::verify_trash(&mut a.tx, a.space, a.uid)
         .await?
         .ok_or_else(denied)?;
-    let mut rows: Vec<Value> = repo::trash_entry()
-        .bind(a.space)
-        .bind(a.uid)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let mut rows: Vec<Value> = repo::trash_entry(&mut a.tx, params!(a.space, a.uid)).await?;
     let ids = rows
         .iter()
         .filter(|r| r["folder"] == true)
         .map(|r| records::id(&r["id"]))
         .collect::<Result<Vec<_>>>()?;
     if !ids.is_empty() {
-        let links: Vec<Value> = repo::trash_plan()
-            .bind(a.space)
-            .bind(ids)
-            .bind(a.uid)
-            .fetch_all(&mut *a.tx)
-            .await?;
+        let links: Vec<Value> = repo::trash_plan(&mut a.tx, params!(a.space, ids, a.uid)).await?;
         for l in links {
             let url = url::Url::parse(l["address"].as_str().ok_or_else(bad)?).map_err(|_| bad())?;
             let name = url

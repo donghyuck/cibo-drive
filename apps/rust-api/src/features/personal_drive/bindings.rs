@@ -100,11 +100,7 @@ fn update(state: &mut Value, v: &Value) -> Result<Vec<String>> {
     Ok(r)
 }
 async fn roots(a: &mut management::Account, id: Uuid) -> Result<Vec<Value>> {
-    let v: Value = repo::roots()
-        .bind(id)
-        .bind(a.uid)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let v: Value = repo::roots(&mut a.tx, params!(id, a.uid)).await?;
     Ok(v.as_array().ok_or_else(conflict)?.clone())
 }
 fn selected(roots: &[Value], q: &Args) -> Result<String> {
@@ -124,12 +120,7 @@ async fn list(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Res
         .iter()
         .filter_map(|v| v["id"].as_str())
         .collect::<Vec<_>>();
-    let mut rows: Vec<Value> = repo::list_bindings()
-        .bind(id)
-        .bind(a.uid)
-        .bind(ids)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let mut rows: Vec<Value> = repo::list_bindings(&mut a.tx, params!(id, a.uid, ids)).await?;
     let drive = if rows.iter().any(|r| r["root"] != r["folderId"]) {
         Drive::load(&app, &mut a, id, "/google/").await.ok()
     } else {
@@ -191,25 +182,14 @@ async fn link(
         .iter()
         .map(|v| string(&v["id"]))
         .collect::<Result<Vec<_>>>()?;
-    if repo::verify_binding()
-        .bind(id)
-        .bind(&ids)
-        .bind(folder)
-        .fetch_optional(&mut *a.tx)
+    if repo::verify_binding(&mut a.tx, params!(id, &ids, folder))
         .await?
         .is_some()
     {
         return Err(conflict());
     }
-    let row: Value = repo::insert_binding()
-        .bind(id)
-        .bind(root)
-        .bind(folder)
-        .bind(ids)
-        .bind(svn)
-        .bind(path)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let row: Value =
+        repo::insert_binding(&mut a.tx, params!(id, root, folder, ids, svn, path)).await?;
     a.tx.commit().await?;
     Ok((Code::CREATED, Json(row)))
 }
@@ -225,20 +205,12 @@ async fn change(
     let root = selected(&roots(&mut a, drive).await?, &q)?;
     let op = route.as_str().rsplit('/').next().ok_or_else(bad)?;
     if matches!(op, "ignore" | "{binding}")
-        && !repo::lock_binding()
-            .bind(id.to_string())
-            .fetch_one(&mut *a.tx)
-            .await?
+        && !repo::lock_binding(&mut a.tx, params!(id.to_string())).await?
     {
         return Err(conflict());
     }
     if op == "{binding}" {
-        let row = repo::remove_binding()
-            .bind(drive)
-            .bind(root)
-            .bind(id)
-            .execute(&mut *a.tx)
-            .await?;
+        let row = repo::remove_binding(&mut a.tx, params!(drive, root, id)).await?;
         if row.rows_affected() != 1 {
             return Err(conflict());
         }
@@ -246,12 +218,8 @@ async fn change(
         return Ok(Code::NO_CONTENT.into_response());
     }
     let v: Value = serde_json::from_slice(&body).map_err(|_| bad())?;
-    let (folder, review, mut state): (String, bool, Value) = repo::binding()
-        .bind(drive)
-        .bind(&root)
-        .bind(id)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let (folder, review, mut state): (String, bool, Value) =
+        repo::binding(&mut a.tx, params!(drive, &root, id)).await?;
     let result = match op {
         "review-access" => {
             let enabled = v["enabled"].as_bool().ok_or_else(bad)?;
@@ -268,21 +236,13 @@ async fn change(
         }
         "ignore" => {
             let rules = update(&mut state, &v)?;
-            repo::set_options()
-                .bind(id)
-                .bind(state)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::set_options(&mut a.tx, params!(id, state)).await?;
             json!({"rules":rules})
         }
         _ if !review => return Err(missing()),
         "history-access" => {
             let enabled = v["enabled"].as_bool().ok_or_else(bad)?;
-            repo::set_permissions()
-                .bind(id)
-                .bind(enabled)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::set_permissions(&mut a.tx, params!(id, enabled)).await?;
             json!({"enabled":enabled})
         }
         "wbs-access" => {
@@ -327,11 +287,7 @@ async fn change(
                     }
                 }
             }
-            repo::set_baseline()
-                .bind(id)
-                .bind(file)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::set_baseline(&mut a.tx, params!(id, file)).await?;
             json!({"fileId":file})
         }
         _ => return Err(missing()),
@@ -411,12 +367,7 @@ async fn log(
 ) -> Result<Response> {
     let mut a = management::member(&app, &h, false).await?;
     let root = selected(&roots(&mut a, drive).await?, &q)?;
-    let entries: Value = repo::commit_log()
-        .bind(drive)
-        .bind(root)
-        .bind(id)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let entries: Value = repo::commit_log(&mut a.tx, params!(drive, root, id)).await?;
     let mut history = Vec::new();
     for row in entries.as_array().ok_or_else(conflict)? {
         let mut item = json!({});
@@ -476,11 +427,7 @@ async fn permission(
         if v.as_object().is_none_or(|o| o.len() != 2) {
             return Err(bad());
         }
-        if !repo::lock_permissions()
-            .bind(id.to_string())
-            .fetch_one(&mut *a.tx)
-            .await?
-        {
+        if !repo::lock_permissions(&mut a.tx, params!(id.to_string())).await? {
             return Err(conflict());
         }
         Some((version.to_owned(), v["enabled"].as_bool().ok_or_else(bad)?))
@@ -494,13 +441,7 @@ async fn permission(
         Value,
         String,
         String,
-    ) = repo::permission()
-        .bind(drive)
-        .bind(root)
-        .bind(id)
-        .bind(a.uid)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    ) = repo::permission(&mut a.tx, params!(drive, root, id, a.uid)).await?;
     let uuid = dav::repository_uuid(&app, &mut a, svn, &directory).await?;
     let target = hash(&json!([id, address, directory, uuid]).to_string());
     let grant = hash(&json!([target, a.uid, folder, svn, author]).to_string());
@@ -523,11 +464,7 @@ async fn permission(
             state["commitGrant"] = if next { json!(grant) } else { json!(false) };
             enabled = next;
             version = hash(&json!([grant, state["generation"], enabled]).to_string());
-            repo::save_permission()
-                .bind(state)
-                .bind(id)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::save_permission(&mut a.tx, params!(state, id)).await?;
         }
     }
     a.tx.commit().await?;

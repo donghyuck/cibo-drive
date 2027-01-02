@@ -49,12 +49,7 @@ pub async fn files(
     }
     let version = if let Some(token) = grant {
         Some(
-            repo::drive_grant()
-                .bind(a.uid)
-                .bind(connection)
-                .bind(token)
-                .bind(a.space)
-                .fetch_optional(&mut *a.tx)
+            repo::drive_grant(&mut a.tx, params!(a.uid, connection, token, a.space))
                 .await?
                 .ok_or_else(denied)?,
         )
@@ -71,13 +66,8 @@ pub async fn files(
         i32,
         Option<String>,
     );
-    let rows: Vec<Row> = repo::attachment()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(grant.is_some())
-        .bind(ids)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows: Vec<Row> =
+        repo::attachment(&mut a.tx, params!(a.space, a.uid, grant.is_some(), ids)).await?;
     if rows.len() != ids.len() {
         return Err(changed());
     }
@@ -203,13 +193,10 @@ pub async fn transport(
                 .ok_or_else(unavailable)?,
         ));
     }
-    let (provider, address, sealed): (String, String, String) = repo::transport()
-        .bind(connection)
-        .bind(a.uid)
-        .bind(version)
-        .fetch_optional(&mut *a.tx)
-        .await?
-        .ok_or_else(denied)?;
+    let (provider, address, sealed): (String, String, String) =
+        repo::transport(&mut a.tx, params!(connection, a.uid, version))
+            .await?
+            .ok_or_else(denied)?;
     if mail["from"] != address || mail["provider"] != provider {
         return Err(changed());
     }
@@ -317,10 +304,8 @@ pub async fn review_code(app: &Server, code: &str) -> Result<()> {
         if cloud_auth::origin() != "https://cibo-drive.duckdns.org" || login::master().is_empty() {
             return Err(unavailable());
         }
-        let rows: Vec<(Uuid, Uuid, String, String)> = repo::review_account()
-            .bind(login::master())
-            .fetch_all(&app.pool)
-            .await?;
+        let rows: Vec<(Uuid, Uuid, String, String)> =
+            repo::review_account(&app.pool, params!(login::master())).await?;
         let [(uid, id, address, sealed)] = rows.as_slice() else {
             return Err(unavailable());
         };

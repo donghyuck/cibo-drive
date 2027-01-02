@@ -33,12 +33,7 @@ async fn save(
     if !permitted {
         return Err(denied());
     }
-    if repo::save_catalog()
-        .bind(a.space)
-        .bind(id)
-        .bind(kind)
-        .bind(project)
-        .execute(&mut *a.tx)
+    if repo::save_catalog(&mut a.tx, params!(a.space, id, kind, project))
         .await?
         .rows_affected()
         != 1
@@ -126,22 +121,22 @@ async fn related(
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase();
-    let term: String = repo::normalize_terms()
-        .bind(term)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let term: String = repo::normalize_terms(&mut a.tx, params!(term)).await?;
     if let Some(folder) = q.folder {
         repo::verify_related(&mut a.tx, a.space, a.uid, folder).await?;
     }
-    let rows: Vec<Value> = repo::related_books()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(q.folder)
-        .bind(&term)
-        .bind(rag::enabled().then(rag::model_id))
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows: Vec<Value> = repo::related_books(
+        &mut a.tx,
+        params!(
+            a.space,
+            a.uid,
+            false,
+            q.folder,
+            &term,
+            rag::enabled().then(rag::model_id)
+        ),
+    )
+    .await?;
     let Some(center) = rows.iter().find(|r| r["key"] == term) else {
         return Ok(Json(json!({"center":null,"related":[]})));
     };

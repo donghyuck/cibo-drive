@@ -24,17 +24,11 @@ pub(crate) async fn find(
     {
         return Err(Error(Code::BAD_REQUEST));
     }
-    let rows = repo::search()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(ai)
-        .bind(q.trim())
-        .bind(folder)
-        .bind(limit)
-        .bind(offset)
-        .bind(key)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows = repo::search(
+        &mut a.tx,
+        params!(a.space, a.uid, ai, q.trim(), folder, limit, offset, key),
+    )
+    .await?;
     a.tx.commit().await?;
     Ok(rows)
 }

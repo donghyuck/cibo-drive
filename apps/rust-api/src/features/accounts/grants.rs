@@ -39,12 +39,11 @@ async fn remove(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> R
 
 async fn tokens(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>> {
     let mut a = actor(&app, &h, false).await?;
-    let rows = repo::available_tokens()
-        .bind(a.uid)
-        .bind(a.space)
-        .bind(format!("{}/api/mcp", cloud_auth::origin()))
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows = repo::available_tokens(
+        &mut a.tx,
+        params!(a.uid, a.space, format!("{}/api/mcp", cloud_auth::origin())),
+    )
+    .await?;
     Ok(Json(rows))
 }
 

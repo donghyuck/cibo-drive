@@ -119,25 +119,23 @@ pub async fn token(
     let digest = hash(&proof);
     let mut tx = app.pool.begin().await?;
     type GrantRow = (Uuid, bool, bool, bool, Option<Vec<String>>);
-    let grant: Option<GrantRow> = repo::exchange()
-        .bind(&digest)
-        .bind(&resource)
-        .bind(hash(&format!("{resource}\n{access}")))
-        .bind(hash(&next))
-        .bind(client)
-        .bind(refresh)
-        .bind(URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())))
-        .bind(body.redirect_uri)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let grant: Option<GrantRow> = repo::exchange(
+        &mut tx,
+        params!(
+            &digest,
+            &resource,
+            hash(&format!("{resource}\n{access}")),
+            hash(&next),
+            client,
+            refresh,
+            URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
+            body.redirect_uri
+        ),
+    )
+    .await?;
     let Some((id, write, edit, trash, services)) = grant else {
         if refresh {
-            repo::revoke_token()
-                .bind(digest)
-                .bind(resource)
-                .bind(client)
-                .execute(&mut *tx)
-                .await?;
+            repo::revoke_token(&mut tx, params!(digest, resource, client)).await?;
             tx.commit().await?;
         }
         return Ok(invalid("invalid_grant"));
@@ -178,11 +176,7 @@ pub async fn token(
         }
     }
     if refresh {
-        repo::remember_refresh()
-            .bind(digest)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        repo::remember_refresh(&mut tx, params!(digest, id)).await?;
     }
     tx.commit().await?;
     Ok(Json(json!({"access_token":access,"refresh_token":next,"token_type":"Bearer","expires_in":3600,"scope":granted.join(" ")})).into_response())
@@ -420,16 +414,9 @@ pub async fn approve(
         }
     );
     // Serialize token quota checks without upgrading shared account locks.
-    repo::lock_tokens()
-        .bind(a.uid.to_string())
-        .execute(&mut *a.tx)
-        .await?;
+    repo::lock_tokens(&mut a.tx, params!(a.uid.to_string())).await?;
     if let Some(space) = a.space {
-        repo::verify_grant()
-            .bind(a.uid)
-            .bind(space)
-            .bind(write)
-            .fetch_optional(&mut *a.tx)
+        repo::verify_grant(&mut a.tx, params!(a.uid, space, write))
             .await?
             .ok_or_else(denied)?;
     }
@@ -438,24 +425,27 @@ pub async fn approve(
         return Err(Error(Code::CONFLICT));
     }
     let code = secret();
-    repo::issue_token()
-        .bind(a.uid)
-        .bind(a.space)
-        .bind(hash(&code))
-        .bind(c.resource())
-        .bind(&c.redirect_uri)
-        .bind(&c.code_challenge)
-        .bind(&c.client_id)
-        .bind(label)
-        .bind(write)
-        .bind(edit)
-        .bind(trash)
-        .bind(!knowledge && originals)
-        .bind(personal)
-        .bind(grants)
-        .bind(a.space.is_none() && personal && v["approveNaverMail"] == true)
-        .execute(&mut *a.tx)
-        .await?;
+    repo::issue_token(
+        &mut a.tx,
+        params!(
+            a.uid,
+            a.space,
+            hash(&code),
+            c.resource(),
+            &c.redirect_uri,
+            &c.code_challenge,
+            &c.client_id,
+            label,
+            write,
+            edit,
+            trash,
+            !knowledge && originals,
+            personal,
+            grants,
+            a.space.is_none() && personal && v["approveNaverMail"] == true
+        ),
+    )
+    .await?;
     a.tx.commit().await?;
     redirect.query_pairs_mut().append_pair("code", &code);
     Ok(Json(json!({"redirect":redirect.as_str()})))

@@ -28,22 +28,15 @@ pub(super) fn grants(items: &[Grant]) -> Result<bool> {
 pub(super) async fn assign(tx: &mut Tx, id: Uuid, space: i32, items: &[Grant]) -> Result<()> {
     repo::clear_permissions(tx, id, space).await?;
     for g in items {
-        repo::verify_storage()
-            .bind(g.storage_id)
-            .bind(space)
-            .fetch_optional(&mut **tx)
+        repo::verify_storage(tx, params!(g.storage_id, space))
             .await?
             .ok_or_else(bad)?;
         if g.read {
-            repo::add_permission()
-                .bind(id)
-                .bind(space)
-                .bind(g.storage_id)
-                .bind(g.create)
-                .bind(g.update)
-                .bind(g.delete)
-                .execute(&mut **tx)
-                .await?;
+            repo::add_permission(
+                tx,
+                params!(id, space, g.storage_id, g.create, g.update, g.delete),
+            )
+            .await?;
         }
     }
     Ok(())

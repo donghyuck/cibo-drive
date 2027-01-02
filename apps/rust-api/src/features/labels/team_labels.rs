@@ -26,12 +26,7 @@ async fn trail(a: &mut Actor, target: &Target) -> Result<Vec<Uuid>> {
     if target.provider != "team" {
         return Err(bad());
     }
-    Ok(repo::ancestors()
-        .bind(a.space)
-        .bind(target.item)
-        .bind(a.uid)
-        .fetch_one(&mut *a.tx)
-        .await?)
+    Ok(repo::ancestors(&mut a.tx, params!(a.space, target.item, a.uid)).await?)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,27 +64,14 @@ async fn context(app: App, h: HeaderMap, t: Target, body: Option<Change>) -> Res
         {
             return Err(conflict());
         }
-        repo::assign_item(c.assigned)
-            .bind(t.item)
-            .bind(c.id)
-            .bind(a.space)
-            .execute(&mut *a.tx)
-            .await?;
+        repo::assign_item(&mut a.tx, c.assigned, params!(t.item, c.id, a.space)).await?;
     }
-    let svn: Option<(Uuid, String)> = repo::svn_policy()
-        .bind(a.space)
-        .bind(&ids)
-        .fetch_optional(&mut *a.tx)
-        .await?;
-    let labels: Vec<Value> = repo::context()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(&r)
-        .bind(&ids)
-        .bind(t.item)
-        .bind(svn.as_ref().map(|s| s.0))
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let svn: Option<(Uuid, String)> = repo::svn_policy(&mut a.tx, params!(a.space, &ids)).await?;
+    let labels: Vec<Value> = repo::context(
+        &mut a.tx,
+        params!(a.space, a.uid, &r, &ids, t.item, svn.as_ref().map(|s| s.0)),
+    )
+    .await?;
     a.tx.commit().await?;
     Ok(Json(
         json!({"canAssign":r!="viewer","canCreate":r!="viewer","svn":svn.map(|(id,d)|json!({"folderId":id,"directory":d})),"labels":labels}),
@@ -193,29 +175,15 @@ async fn batch(
     }
     role(&mut a, true).await?;
     trail(&mut a, &t).await?;
-    let rows = repo::lock_item()
-        .bind(a.space)
-        .bind(t.item)
-        .bind(&b.items)
-        .bind(a.uid)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows = repo::lock_item(&mut a.tx, params!(a.space, t.item, &b.items, a.uid)).await?;
     if rows.len() != b.items.len() {
         return Err(Error(Code::NOT_FOUND));
     }
-    let live: Vec<(Uuid, i32)> = repo::lock_labels()
-        .bind(a.space)
-        .bind(&ids)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let live: Vec<(Uuid, i32)> = repo::lock_labels(&mut a.tx, params!(a.space, &ids)).await?;
     if b.labels.iter().any(|l| !live.contains(&(l.id, l.revision))) {
         return Err(conflict());
     }
-    let added = repo::add_label()
-        .bind(&b.items)
-        .bind(&ids)
-        .bind(a.space)
-        .execute(&mut *a.tx)
+    let added = repo::add_label(&mut a.tx, params!(&b.items, &ids, a.space))
         .await?
         .rows_affected();
     a.tx.commit().await?;

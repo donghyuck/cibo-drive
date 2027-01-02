@@ -247,27 +247,30 @@ async fn bounded(
     let model = model_id();
     let vector = embedding(app, q).await?;
     repo::limit_search(&mut a.tx).await?;
-    let mut rows: Vec<Value> = repo::passages()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(ai)
-        .bind(model)
-        .bind(file)
-        .bind(folder)
-        .bind(args["keyword"].as_str())
-        .bind(args["documentType"].as_str())
-        .bind(args["officeFormat"].as_str())
-        .bind(&a.digest)
-        .bind(vector)
-        .bind(terms(q))
-        .bind(unit)
-        .bind(start)
-        .bind(end)
-        .bind(limit)
-        .bind(label)
-        .bind(candidates)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let mut rows: Vec<Value> = repo::passages(
+        &mut a.tx,
+        params!(
+            a.space,
+            a.uid,
+            ai,
+            model,
+            file,
+            folder,
+            args["keyword"].as_str(),
+            args["documentType"].as_str(),
+            args["officeFormat"].as_str(),
+            &a.digest,
+            vector,
+            terms(q),
+            unit,
+            start,
+            end,
+            limit,
+            label,
+            candidates
+        ),
+    )
+    .await?;
     if rows.is_empty() {
         let mut empty = json!({"results":[]});
         if !fields.is_empty() {

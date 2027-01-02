@@ -390,11 +390,7 @@ async fn lookup(app: &Server, tx: &mut Tx, id: &str) -> Result<Option<Value>> {
         if provider == NL && token.is_empty() {
             continue;
         }
-        let cached: Option<Option<Value>> = repo::cached_isbn()
-            .bind(provider)
-            .bind(id)
-            .fetch_optional(&mut **tx)
-            .await?;
+        let cached: Option<Option<Value>> = repo::cached_isbn(tx, params!(provider, id)).await?;
         if let Some(v) = cached {
             if v.is_some() {
                 return Ok(v);
@@ -405,12 +401,7 @@ async fn lookup(app: &Server, tx: &mut Tx, id: &str) -> Result<Option<Value>> {
             continue;
         };
         let book = record(provider, id, &raw);
-        repo::cache_isbn()
-            .bind(provider)
-            .bind(id)
-            .bind(&book)
-            .execute(&mut **tx)
-            .await?;
+        repo::cache_isbn(tx, params!(provider, id, &book)).await?;
         if book.is_some() {
             return Ok(book);
         }
@@ -474,10 +465,8 @@ pub async fn update(
     result: &mut Value,
     format: &str,
 ) -> Result<()> {
-    let parts: Vec<(i32, Value)> = repo::isbn_segments()
-        .bind(records::id(&job["id"])?)
-        .fetch_all(&mut **tx)
-        .await?;
+    let parts: Vec<(i32, Value)> =
+        repo::isbn_segments(tx, params!(records::id(&job["id"])?)).await?;
     let mut info = extract(&parts, &result["embeddedBibliography"], format);
     let filename = text(&job["name"]).rsplit_once('.').map_or("", |v| v.0);
     let ids = list(&info["candidates"]);

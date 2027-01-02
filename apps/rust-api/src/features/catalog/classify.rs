@@ -132,7 +132,7 @@ fn derive(name: &str, samples: &[(i32, Value)], definitions: Vec<(String, Vec<St
 
 pub async fn next(app: &Server) -> Result<bool> {
     let mut tx = app.pool.begin().await?;
-    let job: Option<Value> = repo::pending_document().fetch_optional(&mut *tx).await?;
+    let job: Option<Value> = repo::pending_document(&mut tx).await?;
     let Some(job) = job else {
         return Ok(false);
     };
@@ -147,11 +147,7 @@ pub async fn next(app: &Server) -> Result<bool> {
                 indices.push(i);
             }
         }
-        let samples: Vec<(i32, Value)> = repo::samples()
-            .bind(id)
-            .bind(indices)
-            .fetch_all(&mut *tx)
-            .await?;
+        let samples: Vec<(i32, Value)> = repo::samples(&mut tx, params!(id, indices)).await?;
         let defs = repo::document_types(&mut tx).await?;
         let name = job["name"].as_str().unwrap_or("");
         let mut result = derive(name, &samples, defs);
@@ -197,12 +193,15 @@ pub async fn next(app: &Server) -> Result<bool> {
             }
             isbn::update(app, &mut tx, &job, &mut result, &ext[1..]).await?;
         }
-        repo::save_classification()
-            .bind(id)
-            .bind(result)
-            .bind(job["rev"].as_i64().ok_or_else(cloud_auth::bad)? as i32)
-            .execute(&mut *tx)
-            .await?;
+        repo::save_classification(
+            &mut tx,
+            params!(
+                id,
+                result,
+                job["rev"].as_i64().ok_or_else(cloud_auth::bad)? as i32
+            ),
+        )
+        .await?;
     }
     tx.commit().await?;
     Ok(true)

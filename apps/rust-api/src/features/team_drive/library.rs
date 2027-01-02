@@ -12,14 +12,17 @@ pub(crate) async fn directory(
     Query(q): Query<Folder>,
 ) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let mut dir: Value = repo::directory()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(q.id)
-        .bind(rag::enabled().then(rag::model_id))
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let mut dir: Value = repo::directory(
+        &mut a.tx,
+        params!(
+            a.space,
+            a.uid,
+            false,
+            q.id,
+            rag::enabled().then(rag::model_id)
+        ),
+    )
+    .await?;
     if q.id.is_none() {
         dir["roots"] = json!(web::root_list(&mut a).await?);
     }
@@ -47,13 +50,7 @@ pub(crate) async fn create(
         return Err(Error(Code::BAD_REQUEST));
     }
     repo::lock_create(&mut a.tx, a.space).await?;
-    let id: Uuid = repo::create_folder()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(q.parent)
-        .bind(name)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let id: Uuid = repo::create_folder(&mut a.tx, params!(a.space, a.uid, q.parent, name)).await?;
     repo::log_folder(&mut a.tx, a.uid, id).await?;
     a.tx.commit().await?;
     Ok((
@@ -69,13 +66,7 @@ async fn destinations(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<Value>>> {
     let mut a = actor(&app, &h, false).await?;
-    let list = repo::destinations()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(id)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let list = repo::destinations(&mut a.tx, params!(a.space, a.uid, false, id)).await?;
     Ok(Json(list))
 }
 
@@ -93,14 +84,8 @@ async fn thumbnail(
     if q.revision.is_some_and(|v| v < 0) {
         return Err(Error(Code::BAD_REQUEST));
     }
-    let bytes: Vec<u8> = repo::thumbnail()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(id)
-        .bind(q.revision)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let bytes: Vec<u8> =
+        repo::thumbnail(&mut a.tx, params!(a.space, a.uid, false, id, q.revision)).await?;
     Ok((
         [
             ("content-type", "image/jpeg"),
@@ -120,11 +105,7 @@ async fn choose(State(app): State<App>, h: HeaderMap, Json(q): Json<Team>) -> Re
     if q.space_id <= 0 {
         return Err(Error(Code::BAD_REQUEST));
     }
-    let updated = repo::select_space()
-        .bind(cookie(&h)?)
-        .bind(q.space_id)
-        .execute(&app.pool)
-        .await?;
+    let updated = repo::select_space(&app.pool, params!(cookie(&h)?, q.space_id)).await?;
     if updated.rows_affected() != 1 {
         return Err(Error(Code::FORBIDDEN));
     }
@@ -148,10 +129,7 @@ pub fn routes() -> Router<App> {
 }
 
 async fn access_snapshot(app: &Server, key: &str) -> Result<Option<String>> {
-    Ok(repo::access_snapshot()
-        .bind(key)
-        .fetch_optional(&app.pool)
-        .await?)
+    Ok(repo::access_snapshot(&app.pool, params!(key)).await?)
 }
 async fn events(State(app): State<App>, h: HeaderMap) -> Result<Response> {
     let key = cookie(&h)?;

@@ -85,33 +85,23 @@ pub fn id(v: &Value) -> Result<Uuid> {
         .ok_or(Error(Code::BAD_REQUEST))
 }
 pub async fn versions(a: &mut Actor, file: Uuid, ai: bool) -> Result<Value> {
-    let rows: Vec<Value> = repo::versions()
-        .bind(file)
-        .bind(a.space)
-        .bind(ai)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows: Vec<Value> = repo::versions(&mut a.tx, params!(file, a.space, ai)).await?;
     let head = rows.first().ok_or(Error(Code::NOT_FOUND))?;
     Ok(json!({"fileId":file,"currentRevision":head["revision"],"versions":rows}))
 }
 pub async fn mail(a: &mut Actor, ai: bool) -> Result<Value> {
-    let rows: Vec<Value> = repo::mail()
-        .bind(a.uid)
-        .bind(ai)
-        .bind(&a.digest)
-        .bind(a.allows(&["mail:draft"]))
-        .bind(a.allows(&["mail:draft", "mail:send"]))
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let access = params!(
+        a.uid,
+        ai,
+        &a.digest,
+        a.allows(&["mail:draft"]),
+        a.allows(&["mail:draft", "mail:send"])
+    );
+    let rows: Vec<Value> = repo::mail(&mut a.tx, access).await?;
     Ok(json!({"connections":rows}))
 }
 pub async fn projects(a: &mut Actor, ai: bool) -> Result<Vec<Value>> {
-    Ok(repo::projects()
-        .bind(a.uid)
-        .bind(a.space)
-        .bind(ai)
-        .fetch_all(&mut *a.tx)
-        .await?)
+    Ok(repo::projects(&mut a.tx, params!(a.uid, a.space, ai)).await?)
 }
 pub async fn call(app: &Server, a: &mut Actor, n: &str, args: &Value) -> Result<Value> {
     match n {
@@ -142,13 +132,9 @@ pub async fn call(app: &Server, a: &mut Actor, n: &str, args: &Value) -> Result<
             Ok(json!({"bindings":rows}))
         }
         "connection_status" => {
-            let (files, ready, pending, failed): (i64, i64, i64, i64) = repo::record_count()
-                .bind(a.space)
-                .bind(a.uid)
-                .bind(true)
-                .bind(rag::model_id())
-                .fetch_one(&mut *a.tx)
-                .await?;
+            let (files, ready, pending, failed): (i64, i64, i64, i64) =
+                repo::record_count(&mut a.tx, params!(a.space, a.uid, true, rag::model_id()))
+                    .await?;
             let (state, action) = if !rag::enabled() {
                 ("disabled", "서버에 임베딩 모델을 설정하세요.")
             } else if ready > 0 {
@@ -172,25 +158,16 @@ pub async fn call(app: &Server, a: &mut Actor, n: &str, args: &Value) -> Result<
         "get_workspace_permissions" => {
             if let Some(item) = args.get("itemId") {
                 let item = id(item)?;
-                let row: Value = repo::records()
-                    .bind(a.space)
-                    .bind(a.uid)
-                    .bind(true)
-                    .bind(item)
-                    .bind(&a.digest)
-                    .fetch_one(&mut *a.tx)
-                    .await?;
+                let row: Value =
+                    repo::records(&mut a.tx, params!(a.space, a.uid, true, item, &a.digest))
+                        .await?;
                 Ok(
                     json!({"id":item,"name":row["name"],"folder":row["key"].is_null(),"canReadOriginal":row["original_ok"],
                   "canCreate":row["key"].is_null()&&row["create_ok"]==true,"canUpdate":row["update_ok"],"canDelete":row["delete_ok"]}),
                 )
             } else {
-                let mut rows: Vec<Value> = repo::children()
-                    .bind(a.space)
-                    .bind(a.uid)
-                    .bind(true)
-                    .fetch_all(&mut *a.tx)
-                    .await?;
+                let mut rows: Vec<Value> =
+                    repo::children(&mut a.tx, params!(a.space, a.uid, true)).await?;
                 let more = rows.len() > 100;
                 rows.truncate(100);
                 Ok(
@@ -205,13 +182,8 @@ pub async fn call(app: &Server, a: &mut Actor, n: &str, args: &Value) -> Result<
 }
 
 async fn metadata(app: &Server, a: &mut Actor, file: Uuid) -> Result<Value> {
-    let (mut v, key, store): (Value, Uuid, i32) = repo::metadata()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(true)
-        .bind(file)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let (mut v, key, store): (Value, Uuid, i32) =
+        repo::metadata(&mut a.tx, params!(a.space, a.uid, true, file)).await?;
     let key = key.to_string();
     let target = storage::route(app, a, store).await?;
     let url = target
@@ -271,17 +243,20 @@ pub async fn text(a: &mut Actor, file: Uuid, args: &Value, ai: bool) -> Result<V
         }
         (Some(u), start as i32, end as i32)
     };
-    let mut page: Value = repo::text()
-        .bind(file)
-        .bind(a.space)
-        .bind(ai)
-        .bind(offset as i32)
-        .bind(limit as i32)
-        .bind(unit)
-        .bind(start)
-        .bind(end)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let mut page: Value = repo::text(
+        &mut a.tx,
+        params!(
+            file,
+            a.space,
+            ai,
+            offset as i32,
+            limit as i32,
+            unit,
+            start,
+            end
+        ),
+    )
+    .await?;
     if !ai {
         return Ok(page);
     }

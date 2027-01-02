@@ -134,11 +134,7 @@ pub async fn login(State(app): State<App>, Json(input): Json<Login>) -> Result<R
     let credential = input.credential.as_str().ok_or_else(cloud_auth::bad)?;
     let subject = verify(&app, credential).await?;
     let token = cloud_auth::nonce();
-    let inserted = repo::create_session()
-        .bind(hash(&token))
-        .bind(subject)
-        .execute(&app.pool)
-        .await?;
+    let inserted = repo::create_session(&app.pool, params!(hash(&token), subject)).await?;
     if inserted.rows_affected() != 1 {
         return Err(Error(Code::FORBIDDEN));
     }

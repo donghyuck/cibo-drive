@@ -113,13 +113,8 @@ pub(crate) async fn inventory(
     Ok(files)
 }
 async fn local(a: &mut Actor, folder: Uuid, hidden: bool, recursive: bool) -> Result<Vec<Local>> {
-    let mut rows: Vec<Value> = repo::local_tree()
-        .bind(folder)
-        .bind(a.space)
-        .bind(hidden)
-        .bind(recursive)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let mut rows: Vec<Value> =
+        repo::local_tree(&mut a.tx, params!(folder, a.space, hidden, recursive)).await?;
     if rows.len() > 2000 {
         return Err(too_large());
     }
@@ -549,12 +544,8 @@ pub(super) async fn handle(
             )
             .await?;
             next.sort_by(|a, b| order(&a.path, &b.path));
-            let saved: Value = repo::save_baseline()
-                .bind(json!(next))
-                .bind(folder)
-                .bind(a.space)
-                .fetch_one(&mut *a.tx)
-                .await?;
+            let saved: Value =
+                repo::save_baseline(&mut a.tx, params!(json!(next), folder, a.space)).await?;
             if batch.len() == eligible.len() {
                 return Ok(Value::Null);
             }
@@ -584,11 +575,7 @@ pub(super) async fn handle(
                         .await
                         .is_ok_and(|r| r.status().is_success())
                     {
-                        repo::queue_cleanup()
-                            .bind(key.to_string())
-                            .bind(store)
-                            .execute(&app.pool)
-                            .await?;
+                        repo::queue_cleanup(&app.pool, params!(key.to_string(), store)).await?;
                     }
                 }
                 return Err(e);
@@ -679,27 +666,15 @@ async fn save(app: &App, a: &mut Actor, input: PullBatch<'_>) -> Result<()> {
         let name = path.rsplit('/').next().ok_or_else(conflict)?;
         let op = c["action"].as_str().ok_or_else(conflict)?;
         let existing = files.iter().find(|f| f.path == path);
-        let permitted: bool = repo::can_create()
-            .bind(a.uid)
-            .bind(a.space)
-            .bind(op)
-            .bind(parent_id)
-            .bind(store)
-            .fetch_one(&mut *a.tx)
-            .await?;
+        let permitted: bool =
+            repo::can_create(&mut a.tx, params!(a.uid, a.space, op, parent_id, store)).await?;
         if !permitted || existing.is_some_and(|x| x.nested) {
             return Err(denied());
         }
         next.retain(|b| b.path != path);
         if op == "delete" {
             let f = existing.ok_or_else(conflict)?;
-            if f.folder
-                && repo::lock_file()
-                    .bind(f.id)
-                    .fetch_optional(&mut *a.tx)
-                    .await?
-                    .is_some()
-            {
+            if f.folder && repo::lock_file(&mut a.tx, params!(f.id)).await?.is_some() {
                 return Err(conflict());
             }
             entries::apply(
@@ -756,22 +731,25 @@ async fn save(app: &App, a: &mut Actor, input: PullBatch<'_>) -> Result<()> {
                     return Err(conflict());
                 }
                 files::archive(a, f.id, scoped).await?;
-                if repo::update_file()
-                    .bind(f.id)
-                    .bind(key)
-                    .bind(r.size as i64)
-                    .bind(&digest)
-                    .bind(f.revision)
-                    .bind(parent_id)
-                    .bind(store)
-                    .execute(&mut *a.tx)
-                    .await?
-                    .rows_affected()
+                if repo::update_file(
+                    &mut a.tx,
+                    params!(
+                        f.id,
+                        key,
+                        r.size as i64,
+                        &digest,
+                        f.revision,
+                        parent_id,
+                        store
+                    ),
+                )
+                .await?
+                .rows_affected()
                     != 1
                 {
                     return Err(conflict());
                 }
-                repo::clear_text().bind(f.id).execute(&mut *a.tx).await?;
+                repo::clear_text(&mut a.tx, params!(f.id)).await?;
                 history = Some("file.replace")
             }
             f.id
@@ -781,28 +759,26 @@ async fn save(app: &App, a: &mut Actor, input: PullBatch<'_>) -> Result<()> {
             } else {
                 "file.upload"
             });
-            repo::insert_file()
-                .bind(a.space)
-                .bind(parent_id)
-                .bind(name)
-                .bind(key)
-                .bind(a.uid)
-                .bind(key.map(|_| r.size as i64))
-                .bind(&digest)
-                .bind(store)
-                .fetch_one(&mut *a.tx)
-                .await?
+            repo::insert_file(
+                &mut a.tx,
+                params!(
+                    a.space,
+                    parent_id,
+                    name,
+                    key,
+                    a.uid,
+                    key.map(|_| r.size as i64),
+                    &digest,
+                    store
+                ),
+            )
+            .await?
         };
         if let Some(action) = history {
             if !r.folder {
                 repo::queue_text(&mut a.tx, id).await?;
             }
-            repo::log_change()
-                .bind(a.uid)
-                .bind(action)
-                .bind(id)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::log_change(&mut a.tx, params!(a.uid, action, id)).await?;
         }
         dest.insert(path.to_owned(), id);
         next.push(Base {

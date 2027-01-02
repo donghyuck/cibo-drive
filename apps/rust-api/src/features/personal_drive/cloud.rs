@@ -378,13 +378,7 @@ impl Drive {
                 .iter()
                 .position(|r| r["id"] == old)
                 .ok_or_else(missing)?;
-            if self.google
-                && repo::bound_folder()
-                    .bind(self.id)
-                    .bind(&old)
-                    .fetch_one(&mut *a.tx)
-                    .await?
-            {
+            if self.google && repo::bound_folder(&mut a.tx, params!(self.id, &old)).await? {
                 return Err(conflict());
             }
             self.roots.remove(n);
@@ -398,17 +392,18 @@ impl Drive {
             return Err(conflict());
         }
         let first = self.roots.first();
-        repo::save_roots()
-            .bind(self.id)
-            .bind(first.and_then(|v| v["id"].as_str()))
-            .bind(first.and_then(|v| v["name"].as_str()))
-            .bind(json!(self.roots.iter().skip(1).collect::<Vec<_>>()))
-            .bind(a.uid)
-            .execute(&mut *a.tx)
-            .await?;
-        repo::connections()
-            .bind(a.uid)
-            .fetch_all(&mut *a.tx)
+        repo::save_roots(
+            &mut a.tx,
+            params!(
+                self.id,
+                first.and_then(|v| v["id"].as_str()),
+                first.and_then(|v| v["name"].as_str()),
+                json!(self.roots.iter().skip(1).collect::<Vec<_>>()),
+                a.uid
+            ),
+        )
+        .await?;
+        repo::connections(&mut a.tx, params!(a.uid))
             .await?
             .into_iter()
             .find(|v| v["id"] == self.id.to_string())
@@ -525,11 +520,8 @@ impl Drive {
         root: &str,
     ) -> Result<std::collections::HashSet<String>> {
         let mut protected = std::collections::HashSet::from([root.to_owned()]);
-        let ids: Vec<String> = repo::protected_folders()
-            .bind(a.uid)
-            .bind(&self.identity)
-            .fetch_all(&mut *a.tx)
-            .await?;
+        let ids: Vec<String> =
+            repo::protected_folders(&mut a.tx, params!(a.uid, &self.identity)).await?;
         for mut id in ids {
             let mut seen = std::collections::HashSet::new();
             while !protected.contains(&id) {
@@ -688,15 +680,11 @@ impl Drive {
                 b = b.header("if-match", version)
             }
             if trash && !self.google {
-                let result = repo::import_file()
-                    .bind(self.id)
-                    .bind(id)
-                    .bind(&root)
-                    .bind(string(&item["name"])?)
-                    .bind(directory)
-                    .bind(a.uid)
-                    .execute(&mut *a.tx)
-                    .await?;
+                let result = repo::import_file(
+                    &mut a.tx,
+                    params!(self.id, id, &root, string(&item["name"])?, directory, a.uid),
+                )
+                .await?;
                 if result.rows_affected() != 1 {
                     return Err(missing());
                 }
@@ -816,10 +804,7 @@ async fn handle(
     a.tx.commit().await?;
     let mut a = management::member(&app, &h, false).await?;
     if op == "root" || op == "folder" && method == axum::http::Method::DELETE {
-        repo::lock_connection()
-            .bind(a.uid.to_string())
-            .execute(&mut *a.tx)
-            .await?;
+        repo::lock_connection(&mut a.tx, params!(a.uid.to_string())).await?;
     }
     let current = Drive::load(&app, &mut a, id, path).await?;
     if current.roots != d.roots || current.identity != d.identity {
@@ -923,12 +908,8 @@ async fn trash(
         return Err(bad());
     }
     type Record = (Uuid, String, String, String, bool, String);
-    let rows: Vec<Record> = repo::trash_item()
-        .bind(a.uid)
-        .bind(21_i64)
-        .bind(page.offset)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows: Vec<Record> =
+        repo::trash_item(&mut a.tx, params!(a.uid, 21_i64, page.offset)).await?;
     let next = (rows.len() > 20).then_some(page.offset + 20);
     a.tx.commit().await?;
     let mut partial = false;

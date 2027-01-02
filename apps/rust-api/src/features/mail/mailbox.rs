@@ -373,16 +373,12 @@ async fn perform(mut imap: Imap, q: &Input, op: &str) -> Result<Value> {
 }
 
 async fn grant(a: &mut Actor, id: Uuid, ai: bool, attachment: bool) -> Result<String> {
-    repo::mailbox_grant()
-        .bind(id)
-        .bind(a.uid)
-        .bind(attachment)
-        .bind(ai)
-        .bind(&a.digest)
-        .bind(a.space)
-        .fetch_optional(&mut *a.tx)
-        .await?
-        .ok_or(Error(Code::NOT_FOUND))
+    repo::mailbox_grant(
+        &mut a.tx,
+        params!(id, a.uid, attachment, ai, &a.digest, a.space),
+    )
+    .await?
+    .ok_or(Error(Code::NOT_FOUND))
 }
 pub async fn call(a: &mut Actor, args: &Value, op: &str, ai: bool) -> Result<Value> {
     run_call(a, args, op, ai, None).await
@@ -413,11 +409,8 @@ async fn run_call(
     let q: Input = serde_json::from_value(args.clone()).map_err(|_| bad())?;
     let attachment = op == "read_mail_attachment";
     let marker = grant(a, q.connection_id, ai, attachment).await?;
-    let (provider, address, sealed): (String, String, String) = repo::mailbox()
-        .bind(q.connection_id)
-        .bind(a.uid)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let (provider, address, sealed): (String, String, String) =
+        repo::mailbox(&mut a.tx, params!(q.connection_id, a.uid)).await?;
     let data = timeout(Duration::from_secs(20), async {
         let imap = if address == "reader@example.invalid" && isolated() {
             let port = fixture_port("CIBO_IMAP_PORT")?;
@@ -581,14 +574,8 @@ pub(crate) async fn register(
         .await
         .map_err(|_| Error(Code::GATEWAY_TIMEOUT))??,
     );
-    let row: Value = repo::register_mailbox()
-        .bind(id)
-        .bind(a.uid)
-        .bind(provider)
-        .bind(address)
-        .bind(sealed)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let row: Value =
+        repo::register_mailbox(&mut a.tx, params!(id, a.uid, provider, address, sealed)).await?;
     a.tx.commit().await?;
     Ok((Code::CREATED, Json(row)).into_response())
 }

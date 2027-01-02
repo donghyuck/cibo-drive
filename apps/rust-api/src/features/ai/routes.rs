@@ -9,21 +9,10 @@ async fn jobs(
 ) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
     let admin = role(&mut a).await? == "admin";
-    let jobs: Vec<Value> = repo::list_jobs()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(folder)
-        .bind(admin)
-        .fetch_all(&mut *a.tx)
-        .await?;
-    let holds: Vec<Value> = repo::list_holds()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(folder)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let jobs: Vec<Value> =
+        repo::list_jobs(&mut a.tx, params!(a.space, a.uid, false, folder, admin)).await?;
+    let holds: Vec<Value> =
+        repo::list_holds(&mut a.tx, params!(a.space, a.uid, false, folder)).await?;
     let keep: Value = repo::retention(&mut a.tx, a.space).await?;
     Ok(Json(
         json!({"jobs":jobs,"holds":holds,"keep":keep,"admin":admin}),
@@ -38,11 +27,7 @@ async fn retention(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -
     if role(&mut a).await? != "admin" {
         return Err(denied());
     }
-    repo::set_retention()
-        .bind(a.space)
-        .bind(keep as i32)
-        .execute(&mut *a.tx)
-        .await?;
+    repo::set_retention(&mut a.tx, params!(a.space, keep as i32)).await?;
     a.tx.commit().await?;
     Ok(Code::NO_CONTENT)
 }
@@ -73,11 +58,7 @@ async fn folder(
     let role = role(&mut a).await?;
     let admin = role == "admin";
     let (ids, storage): (Vec<Uuid>, i32) = repo::folder_path(&mut a.tx, a.space, a.uid, id).await?;
-    let mut rules: Vec<Value> = repo::policies()
-        .bind(a.space)
-        .bind(&ids)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let mut rules: Vec<Value> = repo::policies(&mut a.tx, params!(a.space, &ids)).await?;
     let own = if rules.last().is_some_and(|p| p["folder_id"] == json!(id)) {
         rules.pop().unwrap()
     } else {
@@ -89,12 +70,7 @@ async fn folder(
         && root.is_some_and(|p| p["manager_id"] == json!(a.uid))
         && (own.is_null() || own["delegated"] == true)
         && !blocked;
-    let drive: Value = repo::drive_permissions()
-        .bind(a.uid)
-        .bind(a.space)
-        .bind(storage)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let drive: Value = repo::drive_permissions(&mut a.tx, params!(a.uid, a.space, storage)).await?;
     let allowed = |op: &str| {
         drive[op] == true && !blocked && rules.iter().all(|p| p[format!("allow_{op}")] == true)
     };
@@ -145,34 +121,29 @@ async fn folder(
         None
     } else {
         Some(
-            repo::save_policy()
-                .bind(id)
-                .bind(a.space)
-                .bind(p.mode)
-                .bind(p.create && allowed("create"))
-                .bind(p.update && allowed("update"))
-                .bind(p.delete && allowed("delete"))
-                .bind(p.manager_id)
-                .bind(!admin)
-                .bind(p.chatgpt_originals.then_some(a.uid))
-                .fetch_one(&mut *a.tx)
-                .await?,
+            repo::save_policy(
+                &mut a.tx,
+                params!(
+                    id,
+                    a.space,
+                    p.mode,
+                    p.create && allowed("create"),
+                    p.update && allowed("update"),
+                    p.delete && allowed("delete"),
+                    p.manager_id,
+                    !admin,
+                    p.chatgpt_originals.then_some(a.uid)
+                ),
+            )
+            .await?,
         )
     };
-    repo::apply_policy()
-        .bind(id)
-        .bind(a.space)
-        .bind(ids)
-        .execute(&mut *a.tx)
-        .await?;
-    repo::record_policy()
-        .bind(a.space)
-        .bind(id)
-        .bind(a.uid)
-        .bind((!own.is_null()).then_some(own))
-        .bind(after)
-        .execute(&mut *a.tx)
-        .await?;
+    repo::apply_policy(&mut a.tx, params!(id, a.space, ids)).await?;
+    repo::record_policy(
+        &mut a.tx,
+        params!(a.space, id, a.uid, (!own.is_null()).then_some(own), after),
+    )
+    .await?;
     a.tx.commit().await?;
     Ok(Json(json!({"saved":true})))
 }
@@ -221,15 +192,11 @@ async fn rewind(
     if (a.uid, a.space) != who {
         return Err(denied());
     }
-    let events: Vec<(Uuid, String, Option<Value>, Value)> = repo::rewind_events()
-        .bind(job)
-        .bind(file)
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(admin)
-        .bind(ids.len() as i64)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let events: Vec<(Uuid, String, Option<Value>, Value)> = repo::rewind_events(
+        &mut a.tx,
+        params!(job, file, a.space, a.uid, admin, ids.len() as i64),
+    )
+    .await?;
     if events.len() != ids.len() || events.iter().zip(ids).any(|(e, i)| e.0 != *i) {
         return Err(changed());
     }
@@ -252,11 +219,7 @@ async fn rewind(
         return Err(changed());
     }
     let first = events.last().ok_or_else(changed)?;
-    repo::mark_reversed()
-        .bind(ids)
-        .bind(a.uid)
-        .execute(&mut *a.tx)
-        .await?;
+    repo::mark_reversed(&mut a.tx, params!(ids, a.uid)).await?;
     let mut parent = &current["parent"];
     if first.1 == "create" {
         if current["trash"].is_null() {
@@ -310,11 +273,7 @@ async fn undo(
     if n.rows_affected() != 1 {
         return Err(denied());
     }
-    let rows: Vec<(Uuid, Uuid)> = repo::affected_files()
-        .bind(job)
-        .bind(&ids)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows: Vec<(Uuid, Uuid)> = repo::affected_files(&mut a.tx, params!(job, &ids)).await?;
     a.tx.commit().await?;
     let mut groups: Vec<(Uuid, Vec<Uuid>)> = Vec::new();
     for (id, file) in rows {
@@ -436,18 +395,9 @@ async fn resolve(
     let mut revision = current;
     if sha != digest {
         let key = Uuid::new_v4();
-        repo::set_job()
-            .bind(job.to_string())
-            .execute(&mut *a.tx)
-            .await?;
+        repo::set_job(&mut a.tx, params!(job.to_string())).await?;
         files::archive(&mut a, file, scoped).await?;
-        revision = repo::update_file()
-            .bind(file)
-            .bind(key)
-            .bind(size)
-            .bind(&sha)
-            .fetch_one(&mut *a.tx)
-            .await?;
+        revision = repo::update_file(&mut a.tx, params!(file, key, size, &sha)).await?;
         repo::clear_text(&mut a.tx, file).await?;
         repo::queue_text(&mut a.tx, file).await?;
         repo::log_change(&mut a.tx, a.uid, file).await?;
@@ -469,10 +419,7 @@ async fn resolve(
         }
     }
     let result = json!({"id":file,"size":size,"sha256":sha,"revision":revision,"baseRevision":previous,"appliedToRevision":current,"reworked":true});
-    if repo::resolve_upload()
-        .bind(id)
-        .bind(&result)
-        .execute(&mut *a.tx)
+    if repo::resolve_upload(&mut a.tx, params!(id, &result))
         .await?
         .rows_affected()
         != 1

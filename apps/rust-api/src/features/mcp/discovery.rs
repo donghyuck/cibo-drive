@@ -47,19 +47,22 @@ pub async fn search(
         {
             return Err(Error(Code::BAD_REQUEST));
         }
-        let rows = repo::cards()
-            .bind(a.space)
-            .bind(a.uid)
-            .bind(false)
-            .bind(q.folder)
-            .bind(rag::enabled().then(rag::model_id))
-            .bind(q.q.trim())
-            .bind(keyword)
-            .bind(related)
-            .bind(topics)
-            .bind(q.folders.as_deref() == Some("1"))
-            .fetch_all(&mut *a.tx)
-            .await?;
+        let rows = repo::cards(
+            &mut a.tx,
+            params!(
+                a.space,
+                a.uid,
+                false,
+                q.folder,
+                rag::enabled().then(rag::model_id),
+                q.q.trim(),
+                keyword,
+                related,
+                topics,
+                q.folders.as_deref() == Some("1")
+            ),
+        )
+        .await?;
         return Ok(Json(rows));
     }
     if q.related.is_some() {
@@ -293,15 +296,11 @@ pub async fn mcp(
             if !(1..=100).contains(&limit) || !(0..=2147483547).contains(&offset) {
                 return Ok(error(-32602, "Invalid params"));
             }
-            let row: Option<Value> = repo::list_files()
-                .bind(a.space)
-                .bind(a.uid)
-                .bind(true)
-                .bind(args.folder_id)
-                .bind(limit + 1)
-                .bind(offset)
-                .fetch_optional(&mut *a.tx)
-                .await?;
+            let row: Option<Value> = repo::list_files(
+                &mut a.tx,
+                params!(a.space, a.uid, true, args.folder_id, limit + 1, offset),
+            )
+            .await?;
             let Some(mut result) = row else {
                 return Ok(error(-32602, "Folder not found"));
             };

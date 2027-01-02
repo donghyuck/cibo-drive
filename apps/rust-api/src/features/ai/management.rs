@@ -12,11 +12,10 @@ pub(crate) struct Account {
 }
 pub(crate) async fn member(app: &Server, h: &HeaderMap, admin: bool) -> Result<Account> {
     let mut tx = app.pool.begin().await?;
-    let (uid, space, active, is_admin): (Uuid, Option<i32>, bool, bool) = repo::session_member()
-        .bind(cookie(h)?)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(Error(Code::UNAUTHORIZED))?;
+    let (uid, space, active, is_admin): (Uuid, Option<i32>, bool, bool) =
+        repo::session_member(&mut tx, params!(cookie(h)?))
+            .await?
+            .ok_or(Error(Code::UNAUTHORIZED))?;
     if !active
         || (admin && !is_admin)
         || (h.contains_key("x-cibo-team")
@@ -29,10 +28,7 @@ pub(crate) async fn member(app: &Server, h: &HeaderMap, admin: bool) -> Result<A
 async fn accounts(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>> {
     let mut a = member(&app, &h, true).await?;
     Ok(Json(
-        repo::list_accounts()
-            .bind(login::master())
-            .fetch_all(&mut *a.tx)
-            .await?,
+        repo::list_accounts(&mut a.tx, params!(login::master())).await?,
     ))
 }
 async fn pending(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
@@ -47,11 +43,7 @@ async fn policy(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> R
         .as_i64()
         .filter(|n| (1..=64).contains(n))
         .ok_or_else(bad)? as i32;
-    repo::update_limit()
-        .bind(limit)
-        .bind(space)
-        .execute(&mut *a.tx)
-        .await?;
+    repo::update_limit(&mut a.tx, params!(limit, space)).await?;
     a.tx.commit().await?;
     Ok(Json(json!({"limitMiB":limit})))
 }
@@ -91,10 +83,7 @@ async fn types(
     if id == "unclassified" && (!active || !terms.is_empty()) {
         return Err(bad());
     }
-    let count: i64 = repo::distinct_terms()
-        .bind(&terms)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let count: i64 = repo::distinct_terms(&mut a.tx, params!(&terms)).await?;
     if count != terms.len() as i64 {
         return Err(bad());
     }
@@ -180,10 +169,7 @@ async fn tokens(State(app): State<App>, h: HeaderMap) -> Result<Json<Vec<Value>>
 }
 async fn issue(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Result<Response> {
     let mut a = member(&app, &h, false).await?;
-    repo::lock_tokens()
-        .bind(a.uid.to_string())
-        .execute(&mut *a.tx)
-        .await?;
+    repo::lock_tokens(&mut a.tx, params!(a.uid.to_string())).await?;
     if v.get("spaceId").is_some_and(|s| s != &json!(a.space)) {
         return Err(denied());
     }
@@ -204,12 +190,7 @@ async fn issue(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Re
 }
 async fn revoke(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Code> {
     let mut a = member(&app, &h, false).await?;
-    repo::revoke_token()
-        .bind(id)
-        .bind(a.uid)
-        .bind(a.space)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    repo::revoke_token(&mut a.tx, params!(id, a.uid, a.space)).await?;
     a.tx.commit().await?;
     Ok(Code::NO_CONTENT)
 }
@@ -227,11 +208,7 @@ async fn handoff(
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         })
         .ok_or_else(denied)?;
-    let v = repo::redeem_handoff()
-        .bind(hash(key))
-        .bind(a.uid)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let v = repo::redeem_handoff(&mut a.tx, params!(hash(key), a.uid)).await?;
     a.tx.commit().await?;
     Ok(Json(v))
 }

@@ -1,17 +1,27 @@
-use crate::platform::statements::{Rows, Scalar};
+use crate::platform::statements::Params;
 use crate::*;
 
-pub(super) fn drive_grant<'q>() -> Scalar<'q, Uuid> {
-    sqlx::query_scalar("SELECT p.drive_attachment_version FROM personal_mail_connection p JOIN mcp_acs_tkn t ON p.account_id=t.acnt_idntfr
+pub(super) async fn drive_grant(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar_with("SELECT p.drive_attachment_version FROM personal_mail_connection p JOIN mcp_acs_tkn t ON p.account_id=t.acnt_idntfr
          WHERE p.account_id=$1 AND p.id=$2 AND t.tkn_idntfr=$3 AND t.doc_space_idntfr=$4 AND t.expry_dt>clock_timestamp()
          AND t.pkce_challenge IS NULL AND t.original_read_yn AND p.drive_attachment_enabled
-         AND (t.service_scopes IS NULL OR 'mail:draft'=ANY(t.service_scopes))")
+         AND (t.service_scopes IS NULL OR 'mail:draft'=ANY(t.service_scopes))",params.0)
+        .fetch_optional(db)
+        .await
 }
 
-pub(super) fn attachment<'q>() -> Rows<'q, AttachmentRow> {
-    sqlx::query_as(concat!(include_str!("../../platform/sql/tree.sql"),
+pub(super) async fn attachment(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<Vec<AttachmentRow>> {
+    sqlx::query_as_with(concat!(include_str!("../../platform/sql/tree.sql"),
         "SELECT t.artcl_idntfr,t.artcl_nm,t.path,t.file_sz::bigint,t.cn_ver_no,t.s3_objt_key,t.storage_id,d.file_sha256
-        FROM tree t JOIN doc_artcl d USING(artcl_idntfr) WHERE t.artcl_idntfr=ANY($4) AND t.s3_objt_key IS NOT NULL ORDER BY t.artcl_idntfr"))
+        FROM tree t JOIN doc_artcl d USING(artcl_idntfr) WHERE t.artcl_idntfr=ANY($4) AND t.s3_objt_key IS NOT NULL ORDER BY t.artcl_idntfr"),params.0)
+        .fetch_all(db)
+        .await
 }
 
 pub(super) type AttachmentRow = (
@@ -25,13 +35,23 @@ pub(super) type AttachmentRow = (
     Option<String>,
 );
 
-pub(super) fn transport<'q>() -> Rows<'q, (String, String, String)> {
-    sqlx::query_as("SELECT p.provider,p.address,p.sealed_password FROM personal_mail_connection p JOIN user_acnt a ON p.account_id=a.acnt_idntfr
-        WHERE p.id=$1 AND p.account_id=$2 AND p.send_version=$3 AND p.send_enabled AND p.mcp_enabled AND a.acnt_stts_cd='active' FOR SHARE OF p,a")
+pub(super) async fn transport(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<Option<(String, String, String)>> {
+    sqlx::query_as_with("SELECT p.provider,p.address,p.sealed_password FROM personal_mail_connection p JOIN user_acnt a ON p.account_id=a.acnt_idntfr
+        WHERE p.id=$1 AND p.account_id=$2 AND p.send_version=$3 AND p.send_enabled AND p.mcp_enabled AND a.acnt_stts_cd='active' FOR SHARE OF p,a",params.0)
+        .fetch_optional(db)
+        .await
 }
 
-pub(super) fn review_account<'q>() -> Rows<'q, ReviewAccountRow> {
-    sqlx::query_as("SELECT m.account_id,m.id,m.address,m.sealed_password FROM personal_mail_connection m JOIN user_acnt a ON a.acnt_idntfr=m.account_id WHERE a.oidc_subject=$1 AND a.acnt_stts_cd='active' AND m.address='dhson@podosw.com' AND m.provider='bizbee' AND m.send_enabled AND m.mcp_enabled LIMIT 2")
+pub(super) async fn review_account(
+    db: &PgPool,
+    params: Params<1>,
+) -> sqlx::Result<Vec<ReviewAccountRow>> {
+    sqlx::query_as_with("SELECT m.account_id,m.id,m.address,m.sealed_password FROM personal_mail_connection m JOIN user_acnt a ON a.acnt_idntfr=m.account_id WHERE a.oidc_subject=$1 AND a.acnt_stts_cd='active' AND m.address='dhson@podosw.com' AND m.provider='bizbee' AND m.send_enabled AND m.mcp_enabled LIMIT 2",params.0)
+        .fetch_all(db)
+        .await
 }
 
 pub(super) type ReviewAccountRow = (Uuid, Uuid, String, String);
@@ -71,28 +91,48 @@ pub(super) async fn current_time(db: &mut sqlx::PgConnection) -> sqlx::Result<(S
         .await
 }
 
-pub(super) fn chat_enabled<'q>() -> Scalar<'q, bool> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_mail_connection p JOIN mcp_acs_tkn t ON t.tkn_idntfr=p.chat_send_token_id
+pub(super) async fn chat_enabled(
+    db: &mut sqlx::PgConnection,
+    params: Params<5>,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar_with("SELECT EXISTS(SELECT FROM personal_mail_connection p JOIN mcp_acs_tkn t ON t.tkn_idntfr=p.chat_send_token_id
        WHERE p.id=$1 AND p.account_id=$2 AND p.send_enabled AND p.mcp_enabled AND t.acnt_idntfr=$2 AND t.doc_space_idntfr IS NOT DISTINCT FROM NULLIF($3,0)
        AND t.tkn_sha256=$4 AND t.oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND t.oauth_rsrc_url=$5
-       AND (t.service_scopes IS NULL OR 'mail:send'=ANY(t.service_scopes)) AND t.expry_dt>now() AND t.pkce_challenge IS NULL)")
+       AND (t.service_scopes IS NULL OR 'mail:send'=ANY(t.service_scopes)) AND t.expry_dt>now() AND t.pkce_challenge IS NULL)",params.0)
+        .fetch_one(db)
+        .await
 }
 
-pub(super) fn mailbox_grant<'q>() -> Scalar<'q, String> {
-    sqlx::query_scalar("SELECT p.xmin::text FROM personal_mail_connection p JOIN user_acnt u ON u.acnt_idntfr=p.account_id
+pub(super) async fn mailbox_grant(
+    db: &mut sqlx::PgConnection,
+    params: Params<6>,
+) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar_with("SELECT p.xmin::text FROM personal_mail_connection p JOIN user_acnt u ON u.acnt_idntfr=p.account_id
       WHERE p.id=$1 AND p.account_id=$2 AND u.acnt_stts_cd='active'
       AND (NOT $3 OR p.attachment_enabled) AND (NOT $4 OR (p.mcp_enabled AND EXISTS (
        SELECT FROM mcp_acs_tkn t LEFT JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr) WHERE t.acnt_idntfr=$2
        AND (t.service_scopes IS NULL OR 'mail:read'=ANY(t.service_scopes))
-       AND t.tkn_sha256=$5 AND ((t.doc_space_idntfr=$6 AND m.acnt_idntfr IS NOT NULL AND $6<>0) OR ($6=0 AND t.personal_mail_yn AND (p.provider='bizbee' OR (t.personal_naver_yn AND t.doc_space_idntfr IS NULL AND p.provider='naver')))) AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))")
+       AND t.tkn_sha256=$5 AND ((t.doc_space_idntfr=$6 AND m.acnt_idntfr IS NOT NULL AND $6<>0) OR ($6=0 AND t.personal_mail_yn AND (p.provider='bizbee' OR (t.personal_naver_yn AND t.doc_space_idntfr IS NULL AND p.provider='naver')))) AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))",params.0)
+        .fetch_optional(db)
+        .await
 }
 
-pub(super) fn mailbox<'q>() -> Rows<'q, (String, String, String)> {
-    sqlx::query_as("SELECT provider,address,sealed_password FROM personal_mail_connection WHERE id=$1 AND account_id=$2")
+pub(super) async fn mailbox(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<(String, String, String)> {
+    sqlx::query_as_with("SELECT provider,address,sealed_password FROM personal_mail_connection WHERE id=$1 AND account_id=$2",params.0)
+        .fetch_one(db)
+        .await
 }
 
-pub(super) fn register_mailbox<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar("INSERT INTO personal_mail_connection(id,account_id,provider,address,sealed_password) VALUES($1,$2,$3,$4,$5)
+pub(super) async fn register_mailbox(
+    db: &mut sqlx::PgConnection,
+    params: Params<5>,
+) -> sqlx::Result<Value> {
+    sqlx::query_scalar_with("INSERT INTO personal_mail_connection(id,account_id,provider,address,sealed_password) VALUES($1,$2,$3,$4,$5)
         RETURNING jsonb_build_object('id',id,'provider',provider,'address',address,'mcpEnabled',mcp_enabled,'attachmentEnabled',attachment_enabled,
-        'sendEnabled',send_enabled,'chatSendEnabled',chat_send_token_id IS NOT NULL,'chatSendTokenId',chat_send_token_id,'driveAttachmentEnabled',drive_attachment_enabled)")
+        'sendEnabled',send_enabled,'chatSendEnabled',chat_send_token_id IS NOT NULL,'chatSendTokenId',chat_send_token_id,'driveAttachmentEnabled',drive_attachment_enabled)",params.0)
+        .fetch_one(db)
+        .await
 }

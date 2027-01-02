@@ -12,15 +12,18 @@ pub(super) async fn remember(
     parent: &str,
     item: &Value,
 ) -> Result<()> {
-    repo::save_index()
-        .bind(id)
-        .bind(a.uid)
-        .bind(root)
-        .bind(string(&item["id"])?)
-        .bind(fold(string(&item["name"])?))
-        .bind(parent)
-        .execute(&mut *a.tx)
-        .await?;
+    repo::save_index(
+        &mut a.tx,
+        params!(
+            id,
+            a.uid,
+            root,
+            string(&item["id"])?,
+            fold(string(&item["name"])?),
+            parent
+        ),
+    )
+    .await?;
     Ok(())
 }
 #[derive(Deserialize)]
@@ -61,11 +64,8 @@ async fn gather(app: &Server, h: &HeaderMap, q: &Search) -> Result<Value> {
     if scoped {
         valid(q.root.as_deref().ok_or_else(bad)?, false)?;
     }
-    let drives: Vec<(Uuid, Value)> = repo::search_connections()
-        .bind(a.uid)
-        .bind(q.connection)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let drives: Vec<(Uuid, Value)> =
+        repo::search_connections(&mut a.tx, params!(a.uid, q.connection)).await?;
     if scoped && drives.is_empty() {
         return Err(missing());
     }
@@ -113,13 +113,8 @@ async fn gather(app: &Server, h: &HeaderMap, q: &Search) -> Result<Value> {
                 if !d.roots.contains(r) {
                     return Err(missing());
                 }
-                let mut candidates: Vec<String> = repo::indexed_items()
-                    .bind(id)
-                    .bind(a.uid)
-                    .bind(root)
-                    .bind(&key)
-                    .fetch_all(&app.pool)
-                    .await?;
+                let mut candidates: Vec<String> =
+                    repo::indexed_items(&app.pool, params!(id, a.uid, root, &key)).await?;
                 let args = Args::default();
                 let (direct, index) = tokio::join!(
                     d.list(app, root, &args, false, None),
@@ -178,13 +173,7 @@ async fn gather(app: &Server, h: &HeaderMap, q: &Search) -> Result<Value> {
             }
         }
         if let Ok(d) = loaded {
-            repo::verify_index()
-                .bind(id)
-                .bind(a.uid)
-                .bind(d.identity)
-                .bind(json!(d.roots))
-                .fetch_one(&app.pool)
-                .await?;
+            repo::verify_index(&app.pool, params!(id, a.uid, d.identity, json!(d.roots))).await?;
         }
     }
     let end = management::member(app, h, false).await?;

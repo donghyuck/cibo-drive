@@ -423,15 +423,18 @@ pub(crate) async fn original(
     path: &str,
 ) -> Result<reqwest::Response> {
     let project = resolve(a, id, false).await?;
-    repo::verify_project()
-        .bind(id)
-        .bind(a.uid)
-        .bind(a.space)
-        .bind(project.id)
-        .bind(&project.marker)
-        .bind(&project.origin)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    repo::verify_project(
+        &mut a.tx,
+        params!(
+            id,
+            a.uid,
+            a.space,
+            project.id,
+            &project.marker,
+            &project.origin
+        ),
+    )
+    .await?;
     let mut url = reqwest::Url::parse(&format!(
         "{}projects/{}/repository/files/",
         repositories::git_base(&project.origin)?,

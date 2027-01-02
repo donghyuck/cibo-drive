@@ -9,9 +9,7 @@ fn conflict() -> Error {
 }
 async fn close(app: &Server, h: &HeaderMap, target: Option<Uuid>, v: Value) -> Result<Response> {
     let mut tx = app.pool.begin().await?;
-    let caller: Uuid = repo::session_owner()
-        .bind(cookie(h)?)
-        .fetch_optional(&mut *tx)
+    let caller: Uuid = repo::session_owner(&mut tx, params!(cookie(h)?))
         .await?
         .ok_or(Error(Code::UNAUTHORIZED))?;
     let id = target.unwrap_or(caller);
@@ -23,21 +21,15 @@ async fn close(app: &Server, h: &HeaderMap, target: Option<Uuid>, v: Value) -> R
         return Err(denied());
     }
     repo::lock_accounts(&mut tx, caller, id).await?;
-    let allowed = repo::verify_session()
-        .bind(cookie(h)?)
-        .bind(caller)
-        .bind(permanent)
-        .bind(header(h, "x-cibo-team"))
-        .fetch_optional(&mut *tx)
-        .await?;
+    let allowed = repo::verify_session(
+        &mut tx,
+        params!(cookie(h)?, caller, permanent, header(h, "x-cibo-team")),
+    )
+    .await?;
     if allowed.is_none() {
         return Err(denied());
     }
-    repo::verify_identity()
-        .bind(id)
-        .bind(v["email"].as_str())
-        .bind(login::master())
-        .fetch_optional(&mut *tx)
+    repo::verify_identity(&mut tx, params!(id, v["email"].as_str(), login::master()))
         .await?
         .ok_or_else(conflict)?;
     if permanent {
@@ -150,21 +142,19 @@ async fn edit(
     if role == "viewer" && writes == Some(true) {
         return Err(bad());
     }
-    repo::update_identity()
-        .bind(id)
-        .bind(s.status)
-        .bind(s.role.as_str())
-        .execute(&mut *a.tx)
-        .await?;
+    repo::update_identity(&mut a.tx, params!(id, s.status, s.role.as_str())).await?;
     if s.access {
-        let n = repo::update_membership()
-            .bind(id)
-            .bind(role)
-            .bind(s.team_role.is_some())
-            .bind(s.purge)
-            .bind(s.drive_permissions.is_some())
-            .execute(&mut *a.tx)
-            .await?;
+        let n = repo::update_membership(
+            &mut a.tx,
+            params!(
+                id,
+                role,
+                s.team_role.is_some(),
+                s.purge,
+                s.drive_permissions.is_some()
+            ),
+        )
+        .await?;
         if n.rows_affected() != 1 {
             return Err(conflict());
         }
@@ -177,19 +167,10 @@ async fn edit(
     if let Some(other) = s.additional_spaces {
         for team in other {
             if !team.access {
-                repo::remove_membership()
-                    .bind(id)
-                    .bind(team.space_id)
-                    .execute(&mut *a.tx)
-                    .await?;
+                repo::remove_membership(&mut a.tx, params!(id, team.space_id)).await?;
                 continue;
             }
-            let n = repo::change_role()
-                .bind(id)
-                .bind(team.space_id)
-                .bind(team.role)
-                .bind(team.purge)
-                .execute(&mut *a.tx)
+            let n = repo::change_role(&mut a.tx, params!(id, team.space_id, team.role, team.purge))
                 .await?;
             if n.rows_affected() != 1 {
                 return Err(conflict());

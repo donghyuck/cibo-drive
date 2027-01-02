@@ -89,12 +89,7 @@ async fn handle(
     repo::verify_purge(tx, a.uid, a.space)
         .await?
         .ok_or_else(denied)?;
-    let entries: Vec<Value> = repo::purge_entry()
-        .bind(a.space)
-        .bind(id)
-        .bind(a.uid)
-        .fetch_all(&mut *tx)
-        .await?;
+    let entries: Vec<Value> = repo::purge_entry(tx, params!(a.space, id, a.uid)).await?;
     if entries.is_empty() {
         return Err(conflict());
     }
@@ -105,19 +100,10 @@ async fn handle(
         .iter()
         .map(|e| serde_json::from_value::<Uuid>(e["id"].clone()).map_err(|_| conflict()))
         .collect::<Result<Vec<_>>>()?;
-    if repo::lock_purge_entry()
-        .bind(&ids)
-        .fetch_optional(&mut *tx)
-        .await?
-        .is_some()
-    {
+    if repo::lock_purge_entry(tx, params!(&ids)).await?.is_some() {
         return Err(conflict());
     }
-    let versions: Vec<Value> = repo::storage_usage()
-        .bind(&ids)
-        .bind(a.space)
-        .fetch_all(&mut *tx)
-        .await?;
+    let versions: Vec<Value> = repo::storage_usage(tx, params!(&ids, a.space)).await?;
     if versions.iter().any(|e| e["owned"] != true) {
         return Err(Error(Code::NOT_FOUND));
     }
@@ -132,11 +118,7 @@ async fn handle(
     } else {
         None
     };
-    let links: Vec<Uuid> = repo::purge_policy()
-        .bind(a.space)
-        .bind(&ids)
-        .fetch_all(&mut *tx)
-        .await?;
+    let links: Vec<Uuid> = repo::purge_policy(tx, params!(a.space, &ids)).await?;
     static SECRET: OnceLock<hmac::Key> = OnceLock::new();
     let secret =
         SECRET.get_or_init(|| hmac::Key::new(hmac::HMAC_SHA256, &rand::random::<[u8; 32]>()));
@@ -157,18 +139,10 @@ async fn handle(
     }
     let queued = files.len() + versions.len();
     let objects = Value::Array(objects.cloned().collect());
-    repo::queue_delete().bind(objects).execute(&mut *tx).await?;
-    repo::purge_versions().bind(&ids).execute(&mut *tx).await?;
-    repo::log_purge()
-        .bind(a.uid)
-        .bind(&ids)
-        .execute(&mut *tx)
-        .await?;
-    repo::purge_file()
-        .bind(a.space)
-        .bind(&ids)
-        .execute(&mut *tx)
-        .await?;
+    repo::queue_delete(tx, params!(objects)).await?;
+    repo::purge_versions(tx, params!(&ids)).await?;
+    repo::log_purge(tx, params!(a.uid, &ids)).await?;
+    repo::purge_file(tx, params!(a.space, &ids)).await?;
     a.tx.commit().await?;
     Ok(Json(json!({"queued":queued})))
 }

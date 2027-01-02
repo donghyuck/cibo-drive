@@ -66,13 +66,16 @@ pub(crate) async fn apply(a: &mut Actor, id: Uuid, op: &str, v: &Value) -> Resul
         i32,
         Option<Uuid>,
         bool,
-    ) = repo::current_entry()
-        .bind(id)
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(if op == "trash" { "delete" } else { "update" })
-        .fetch_one(&mut *a.tx)
-        .await?;
+    ) = repo::current_entry(
+        &mut a.tx,
+        params!(
+            id,
+            a.space,
+            a.uid,
+            if op == "trash" { "delete" } else { "update" }
+        ),
+    )
+    .await?;
     if batch != (op == "restore").then_some(id) {
         return Err(missing());
     }
@@ -89,22 +92,12 @@ pub(crate) async fn apply(a: &mut Actor, id: Uuid, op: &str, v: &Value) -> Resul
                 return Err(conflict());
             }
             let name = checked(v["name"].as_str().ok_or_else(bad)?, &old, file)?;
-            repo::rename()
-                .bind(id)
-                .bind(name)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::rename(&mut a.tx, params!(id, name)).await?;
         }
         "move" => {
             let dest = records::id(&v["parent"])?;
-            let (other, cycle, can): (i32, bool, bool) = repo::destination()
-                .bind(a.space)
-                .bind(a.uid)
-                .bind(false)
-                .bind(dest)
-                .bind(id)
-                .fetch_one(&mut *a.tx)
-                .await?;
+            let (other, cycle, can): (i32, bool, bool) =
+                repo::destination(&mut a.tx, params!(a.space, a.uid, false, dest, id)).await?;
             if !can {
                 return Err(denied());
             }
@@ -114,11 +107,7 @@ pub(crate) async fn apply(a: &mut Actor, id: Uuid, op: &str, v: &Value) -> Resul
             if cycle {
                 return Err(bad());
             }
-            repo::move_entry()
-                .bind(id)
-                .bind(dest)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::move_entry(&mut a.tx, params!(id, dest)).await?;
         }
         "trash" | "disconnect" => {
             let disconnect = op == "disconnect";
@@ -137,11 +126,7 @@ pub(crate) async fn apply(a: &mut Actor, id: Uuid, op: &str, v: &Value) -> Resul
                     ids = vec![id]
                 }
                 if !ids.is_empty() {
-                    repo::cancel_reviews()
-                        .bind(a.space)
-                        .bind(ids)
-                        .execute(&mut *a.tx)
-                        .await?;
+                    repo::cancel_reviews(&mut a.tx, params!(a.space, ids)).await?;
                 }
             }
             if disconnect {
@@ -157,10 +142,7 @@ pub(crate) async fn apply(a: &mut Actor, id: Uuid, op: &str, v: &Value) -> Resul
             }
         }
         "restore" => {
-            repo::lock_entry()
-                .bind(parent)
-                .bind(a.space)
-                .fetch_optional(&mut *a.tx)
+            repo::lock_entry(&mut a.tx, params!(parent, a.space))
                 .await?
                 .ok_or_else(conflict)?;
             let name = checked(
@@ -172,20 +154,10 @@ pub(crate) async fn apply(a: &mut Actor, id: Uuid, op: &str, v: &Value) -> Resul
                 &old,
                 file,
             )?;
-            repo::set_trash()
-                .bind(id)
-                .bind(name)
-                .bind(a.space)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::set_trash(&mut a.tx, params!(id, name, a.space)).await?;
         }
         _ => return Err(missing()),
     }
-    repo::log_change()
-        .bind(a.uid)
-        .bind(format!("entry.{op}"))
-        .bind(id)
-        .execute(&mut *a.tx)
-        .await?;
+    repo::log_change(&mut a.tx, params!(a.uid, format!("entry.{op}"), id)).await?;
     Ok(())
 }

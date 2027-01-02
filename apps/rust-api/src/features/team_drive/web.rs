@@ -132,21 +132,14 @@ async fn keywords(
 ) -> Result<Response> {
     let mut a = actor(&app, &h, false).await?;
     if let Some(folder) = q.folder_id {
-        repo::verify_keywords()
-            .bind(a.space)
-            .bind(a.uid)
-            .bind(false)
-            .bind(folder)
-            .fetch_one(&mut *a.tx)
-            .await?;
+        repo::verify_keywords(&mut a.tx, params!(a.space, a.uid, false, folder)).await?;
     }
 
-    let terms: Vec<Value> = repo::keywords(q.topics.as_deref() == Some("1"))
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(q.folder_id)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let terms: Vec<Value> = repo::keywords(
+        &mut a.tx,
+        q.topics.as_deref() == Some("1"),
+        params!(a.space, a.uid, false, q.folder_id),
+    )
+    .await?;
     Ok(([("cache-control", "private, no-store")], Json(terms)).into_response())
 }

@@ -242,11 +242,7 @@ impl Remote<'_> {
     }
 }
 pub async fn list(a: &mut Account) -> Result<Vec<Value>> {
-    Ok(repo::mybox_list()
-        .bind(a.uid)
-        .bind(a.space)
-        .fetch_all(&mut *a.tx)
-        .await?)
+    Ok(repo::mybox_list(&mut a.tx, params!(a.uid, a.space)).await?)
 }
 async fn finish(mut a: Account, id: Uuid, code: Code) -> Result<Response> {
     let row = list(&mut a)
@@ -269,9 +265,7 @@ async fn expiry(a: &mut Account, v: &Value, new: bool) -> Result<Option<String>>
                 && (s.ends_with('Z') || s.get(11..).is_some_and(|s| s.contains(['+', '-'])))
         })
         .ok_or_else(bad)?;
-    let future = repo::future()
-        .bind(s)
-        .fetch_one(&mut *a.tx)
+    let future = repo::future(&mut a.tx, params!(s))
         .await
         .map_err(|_| bad())?;
     if new && !future {
@@ -307,10 +301,7 @@ async fn connect(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> 
         return Err(upstream());
     }
     let until = expiry(&mut a, &v["expiresAt"], true).await?;
-    repo::lock_mybox()
-        .bind(a.uid.to_string())
-        .execute(&mut *a.tx)
-        .await?;
+    repo::lock_mybox(&mut a.tx, params!(a.uid.to_string())).await?;
     if let Some(renew) = v.get("renew") {
         if v.get("replace").is_some() || v["confirmLinkedFolders"] != true {
             return Err(bad());
@@ -333,38 +324,38 @@ async fn connect(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> 
                 return Err(missing());
             }
         }
-        let n = repo::update_mybox()
-            .bind(id)
-            .bind(seal(&context("mybox", a.uid, id), token)?)
-            .bind(until)
-            .bind(a.uid)
-            .bind(revision(&v)?)
-            .execute(&mut *a.tx)
-            .await?;
+        let n = repo::update_mybox(
+            &mut a.tx,
+            params!(
+                id,
+                seal(&context("mybox", a.uid, id), token)?,
+                until,
+                a.uid,
+                revision(&v)?
+            ),
+        )
+        .await?;
         if n.rows_affected() != 1 {
             return Err(stale());
         }
         return finish(a, id, Code::OK).await;
     }
     if let Some(replace) = v.get("replace") {
-        let result = repo::remove_mybox()
-            .bind(a.uid)
-            .bind(records::id(replace)?)
-            .bind(revision(&v)?)
-            .execute(&mut *a.tx)
-            .await?;
+        let result = repo::remove_mybox(
+            &mut a.tx,
+            params!(a.uid, records::id(replace)?, revision(&v)?),
+        )
+        .await?;
         if result.rows_affected() != 1 {
             return Err(stale());
         }
     }
     let id = Uuid::new_v4();
-    let n = repo::insert_mybox()
-        .bind(id)
-        .bind(a.uid)
-        .bind(seal(&context("mybox", a.uid, id), token)?)
-        .bind(until)
-        .execute(&mut *a.tx)
-        .await?;
+    let n = repo::insert_mybox(
+        &mut a.tx,
+        params!(id, a.uid, seal(&context("mybox", a.uid, id), token)?, until),
+    )
+    .await?;
     if n.rows_affected() != 1 {
         return Err(stale());
     }
@@ -380,11 +371,7 @@ fn version(id: Uuid, rev: i32, root: &str, f: &Value) -> String {
     )
 }
 async fn check(a: &mut Account, id: Uuid, rev: i32) -> Result<()> {
-    repo::verify_mybox()
-        .bind(id)
-        .bind(a.uid)
-        .bind(rev)
-        .fetch_optional(&mut *a.tx)
+    repo::verify_mybox(&mut a.tx, params!(id, a.uid, rev))
         .await?
         .ok_or_else(stale)?;
     Ok(())
@@ -485,13 +472,8 @@ async fn with_account(
     }
     if op == "expiry" {
         let until = expiry(&mut a, &v["expiresAt"], false).await?;
-        let n = repo::mybox_preferences()
-            .bind(id)
-            .bind(a.uid)
-            .bind(until)
-            .bind(revision(&v)?)
-            .execute(&mut *a.tx)
-            .await?;
+        let n =
+            repo::mybox_preferences(&mut a.tx, params!(id, a.uid, until, revision(&v)?)).await?;
         if n.rows_affected() != 1 {
             return Err(missing());
         }
@@ -559,16 +541,19 @@ async fn with_account(
             }
         }
         let first = roots.first();
-        let n = repo::mybox_roots()
-            .bind(id)
-            .bind(a.uid)
-            .bind(first.and_then(|f| f["id"].as_str()))
-            .bind(first.and_then(|f| f["name"].as_str()))
-            .bind(json!(roots.iter().skip(1).collect::<Vec<_>>()))
-            .bind(grants)
-            .bind(rev)
-            .execute(&mut *a.tx)
-            .await?;
+        let n = repo::mybox_roots(
+            &mut a.tx,
+            params!(
+                id,
+                a.uid,
+                first.and_then(|f| f["id"].as_str()),
+                first.and_then(|f| f["name"].as_str()),
+                json!(roots.iter().skip(1).collect::<Vec<_>>()),
+                grants,
+                rev
+            ),
+        )
+        .await?;
         if n.rows_affected() != 1 {
             return Err(stale());
         }
@@ -617,12 +602,8 @@ async fn with_account(
                     .iter()
                     .filter_map(|f| f["id"].as_str())
                     .collect::<Vec<_>>();
-                let labels: Vec<(String, Uuid)> = repo::item_labels()
-                    .bind(a.space)
-                    .bind(id)
-                    .bind(ids)
-                    .fetch_all(&mut *a.tx)
-                    .await?;
+                let labels: Vec<(String, Uuid)> =
+                    repo::item_labels(&mut a.tx, params!(a.space, id, ids)).await?;
                 for (item, label) in labels {
                     if let Some(f) = items.iter_mut().find(|f| f["id"] == item) {
                         if f["labelIds"].is_null() {
@@ -890,16 +871,19 @@ impl Ticket {
         if !enabled() {
             return Err(missing());
         }
-        repo::authorize_transfer()
-            .bind(self.drive)
-            .bind(self.uid)
-            .bind(self.space)
-            .bind(&self.digest)
-            .bind(&self.root)
-            .bind(self.upload.is_some())
-            .fetch_optional(&mut **tx)
-            .await?
-            .ok_or_else(cloud_auth::denied)
+        repo::authorize_transfer(
+            tx,
+            params!(
+                self.drive,
+                self.uid,
+                self.space,
+                &self.digest,
+                &self.root,
+                self.upload.is_some()
+            ),
+        )
+        .await?
+        .ok_or_else(cloud_auth::denied)
     }
 }
 pub(crate) async fn issue(app: &App, a: &mut Actor, v: &Value, write: bool) -> Result<Value> {
@@ -1048,19 +1032,11 @@ pub(crate) async fn folders(a: &mut Actor, label: Option<Uuid>) -> Result<Vec<Va
         return Ok(vec![]);
     }
     let space = label.map(|_| a.space);
-    Ok(repo::transfer_folders()
-        .bind(a.uid)
-        .bind(space)
-        .bind(label)
-        .fetch_all(&mut *a.tx)
-        .await?)
+    Ok(repo::transfer_folders(&mut a.tx, params!(a.uid, space, label)).await?)
 }
 
 async fn reader<'a>(app: &'a Server, a: &mut Actor, id: Uuid) -> Result<Remote<'a>> {
-    let sealed: String = repo::reader_key()
-        .bind(id)
-        .bind(a.uid)
-        .fetch_optional(&mut *a.tx)
+    let sealed: String = repo::reader_key(&mut a.tx, params!(id, a.uid))
         .await?
         .ok_or_else(missing)?;
     Ok(Remote {

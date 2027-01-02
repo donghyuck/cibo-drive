@@ -92,12 +92,7 @@ async fn file(State(app): State<App>, mut h: HeaderMap, Json(v): Json<Value>) ->
     let _slot = SLOTS
         .try_acquire()
         .map_err(|_| Error(Code::TOO_MANY_REQUESTS))?;
-    repo::verify_import()
-        .bind(q.parent)
-        .bind(a.space)
-        .bind(a.uid)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    repo::verify_import(&mut a.tx, params!(q.parent, a.space, a.uid)).await?;
     let mut user = management::member(&app, &h, false).await?;
     if user.uid != a.uid || user.space != Some(a.space) {
         return Err(denied());

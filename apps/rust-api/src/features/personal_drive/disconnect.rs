@@ -21,21 +21,11 @@ async fn settings(
     Path(folder): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let allowed: bool = repo::team_role()
-        .bind(a.space)
-        .bind(a.uid)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let allowed: bool = repo::team_role(&mut a.tx, params!(a.space, a.uid)).await?;
     if !allowed {
         return Err(Error(Code::FORBIDDEN));
     }
-    let data: Value = repo::settings()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(folder)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let data: Value = repo::settings(&mut a.tx, params!(a.space, a.uid, false, folder)).await?;
     Ok(Json(data))
 }
 

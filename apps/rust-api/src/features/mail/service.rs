@@ -130,14 +130,17 @@ pub(super) async fn threaded(
 }
 
 pub(super) async fn chat_enabled(a: &mut Actor, connection: Uuid) -> Result<bool> {
-    Ok(repo::chat_enabled()
-        .bind(connection)
-        .bind(a.uid)
-        .bind(a.space)
-        .bind(&a.digest)
-        .bind(format!("{}/api/mcp", cloud_auth::origin()))
-        .fetch_one(&mut *a.tx)
-        .await?)
+    Ok(repo::chat_enabled(
+        &mut a.tx,
+        params!(
+            connection,
+            a.uid,
+            a.space,
+            &a.digest,
+            format!("{}/api/mcp", cloud_auth::origin())
+        ),
+    )
+    .await?)
 }
 // Never retry uncertain delivery after a disconnect.
 

@@ -178,14 +178,11 @@ async fn connection(a: &mut Actor, g: &Grant, n: &str, args: &Value) -> Result<V
                 return Err(denied());
             }
         }
-        let rows: Vec<Value> = repo::connection_status()
-            .bind(a.uid)
-            .bind(g.mail())
-            .bind(g.naver)
-            .bind(g.storage())
-            .bind(provider)
-            .fetch_all(&mut *a.tx)
-            .await?;
+        let rows: Vec<Value> = repo::connection_status(
+            &mut a.tx,
+            params!(a.uid, g.mail(), g.naver, g.storage(), provider),
+        )
+        .await?;
         return Ok(
             json!({"connections":rows,"note":"Only authorized mail and storage counts. Enabled counts mail read switches or configured storage roots, not file grants. Missing results do not prove disconnection. Use manage_connection to inspect privately."}),
         );
@@ -197,20 +194,14 @@ async fn connection(a: &mut Actor, g: &Grant, n: &str, args: &Value) -> Result<V
         _ => return Err(bad()),
     };
     let key = nonce();
-    repo::verify_token()
-        .bind(g.id)
-        .fetch_one(&mut *a.tx)
-        .await?;
-    repo::clear_handoff().bind(g.id).execute(&mut *a.tx).await?;
-    let until: String = repo::create_handoff()
-        .bind(hash(&key))
-        .bind(provider)
-        .bind(action)
-        .bind(g.id)
-        .bind(&a.digest)
-        .fetch_optional(&mut *a.tx)
-        .await?
-        .ok_or(Error(Code::TOO_MANY_REQUESTS))?;
+    repo::verify_token(&mut a.tx, params!(g.id)).await?;
+    repo::clear_handoff(&mut a.tx, params!(g.id)).await?;
+    let until: String = repo::create_handoff(
+        &mut a.tx,
+        params!(hash(&key), provider, action, g.id, &a.digest),
+    )
+    .await?
+    .ok_or(Error(Code::TOO_MANY_REQUESTS))?;
     Ok(
         json!({"provider":provider,"action":action,"url":format!("{}/#connect={key}",origin()),"expiresAt":until,"completed":false,"instruction":"Open once with the same Cibo account. Complete changes on Cibo Drive only. Return to chat and ask to check status."}),
     )
@@ -244,12 +235,11 @@ pub(crate) async fn dispatch(app: &App, h: &HeaderMap, r: &Value) -> Result<Opti
         bool,
         bool,
     );
-    let grant: Option<Row> = repo::dispatch_token()
-        .bind(&digest)
-        .bind(resource)
-        .bind(key.starts_with("cibo_oauth_"))
-        .fetch_optional(&mut *tx)
-        .await?;
+    let grant: Option<Row> = repo::dispatch_token(
+        &mut tx,
+        params!(&digest, resource, key.starts_with("cibo_oauth_")),
+    )
+    .await?;
     let Some((id, owner, scopes, chat, company, naver, space, stable, member)) = grant else {
         return Ok(None);
     };
@@ -306,8 +296,7 @@ pub(crate) async fn dispatch(app: &App, h: &HeaderMap, r: &Value) -> Result<Opti
             else if MAIL.contains(&n)||n=="send_approved_mail"{
                 if !args["fileIds"].as_array().is_none_or(Vec::is_empty){return Err(denied());}
                 if let Some(connection)=args.get("connectionId"){
-                    repo::verify_mail()
-                      .bind(owner).bind(records::id(connection)?).bind(g.naver).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+                    repo::verify_mail(&mut a.tx, params!(owner, records::id(connection)?, g.naver)).await?.ok_or_else(denied)?;
                 }
                 let mut data=records::call(app,&mut a,n,args).await?;
                 if n=="list_mail_accounts"&&!g.naver{

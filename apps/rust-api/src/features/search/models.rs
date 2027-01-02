@@ -54,10 +54,7 @@ fn legacy_context() -> Result<String> {
     .to_string())
 }
 async fn stored(tx: &mut Tx) -> Result<Option<String>> {
-    Ok(repo::secret()
-        .bind(legacy_context()?)
-        .fetch_optional(&mut **tx)
-        .await?)
+    Ok(repo::secret(tx, params!(legacy_context()?)).await?)
 }
 async fn legacy(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let mut a = management::member(&app, &h, true).await?;
@@ -91,7 +88,7 @@ fn context(kind: &str, url: &reqwest::Url) -> String {
 pub(crate) async fn profile(tx: &mut Tx, kind: &str) -> Result<Profile> {
     let url = endpoint(kind)?;
     let embed = kind == "embedding";
-    let row: Option<Value> = repo::profile().bind(kind).fetch_optional(&mut **tx).await?;
+    let row: Option<Value> = repo::profile(tx, params!(kind)).await?;
     let row = row.unwrap_or(Value::Null);
     if !row.is_null() && row["endpoint"] != url.as_str() {
         return Err(conflict());
@@ -253,11 +250,7 @@ async fn set_key(State(app): State<App>, h: HeaderMap, Json(body): Json<Value>) 
         return Err(conflict());
     }
     verify(&app, &endpoint("embedding")?, &model, 1536, key).await?;
-    repo::save_key()
-        .bind(aad)
-        .bind(sealed)
-        .execute(&mut *a.tx)
-        .await?;
+    repo::save_key(&mut a.tx, params!(aad, sealed)).await?;
     a.tx.commit().await?;
     reload(&app).await?;
     Ok(Code::NO_CONTENT)
@@ -319,18 +312,21 @@ async fn save(
     } else {
         Some(seal(&context(&kind, &old.url), &v.key)?)
     };
-    let saved = repo::save_model()
-        .bind(&kind)
-        .bind(old.url.as_str())
-        .bind(v.enabled)
-        .bind(v.model)
-        .bind(v.dimensions)
-        .bind(v.input_rate)
-        .bind(v.output_rate)
-        .bind(sealed)
-        .bind(v.revision)
-        .execute(&mut *a.tx)
-        .await?;
+    let saved = repo::save_model(
+        &mut a.tx,
+        params!(
+            &kind,
+            old.url.as_str(),
+            v.enabled,
+            v.model,
+            v.dimensions,
+            v.input_rate,
+            v.output_rate,
+            sealed,
+            v.revision
+        ),
+    )
+    .await?;
     if saved.rows_affected() != 1 {
         return Err(conflict());
     }

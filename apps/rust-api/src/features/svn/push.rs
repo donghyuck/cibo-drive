@@ -213,13 +213,7 @@ async fn evaluate(
     let _slot = SLOTS
         .try_acquire()
         .map_err(|_| Error(Code::TOO_MANY_REQUESTS))?;
-    let link: Value = repo::push_binding()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(folder)
-        .bind(conn)
-        .fetch_optional(&mut *a.tx)
+    let link: Value = repo::push_binding(&mut a.tx, params!(a.space, a.uid, false, folder, conn))
         .await?
         .ok_or_else(denied)?;
     let binding = records::id(&link["binding"])?;
@@ -263,20 +257,17 @@ async fn evaluate(
     a.tx = owner.tx;
     let files = local(&mut a, folder, true, true).await?;
     let ids: Vec<_> = files.iter().map(|f| f.id).collect();
-    let rows: Vec<(Uuid, Option<i64>, Option<String>)> = repo::changes()
-        .bind(a.space)
-        .bind(&ids)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows: Vec<(Uuid, Option<i64>, Option<String>)> =
+        repo::changes(&mut a.tx, params!(a.space, &ids)).await?;
     let meta = rows
         .into_iter()
         .map(|(id, n, s)| (id, (n, s)))
         .collect::<HashMap<_, _>>();
-    let deleted: Vec<Uuid> = repo::deleted()
-        .bind(a.space)
-        .bind(base.iter().map(|f| f.id).collect::<Vec<_>>())
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let deleted: Vec<Uuid> = repo::deleted(
+        &mut a.tx,
+        params!(a.space, base.iter().map(|f| f.id).collect::<Vec<_>>()),
+    )
+    .await?;
     let mut send = send_plan(
         &base,
         &files,
@@ -331,25 +322,10 @@ async fn evaluate(
                         etag: r.etag.clone(),
                     });
                 }
-                repo::mark_events()
-                    .bind(file)
-                    .bind(found)
-                    .bind(digest)
-                    .bind(a.space)
-                    .execute(&mut *a.tx)
-                    .await?;
+                repo::mark_events(&mut a.tx, params!(file, found, digest, a.space)).await?;
             }
-            repo::mark_review()
-                .bind(id)
-                .bind(found)
-                .execute(&mut *a.tx)
-                .await?;
-            repo::push_baseline()
-                .bind(folder)
-                .bind(json!(next))
-                .bind(uuid.to_string())
-                .execute(&mut *a.tx)
-                .await?;
+            repo::mark_review(&mut a.tx, params!(id, found)).await?;
+            repo::push_baseline(&mut a.tx, params!(folder, json!(next), uuid.to_string())).await?;
             a.tx.commit().await?;
             return Ok(Json(json!({"status":"done","id":id,"revision":found,"applied":changes.len(),"skipped":0})).into_response());
         }
@@ -387,12 +363,15 @@ async fn evaluate(
                 continue;
             }
             let file = records::id(&c["id"])?;
-            let (storage, key, size): (i32, Uuid, i64) = repo::push_target()
-                .bind(file)
-                .bind(a.space)
-                .bind(c["revision"].as_i64().ok_or_else(conflict)? as i32)
-                .fetch_one(&mut *a.tx)
-                .await?;
+            let (storage, key, size): (i32, Uuid, i64) = repo::push_target(
+                &mut a.tx,
+                params!(
+                    file,
+                    a.space,
+                    c["revision"].as_i64().ok_or_else(conflict)? as i32
+                ),
+            )
+            .await?;
             if !(0..=16777216).contains(&size) || total + size as usize > 33554432 {
                 return Err(Error(Code::PAYLOAD_TOO_LARGE));
             }
@@ -414,10 +393,7 @@ async fn evaluate(
             total += content.len();
             data.insert(file, content);
         }
-        let n = repo::update_review()
-            .bind(id)
-            .bind(json!(approved))
-            .execute(&mut *a.tx)
+        let n = repo::update_review(&mut a.tx, params!(id, json!(approved)))
             .await?
             .rows_affected();
         if n != 1 {
@@ -428,7 +404,7 @@ async fn evaluate(
             .await
             .is_err()
         {
-            repo::cancel_review().bind(id).execute(&app.pool).await?;
+            repo::cancel_review(&app.pool, params!(id)).await?;
         }
         return Ok(uncertain(id));
     }
@@ -459,19 +435,22 @@ async fn evaluate(
             }
             send.retain(|c| records::id(&c["id"]).is_ok_and(|id| ids.contains(&id)));
         }
-        let (review, expires): (Uuid, String) = repo::insert_review()
-            .bind(folder)
-            .bind(a.space)
-            .bind(a.uid)
-            .bind(conn)
-            .bind(binding)
-            .bind(dir)
-            .bind(uuid.to_string())
-            .bind(rev)
-            .bind(message)
-            .bind(json!(send))
-            .fetch_one(&mut *a.tx)
-            .await?;
+        let (review, expires): (Uuid, String) = repo::insert_review(
+            &mut a.tx,
+            params!(
+                folder,
+                a.space,
+                a.uid,
+                conn,
+                binding,
+                dir,
+                uuid.to_string(),
+                rev,
+                message,
+                json!(send)
+            ),
+        )
+        .await?;
         a.tx.commit().await?;
         return Ok(Json(json!({"id":review,"expires_at":expires,"changes":send,"account":login.username,"revision":rev,"message":message})).into_response());
     }

@@ -21,10 +21,7 @@ pub(super) async fn inverse(
     let ops = match op {
         "move" => {
             let dest = records::id(&before["parent"])?;
-            repo::allow_create()
-                .bind(a.space)
-                .bind(dest)
-                .fetch_optional(&mut *a.tx)
+            repo::allow_create(&mut a.tx, params!(a.space, dest))
                 .await?
                 .ok_or_else(denied)?;
             vec!["update", "delete"]
@@ -34,13 +31,11 @@ pub(super) async fn inverse(
         "rename" => vec!["update"],
         _ => return Err(changed()),
     };
-    let allowed: Option<bool> = repo::can_reverse()
-        .bind(a.space)
-        .bind(id)
-        .bind((op == "restore").then_some(id))
-        .bind(ops)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let allowed: Option<bool> = repo::can_reverse(
+        &mut a.tx,
+        params!(a.space, id, (op == "restore").then_some(id), ops),
+    )
+    .await?;
     if allowed != Some(true) {
         return Err(denied());
     }

@@ -1,4 +1,4 @@
-use crate::platform::statements::Statement;
+use crate::platform::statements::Params;
 use crate::*;
 
 pub(super) async fn project_access(
@@ -25,6 +25,11 @@ pub(super) async fn project_access(
 
 pub(super) type ProjectAccessRow = (i64, String, String, String, Uuid, i64);
 
-pub(super) fn verify_project<'q>() -> Statement<'q> {
-    sqlx::query("SELECT 1 FROM gitlab_project p JOIN gitlab_connection c ON p.connection_id=c.id WHERE p.id=$1 AND c.account_id=$2 AND (p.space_id=NULLIF($3,0) OR p.space_id IS NULL) AND p.project_id=$4 AND c.sealed_token=$5 AND c.origin=$6 FOR SHARE OF c,p")
+pub(super) async fn verify_project(
+    db: &mut sqlx::PgConnection,
+    params: Params<6>,
+) -> sqlx::Result<sqlx::postgres::PgRow> {
+    sqlx::query_with("SELECT 1 FROM gitlab_project p JOIN gitlab_connection c ON p.connection_id=c.id WHERE p.id=$1 AND c.account_id=$2 AND (p.space_id=NULLIF($3,0) OR p.space_id IS NULL) AND p.project_id=$4 AND c.sealed_token=$5 AND c.origin=$6 FOR SHARE OF c,p",params.0)
+        .fetch_one(db)
+        .await
 }

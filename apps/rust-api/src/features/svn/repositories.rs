@@ -112,23 +112,15 @@ async fn git(
                 return Err(denied());
             }
             repo::lock_git(&mut a.tx, a.uid).await?;
-            let id: Uuid = repo::git_account_id()
-                .bind(a.uid)
-                .bind(&origin)
-                .bind(user)
-                .fetch_optional(&mut *a.tx)
+            let id: Uuid = repo::git_account_id(&mut a.tx, params!(a.uid, &origin, user))
                 .await?
                 .unwrap_or_else(Uuid::new_v4);
             let encrypted = seal(&git_aad(a.uid, id, &origin, user), token)?;
-            repo::insert_git()
-                .bind(id)
-                .bind(a.uid)
-                .bind(&origin)
-                .bind(user)
-                .bind(username)
-                .bind(encrypted)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::insert_git(
+                &mut a.tx,
+                params!(id, a.uid, &origin, user, username, encrypted),
+            )
+            .await?;
             a.tx.commit().await?;
             Ok(Json(json!({"id":id,"username":username,"origin":origin})))
         }
@@ -221,22 +213,21 @@ async fn configure(
     let mut ids = labels.iter().map(records::id).collect::<Result<Vec<_>>>()?;
     ids.sort();
     ids.dedup();
-    let team: Option<i32> = repo::configure_project()
-        .bind(id)
-        .bind(a.space)
-        .bind(q["reviewEnabled"].as_bool().ok_or_else(bad)?)
-        .bind(a.uid)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let team: Option<i32> = repo::configure_project(
+        &mut a.tx,
+        params!(
+            id,
+            a.space,
+            q["reviewEnabled"].as_bool().ok_or_else(bad)?,
+            a.uid
+        ),
+    )
+    .await?;
     if team.is_none() && !ids.is_empty() {
         return Err(bad());
     }
     repo::clear_labels(&mut a.tx, id).await?;
-    let n = repo::link_label()
-        .bind(id)
-        .bind(a.space)
-        .bind(&ids)
-        .execute(&mut *a.tx)
+    let n = repo::link_label(&mut a.tx, params!(id, a.space, &ids))
         .await?
         .rows_affected();
     if n != ids.len() as u64 {

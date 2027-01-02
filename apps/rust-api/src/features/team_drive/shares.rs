@@ -10,13 +10,11 @@ async fn access(app: &Server, h: &HeaderMap, file: Uuid, write: bool) -> Result<
     let admin: bool = repo::share_role(&mut a.tx, a.space, a.uid)
         .await?
         .ok_or_else(denied)?;
-    let allowed: bool = repo::share_access()
-        .bind(file)
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(if write { "update" } else { "read" })
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let allowed: bool = repo::share_access(
+        &mut a.tx,
+        params!(file, a.space, a.uid, if write { "update" } else { "read" }),
+    )
+    .await?;
     if !allowed {
         return Err(denied());
     }
@@ -29,13 +27,7 @@ async fn list(
 ) -> Result<Json<Vec<Value>>> {
     let (mut a, admin) = access(&app, &h, id, false).await?;
     Ok(Json(
-        repo::list_shares()
-            .bind(id)
-            .bind(a.space)
-            .bind(a.uid)
-            .bind(admin)
-            .fetch_all(&mut *a.tx)
-            .await?,
+        repo::list_shares(&mut a.tx, params!(id, a.space, a.uid, admin)).await?,
     ))
 }
 async fn create(
@@ -55,24 +47,18 @@ async fn create(
         })
         .ok_or_else(bad)?;
     let download = v["allowDownload"].as_bool().ok_or_else(bad)?;
-    if !repo::future()
-        .bind(expires)
-        .fetch_one(&mut *a.tx)
+    if !repo::future(&mut a.tx, params!(expires))
         .await
         .map_err(|_| bad())?
     {
         return Err(bad());
     }
     let token = cloud_auth::nonce();
-    let id: Uuid = repo::create_share()
-        .bind(file)
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(hash(&token))
-        .bind(expires)
-        .bind(download)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let id: Uuid = repo::create_share(
+        &mut a.tx,
+        params!(file, a.space, a.uid, hash(&token), expires, download),
+    )
+    .await?;
     a.tx.commit().await?;
     Ok((
         Code::CREATED,
@@ -124,19 +110,17 @@ async fn guest(
         .transpose()?
         .unwrap_or(0) as i32;
     let mut tx = app.pool.begin().await?;
-    let row: Value = repo::guest()
-        .bind(hash(token))
-        .bind(download)
-        .bind(offset)
-        .fetch_one(&mut *tx)
-        .await?;
+    let row: Value = repo::guest(&mut tx, params!(hash(token), download, offset)).await?;
     let allowed = row["valid"] == true && (!download || row["allow_download"] == true);
-    repo::log_guest()
-        .bind(records::id(&row["id"])?)
-        .bind(if download { "download" } else { "view" })
-        .bind(allowed)
-        .execute(&mut *tx)
-        .await?;
+    repo::log_guest(
+        &mut tx,
+        params!(
+            records::id(&row["id"])?,
+            if download { "download" } else { "view" },
+            allowed
+        ),
+    )
+    .await?;
     tx.commit().await?;
     if !allowed {
         return Err(if download { denied() } else { missing() });

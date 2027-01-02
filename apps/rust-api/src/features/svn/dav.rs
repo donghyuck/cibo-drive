@@ -369,14 +369,11 @@ pub async fn connect(
     }
     let id = Uuid::new_v4();
     let encrypted = seal(&context(a.uid, id, &login), &login.password)?;
-    repo::create_connection()
-        .bind(id)
-        .bind(a.uid)
-        .bind(&login.address)
-        .bind(&login.username)
-        .bind(encrypted)
-        .execute(&mut *a.tx)
-        .await?;
+    repo::create_connection(
+        &mut a.tx,
+        params!(id, a.uid, &login.address, &login.username, encrypted),
+    )
+    .await?;
     a.tx.commit().await?;
     Ok((
         Code::CREATED,
@@ -671,23 +668,17 @@ pub(crate) async fn save_folder(
         if matches!(name, "" | "." | "..") || name.encode_utf16().count() > 200 {
             return Err(bad());
         }
-        if repo::verify_child()
-            .bind(destination)
-            .bind(name)
-            .fetch_optional(&mut *a.tx)
+        if repo::verify_child(&mut a.tx, params!(destination, name))
             .await?
             .is_some()
         {
             return Err(conflict());
         }
-        let id: Uuid = repo::create_folder()
-            .bind(a.space)
-            .bind(destination)
-            .bind(name)
-            .bind(before.0)
-            .bind(a.uid)
-            .fetch_one(&mut *a.tx)
-            .await?;
+        let id: Uuid = repo::create_folder(
+            &mut a.tx,
+            params!(a.space, destination, name, before.0, a.uid),
+        )
+        .await?;
         repo::log_folder(&mut a.tx, a.uid, id).await?;
         id
     } else {
@@ -700,19 +691,22 @@ pub(crate) async fn save_folder(
         return Err(conflict());
     }
     let push = input.push.as_ref();
-    repo::save_policy()
-        .bind(folder)
-        .bind(a.space)
-        .bind(input.connection_id)
-        .bind(&input.path)
-        .bind(input.create)
-        .bind(input.update)
-        .bind(input.delete)
-        .bind(push.map(|p| p.create))
-        .bind(push.map(|p| p.update))
-        .bind(push.map(|p| p.delete))
-        .execute(&mut *a.tx)
-        .await?;
+    repo::save_policy(
+        &mut a.tx,
+        params!(
+            folder,
+            a.space,
+            input.connection_id,
+            &input.path,
+            input.create,
+            input.update,
+            input.delete,
+            push.map(|p| p.create),
+            push.map(|p| p.update),
+            push.map(|p| p.delete)
+        ),
+    )
+    .await?;
     a.tx.commit().await?;
     let mut settings = json!(input);
     settings["address"] = json!(login.address);

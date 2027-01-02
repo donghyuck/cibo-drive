@@ -1,4 +1,4 @@
-use crate::platform::statements::{Scalar, Statement};
+use crate::platform::statements::Params;
 use crate::*;
 
 pub(super) async fn remove_mail(
@@ -13,13 +13,18 @@ pub(super) async fn remove_mail(
         .await
 }
 
-pub(super) fn available_tokens<'q>() -> Scalar<'q, Value> {
-    sqlx::query_scalar("SELECT jsonb_build_object('id',tkn_idntfr,'name',tkn_nm,
+pub(super) async fn available_tokens(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<Vec<Value>> {
+    sqlx::query_scalar_with("SELECT jsonb_build_object('id',tkn_idntfr,'name',tkn_nm,
          'issued_at',to_char(reg_dt AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
          'companyOnly',(doc_space_idntfr IS NULL OR doc_space_idntfr IS DISTINCT FROM $2) AND NOT personal_naver_yn)
        FROM mcp_acs_tkn WHERE acnt_idntfr=$1 AND (doc_space_idntfr=$2 OR personal_mail_yn)
        AND (service_scopes IS NULL OR 'mail:send'=ANY(service_scopes)) AND oauth_clnt_id IN ('cibo-chatgpt','cibo-codex') AND oauth_rsrc_url=$3
-       AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now() ORDER BY reg_dt DESC")
+       AND pkce_challenge IS NULL AND coalesce(rfrsh_expry_dt,expry_dt)>now() ORDER BY reg_dt DESC",params.0)
+        .fetch_all(db)
+        .await
 }
 
 pub(super) async fn svn_connections(
@@ -35,15 +40,28 @@ pub(super) async fn svn_connections(
     .await
 }
 
-pub(super) fn create_session<'q>() -> Statement<'q> {
-    sqlx::query("INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,active_space_idntfr,prfl_img_url)
+pub(super) async fn create_session(
+    db: &PgPool,
+    params: Params<2>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,active_space_idntfr,prfl_img_url)
  SELECT $1,a.acnt_idntfr,now()+interval '8 hours',m.doc_space_idntfr,a.prfl_img_url FROM user_acnt a
  LEFT JOIN doc_space_acs_authrt m ON a.acnt_idntfr=m.acnt_idntfr AND m.default_yn
- WHERE a.oidc_issuer='https://accounts.google.com' AND a.oidc_subject=$2 AND a.acnt_stts_cd='active' AND a.withdraw_until IS NULL")
+ WHERE a.oidc_issuer='https://accounts.google.com' AND a.oidc_subject=$2 AND a.acnt_stts_cd='active' AND a.withdraw_until IS NULL",params.0)
+        .execute(db)
+        .await
 }
 
-pub(super) fn session_owner<'q>() -> Scalar<'q, Uuid> {
-    sqlx::query_scalar("SELECT acnt_idntfr FROM lgn_ssn WHERE ssn_tkn_sha256=$1 AND expry_dt>now()")
+pub(super) async fn session_owner(
+    db: &mut sqlx::PgConnection,
+    params: Params<1>,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar_with(
+        "SELECT acnt_idntfr FROM lgn_ssn WHERE ssn_tkn_sha256=$1 AND expry_dt>now()",
+        params.0,
+    )
+    .fetch_optional(db)
+    .await
 }
 
 pub(super) async fn lock_accounts(
@@ -58,12 +76,22 @@ pub(super) async fn lock_accounts(
         .await
 }
 
-pub(super) fn verify_session<'q>() -> Statement<'q> {
-    sqlx::query("SELECT 1 FROM user_acnt a JOIN lgn_ssn s USING(acnt_idntfr) WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND a.acnt_idntfr=$2 AND a.acnt_stts_cd='active' AND (NOT $3 OR a.role_cd='admin') AND ($4::text IS NULL OR $4=coalesce(s.active_space_idntfr,0)::text)")
+pub(super) async fn verify_session(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<Option<sqlx::postgres::PgRow>> {
+    sqlx::query_with("SELECT 1 FROM user_acnt a JOIN lgn_ssn s USING(acnt_idntfr) WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND a.acnt_idntfr=$2 AND a.acnt_stts_cd='active' AND (NOT $3 OR a.role_cd='admin') AND ($4::text IS NULL OR $4=coalesce(s.active_space_idntfr,0)::text)",params.0)
+        .fetch_optional(db)
+        .await
 }
 
-pub(super) fn verify_identity<'q>() -> Statement<'q> {
-    sqlx::query("SELECT 1 FROM user_acnt WHERE acnt_idntfr=$1 AND user_eml_addr=$2 AND oidc_issuer='https://accounts.google.com' AND oidc_subject<>$3 AND role_cd<>'admin' AND NOT EXISTS(SELECT 1 FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND team_role_cd='admin')")
+pub(super) async fn verify_identity(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<Option<sqlx::postgres::PgRow>> {
+    sqlx::query_with("SELECT 1 FROM user_acnt WHERE acnt_idntfr=$1 AND user_eml_addr=$2 AND oidc_issuer='https://accounts.google.com' AND oidc_subject<>$3 AND role_cd<>'admin' AND NOT EXISTS(SELECT 1 FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND team_role_cd='admin')",params.0)
+        .fetch_optional(db)
+        .await
 }
 
 pub(super) async fn schedule_deletion(
@@ -88,12 +116,22 @@ pub(super) async fn clear_permissions(
         .await
 }
 
-pub(super) fn verify_storage<'q>() -> Statement<'q> {
-    sqlx::query("SELECT 1 FROM object_storage s JOIN doc_artcl r ON r.storage_id=s.storage_id AND r.doc_space_idntfr=s.owner_space_idntfr AND r.up_artcl_idntfr IS NULL AND r.del_grp_idntfr IS NULL WHERE s.storage_id=$1 AND s.owner_space_idntfr=$2")
+pub(super) async fn verify_storage(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<Option<sqlx::postgres::PgRow>> {
+    sqlx::query_with("SELECT 1 FROM object_storage s JOIN doc_artcl r ON r.storage_id=s.storage_id AND r.doc_space_idntfr=s.owner_space_idntfr AND r.up_artcl_idntfr IS NULL AND r.del_grp_idntfr IS NULL WHERE s.storage_id=$1 AND s.owner_space_idntfr=$2",params.0)
+        .fetch_optional(db)
+        .await
 }
 
-pub(super) fn add_permission<'q>() -> Statement<'q> {
-    sqlx::query("INSERT INTO team_drive_permission(account_id,space_id,storage_id,can_read,can_create,can_update,can_delete) VALUES($1,$2,$3,true,$4,$5,$6)")
+pub(super) async fn add_permission(
+    db: &mut sqlx::PgConnection,
+    params: Params<6>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("INSERT INTO team_drive_permission(account_id,space_id,storage_id,can_read,can_create,can_update,can_delete) VALUES($1,$2,$3,true,$4,$5,$6)",params.0)
+        .execute(db)
+        .await
 }
 
 pub(super) async fn default_space(
@@ -135,12 +173,25 @@ pub(super) async fn membership(
         .await
 }
 
-pub(super) fn update_identity<'q>() -> Statement<'q> {
-    sqlx::query("UPDATE user_acnt SET acnt_stts_cd=$2,role_cd=$3 WHERE acnt_idntfr=$1")
+pub(super) async fn update_identity(
+    db: &mut sqlx::PgConnection,
+    params: Params<3>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with(
+        "UPDATE user_acnt SET acnt_stts_cd=$2,role_cd=$3 WHERE acnt_idntfr=$1",
+        params.0,
+    )
+    .execute(db)
+    .await
 }
 
-pub(super) fn update_membership<'q>() -> Statement<'q> {
-    sqlx::query("UPDATE doc_space_acs_authrt SET team_role_cd=$2,trash_purge_yn=CASE WHEN doc_space_idntfr=1 OR $3 THEN coalesce($4,trash_purge_yn) ELSE trash_purge_yn END,root_acl_enabled=root_acl_enabled OR $5 WHERE acnt_idntfr=$1 AND default_yn")
+pub(super) async fn update_membership(
+    db: &mut sqlx::PgConnection,
+    params: Params<5>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("UPDATE doc_space_acs_authrt SET team_role_cd=$2,trash_purge_yn=CASE WHEN doc_space_idntfr=1 OR $3 THEN coalesce($4,trash_purge_yn) ELSE trash_purge_yn END,root_acl_enabled=root_acl_enabled OR $5 WHERE acnt_idntfr=$1 AND default_yn",params.0)
+        .execute(db)
+        .await
 }
 
 pub(super) async fn clear_memberships(
@@ -153,12 +204,25 @@ pub(super) async fn clear_memberships(
         .await
 }
 
-pub(super) fn remove_membership<'q>() -> Statement<'q> {
-    sqlx::query("DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2")
+pub(super) async fn remove_membership(
+    db: &mut sqlx::PgConnection,
+    params: Params<2>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with(
+        "DELETE FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2",
+        params.0,
+    )
+    .execute(db)
+    .await
 }
 
-pub(super) fn change_role<'q>() -> Statement<'q> {
-    sqlx::query("UPDATE doc_space_acs_authrt SET team_role_cd=$3,trash_purge_yn=$4,root_acl_enabled=true WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2")
+pub(super) async fn change_role(
+    db: &mut sqlx::PgConnection,
+    params: Params<4>,
+) -> sqlx::Result<sqlx::postgres::PgQueryResult> {
+    sqlx::query_with("UPDATE doc_space_acs_authrt SET team_role_cd=$3,trash_purge_yn=$4,root_acl_enabled=true WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2",params.0)
+        .execute(db)
+        .await
 }
 
 pub(super) async fn set_default(

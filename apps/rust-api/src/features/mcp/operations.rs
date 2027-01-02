@@ -76,16 +76,19 @@ async fn list(
         return Err(bad());
     }
     let model = rag::enabled().then(rag::model_id);
-    let mut v: Value = repo::catalog_entries()
-        .bind(space)
-        .bind(&model)
-        .bind(offset)
-        .bind(q.root)
-        .bind(if team { Some(cookie(&h)?) } else { None })
-        .bind(limit + 1)
-        .bind(filters)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let mut v: Value = repo::catalog_entries(
+        &mut a.tx,
+        params!(
+            space,
+            &model,
+            offset,
+            q.root,
+            if team { Some(cookie(&h)?) } else { None },
+            limit + 1,
+            filters
+        ),
+    )
+    .await?;
     if v["allowed"] != true {
         return Err(denied());
     }
@@ -108,7 +111,7 @@ async fn isbn(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Res
         .as_bool()
         .filter(|_| v.as_object().is_some_and(|m| m.len() == 1))
         .ok_or_else(bad)?;
-    repo::set_isbn().bind(enabled).execute(&mut *a.tx).await?;
+    repo::set_isbn(&mut a.tx, params!(enabled)).await?;
     a.tx.commit().await?;
     Ok(Json(v))
 }
@@ -170,14 +173,8 @@ async fn bibliography(
     if !matches!(q.format.as_str(), "epub" | "pdf") || !(1..=30).contains(&limit) {
         return Err(bad());
     }
-    let candidates: Vec<Value> = repo::bibliography()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(q.format)
-        .bind(limit)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let candidates: Vec<Value> =
+        repo::bibliography(&mut a.tx, params!(a.space, a.uid, false, q.format, limit)).await?;
     Ok(Json(json!({"candidates":candidates})))
 }
 fn validate(mut ids: Vec<Uuid>) -> Result<Vec<Uuid>> {
@@ -204,13 +201,8 @@ async fn status(
             .map(|s| s.parse().map_err(|_| bad()))
             .collect::<Result<Vec<Uuid>>>()?,
     )?;
-    let (pending, failed, completed): (i64, i64, i64) = repo::catalog_status()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(&ids)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let (pending, failed, completed): (i64, i64, i64) =
+        repo::catalog_status(&mut a.tx, params!(a.space, a.uid, false, &ids)).await?;
     Ok(Json(
         json!({"pending":pending,"failed":failed,"completed":completed,"unavailable":ids.len() as i64-pending-failed-completed}),
     ))
@@ -218,13 +210,8 @@ async fn status(
 async fn refresh(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Result<Response> {
     let mut a = catalog(&app, &h).await?;
     let ids = validate(serde_json::from_value(v["fileIds"].clone()).map_err(|_| bad())?)?;
-    let rows: Vec<(Uuid, bool, bool)> = repo::refresh_candidates()
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(&ids)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows: Vec<(Uuid, bool, bool)> =
+        repo::refresh_candidates(&mut a.tx, params!(a.space, a.uid, false, &ids)).await?;
     if rows.len() != ids.len() {
         return Err(Error(Code::NOT_FOUND));
     }
@@ -240,10 +227,7 @@ async fn refresh(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> 
             unavailable.push(id)
         }
     }
-    repo::refresh_document()
-        .bind(&queued)
-        .execute(&mut *a.tx)
-        .await?;
+    repo::refresh_document(&mut a.tx, params!(&queued)).await?;
     a.tx.commit().await?;
     Ok((
         Code::ACCEPTED,
@@ -280,14 +264,9 @@ async fn batch(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Re
     {
         return Err(bad());
     }
-    repo::lock_space().bind(s).fetch_one(&mut *a.tx).await?;
-    let queued: i64 = repo::batch_candidates()
-        .bind(s)
-        .bind(b.root)
-        .bind(&v["items"])
-        .bind(rag::enabled())
-        .fetch_one(&mut *a.tx)
-        .await?;
+    repo::lock_space(&mut a.tx, params!(s)).await?;
+    let queued: i64 =
+        repo::batch_candidates(&mut a.tx, params!(s, b.root, &v["items"], rag::enabled())).await?;
     a.tx.commit().await?;
     Ok(Json(
         json!({"queued":queued,"skipped":b.items.len() as i64-queued}),

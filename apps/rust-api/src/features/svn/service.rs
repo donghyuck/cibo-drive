@@ -34,12 +34,7 @@ fn missing() -> Error {
     Error(Code::NOT_FOUND)
 }
 async fn grant(a: &mut Actor, token: &str, binding: Uuid) -> Result<Value> {
-    repo::grant()
-        .bind(binding)
-        .bind(a.uid)
-        .bind(token)
-        .bind(a.space)
-        .fetch_optional(&mut *a.tx)
+    repo::grant(&mut a.tx, params!(binding, a.uid, token, a.space))
         .await?
         .ok_or_else(missing)
 }

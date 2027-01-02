@@ -19,11 +19,7 @@ fn safe_id(s: &str) -> Result<&str> {
 }
 
 pub(crate) async fn check(a: &mut Actor, write: bool) -> Result<()> {
-    repo::app_grant()
-        .bind(&a.digest)
-        .bind(a.uid)
-        .bind(write)
-        .fetch_optional(&mut *a.tx)
+    repo::app_grant(&mut a.tx, params!(&a.digest, a.uid, write))
         .await?
         .ok_or_else(denied)?;
     Ok(())
@@ -246,11 +242,7 @@ pub(crate) async fn call(app: &App, a: &mut Actor, op: &str, args: &Value) -> Re
         }
         text.as_bytes().to_vec()
     };
-    if !repo::lock_app()
-        .bind(json!([root, name]).to_string())
-        .fetch_one(&mut *a.tx)
-        .await?
-    {
+    if !repo::lock_app(&mut a.tx, params!(json!([root, name]).to_string())).await? {
         return Err(Error(Code::CONFLICT));
     }
     let q = format!(
