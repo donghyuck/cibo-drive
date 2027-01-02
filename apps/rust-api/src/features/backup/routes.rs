@@ -1,5 +1,5 @@
 use super::repo::queue;
-pub(crate) use super::repo::read;
+use super::repo::read;
 use crate::features::backup::repo;
 use crate::*;
 use axum::{extract::MatchedPath, http::Method};
@@ -41,31 +41,7 @@ pub(crate) async fn handle(
     }
     let v: Value = serde_json::from_slice(&data).map_err(|_| bad())?;
     if route.as_str().ends_with("/delete") {
-        let name = v["name"]
-            .as_str()
-            .filter(|s| v["confirmation"] == *s)
-            .ok_or_else(bad)?;
-        let stamp = name
-            .strip_prefix("cibo-")
-            .and_then(|s| s.strip_suffix("Z.tar.gz.age"))
-            .ok_or_else(bad)?;
-        if stamp.len() != 15
-            || !stamp.bytes().enumerate().all(|(i, b)| {
-                if i == 8 {
-                    b == b'T'
-                } else {
-                    b.is_ascii_digit()
-                }
-            })
-        {
-            return Err(bad());
-        }
-        if !read(inventory).await?["files"]
-            .as_array()
-            .is_some_and(|files| files.iter().any(|f| f["name"] == name))
-        {
-            return Err(Error(Code::NOT_FOUND));
-        }
+        let name = super::service::deletion(&v, inventory).await?;
         queue(dir.join(format!("delete-{name}"))).await?;
         return Ok((Code::ACCEPTED, Json(json!({"queued":true}))).into_response());
     }

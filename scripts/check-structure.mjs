@@ -20,6 +20,9 @@ function target(file, specifier) {
   if (!path && !specifier.startsWith('.')) return;
   const base = path ? join('apps/web', path) : join(dirname(file), specifier.replace(/\.js$/, ''));
   assert(!base.startsWith('apps/web/design-preview/'), file + ' imports ' + base);
+  if (file.startsWith('apps/web/src/')) {
+    assert(!base.startsWith('apps/web/app/'), file + ' imports route asset ' + base);
+  }
   return ['', '.ts', '.tsx', '/index.ts', '/index.tsx'].map(ext => base + ext).find(x => names.has(x));
 }
 
@@ -28,7 +31,7 @@ for (const file of files) {
   for (const {fileName} of ts.preProcessFile(source, true, true).importedFiles) {
     const dep = target(file, fileName);
     if (!dep || !file.startsWith('apps/web/src/')) continue;
-    assert(!dep.startsWith('apps/web/app/'), file + ' imports route code ' + dep);
+
     if (!file.startsWith('apps/web/src/features/')) {
       assert(!dep.startsWith('apps/web/src/features/'), file + ' imports feature ' + dep);
     }
@@ -66,6 +69,12 @@ console.log('Checked module boundaries and static import cycles in', files.lengt
 // SVN pull and push implementations must respect the same boundary as routes.
 const featureRoot = 'apps/rust-api/src/features';
 const rustFiles = globSync(featureRoot + '/**/*.rs');
+// Existing handler dependencies only. Lower each ceiling as policies move.
+const repoLimits = new Map(Object.entries({
+  'accounts/routes.rs': 7, 'ai/routes.rs': 21, 'ai/management.rs': 22,
+  'backup/routes.rs': 3, 'catalog/routes.rs': 7, 'oauth/routes.rs': 8,
+  'mcp/operations.rs': 14, 'mcp/discovery.rs': 4,
+}));
 const features = new Set();
 for (const file of rustFiles) {
   const [feature, module] = file.slice(featureRoot.length + 1).split('/');
@@ -73,6 +82,11 @@ for (const file of rustFiles) {
   features.add(feature);
   if (module === 'repo.rs' || module === 'repo') continue;
   const code = readFileSync(file, 'utf8');
+  const relative = file.slice(featureRoot.length + 1);
+  if (repoLimits.has(relative) || /\/(routes|mcp)(\.rs|\/)/.test(relative)) {
+    const count = code.match(/\brepo\s*::/g)?.length ?? 0;
+    assert(count <= (repoLimits.get(relative) ?? 0), relative + ' must call services for new repository work');
+  }
   assert(!/\bsqlx::query\w*\b|\.(?:execute|fetch_one|fetch_optional|fetch_all)\s*\(/.test(code), file + ' should define SQL in its repository');
 }
 for (const feature of features) {

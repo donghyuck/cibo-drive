@@ -8,6 +8,27 @@ from unittest.mock import Mock, patch
 
 
 class ReleasePressureTest(unittest.TestCase):
+    def test_stopped_candidate_settings(self):
+        from copy import deepcopy
+        verify = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'api-release.py'))['verify_candidate']
+        active = {'Config': {'Env': ['CIBO_ATLAS_VERIFIER=private=value', 'CIBO_SVN_ORIGINS=test'],
+                             'Labels': {'com.docker.compose.project.config_files': 'base,overlay'}},
+                  'HostConfig': {'Memory': 123, 'NanoCpus': 456}, 'Mounts': []}
+        candidate = deepcopy(active)
+        candidate['Config']['Env'].reverse()
+        verify(active, candidate)
+        for mutate in (lambda c: c['Config']['Env'].pop(0),
+                       lambda c: c['Config']['Env'].pop(),
+                       lambda c: c['Config']['Labels'].clear(),
+                       lambda c: c['HostConfig'].update(NanoCpus=789),
+                       lambda c: c['HostConfig'].update(Memory=456),
+                       lambda c: c['Mounts'].append(dict(Source='a', Destination='b', RW=True))):
+            candidate = deepcopy(active)
+            mutate(candidate)
+            with self.assertRaises(RuntimeError) as err:
+                verify(active, candidate)
+            self.assertNotIn('private', str(err.exception))
+
     def check_guard(self, free, pressure, waits, error=None):
         guard = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'api-release.py'))['guard']
         clock = Mock()

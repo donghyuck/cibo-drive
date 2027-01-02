@@ -1,6 +1,7 @@
 use super::repo;
 use crate::*;
 use cloud_auth::bad;
+use std::path::PathBuf;
 pub(super) async fn policy(a: &mut management::Account, v: Value, old: Value) -> Result<Value> {
     let days = v
         .get("retentionDays")
@@ -36,4 +37,33 @@ pub(super) async fn policy(a: &mut management::Account, v: Value, old: Value) ->
     };
     let value = json!({"enabled":v["enabled"],"frequency":v["frequency"],"weekday":v["weekday"],"time":time,"retentionDays":days,"changedAt":changed});
     Ok(value)
+}
+
+pub(super) async fn deletion(v: &Value, inventory: PathBuf) -> Result<String> {
+    let name = v["name"]
+        .as_str()
+        .filter(|s| v["confirmation"] == *s)
+        .ok_or_else(bad)?;
+    let stamp = name
+        .strip_prefix("cibo-")
+        .and_then(|s| s.strip_suffix("Z.tar.gz.age"))
+        .ok_or_else(bad)?;
+    if stamp.len() != 15
+        || !stamp.bytes().enumerate().all(|(i, b)| {
+            if i == 8 {
+                b == b'T'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+    {
+        return Err(bad());
+    }
+    if !repo::read(inventory).await?["files"]
+        .as_array()
+        .is_some_and(|files| files.iter().any(|f| f["name"] == name))
+    {
+        return Err(Error(Code::NOT_FOUND));
+    }
+    Ok(name.to_owned())
 }

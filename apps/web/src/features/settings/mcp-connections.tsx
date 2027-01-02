@@ -5,7 +5,7 @@ import {Accordion, Dropdown} from '../../shared/ui/ui-controls';
 import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../../shared/i18n/drive-language';
 import { useEffect, useState } from 'react';
 import { Copy, Terminal, Plug2, Download, ExternalLink } from 'lucide-react';
-import chatgptPlugin from '../../../app/chatgpt-plugin.json';
+import chatgptPlugin from '../../shared/config/chatgpt-plugin.json';
 import { api, post } from '../../shared/api/drive-api';
 
 type Connection = {

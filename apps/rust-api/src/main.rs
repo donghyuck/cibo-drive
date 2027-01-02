@@ -30,7 +30,7 @@ mod workers;
 
 use features::accounts::{grants, login, routes as accounts};
 use features::ai::{management, routes as ai};
-use features::backup::routes as backup;
+use features::backup;
 use features::catalog::{classify, isbn, routes as catalog, topics};
 use features::gitlab::{issue_signals, routes as gitlab, weekly};
 use features::labels::{service as labels, team_labels};

@@ -88,7 +88,7 @@ PDF·EPUB·Markdown은 작업 메뉴나 미리보기에서 **전용 뷰어**로 
 
 GitHub 릴리스의 `cibo-drive-chatgpt.zip`은 플러그인 **0.3.4**입니다. 데스크톱에서 ZIP을 시험할 때는 압축을 풀지 않고 **플러그인 → 추가 → 플러그인 압축 파일 업로드**로 가져옵니다. 데스크톱 전용으로 표시되면 데스크톱 앱에서 실행하세요.
 
-제품 버전은 [package.json](../package.json), 플러그인 버전은 [chatgpt-plugin.json](../apps/web/app/chatgpt-plugin.json)의 `packageVersion`에서 관리합니다. 릴리스용 ZIP을 로컬에서 만들려면 다음 명령을 실행하세요.
+제품 버전은 [package.json](../package.json), 플러그인 버전은 [chatgpt-plugin.json](../apps/web/src/shared/config/chatgpt-plugin.json)의 `packageVersion`에서 관리합니다. 릴리스용 ZIP을 로컬에서 만들려면 다음 명령을 실행하세요.
 
 ```sh
 python3 scripts/package-chatgpt-plugin.py --output cibo-drive-chatgpt.zip

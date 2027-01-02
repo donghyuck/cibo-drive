@@ -1,7 +1,7 @@
 import {Dropdown} from '../../shared/ui/ui-controls';
 import { UiText as LocalizedUiText, useDriveLocale as useUiLocale, useDriveLocale } from '../../shared/i18n/drive-language';
 import { LoadingImage } from '../../shared/ui/loading-image';
-import knowledgeWelcome from '../../../app/search-cibo.webp';
+import knowledgeWelcome from './search-cibo.webp';
 import type { StorageRoot } from '../settings/storage-settings';
 import { EvidenceTranslation } from './evidence-translation';
 import { ContentSkeleton } from '../../shared/ui/content-skeleton';

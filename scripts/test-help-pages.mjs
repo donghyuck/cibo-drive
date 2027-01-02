@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 
-const {packageVersion} = JSON.parse(readFileSync('apps/web/app/chatgpt-plugin.json', 'utf8'));
+const {packageVersion} = JSON.parse(readFileSync('apps/web/src/shared/config/chatgpt-plugin.json', 'utf8'));
 const server = express()
   // Match Caddy's public page rewrite before Express encounters Next's segment directories.
   .use((req, _res, next) => {
