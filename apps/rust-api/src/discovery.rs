@@ -337,18 +337,7 @@ pub async fn mcp(
             {
                 return Ok(error(-32602, "Invalid params"));
             }
-            let rows: Vec<Value> =
-                sqlx::query_scalar(concat!(include_str!("tree.sql"), include_str!("notes.sql")))
-                    .bind(a.space)
-                    .bind(a.uid)
-                    .bind(true)
-                    .bind(q)
-                    .bind(args.file_id)
-                    .bind(args.folder_id)
-                    .bind(limit)
-                    .bind(cloud_auth::origin())
-                    .fetch_all(&mut *a.tx)
-                    .await?;
+            let rows = notes::mcp(&mut a, q, args.file_id, args.folder_id, limit).await?;
             content(json!({"results":rows}))
         }
         "tools/call" if r["params"]["name"] == "list_folder" => {

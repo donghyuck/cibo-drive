@@ -9,7 +9,7 @@ def run(label, folder, count, rounds=1):
     cid=docker('run','-d','--network','host','--memory','232m','--memory-swap','232m','--cpus','1',
         '--env-file','.env','-e','CIBO_FIXTURE=isolated','-e','NODE_OPTIONS=--max-old-space-size=112',
         '-v',str(Path(folder).resolve())+':/app:ro','-v',str(Path('node_modules').resolve())+':/app/node_modules:ro',
-        '-v',str(Path('scripts/load').resolve())+':/app/scripts/load:ro','-w','/app','node:24-bookworm-slim','node','scripts/load/server.mjs')
+        '-v',str(Path('scripts/load').resolve())+':/app/scripts/load:ro','-v',str(Path('apps/api/compat').resolve())+':/app/apps/api/compat:ro','-w','/app','node:24-bookworm-slim','node','apps/api/compat/server.mjs')
     try:
         for _ in range(60):
             lines=docker('logs',cid).splitlines()

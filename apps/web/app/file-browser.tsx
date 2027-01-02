@@ -14,14 +14,14 @@ import {TeamSelectionActions} from './team-selection-actions';
 import { DocumentArt } from './document-art';
 import {CloseButton} from './workspace-buttons';
 import {UploadProgressButton,type UploadState} from './upload-progress-button';
-import type { StorageRoot, RootPermissions } from './storage-settings';
+import type { StorageRoot } from './storage-settings';
 import { ListFileInformation, listFileInfoId } from './file-information';
 import { ContentSkeleton } from './content-skeleton';
 import { KeywordExplorer } from './keyword-explorer';
 import { LoadingStatus } from './loading-status';
 import { BibliographyBatch } from './bibliography-batch';
 import { OperationNoticeContext } from './operation-toast';
-import { CatalogOptions, CatalogTypes, FileKeywords, keywordKey, useCatalogLabel, matchesCatalog, type CatalogType } from './catalog-fields';
+import { CatalogOptions, CatalogTypes, FileKeywords, keywordKey, useCatalogLabel, matchesCatalog } from './catalog-fields';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type HTMLAttributes } from 'react';
 import {
   Eye,
@@ -55,7 +55,9 @@ import {DriveHeader,DriveDisplay,DriveTypes,DriveSearch,type DriveTab} from './d
 import { FileTable, fileSize, fileType, type FileSortKey } from './file-table';
 
 
-export type FolderPath = {location?: string[]; ancestor_ids?: string[]};
+import type { Folder, FolderPath, FolderSvnSummary } from '../src/folder';
+export type { Folder, FolderPath, FolderSvnSummary } from '../src/folder';
+import { useFirstQuestion } from './use-first-question';
 
 function folderAncestors(path?: FolderPath): Folder['current'][] | undefined {
   const names = path?.location;
@@ -64,37 +66,6 @@ function folderAncestors(path?: FolderPath): Folder['current'][] | undefined {
   return ids.map((id, index) => ({id, name:names[index], parent_id:ids[index-1] ?? null}));
 }
 
-export type FolderSvnSummary = {push?:{create:boolean;update:boolean;delete:boolean};canDisconnect?:boolean;repository:string;address?:string;path:string;create:boolean;update:boolean;delete:boolean};
-export type Folder = FolderPath & {
-  permissions?:RootPermissions;
-  uploadLimitMiB: number;
-  current: { id: string; name: string; parent_id: string | null; svnAncestor?:{id:string;name:string;prefix:string;svn:FolderSvnSummary}; svn?:FolderSvnSummary };
-  entries: {
-    labelIds?:string[];
-    id: string;
-    name: string;
-    folder: boolean;
-    file_count?: number;
-    svnOnly?:string;
-    svn?: FolderSvnSummary;
-    document_type?:CatalogType;
-    note_count?:number;
-    note_match?: {id:string;title:string;snippet:string}|null;
-    keywords?: string[] | null;
-    project?:string|null;
-    size: number | null;
-    registered_at: string | null;
-    location?: string[];
-    ancestor_ids?: string[];
-    parent_id?: string;
-    knowledge_state?: keyof typeof indexLabels | null;
-    thumbnail?: {
-      image: boolean;
-      excerpt: string | null;
-      pending: boolean;
-    } | null;
-  }[];
-};
 import {designPreview,markRecent,recentIds,locations} from '../design-preview/locations';
 export function FileBrowser({
   previewScope,searchFolder,personalPreview,connectionTrigger,
@@ -141,21 +112,11 @@ export function FileBrowser({
   useEffect(() => {
     if (uploadLimit !== undefined) setFolder(previous=>({...previous,uploadLimitMiB:uploadLimit}));
   },[uploadLimit]);
-  const [questionFile,setQuestionFile] = useState('');
   const [copyParent,setCopyParent]=useState('');
   const [fileImport,setFileImport]=useState<string|null>(null);
   const [importParent,setImportParent]=useState<string|null>(null);
-  const [questionReveal,setQuestionReveal] = useState(0);
   const guideKey = 'cibo.first-question.'+accountId+'.'+initial.current.id;
-  useEffect(()=>{
-    try {setQuestionFile(sessionStorage.getItem(guideKey) ?? '');} catch {}
-  },[guideKey]);
-  function showQuestion(id:string, reveal = false) {
-    setQuestionFile(id);
-    if (reveal) setQuestionReveal(value=>value+1);
-    else setQuestionReveal(0);
-    try {if(id) sessionStorage.setItem(guideKey,id); else sessionStorage.removeItem(guideKey);} catch {}
-  }
+  const { questionFile, questionReveal, showQuestion } = useFirstQuestion(guideKey);
   const uploadSize=fileSize(folder.uploadLimitMiB*1024**2);
   const uploadHint = label(`파일당 최대 약 ${uploadSize}`,`Up to approx. ${uploadSize} per file`)+' · PDF, DOCX, PPTX, XLSX, XLSM, CSV, HWPX, TXT, MD, EPUB';
   const [savedTrail, setTrail] = useState(() => [...(folderAncestors(initial) ?? []), initial.current]);

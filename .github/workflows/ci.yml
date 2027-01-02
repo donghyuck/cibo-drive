@@ -56,8 +56,8 @@ jobs:
           ln -s pg_dump "$tools/pg_restore"
           export PATH="$tools:$PATH"
           node --env-file=.env --import tsx --test --test-concurrency=1 \
-            scripts/recovery/storage-compat.integration.mjs \
-            scripts/recovery/two-team-restore.integration.mjs
+            apps/api/compat/storage-compat.integration.mjs \
+            apps/api/compat/two-team-restore.integration.mjs
       - name: Install local SVN tools if missing
         run: |
           if ! command -v svnmucc >/dev/null; then

@@ -342,3 +342,16 @@ pub async fn text(a: &mut Actor, file: Uuid, args: &Value, ai: bool) -> Result<V
     page["citationMarkdown"] = json!(links);
     Ok(page)
 }
+
+#[test]
+fn embedded_catalog_has_unique_tools_with_input_schemas() {
+    let tools: Vec<Value> = serde_json::from_str(include_str!("catalog.json")).unwrap();
+    let mut names = std::collections::HashSet::new();
+    for tool in &tools {
+        let name = tool["name"].as_str().unwrap();
+        assert!(!name.trim().is_empty() && names.insert(name));
+        assert!(!tool["description"].as_str().unwrap().trim().is_empty());
+        assert_eq!(tool["inputSchema"]["type"], "object");
+    }
+    assert!(names.contains("search_document_notes"));
+}

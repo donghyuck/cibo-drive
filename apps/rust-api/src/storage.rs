@@ -124,7 +124,7 @@ fn target(c: &Value, k: &Value) -> Result<Target> {
         ),
     })
 }
-fn from_row(id: i32, row: &Value) -> Result<Target> {
+pub(super) fn from_row(id: i32, row: &Value) -> Result<Target> {
     if !recovery() {
         if let Some(sealed) = row["sealed_credentials"].as_str() {
             return target(row, &open_json(&aad(id, row), sealed)?);

@@ -1,5 +1,5 @@
 import documents from './documents.json';
-import type { Folder } from '../app/file-browser';
+import type { Folder } from '../src/folder';
 
 import {locations,originFor,parentFor,pathFor,folders,saved,save} from './locations';
 const [root] = locations();

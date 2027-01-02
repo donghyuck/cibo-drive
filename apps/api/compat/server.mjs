@@ -1,14 +1,14 @@
 // Disposable GitHub runner only. No public listener or production credentials.
-import {reviewer} from '../../apps/api/dist/reviewer.js';
-import { oauthDiscovery } from '../../apps/api/dist/mcp-oauth.js';
-import {embeddingProvider} from '../../apps/api/dist/embeddings.js';
+import {reviewer} from '../dist/reviewer.js';
+import { oauthDiscovery } from '../dist/mcp-oauth.js';
+import {embeddingProvider} from '../dist/embeddings.js';
 import express from 'express';
 import pg from 'pg';
 import { S3Client } from '@aws-sdk/client-s3';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { driveRouter } from '../../apps/api/dist/drive.js';
-import { migrate } from '../../apps/api/dist/database.js';
+import { driveRouter } from '../dist/drive.js';
+import { migrate } from '../dist/database.js';
 
 if (process.env.CIBO_FIXTURE !== 'isolated' || ![process.env.S3_ENDPOINT,process.env.DATABASE_URL].every(x=>new URL(x).hostname==='127.0.0.1')) throw Error('Fixture only');
 const schema=process.env.CIBO_SCHEMA ?? 'bench_'+randomUUID().replaceAll('-','');
@@ -22,7 +22,7 @@ const s3=new S3Client({endpoint:process.env.S3_ENDPOINT,region:'us-east-1',force
 app.use('/.well-known',oauthDiscovery(origin));
 const port=Number(process.env.CIBO_EMBED_PORT);
 const mailSource=Number(process.env.CIBO_MAIL_SOURCE);
-if(mailSource) await (await import('./mailbox.mjs')).install(mailSource);
+if(mailSource) await (await import('../../../scripts/load/mailbox.mjs')).install(mailSource);
 const glPort=Number(process.env.CIBO_GITLAB_PORT);
 const capture=Number(process.env.CIBO_CAPTURE_PORT);
 const gitlab=glPort||mailSource||capture ? {

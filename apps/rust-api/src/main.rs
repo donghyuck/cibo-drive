@@ -25,6 +25,7 @@ mod accounts;
 mod ai;
 mod app_files;
 mod backup;
+mod backup_plan;
 mod books;
 mod catalog;
 mod classify;
@@ -53,14 +54,17 @@ mod management;
 mod metadata;
 mod models;
 mod mybox;
+mod notes;
 mod oauth;
 mod operations;
 mod personal;
+mod platform;
 mod purge;
 mod rag;
 mod records;
 mod repositories;
 mod reviewer;
+mod router;
 mod runtime;
 mod shares;
 mod storage;
@@ -70,6 +74,7 @@ mod topics;
 mod web;
 mod weekly;
 mod workbook;
+mod worker;
 
 const ORIGIN: &str = "http://127.0.0.1:3000";
 type Tx = Transaction<'static, Postgres>;
@@ -84,36 +89,7 @@ struct Server {
     uploads: Semaphore,
     capacity: Semaphore,
 }
-#[derive(Debug)]
-struct Error(Code);
-type Result<T> = std::result::Result<T, Error>;
-impl IntoResponse for Error {
-    fn into_response(self) -> Response {
-        (self.0, Json(json!({"error":self.0.canonical_reason()}))).into_response()
-    }
-}
-impl From<sqlx::Error> for Error {
-    fn from(e: sqlx::Error) -> Self {
-        match e {
-            sqlx::Error::RowNotFound => Error(Code::NOT_FOUND),
-            sqlx::Error::Database(ref d) if d.is_unique_violation() => Error(Code::CONFLICT),
-            _ => {
-                eprintln!("database operation failed: {e}");
-                Error(Code::INTERNAL_SERVER_ERROR)
-            }
-        }
-    }
-}
-impl From<std::io::Error> for Error {
-    fn from(_: std::io::Error) -> Self {
-        Error(Code::INTERNAL_SERVER_ERROR)
-    }
-}
-impl From<reqwest::Error> for Error {
-    fn from(_: reqwest::Error) -> Self {
-        Error(Code::BAD_GATEWAY)
-    }
-}
+use platform::{Error, Result};
 fn var(k: &str) -> String {
     env::var(k).expect(k)
 }
@@ -290,6 +266,25 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
 #[tokio::main(worker_threads = 1)]
 async fn main() {
     let mode = env::args().nth(1);
+    if mode.as_deref() == Some("--backup-coverage") {
+        worker::coverage().expect("coverage failed");
+        return;
+    }
+    if mode.as_deref() == Some("--backup-worker") {
+        worker::run().expect("backup worker stopped");
+        return;
+    }
+    if mode.as_deref() == Some("--backup-snapshot") {
+        if let Err(e) = worker::snapshot::create().await {
+            eprintln!("Backup snapshot failed: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if mode.as_deref() == Some("--backup-plan") {
+        backup_plan::run().expect("invalid backup plan input");
+        return;
+    }
     if mode.as_deref() == Some("--healthcheck") {
         runtime::check().await;
         return;
@@ -445,113 +440,7 @@ async fn main() {
             tokio::spawn(indexer::run(app.clone()));
         }
     }
-    let router = if reads {
-        let secret = var("CIBO_READ_SECRET");
-        assert_eq!(secret.len(), 64);
-        Router::new()
-            .route(
-                "/api/config",
-                get(|| async { Json(json!({"clientId":login::client_id()})) }),
-            )
-            .merge(storage::reads())
-            .merge(web::reads())
-            .route("/api/admin/backup", get(backup::handle))
-            .layer(axum::middleware::from_fn(
-                move |req: axum::extract::Request, next: axum::middleware::Next| {
-                    let allowed = header(req.headers(), "x-cibo-read-secret")
-                        == Some(secret.as_str())
-                        && req.method() == "GET";
-                    async move {
-                        if allowed {
-                            next.run(req).await
-                        } else {
-                            Code::NOT_FOUND.into_response()
-                        }
-                    }
-                },
-            ))
-    } else {
-        Router::new()
-            .route(
-                "/api/oauth/register",
-                post(oauth::register).layer(DefaultBodyLimit::max(4096)),
-            )
-            .route("/api/oauth/approve", post(oauth::approve))
-            .route("/api/mcp-uploads", axum::routing::put(files::accept))
-            .route("/api/mybox-transfer", get(mybox::redeem).put(mybox::redeem))
-            .route("/api/mcp-downloads", get(files::redeem))
-            .route("/api/oauth/authorize", get(oauth::authorize))
-            .route("/healthz", get(runtime::health))
-            .route(
-                "/api/config",
-                get(|| async { Json(json!({"clientId":login::client_id()})) }),
-            )
-            .route(
-                "/.well-known/oauth-authorization-server",
-                get(oauth::discovery),
-            )
-            .route(
-                "/.well-known/oauth-protected-resource",
-                get(oauth::discovery),
-            )
-            .route(
-                "/.well-known/oauth-protected-resource/api/mcp",
-                get(oauth::discovery),
-            )
-            .route(
-                "/.well-known/oauth-protected-resource/api/knowledge-mcp",
-                get(oauth::discovery),
-            )
-            .route(
-                "/api/oauth/token",
-                post(oauth::token).layer(DefaultBodyLimit::max(8192)),
-            )
-            .merge(web::routes())
-            .merge(accounts::routes())
-            .merge(catalog::routes())
-            .merge(mybox::routes())
-            .merge(entries::routes())
-            .merge(ai::routes())
-            .merge(backup::routes())
-            .merge(shares::routes())
-            .merge(storage::routes())
-            .merge(cloud_auth::routes())
-            .merge(cloud::routes())
-            .merge(grants::routes())
-            .merge(management::routes())
-            .merge(purge::routes())
-            .merge(imports::routes())
-            .merge(models::routes())
-            .merge(operations::routes())
-            .merge(team_labels::routes())
-            .merge(dav::routes())
-            .merge(repositories::routes())
-            .merge(disconnect::routes())
-            .merge(metadata::routes())
-            .merge(draft::routes())
-            .merge(library::routes())
-            .merge(mailbox::routes())
-            .merge(reviewer::routes())
-            .merge(svn::routes())
-            .route("/api/gitlab/read", post(gitlab::web))
-            .route("/api/search/passages", post(rag::web))
-            .route("/api/me", get(me))
-            .route("/api/login", post(login::login))
-            .route("/api/logout", post(logout))
-            .route("/api/search", get(discovery::search))
-            .route("/api/mcp", post(discovery::mcp))
-            .route(
-                "/api/knowledge-mcp",
-                post(discovery::mcp).get(discovery::knowledge_get),
-            )
-            .route("/api/files", post(files::upload))
-            .route("/api/files/{id}/preview", get(files::preview))
-            .route("/api/files/{id}/text/retry", post(files::retry))
-            .route("/api/files/{id}", get(files::download))
-    }
-    .layer(DefaultBodyLimit::max(32768))
-    .layer(axum::middleware::from_fn(guard))
-    .with_state(app);
+    let router = router::build(app, reads);
     let listener = tokio::net::TcpListener::bind(if reads {
         "127.0.0.1:4017"
     } else if standalone {

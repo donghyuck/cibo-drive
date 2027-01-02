@@ -129,7 +129,43 @@ CIBO_EXTRACTION_CPUS=0.75
 
 [서비스별 기본값과 변경 방법](deploy/README.md#서버-자원-설정)에서 웹, 저장소, 백업 설정과 기존 서비스 적용 절차를 확인하세요.
 
-## 로컬에서 실행하기 (Node.js 개발 환경)
+## 로컬에서 Rust API 검사하기
+
+Rust API 단위 테스트에는 Node.js나 Docker가 필요하지 않습니다. 최신 안정 Rust와 rustfmt를 준비하고 저장소 루트에서 실행하세요.
+
+```sh
+bash scripts/test-mac.command --native
+```
+
+Mac에 Rust가 없다면 Docker Desktop을 실행하고 저장소 루트에서 `bash scripts/test-mac.command --rust-only`를 실행하세요. 이 검사에도 Node.js가 필요하지 않습니다.
+
+웹은 Next.js를 사용합니다. 웹 빌드, 기존 API와의 비교, 기존 설치 절차의 DB 초기화 및 백업·복구 도구에는 아직 Node.js 24가 필요합니다. `--rust`는 Docker 안에서 Rust를 빌드하고 Node.js로 WebAssembly 결과까지 검사합니다.
+
+### 전환 전 DB 복원과 백업 일정 비교
+
+Mac에서 Docker Desktop, Python 3, Node.js 24를 준비하고 `bash scripts/test-mac.command --transition`을 실행하세요. 컨테이너 내부에서 PostgreSQL을 시작하고 기존 SQL 파일을 사용하는 `scripts/migrate.psql`로 신규 설치, 반복 실행, 초기 버전 업그레이드, 덤프 복원, 충돌 중단을 검사합니다. 신규 DB와 복원한 DB에서 Rust API의 상태와 미인증 요청 거부를 확인한 뒤 임시 DB를 삭제합니다. DB 포트는 호스트에 공개하지 않습니다. 별도로 실행되는 Node.js API 단위 테스트는 로컬 루프백 포트를 사용합니다.
+
+DB 이전·복원만 확인하려면 Docker Desktop에서 `bash scripts/check-migrations.sh`를 실행하세요. 이 검사는 Node.js 없이 실행됩니다.
+
+백업 일정 판단은 기존 Node.js 워커와 모의 시간으로 대조합니다. 별도의 복원 시험에서는 임시 DB와 모의 저장소에 만든 문서 및 이전 버전을 Rust로 백업하고, 일회용 키로 암호화한 뒤 복호화하여 기존 복구 도구로 검사합니다. 이 시험에는 `age`와 `age-keygen`이 필요합니다. 시험용 컨테이너와 파일은 종료 시 정리합니다.
+
+[독립 백업 워커 후보](deploy/recovery.md#rust-백업-워커-검증)는 로컬 보관용과 OCI 전송용으로 나뉩니다. 기본 배포에는 기존 워커가 유지됩니다.
+
+### 로컬 DB로 Rust 시작 검사하기
+
+아래 개발 환경 준비 후 기본 Compose DB가 실행 중일 때 다음 명령을 사용합니다. 검사 프로그램은 저장소의 `.env.example`에 지정된 로컬 DB에 임시 스키마를 만들고 마이그레이션을 두 번 실행합니다. Rust 서버를 임시 포트에서 실행해 상태와 미인증 요청 거부를 확인한 뒤 서버와 스키마를 정리합니다.
+
+```sh
+npm ci
+docker compose up -d --wait
+cargo build --release --locked --manifest-path apps/rust-api/Cargo.toml
+npm run test:rust
+node scripts/load/surface.mjs --application
+```
+
+이 검사에는 Rust, psql, Python 3, Node.js 24와 Docker Compose가 필요합니다. Node.js는 검사 도구를 실행하며 서버는 Rust만 사용합니다. `test:rust`는 임시 계정으로 OAuth와 MCP 호출도 검사합니다. 마지막 명령은 저장된 HTTP 계약과 Rust의 경로 및 메서드 선언을 비교합니다. CI에서는 `apps/api/compat`의 기존 Node.js 비교 검사도 실행합니다. 권한과 응답, 교체 및 복구는 별도 CI에서 검사합니다.
+
+### 웹과 비교용 Node.js API 실행하기
 
 Git, Node.js 24, npm, Python 3.10 이상, Docker Compose를 준비합니다. 이미 저장소를 내려받았다면 저장소 루트에서 `npm ci`부터 실행합니다.
 

@@ -124,25 +124,13 @@ async fn thumbnail(
         .into_response())
 }
 
-async fn notes(a: &mut Actor, file: Option<Uuid>, note: Option<Uuid>) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar(concat!(include_str!("tree.sql"),"
-      SELECT jsonb_build_object('id',d.id,'fileId',d.file_id,'fileName',f.artcl_nm,'path',f.path[1:cardinality(f.path)-1],
-        'authorId',d.author_id,'author',u.user_eml_addr,'title',d.title,'body',d.body,'sourceUrl',d.source_url,
-        'createdAt',to_char(d.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
-        'updatedAt',to_char(d.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
-        'authorPicture',CASE WHEN u.prfl_img_url IS NOT NULL THEN '/api/notes/'||d.id||'/author-avatar' END)
-      FROM tree f JOIN document_note d ON d.file_id=f.artcl_idntfr LEFT JOIN user_acnt u ON u.acnt_idntfr=d.author_id
-      WHERE f.s3_objt_key IS NOT NULL AND ($4::uuid IS NULL OR d.file_id=$4) AND ($5::uuid IS NULL OR d.id=$5)
-      ORDER BY d.updated_at DESC,d.id"))
-        .bind(a.space).bind(a.uid).bind(false).bind(file).bind(note).fetch_all(&mut *a.tx).await?)
-}
 async fn list(
     State(app): State<App>,
     h: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<Value>>> {
     let mut a = actor(&app, &h, false).await?;
-    Ok(Json(notes(&mut a, Some(id), None).await?))
+    Ok(Json(notes::web(&mut a, Some(id), None).await?))
 }
 async fn get_note(
     State(app): State<App>,
@@ -151,7 +139,7 @@ async fn get_note(
 ) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
     Ok(Json(
-        notes(&mut a, None, Some(id))
+        notes::web(&mut a, None, Some(id))
             .await?
             .pop()
             .ok_or(Error(Code::NOT_FOUND))?,

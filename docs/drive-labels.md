@@ -16,7 +16,7 @@
 
 마이그레이션 060을 지원하는 백업 이미지와 API, 웹을 함께 준비한다. 백업 서비스의 테이블 검사에 새 테이블이 등록되어 있어야 한다. 팀 백업은 공통 정의와 팀 항목 지정을 포함한다. 개인 연결과 개인 항목 지정은 제외한다. 기존 팀 백업에는 라벨이 없으므로 복원 후 마이그레이션에서 빈 테이블을 만든다.
 
-검증은 격리된 DB와 스토리지에서 Google Drive, OneDrive, 팀 SVN 통합 테스트와 scripts/recovery/two-team-restore.integration.mjs로 진행한다.
+검증은 격리된 DB와 스토리지에서 Google Drive, OneDrive, 팀 SVN 통합 테스트와 apps/api/compat/two-team-restore.integration.mjs로 진행한다.
 
 ## 여러 출처를 한 번에 확인하기
 

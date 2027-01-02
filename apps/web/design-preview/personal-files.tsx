@@ -5,7 +5,7 @@ import {useRef,useState,type ReactNode} from 'react';
 import {ChevronRight,ExternalLink,FileText,Folder as FolderIcon,Search} from 'lucide-react';
 import {ContentSkeleton} from '../app/content-skeleton';
 import {api} from '../app/drive-api';
-import type {Folder} from '../app/file-browser';
+import type {Folder} from '../src/folder';
 import {FileDropNotice,useFileDrop} from './file-drop';
 import {WorkspacePage} from './workspace-page';
 import docs from './documents.json';

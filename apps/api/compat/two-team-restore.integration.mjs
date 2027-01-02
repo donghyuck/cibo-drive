@@ -17,16 +17,16 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import express from 'express';
 import pg from 'pg';
 import { chromium } from 'playwright-core';
-import { migrate } from '../../apps/api/src/database.ts';
-import { extractNext } from '../../apps/api/src/document-text.ts';
-import { createEntry, sha256 } from '../../apps/api/src/drive-create.ts';
-import { driveRouter } from '../../apps/api/src/drive.ts';
-import { indexNext } from '../../apps/api/src/embeddings.ts';
-import { searchPassages } from '../../apps/api/src/evidence-search.ts';
-import { objectStorage } from '../../apps/api/src/object-storage.ts';
-import { loadArchive, restoreSnapshot } from './restore-snapshot.mjs';
-import { command } from './state.mjs';
-import { credentialContext, sealSecret } from './storage.mjs';
+import { migrate } from '../src/database.ts';
+import { extractNext } from '../src/document-text.ts';
+import { createEntry, sha256 } from '../src/drive-create.ts';
+import { driveRouter } from '../src/drive.ts';
+import { indexNext } from '../src/embeddings.ts';
+import { searchPassages } from '../src/evidence-search.ts';
+import { objectStorage } from '../src/object-storage.ts';
+import { loadArchive, restoreSnapshot } from '../../../scripts/recovery/restore-snapshot.mjs';
+import { command } from '../../../scripts/recovery/state.mjs';
+import { credentialContext, sealSecret } from '../../../scripts/recovery/storage.mjs';
 
 test('restore two teams with their originals, versions, vectors and live access policy', { timeout: 120000 }, async (t) => {
   const base = process.env;

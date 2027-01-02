@@ -2,7 +2,7 @@
 
 ## Mac에서 빠르게 확인하기
 
-Node.js 24, Python 3, Docker Desktop을 준비한다. 저장소 루트에서 다음 명령을 실행하거나 Finder에서 `scripts/test-mac.command`를 연다.
+전체 검사에는 Node.js 24, Python 3, Docker Desktop이 필요하다. Rust 단위 검사만 실행할 때는 아래 표에서 설치 환경에 맞는 옵션을 선택한다. 저장소 루트에서 다음 명령을 실행하거나 Finder에서 `scripts/test-mac.command`를 연다.
 
 ```bash
 scripts/test-mac.command
@@ -12,13 +12,22 @@ scripts/test-mac.command
 
 | 옵션 | 실행 범위 |
 | --- | --- |
+| `--native` | 로컬 Cargo와 rustfmt만 사용해 Rust 서식과 단위 검사 |
+| `--rust-only` | Docker Desktop에서 Rust 서식과 단위 검사. Node.js 불필요 |
+| `--transition` | Node 참조 검사, SQL 이전과 복원, Rust API 기동 및 종료, 백업 일정과 워커 상태 대조 |
 | `--rust` | Docker에서 Rust 단위 시험과 서식 검사, WebAssembly 빌드 및 Node.js로 코어 확인 |
 | `--node` | API 빌드, 자원 제한 검사, 경로 대조와 Node.js 단위 시험 |
 | `--no-sockets` | 위 Node.js 검사 중 로컬 포트를 여는 두 파일 제외 |
 
-전체 통합 시험, DB 복구와 부하 측정은 아래 Linux 절차를 사용한다. 컨테이너별 메모리·CPU 측정은 Linux 호스트의 `/proc`과 cgroup v2를 읽는다.
+전체 통합 시험, 서비스 교체·롤백과 부하 측정은 아래 Linux 절차를 사용한다. 컨테이너별 메모리·CPU 측정은 Linux 호스트의 `/proc`과 cgroup v2를 읽는다.
 
-## 운영용 조회 처리
+## Node API 제거 전 확인 사항
+
+- `node scripts/load/surface.mjs --application`은 경로 및 메서드 선언을 비교한다. `GET /api/knowledge-mcp`는 Rust에서 인증 뒤 405를 반환하는 별도 처리다. 권한, 응답 본문과 실제 부작용은 격리된 통합 검사로 확인한다.
+- `git grep -lE 'apps/api/(src|dist)/' -- scripts`로 기준 API에 직접 의존하는 스크립트를 확인한다. OAuth와 리뷰어 시험, 데이터 준비, 복구 후 검증과 부하 비교는 기준 구현이 필요하다.
+- 독립 Rust API와 로컬 워커 이미지는 Node.js 없이 실행하는 대상이다. Next.js 빌드, 기존 서버로의 롤백, OCI 전송 도구에는 별도 Node.js 의존성이 있다. 기존 이미지와 설치 스크립트를 유지한 채 두 팀 복원, 권한 격리, 교체와 롤백을 모두 확인한다.
+
+## 혼합 구성의 조회 처리
 
 `deploy/build-rust-candidate.sh`가 만드는 이미지에서는 Node.js가 인증과 팀 권한을 검사하고 같은 컨테이너의 Rust 프로세스(`--serve-reads`)에 조회를 위임한다. 대상은 쿼리 문자열이 없는 다음 8개 GET 경로다.
 
@@ -40,7 +49,7 @@ Rust는 루프백에서만 요청을 받고 프로세스마다 새로 만든 내
 - 세션과 팀 권한, OAuth 코드 교환과 갱신, 파일 전송, 폴더, 노트, 검색, 문서 유형, 버전과 연결 상태를 검사한다. 기존 계정의 Google ID 토큰을 검증한다. MCP OAuth 승인과 거절, 토큰 교환을 교차 검사한다.
 - 파일 업로드는 임시 파일로 순차 기록하고 SHA-256을 대조한다. 동시 처리 1건, 대기 8건, 대기 한도 60초다. 파일 또는 상위 폴더의 저장소 ID를 기준으로 버킷을 선택한다. 객체 전송 직후 DB 커밋이 실패하면 참조가 없는 객체를 확인해 정리하는 운영 절차가 더 필요하다.
 - `scripts/load/rag.py`는 미리 색인한 한국어·영어 문장, 로컬 임베딩 응답으로 본문, 인용, 라벨, 표지 유효성, 문서 비교를 대조한다. 반복 측정은 동시 5건, 준비 요청 10건 후 100건씩 순서를 바꿔 두 차례 실시한다. 같은 질문을 반복하며 각 서버의 캐시 효과가 포함된다. 실제 모델 품질, 추출·색인 작업자의 메모리, 전체 필드 해석과 Office 문서별 처리는 범위 밖이다.
-- 비교용 SQL과 정규식은 기준 API 빌드 후 저장소 루트에서 `node scripts/load/export-comparison.mjs`와 `node scripts/load/export-indexing.mjs`로 다시 생성한다. API를 실행할 때는 Rust 바이너리에 내장된 SQL을 사용한다.
+- 비교용 SQL과 정규식은 기준 API 빌드 후 저장소 루트에서 `node apps/api/compat/export-comparison.mjs`와 `node apps/api/compat/export-indexing.mjs`로 대조한다. 의도한 변경을 반영하려면 각 명령에 `--write`를 추가하고 변경 내역을 검토한다. API를 실행할 때는 Rust 바이너리에 내장된 SQL을 사용한다.
 - GitLab은 로컬 HTTP 응답으로 이슈, 트리, 파일, 파이프라인 보고서를 검증한다. 병합된 MR의 프로젝트와 커밋, 승인 기준에 연결된 테스트 사례도 대조한다. Google Drive와 SVN은 정규화한 목록을 비교해 제안과 승인 요청 링크를 만든다. 실제 저장소에는 커밋하지 않는다.
 - 메일은 로컬 사전 인증 IMAP 시험 서버와 Node.js의 시험용 IMAP 클라이언트에서 같은 원본을 읽는다. 단순 텍스트와 이미지 첨부만 검증한다. 승인 시험은 `.invalid` 주소의 메시지를 로컬 수신기로 전달한다. 계정 등록 시험은 임시 인증서로 TLS 로그인, 잘못된 비밀번호 거부, 암호화 저장 후 폴더 조회를 확인한다. 외부 메일 계정 로그인과 복잡한 MIME 처리는 별도 검증이 필요하다. 답장·전달과 발송 직전 첨부 권한 재검사를 포함한다. TLS SMTP 코드는 외부 발송으로 검증하지 않는다.
 - 관리자 계정 조회, 팀 초대, 토큰 발급·폐기, 업로드 한도, 문서 유형, 팀 라벨과 색인 작업 관리가 포함된다. 서비스 관리자와 팀 관리자는 별도로 검사한다. 팀 파일은 PDF 헤더를 확인하고 단일 바이트 범위 요청을 처리한다.
@@ -91,7 +100,7 @@ Rust는 루프백에서만 요청을 받고 프로세스마다 새로 만든 내
 
 rust/standalone-parity 브랜치 푸시 시 .github/workflows/rust-comparison.yml이 일회용 Linux 실행기에서 동작한다. Cargo.lock과 npm 잠금 파일로 빌드하고 개발용 PostgreSQL과 S3 호환 서비스를 띄운다. 환경 파일에는 저장소의 시험용 예제만 사용한다. 별도의 운영 배포 단계는 없다.
 
-1. scripts/load/server.mjs가 기존 마이그레이션과 팀 초대, 권한 부여, 세션과 토큰 발급을 수행한다. 이 과정은 양쪽 모두 측정에서 제외한다.
+1. apps/api/compat/server.mjs가 기존 마이그레이션과 팀 초대, 권한 부여, 세션과 토큰 발급을 수행한다. 이 과정은 양쪽 모두 측정에서 제외한다.
 2. scripts/load/compare.py가 같은 스키마에서 양쪽 로그인, 세션 만료와 해제, 잘못된 팀과 출처, 미인증 MCP 요청, 파일 교차 저장과 읽기, 충돌, 웹·MCP 검색을 확인한다.
 3. 측정마다 새 스키마와 컨테이너를 사용한다. 양쪽은 같은 Linux 이미지, 1 CPU, 232 MiB, 추가 스왑 없음, 동일한 DB와 버킷을 사용한다. Node.js의 V8 old space는 112 MiB로 유지한다. Rust에는 V8이 없다.
 4. 35 MiB 파일 1·3·5건과 5건씩 5회 연속 전송을 시험한다. 연속 시험은 순서를 바꿔 두 번 실행한다. 각 회차는 동시 시작하며 파일 생성은 측정에서 제외한다. HTTP 업로드부터 다운로드 및 클라이언트 해시 대조까지의 시간을 잰다. 회차 사이 1초 휴식은 처리 시간에서 제외한다.

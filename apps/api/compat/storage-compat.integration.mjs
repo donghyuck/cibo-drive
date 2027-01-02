@@ -24,14 +24,14 @@ import {
   ListObjectsV2Command,
   PutObjectCommand,
 } from '@aws-sdk/client-s3';
-import { migrate } from '../../apps/api/src/database.ts';
-import { driveRouter } from '../../apps/api/src/drive.ts';
-import { disposeReplacedObject } from '../../apps/api/src/drive-create.ts';
-import { objectStorage } from '../../apps/api/src/object-storage.ts';
-import { loadArchive, restoreSnapshot } from './restore-snapshot.mjs';
+import { migrate } from '../src/database.ts';
+import { driveRouter } from '../src/drive.ts';
+import { disposeReplacedObject } from '../src/drive-create.ts';
+import { objectStorage } from '../src/object-storage.ts';
+import { loadArchive, restoreSnapshot } from '../../../scripts/recovery/restore-snapshot.mjs';
 import { verifyApp } from './verify-app.mjs';
-import { command } from './state.mjs';
-import { credentialContext, sealSecret } from './storage.mjs';
+import { command } from '../../../scripts/recovery/state.mjs';
+import { credentialContext, sealSecret } from '../../../scripts/recovery/storage.mjs';
 
 test('existing file links and retained versions survive storage migration and all archive layouts', async (t) => {
   const env = process.env;
@@ -83,7 +83,7 @@ test('existing file links and retained versions survive storage migration and al
     bucketB = await bucket('secondary');
   const sourceEnv = { ...env, DATABASE_URL: src.url, S3_BUCKET: bucketA,
     CIBO_STORAGE_MASTER_KEY: createHash('sha256').update(randomUUID()).digest('hex') };
-  const sqlDir = new URL('../../apps/api/migrations/', import.meta.url);
+  const sqlDir = new URL('../migrations/', import.meta.url);
   const migrations = (await readdir(sqlDir))
     .filter((f) => f.endsWith('.sql'))
     .sort();
