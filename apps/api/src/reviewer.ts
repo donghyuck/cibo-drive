@@ -387,7 +387,7 @@ a{color:var(--accent)}[role=alert]{color:var(--alert)}
     const uploads=Array.from(teamFiles(session),([key,file])=>({...file,url:origin+'/api/oauth/reviewer/files/'+key}));
     add('search_passages','Search the Atlas team drive, including uploaded samples.',{question:z.string().min(1).max(2000)},async({question})=>[...plans,...uploads,...(await shared()).map(f=>({...f,url:origin+'/api/oauth/reviewer/shared/'+f.id}))].filter(p=>question.toLowerCase().split(/\s+/).some(w=>w.length>=2&&((('name' in p?p.name:'')+' '+p.text).toLowerCase().includes(w)))));
     add('search_comparison_evidence','Compare the initial and revised Atlas plans.',{questions:z.array(z.string().max(2000)).min(2).max(4)},({questions})=>questions.some(q=>/atlas|pilot/i.test(q))?plans:[]);
-    add('list_labels','List sample labels.',{},()=>[{name:'Atlas',sources:['Team plans','Sample mailbox','Atlas Demo']}]);
+    add('list_labels','List project labels in the Atlas demo workspace and the sample sources associated with each label. Use this to identify which sources share a project label before comparing documents and email.',{},()=>[{name:'Atlas',sources:['Team plans','Sample mailbox','Atlas Demo']}]);
     if(stable||allowed('mail:read')){
       add('list_mail_accounts','List Atlas sample mailbox.',{},()=>({connections:[{id:sample,address,provider:'bizbee',sendEnabled:allowed('mail:draft'),chatSendEnabled:false}]}));
       add('list_mail_folders','List sample folders.',mailAccount.shape,a=>{check(a.connectionId===sample);return ['INBOX']});
