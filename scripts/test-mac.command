@@ -9,7 +9,7 @@ if [[ ${1:-} == --native ]]; then
   exec cargo test --locked --bin cibo-rust-api
 fi
 if [[ ${1:-} != --snapshot ]]; then
-  case ${1:-all} in all|--review|--no-sockets|--node|--rust|--rust-only) ;; *) echo 'Usage: test-mac.command [--native|--rust-only|--node|--rust|--no-sockets|--review]'; exit 2;; esac
+  case ${1:-all} in all|--review|--no-sockets|--node|--rust|--rust-only|--transition) ;; *) echo 'Usage: test-mac.command [--transition|--native|--rust-only|--node|--rust|--no-sockets|--review]'; exit 2;; esac
   tmp=$(mktemp -d /tmp/cibo-mac.XXXXXXXX)
   echo "Log $tmp/test.log"
   env -i HOME="$HOME" PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
@@ -32,7 +32,7 @@ if [[ $mode != --rust-only ]]; then
 fi
 # Include edits and new source files, never copy .env, Git metadata, caches or credentials.
 git ls-files -co --exclude-standard -z -- package.json package-lock.json apps/api/{src,extraction/hwpx_copy.py,fixtures,migrations,package.json,tsconfig.json} \
-  apps/web/package.json apps/rust-api/{Cargo.toml,Cargo.lock,src,core,tests} scripts/recovery/{storage.mjs,storage.d.mts} scripts/load/surface.mjs \
+  apps/web/package.json apps/rust-api/{Cargo.toml,Cargo.lock,src,core,tests} scripts/recovery/{storage.mjs,storage.d.mts} scripts/load/{surface,check-migrations,reference-query,export-comparison,export-indexing}.mjs scripts/{check-migrations.sh,migrate.psql} compose.yml scripts/recovery/{compare-plans,server-worker,archive-management,state}.mjs \
   deploy/tests/test_release_pressure.py deploy/tests/test_resources.py deploy/{api-release.py,.env.example,compose.yml,compose.rust.yml,compose.backup.yml,storage/compose.yml,storage/.env.example} |
   rsync -a --from0 --files-from=- ./ "$dir/work/"
 if [[ -d node_modules ]]; then ln -s "$PWD/node_modules" "$dir/work/node_modules"; fi
@@ -64,6 +64,17 @@ WORKDIR /work
 COPY Cargo.lock Cargo.toml ./
 RUN mkdir src && touch src/main.rs && cargo fetch --locked
 BUILD
+  if [[ $mode == --transition ]]; then
+    docker run --rm --network none --mount "type=bind,source=$PWD,target=/work" \
+      --mount type=volume,source=cibo-mac-debug-v1,target=/cache \
+      -e CARGO_TARGET_DIR=/cache -e CARGO_PROFILE_TEST_DEBUG=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_NET_OFFLINE=true \
+      cibo-rust-mac:local sh -ec '
+        cargo test --locked --bin cibo-rust-api
+        cargo build --locked --bin cibo-rust-api
+        cargo fmt --check
+      ' || exit 1
+    exit 0
+  fi
   if [[ $mode == --rust-only ]]; then
     docker run --rm --network none --mount "type=bind,source=$PWD,target=/work" \
       --mount type=volume,source=cibo-mac-debug-v1,target=/cache \
@@ -96,6 +107,24 @@ if [[ $mode == all || $mode == --review ]]; then
   node_tests & node_pid=$!
   wait "$node_pid" || rc=1
   wait "$pid" || rc=1
+  exit "$rc"
+elif [[ $mode == --transition ]]; then
+  rc=0
+  rust_tests & pid=$!
+  node_tests & reference_pid=$!
+  if wait "$pid"; then
+    bash scripts/check-migrations.sh --rust || rc=1
+    node scripts/recovery/compare-plans.mjs --docker || rc=1
+  else
+    rc=1
+  fi
+  if wait "$reference_pid"; then
+    node scripts/load/check-migrations.mjs || rc=1
+    node scripts/load/export-comparison.mjs || rc=1
+    node scripts/load/export-indexing.mjs || rc=1
+  else
+    rc=1
+  fi
   exit "$rc"
 elif [[ $mode == --rust || $mode == --rust-only ]]; then
   rust_tests

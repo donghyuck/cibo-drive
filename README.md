@@ -139,7 +139,15 @@ bash scripts/test-mac.command --native
 
 Mac에 Rust가 없다면 Docker Desktop을 실행하고 저장소 루트에서 `bash scripts/test-mac.command --rust-only`를 실행하세요. 이 검사에도 Node.js가 필요하지 않습니다.
 
-웹은 Next.js를 사용합니다. 웹 빌드, 기존 API와의 비교, DB 초기화 및 백업·복구 도구에는 아직 Node.js 24가 필요합니다. `--rust`는 Docker 안에서 Rust를 빌드하고 Node.js로 WebAssembly 결과까지 검사합니다.
+웹은 Next.js를 사용합니다. 웹 빌드, 기존 API와의 비교, 기존 설치 절차의 DB 초기화 및 백업·복구 도구에는 아직 Node.js 24가 필요합니다. `--rust`는 Docker 안에서 Rust를 빌드하고 Node.js로 WebAssembly 결과까지 검사합니다.
+
+### 전환 전 DB 복원과 백업 일정 비교
+
+Mac에서 Docker Desktop, Python 3, Node.js 24를 준비하고 `bash scripts/test-mac.command --transition`을 실행하세요. 컨테이너 내부에서 PostgreSQL을 시작하고 기존 SQL 파일을 사용하는 `scripts/migrate.psql`로 신규 설치, 반복 실행, 초기 버전 업그레이드, 덤프 복원, 충돌 중단을 검사합니다. 신규 DB와 복원한 DB에서 Rust API의 상태와 미인증 요청 거부를 확인한 뒤 임시 DB를 삭제합니다. DB 포트는 호스트에 공개하지 않습니다. 별도로 실행되는 Node.js API 단위 테스트는 로컬 루프백 포트를 사용합니다.
+
+DB 이전·복원만 확인하려면 Docker Desktop에서 `bash scripts/check-migrations.sh`를 실행하세요. 이 검사는 Node.js 없이 실행됩니다.
+
+Rust의 백업 일정 판단은 기존 Node.js 워커와 모의 시간으로 대조합니다. 실제 백업이나 파일 삭제는 수행하지 않습니다. 암호화된 객체 백업과 복구는 여전히 기존 워커를 사용합니다.
 
 ### 로컬 DB로 Rust 시작 검사하기
 

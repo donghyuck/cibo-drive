@@ -1,10 +1,8 @@
 // Regenerate after building @cibo/api. Export SQL and constant text patterns
 // only. Neither Node nor this script runs in the Rust service.
 import {compareDocuments} from '../../apps/api/dist/compare-documents.js';
-import {writeFileSync} from 'node:fs';
+import {referenceQuery as write} from './reference-query.mjs';
 import assert from 'node:assert/strict';
-const out=new URL('../../apps/rust-api/src/',import.meta.url);
-const write=(name,data)=>writeFileSync(new URL(name,out),data);
 let common;
 for(const kind of ['mcp','web']){
   const db={query:async(sql,params)=>{

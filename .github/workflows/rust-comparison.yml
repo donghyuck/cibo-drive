@@ -6,6 +6,9 @@ on:
       - 'apps/rust-api/**'
       - 'apps/api/**'
       - 'scripts/load/**'
+      - 'scripts/migrate.psql'
+      - 'scripts/check-migrations.sh'
+      - 'compose.yml'
       - 'scripts/recovery/**'
       - 'deploy/**'
       - '.github/workflows/rust-comparison.yml'
@@ -41,11 +44,18 @@ jobs:
           cargo fmt --check
           cargo test --release --locked -q
           cargo build --release --locked -q
+      - name: Check backup scheduling against the reference worker
+        run: node scripts/recovery/compare-plans.mjs
+      - name: Verify independent database upgrades and restore
+        run: bash scripts/check-migrations.sh
       - id: prepare
         name: Prepare the same local database, bucket and runtime image
         run: |
           npm ci
           npm run build -w @cibo/api
+          node scripts/load/check-migrations.mjs
+          node scripts/load/export-comparison.mjs
+          node scripts/load/export-indexing.mjs
           cp .env.example .env
           docker compose up -d --wait
           docker pull node:24-trixie-slim

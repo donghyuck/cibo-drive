@@ -25,6 +25,7 @@ mod accounts;
 mod ai;
 mod app_files;
 mod backup;
+mod backup_plan;
 mod books;
 mod catalog;
 mod classify;
@@ -264,6 +265,10 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
 #[tokio::main(worker_threads = 1)]
 async fn main() {
     let mode = env::args().nth(1);
+    if mode.as_deref() == Some("--backup-plan") {
+        backup_plan::run().expect("invalid backup plan input");
+        return;
+    }
     if mode.as_deref() == Some("--healthcheck") {
         runtime::check().await;
         return;
