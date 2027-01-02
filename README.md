@@ -167,7 +167,7 @@ node scripts/load/surface.mjs --application
 
 ### 웹과 비교용 Node.js API 실행하기
 
-Git, Node.js 24, npm, Python 3.10 이상, Docker Compose를 준비합니다. 이미 저장소를 내려받았다면 저장소 루트에서 `npm ci`부터 실행합니다.
+Git, Node.js 24, npm, Python 3.11 이상, Docker Compose를 준비합니다. 이미 저장소를 내려받았다면 저장소 루트에서 `npm ci`부터 실행합니다.
 
 ```sh
 git clone https://github.com/donghyuck/cibo-drive.git
