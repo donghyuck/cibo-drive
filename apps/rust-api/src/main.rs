@@ -74,6 +74,7 @@ mod topics;
 mod web;
 mod weekly;
 mod workbook;
+mod worker;
 
 const ORIGIN: &str = "http://127.0.0.1:3000";
 type Tx = Transaction<'static, Postgres>;
@@ -265,6 +266,21 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Res
 #[tokio::main(worker_threads = 1)]
 async fn main() {
     let mode = env::args().nth(1);
+    if mode.as_deref() == Some("--backup-coverage") {
+        worker::coverage().expect("coverage failed");
+        return;
+    }
+    if mode.as_deref() == Some("--backup-worker") {
+        worker::run().expect("backup worker stopped");
+        return;
+    }
+    if mode.as_deref() == Some("--backup-snapshot") {
+        if let Err(e) = worker::snapshot::create().await {
+            eprintln!("Backup snapshot failed: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if mode.as_deref() == Some("--backup-plan") {
         backup_plan::run().expect("invalid backup plan input");
         return;

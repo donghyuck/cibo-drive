@@ -38,7 +38,7 @@ fn slot(policy: &Value, now: i64) -> Option<i64> {
     (start >= millis(&policy["changedAt"])?).then_some(start)
 }
 
-fn plan(input: &Value) -> Option<Value> {
+pub(super) fn plan(input: &Value) -> Option<Value> {
     let now = millis(&input["now"])?;
     let state = &input["state"];
     let policy = &input["policy"];

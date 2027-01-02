@@ -9,6 +9,21 @@ const normalize = path => path.replace(/\/$/, '').replace(/:\w+|\{\w+\}/g, '{}')
 const node = new Set();
 const rust = new Set();
 const methods = new Set();
+const rustMethods = new Set();
+
+// Only inspect the method chain for this route. Do not count calls such as
+// headers.get() or client.post() in a nested handler or middleware body.
+function scanRustMethods(code, start, path) {
+  let depth = 1;
+  const tokens = /"(?:\\.|[^"\\])*"|\/\/[^\n]*|[()]|\b(get|post|put|patch|delete|head|options)\s*(?=\()/g;
+  tokens.lastIndex = start;
+  for (let token; (token = tokens.exec(code));) {
+    if (token[0] === '(') depth++;
+    if (token[0] === ')' && --depth === 0) return;
+    if (depth === 1 && token[1]) rustMethods.add(token[1].toUpperCase() + ' ' + path);
+  }
+  throw new Error('Unclosed route: ' + path);
+}
 const mounts = new WeakMap();
 function scan(router, parent) {
   for (const layer of router.stack) {
@@ -59,12 +74,15 @@ try {
 
 for (const file of readdirSync(base, {recursive: true}).filter(f => f.endsWith('.rs'))) {
   const code = readFileSync(new URL(file, base), 'utf8');
-  for (const [, path] of code.matchAll(/\.route\(\s*"(\/api\/[^"]+)"/g)) {
-    rust.add(normalize(path));
+  for (const match of code.matchAll(/\.route\(\s*"(\/api\/[^"]+)"\s*,/g)) {
+    const path = normalize(match[1]);
+    rust.add(path);
+    scanRustMethods(code, match.index + match[0].length, path);
   }
-  if (file.split('/').pop() === 'mailbox.rs' && code.includes('format!("/api/personal-mail/{path}"')) {
+  if (file.split('/').pop() === 'mailbox.rs' && /format!\("\/api\/personal-mail\/\{path\}"\),\s*post\(/.test(code)) {
     for (const [, op] of code.matchAll(/\("(\w+)",\s*"(?:list_mail_folders|search_mail|read_mail)"\)/g)) {
       rust.add('/api/personal-mail/' + op);
+      rustMethods.add('POST /api/personal-mail/' + op);
     }
   }
 }
@@ -75,6 +93,15 @@ if (process.argv.includes('--probe')) {
   console.log(JSON.stringify({methods: [...methods].sort(), paths: [...rust].sort()}));
 } else {
   console.log('API PATHS', JSON.stringify({node: node.size, rust: rust.size, shared, missing: missing.length, extra}));
-  console.log('Missing Rust paths (methods and behavior not evaluated):\n' + missing.join('\n'));
-  if (extra.length || missing.length) process.exitCode = 1;
+  if (missing.length) console.log('Missing Rust paths:\n' + missing.join('\n'));
+  const missingMethods = [...methods].filter(m => !rustMethods.has(m)).sort();
+  // Express handles this GET via middleware. Axum registers an explicit
+  // authentication check followed by 405, not a read operation.
+  const additional = [...rustMethods].filter(m => !methods.has(m)).sort();
+  const unexpected = additional.filter(m => m !== 'GET /api/knowledge-mcp');
+  console.log('HTTP declarations', JSON.stringify({
+    reference: methods.size, matched: methods.size - missingMethods.length,
+    missingMethods, additional,
+  }));
+  if (extra.length || missing.length || missingMethods.length || unexpected.length) process.exitCode = 1;
 }

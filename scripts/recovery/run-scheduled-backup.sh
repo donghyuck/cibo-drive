@@ -44,6 +44,9 @@ trap 'exit 143' TERM
 
 if [ "$source_env" != "-" ]; then test -r "$source_env"; fi
 test -r "$recipients"
+if [ "${CIBO_NATIVE_BACKUP:-}" = true ] && [ -n "${CIBO_BACKUP_BUCKET:-}" ]; then
+  command -v node >/dev/null || { echo "OCI publication requires the remote worker image" >&2; exit 1; }
+fi
 mkdir -p -m 700 "$backup_dir"
 mkdir "$backup_dir/.backup-lock"
 locked=true
@@ -52,7 +55,9 @@ archive="cibo-$stamp.tar.gz.age"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
 failure_stage=snapshot
-if [ "$source_env" = "-" ]; then
+if [ "${CIBO_NATIVE_BACKUP:-}" = true ] && [ "$source_env" = "-" ]; then
+  cibo-rust-api --backup-snapshot "$stage/archive"
+elif [ "$source_env" = "-" ]; then
   node "$script_dir/backup.mjs" "$stage/archive"
 else
   node --env-file="$source_env" "$script_dir/backup.mjs" "$stage/archive"
@@ -71,7 +76,11 @@ if [ -n "${CIBO_BACKUP_BUCKET:-}" ]; then
 fi
 if [ -n "${CIBO_BACKUP_COVERAGE_DIR:-}" ]; then
   failure_stage=coverage
-  node "$script_dir/coverage.mjs" "$stage/archive/manifest.json" "$CIBO_BACKUP_COVERAGE_DIR" "$archive"
+  if [ "${CIBO_NATIVE_BACKUP:-}" = true ] && [ "$source_env" = "-" ]; then
+    cibo-rust-api --backup-coverage "$stage/archive/manifest.json" "$CIBO_BACKUP_COVERAGE_DIR" "$archive"
+  else
+    node "$script_dir/coverage.mjs" "$stage/archive/manifest.json" "$CIBO_BACKUP_COVERAGE_DIR" "$archive"
+  fi
 fi
 failure_stage=retention
 # Only expire completed archives from this job, after publishing a new one.

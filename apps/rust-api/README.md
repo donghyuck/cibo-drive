@@ -21,6 +21,12 @@ scripts/test-mac.command
 
 전체 통합 시험, 서비스 교체·롤백과 부하 측정은 아래 Linux 절차를 사용한다. 컨테이너별 메모리·CPU 측정은 Linux 호스트의 `/proc`과 cgroup v2를 읽는다.
 
+## Node API 제거 전 확인 사항
+
+- `node scripts/load/surface.mjs --application`은 경로 및 메서드 선언을 비교한다. `GET /api/knowledge-mcp`는 Rust에서 인증 뒤 405를 반환하는 별도 처리다. 권한, 응답 본문과 실제 부작용은 격리된 통합 검사로 확인한다.
+- `git grep -lE 'apps/api/(src|dist)/' -- scripts`로 기준 API에 직접 의존하는 스크립트를 확인한다. OAuth와 리뷰어 시험, 데이터 준비, 복구 후 검증과 부하 비교는 기준 구현이 필요하다.
+- 독립 Rust API와 로컬 워커 이미지는 Node.js 없이 실행하는 대상이다. Next.js 빌드, 기존 서버로의 롤백, OCI 전송 도구에는 별도 Node.js 의존성이 있다. 기존 이미지와 설치 스크립트를 유지한 채 두 팀 복원, 권한 격리, 교체와 롤백을 모두 확인한다.
+
 ## 혼합 구성의 조회 처리
 
 `deploy/build-rust-candidate.sh`가 만드는 이미지에서는 Node.js가 인증과 팀 권한을 검사하고 같은 컨테이너의 Rust 프로세스(`--serve-reads`)에 조회를 위임한다. 대상은 쿼리 문자열이 없는 다음 8개 GET 경로다.

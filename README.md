@@ -147,7 +147,9 @@ Mac에서 Docker Desktop, Python 3, Node.js 24를 준비하고 `bash scripts/tes
 
 DB 이전·복원만 확인하려면 Docker Desktop에서 `bash scripts/check-migrations.sh`를 실행하세요. 이 검사는 Node.js 없이 실행됩니다.
 
-Rust의 백업 일정 판단은 기존 Node.js 워커와 모의 시간으로 대조합니다. 실제 백업이나 파일 삭제는 수행하지 않습니다. 암호화된 객체 백업과 복구는 여전히 기존 워커를 사용합니다.
+백업 일정 판단은 기존 Node.js 워커와 모의 시간으로 대조합니다. 별도의 복원 시험에서는 임시 DB와 모의 저장소에 만든 문서 및 이전 버전을 Rust로 백업하고, 일회용 키로 암호화한 뒤 복호화하여 기존 복구 도구로 검사합니다. 이 시험에는 `age`와 `age-keygen`이 필요합니다. 시험용 컨테이너와 파일은 종료 시 정리합니다.
+
+[독립 백업 워커 후보](deploy/recovery.md#rust-백업-워커-검증)는 로컬 보관용과 OCI 전송용으로 나뉩니다. 기본 배포에는 기존 워커가 유지됩니다.
 
 ### 로컬 DB로 Rust 시작 검사하기
 
@@ -160,7 +162,7 @@ node scripts/load/rust-local.mjs
 node scripts/load/surface.mjs --application
 ```
 
-마지막 명령은 API 경로만 비교합니다. 권한과 응답, 교체 및 복구는 별도 CI에서 검사합니다.
+마지막 명령은 API 경로와 HTTP 메서드 선언을 비교합니다. 권한과 응답, 교체 및 복구는 별도 CI에서 검사합니다.
 
 ### 웹과 비교용 Node.js API 실행하기
 

@@ -117,3 +117,19 @@ CIBO_REHEARSAL_VERSION_FILE="$file_id" CIBO_REHEARSAL_SOURCE_REVISION="$revision
 ### 운영관리 등록 이후 복원 환경의 버킷 매핑
 
 운영관리에서 등록한 버킷 위치와 암호화된 인증 정보는 DB 덤프에 포함됩니다. 운영 위치로 재개할 때는 원래 마스터 키가 필요합니다. **별도 환경으로 복원할 때는 API·추출 워커·백업 작업을 시작하기 전에** 세 프로세스 모두에 `CIBO_STORAGE_BINDING_MODE=recovery`를 설정합니다. OCI ID 1의 `S3_*`와 다른 ID의 `CIBO_STORAGE_<ID>_S3_*`를 복원용 버킷·자격증명으로 지정합니다. Compose에서는 추가 ID의 변수를 해당 서비스의 environment 또는 전용 env_file로 전달합니다. 이 모드에서는 DB에 남아 있는 운영 버킷 인증 정보를 사용하지 않으며 매핑이 빠진 ID의 작업은 실패합니다. 운영관리 연결 변경도 중지됩니다. 빈 활성 루트 역시 복원 버킷을 준비해야 첫 업로드가 가능합니다.
+
+
+## Rust 백업 워커 검증
+
+기존 워커와 동일한 최신 DB 스키마에서만 사용한다. 이전 스키마에는 기존 내보내기 도구를 사용한다. 새 워커는 버전 3 매니페스트와 현재·이전 문서 원본을 생성하고 기존 `pg_dump`, `tar`, `age` 도구를 사용한다. 복원은 기존 복구 도구로 검증한다. DB의 테이블 목록이 내장된 범위와 다르면 백업을 중단한다.
+
+Linux에서 Cargo와 Docker로 후보 이미지를 빌드한다. 빌드 명령은 이미지를 로컬에 저장하며 실행 중인 워커를 교체하지 않는다.
+
+| 명령 | 용도 |
+| --- | --- |
+| `bash deploy/build-native-backup.sh local` | 로컬 암호화 보관 전용. Node.js가 포함되지 않는다. |
+| `bash deploy/build-native-backup.sh remote` | OCI 전송용. 기존 OCI SDK와 Node.js 전송 도구를 포함한다. |
+
+`CIBO_BACKUP_BUCKET`을 설정한 경우에는 remote 이미지를 사용한다. 두 워커를 같은 볼륨에서 동시에 실행하지 않는다. 기존 워커와 Rust 워커 모두 `/archives/.worker` 잠금을 사용한다. 스케줄과 결과는 `/settings` 아래 기존 파일 형식을 유지한다.
+
+Mac에서는 Docker Desktop, Node.js 24, Python 3, age를 준비하고 저장소 루트에서 `bash scripts/test-mac.command --transition`을 실행한다. 이 검사는 운영 계정이나 OCI 업로드를 사용하지 않는다. 실제 서비스 전환 전에는 별도 환경에서 두 팀의 원본·버전·벡터·권한 복원과 이미지 교체·롤백 시험 결과를 확인한다.

@@ -32,7 +32,7 @@ if [[ $mode != --rust-only ]]; then
 fi
 # Include edits and new source files, never copy .env, Git metadata, caches or credentials.
 git ls-files -co --exclude-standard -z -- package.json package-lock.json apps/api/{src,extraction/hwpx_copy.py,fixtures,migrations,package.json,tsconfig.json} \
-  apps/web/package.json apps/rust-api/{Cargo.toml,Cargo.lock,src,core,tests} scripts/recovery/{storage.mjs,storage.d.mts} scripts/load/{surface,check-migrations,reference-query,export-comparison,export-indexing}.mjs scripts/{check-migrations.sh,migrate.psql} compose.yml scripts/recovery/{compare-plans,server-worker,archive-management,state}.mjs \
+  apps/web/package.json apps/rust-api/{Cargo.toml,Cargo.lock,src,core,tests} scripts/recovery/{storage.mjs,storage.d.mts} scripts/load/{surface,check-migrations,reference-query,export-comparison,export-indexing}.mjs scripts/{check-migrations.sh,check-native-backup.sh,migrate.psql} compose.yml scripts/recovery/{compare-plans,server-worker,archive-management,state,restore-snapshot}.mjs \
   deploy/tests/test_release_pressure.py deploy/tests/test_resources.py deploy/{api-release.py,.env.example,compose.yml,compose.rust.yml,compose.backup.yml,storage/compose.yml,storage/.env.example} |
   rsync -a --from0 --files-from=- ./ "$dir/work/"
 if [[ -d node_modules ]]; then ln -s "$PWD/node_modules" "$dir/work/node_modules"; fi

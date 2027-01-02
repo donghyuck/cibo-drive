@@ -93,4 +93,5 @@ PROBE
     server=
     echo "PASS: native API on $database database and graceful shutdown"
   done
+  bash scripts/check-native-backup.sh "$container"
 fi
