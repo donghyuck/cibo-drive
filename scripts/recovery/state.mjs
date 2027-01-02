@@ -42,6 +42,7 @@ export function pgEnv(connectionString) {
   };
 }
 export const tables = {
+  reviewer_drive: 'id',
   drive_label:'id',team_item_label:'item_id,label_id',
   svn_commit_review:'id',document_note:'id',
   ai_job:'id',ai_event:'id',ai_job_file:'job_id,file_id',
@@ -71,6 +72,7 @@ export const tables = {
 // Hash canonical per-row digests in primary-key order. Payloads, including
 // extracted text and thumbnail bytes, stay in PostgreSQL during comparison.
 export const optionalTables = new Set([
+  'reviewer_drive',
   'drive_label','team_item_label','team_drive_permission','member_auto_approval',
   'svn_commit_review','document_note',
   'ai_folder_policy', 'ai_policy_history', 'ai_job','ai_event','ai_job_file',
