@@ -1,3 +1,4 @@
+use crate::features::gitlab::repo;
 use crate::*;
 #[path = "gitlab/issue.rs"]
 mod issue;
@@ -13,13 +14,10 @@ struct Project {
     token: Option<String>,
 }
 async fn resolve(a: &mut Actor, binding: Uuid, ai: bool) -> Result<Project> {
-    let (id,path,marker,origin,connection,user):(i64,String,String,String,Uuid,i64)=sqlx::query_as(
-        "SELECT p.project_id,p.project_path,c.sealed_token,c.origin,c.id,c.user_id FROM gitlab_project p JOIN gitlab_connection c ON p.connection_id=c.id
-         WHERE p.id=$1 AND c.account_id=$2 AND (p.space_id=NULLIF($3,0) OR p.space_id IS NULL)
-         AND (NOT $4 OR (p.review_enabled AND EXISTS (
-           SELECT FROM mcp_acs_tkn t WHERE t.tkn_sha256=$5 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr IS NOT DISTINCT FROM NULLIF($3,0)
-           AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))")
-         .bind(binding).bind(a.uid).bind(a.space).bind(ai).bind(&a.digest).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::NOT_FOUND))?;
+    let (id, path, marker, origin, connection, user): (i64, String, String, String, Uuid, i64) =
+        repo::project_access(&mut a.tx, binding, a.uid, a.space, ai, &a.digest)
+            .await?
+            .ok_or(Error(Code::NOT_FOUND))?;
     let base = repositories::git_base(&origin)?;
     let token = if base.starts_with("https://") {
         if env::var("CIBO_STORAGE_BINDING_MODE").as_deref() == Ok("recovery") {
@@ -285,14 +283,6 @@ pub async fn read(app: &Server, a: &mut Actor, args: &Value, ai: bool) -> Result
     }
     Ok(json!({"items":items,"nextPage":next_page}))
 }
-pub async fn web(
-    State(app): State<App>,
-    h: HeaderMap,
-    Json(args): Json<Value>,
-) -> Result<Json<Value>> {
-    let mut a = actor(&app, &h, false).await?;
-    Ok(Json(read(&app, &mut a, &args, false).await?))
-}
 
 async fn pipeline(project: &Project, app: &Server, id: u64) -> Result<Value> {
     let tail = format!("pipelines/{id}");
@@ -395,7 +385,8 @@ pub async fn inspect(app: &Server, a: &mut Actor, args: &Value) -> Result<Value>
     }
     let binding = records::id(&found["bindingId"])?;
     let project = resolve(a, binding, true).await?;
-    if found["path"] != project.path || found["projectId"] != project.id.to_string() {
+    let project_id = project.id.to_string();
+    if found["path"] != project.path || found["projectId"] != project_id {
         return Err(Error(Code::NOT_FOUND));
     }
     let mut issues = Vec::new();
@@ -432,7 +423,18 @@ pub(crate) async fn original(
     path: &str,
 ) -> Result<reqwest::Response> {
     let project = resolve(a, id, false).await?;
-    sqlx::query("SELECT 1 FROM gitlab_project p JOIN gitlab_connection c ON p.connection_id=c.id WHERE p.id=$1 AND c.account_id=$2 AND (p.space_id=NULLIF($3,0) OR p.space_id IS NULL) AND p.project_id=$4 AND c.sealed_token=$5 AND c.origin=$6 FOR SHARE OF c,p").bind(id).bind(a.uid).bind(a.space).bind(project.id).bind(&project.marker).bind(&project.origin).fetch_one(&mut *a.tx).await?;
+    repo::verify_project(
+        &mut a.tx,
+        params!(
+            id,
+            a.uid,
+            a.space,
+            project.id,
+            &project.marker,
+            &project.origin
+        ),
+    )
+    .await?;
     let mut url = reqwest::Url::parse(&format!(
         "{}projects/{}/repository/files/",
         repositories::git_base(&project.origin)?,

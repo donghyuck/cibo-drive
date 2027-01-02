@@ -1,4 +1,5 @@
 use super::*;
+use crate::features::personal_drive::repo;
 use unicode_normalization::UnicodeNormalization;
 fn rules(v: &Value) -> Result<Vec<String>> {
     let mut out = Vec::new();
@@ -99,7 +100,7 @@ fn update(state: &mut Value, v: &Value) -> Result<Vec<String>> {
     Ok(r)
 }
 async fn roots(a: &mut management::Account, id: Uuid) -> Result<Vec<Value>> {
-    let v:Value=sqlx::query_scalar("SELECT CASE WHEN root_id IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(jsonb_build_object('id',root_id,'name',root_name))||additional_roots END FROM personal_drive_connection WHERE id=$1 AND account_id=$2 AND provider='google' FOR UPDATE").bind(id).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let v: Value = repo::roots(&mut a.tx, params!(id, a.uid)).await?;
     Ok(v.as_array().ok_or_else(conflict)?.clone())
 }
 fn selected(roots: &[Value], q: &Args) -> Result<String> {
@@ -119,7 +120,7 @@ async fn list(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Res
         .iter()
         .filter_map(|v| v["id"].as_str())
         .collect::<Vec<_>>();
-    let mut rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',b.id,'root',b.root_id,'folderId',b.folder_id,'directory',b.directory,'address',s.address,'folderName',b.mcp_review_label,'reviewEnabled',b.mcp_review_label IS NOT NULL,'historyEnabled',b.mcp_history,'wbsFile',b.mcp_wbs_file) FROM google_svn_binding b JOIN personal_svn_connection s ON s.id=b.svn_id WHERE b.drive_id=$1 AND s.account_id=$2 AND b.root_id=ANY($3) ORDER BY b.root_id,b.directory,b.id").bind(id).bind(a.uid).bind(ids).fetch_all(&mut *a.tx).await?;
+    let mut rows: Vec<Value> = repo::list_bindings(&mut a.tx, params!(id, a.uid, ids)).await?;
     let drive = if rows.iter().any(|r| r["root"] != r["folderId"]) {
         Drive::load(&app, &mut a, id, "/google/").await.ok()
     } else {
@@ -181,8 +182,14 @@ async fn link(
         .iter()
         .map(|v| string(&v["id"]))
         .collect::<Result<Vec<_>>>()?;
-    if sqlx::query("SELECT 1 FROM google_svn_binding WHERE drive_id=$1 AND (folder_id=ANY($2) OR $3=ANY(ancestors))").bind(id).bind(&ids).bind(folder).fetch_optional(&mut *a.tx).await?.is_some(){return Err(conflict())}
-    let row:Value=sqlx::query_scalar("INSERT INTO google_svn_binding(drive_id,root_id,folder_id,ancestors,svn_id,directory) VALUES ($1,$2,$3,$4,$5,$6) RETURNING jsonb_build_object('id',id,'folderId',folder_id,'address',(SELECT address FROM personal_svn_connection WHERE id=$5),'ignore','[]'::jsonb,'generation',sync_state->>'generation','reviewEnabled',false,'path',directory,'checkedAt',checked_at)").bind(id).bind(root).bind(folder).bind(ids).bind(svn).bind(path).fetch_one(&mut *a.tx).await?;
+    if repo::verify_binding(&mut a.tx, params!(id, &ids, folder))
+        .await?
+        .is_some()
+    {
+        return Err(conflict());
+    }
+    let row: Value =
+        repo::insert_binding(&mut a.tx, params!(id, root, folder, ids, svn, path)).await?;
     a.tx.commit().await?;
     Ok((Code::CREATED, Json(row)))
 }
@@ -198,17 +205,12 @@ async fn change(
     let root = selected(&roots(&mut a, drive).await?, &q)?;
     let op = route.as_str().rsplit('/').next().ok_or_else(bad)?;
     if matches!(op, "ignore" | "{binding}")
-        && !sqlx::query_scalar::<_, bool>(
-            "SELECT pg_try_advisory_xact_lock(hashtextextended($1,5987))",
-        )
-        .bind(id.to_string())
-        .fetch_one(&mut *a.tx)
-        .await?
+        && !repo::lock_binding(&mut a.tx, params!(id.to_string())).await?
     {
         return Err(conflict());
     }
     if op == "{binding}" {
-        let row=sqlx::query("DELETE FROM google_svn_binding WHERE drive_id=$1 AND root_id=$2 AND id=$3 AND (commit_log->0 IS NULL OR commit_log->0->>'revision' IS NOT NULL)").bind(drive).bind(root).bind(id).execute(&mut *a.tx).await?;
+        let row = repo::remove_binding(&mut a.tx, params!(drive, root, id)).await?;
         if row.rows_affected() != 1 {
             return Err(conflict());
         }
@@ -216,7 +218,8 @@ async fn change(
         return Ok(Code::NO_CONTENT.into_response());
     }
     let v: Value = serde_json::from_slice(&body).map_err(|_| bad())?;
-    let (folder,review,mut state):(String,bool,Value)=sqlx::query_as("SELECT folder_id,mcp_review_label IS NOT NULL,sync_state FROM google_svn_binding WHERE drive_id=$1 AND root_id=$2 AND id=$3 FOR UPDATE").bind(drive).bind(&root).bind(id).fetch_one(&mut *a.tx).await?;
+    let (folder, review, mut state): (String, bool, Value) =
+        repo::binding(&mut a.tx, params!(drive, &root, id)).await?;
     let result = match op {
         "review-access" => {
             let enabled = v["enabled"].as_bool().ok_or_else(bad)?;
@@ -228,26 +231,18 @@ async fn change(
             } else {
                 None
             };
-            sqlx::query("UPDATE google_svn_binding SET mcp_review_label=$2,mcp_history=(mcp_history AND $2::text IS NOT NULL),mcp_wbs_file=CASE WHEN $2::text IS NULL THEN NULL ELSE mcp_wbs_file END WHERE id=$1").bind(id).bind(label).execute(&mut *a.tx).await?;
+            repo::set_path(&mut a.tx, id, label).await?;
             json!({"enabled":enabled})
         }
         "ignore" => {
             let rules = update(&mut state, &v)?;
-            sqlx::query("UPDATE google_svn_binding SET sync_state=$2 WHERE id=$1")
-                .bind(id)
-                .bind(state)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::set_options(&mut a.tx, params!(id, state)).await?;
             json!({"rules":rules})
         }
         _ if !review => return Err(missing()),
         "history-access" => {
             let enabled = v["enabled"].as_bool().ok_or_else(bad)?;
-            sqlx::query("UPDATE google_svn_binding SET mcp_history=$2 WHERE id=$1")
-                .bind(id)
-                .bind(enabled)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::set_permissions(&mut a.tx, params!(id, enabled)).await?;
             json!({"enabled":enabled})
         }
         "wbs-access" => {
@@ -292,11 +287,7 @@ async fn change(
                     }
                 }
             }
-            sqlx::query("UPDATE google_svn_binding SET mcp_wbs_file=$2 WHERE id=$1")
-                .bind(id)
-                .bind(file)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::set_baseline(&mut a.tx, params!(id, file)).await?;
             json!({"fileId":file})
         }
         _ => return Err(missing()),
@@ -376,14 +367,7 @@ async fn log(
 ) -> Result<Response> {
     let mut a = management::member(&app, &h, false).await?;
     let root = selected(&roots(&mut a, drive).await?, &q)?;
-    let entries: Value = sqlx::query_scalar(
-        "SELECT commit_log FROM google_svn_binding WHERE drive_id=$1 AND root_id=$2 AND id=$3",
-    )
-    .bind(drive)
-    .bind(root)
-    .bind(id)
-    .fetch_one(&mut *a.tx)
-    .await?;
+    let entries: Value = repo::commit_log(&mut a.tx, params!(drive, root, id)).await?;
     let mut history = Vec::new();
     for row in entries.as_array().ok_or_else(conflict)? {
         let mut item = json!({});
@@ -443,20 +427,21 @@ async fn permission(
         if v.as_object().is_none_or(|o| o.len() != 2) {
             return Err(bad());
         }
-        if !sqlx::query_scalar::<_, bool>(
-            "SELECT pg_try_advisory_xact_lock(hashtextextended($1,5987))",
-        )
-        .bind(id.to_string())
-        .fetch_one(&mut *a.tx)
-        .await?
-        {
+        if !repo::lock_permissions(&mut a.tx, params!(id.to_string())).await? {
             return Err(conflict());
         }
         Some((version.to_owned(), v["enabled"].as_bool().ok_or_else(bad)?))
     } else {
         None
     };
-    let (folder,directory,svn,mut state,address,author):(String,String,Uuid,Value,String,String)=sqlx::query_as("SELECT b.folder_id,b.directory,b.svn_id,b.sync_state,s.address,s.username FROM google_svn_binding b JOIN personal_svn_connection s ON b.svn_id=s.id WHERE b.drive_id=$1 AND b.root_id=$2 AND b.id=$3 AND s.account_id=$4 FOR UPDATE OF b FOR SHARE OF s").bind(drive).bind(root).bind(id).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let (folder, directory, svn, mut state, address, author): (
+        String,
+        String,
+        Uuid,
+        Value,
+        String,
+        String,
+    ) = repo::permission(&mut a.tx, params!(drive, root, id, a.uid)).await?;
     let uuid = dav::repository_uuid(&app, &mut a, svn, &directory).await?;
     let target = hash(&json!([id, address, directory, uuid]).to_string());
     let grant = hash(&json!([target, a.uid, folder, svn, author]).to_string());
@@ -479,11 +464,7 @@ async fn permission(
             state["commitGrant"] = if next { json!(grant) } else { json!(false) };
             enabled = next;
             version = hash(&json!([grant, state["generation"], enabled]).to_string());
-            sqlx::query("UPDATE google_svn_binding SET sync_state=$1,checked_at=NULL WHERE id=$2")
-                .bind(state)
-                .bind(id)
-                .execute(&mut *a.tx)
-                .await?;
+            repo::save_permission(&mut a.tx, params!(state, id)).await?;
         }
     }
     a.tx.commit().await?;

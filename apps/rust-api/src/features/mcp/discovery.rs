@@ -1,3 +1,5 @@
+pub(crate) use super::service::find;
+use crate::features::mcp::repo;
 use crate::*;
 
 #[derive(Deserialize)]
@@ -24,47 +26,6 @@ struct Args {
     limit: Option<i64>,
     offset: Option<i64>,
 }
-pub(crate) async fn find(
-    mut a: Actor,
-    q: &str,
-    folder: Option<Uuid>,
-    ai: bool,
-    limit: Option<i64>,
-    offset: i64,
-    keyword: Option<String>,
-) -> Result<Vec<Value>> {
-    let key = keyword.map(|k| {
-        k.split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
-    });
-    if key
-        .as_ref()
-        .is_some_and(|k| k.is_empty() || k.encode_utf16().count() > 80)
-        || (q.trim().is_empty() && key.is_none())
-        || q.encode_utf16().count() > 200
-        || offset < 0
-    {
-        return Err(Error(Code::BAD_REQUEST));
-    }
-    let rows = sqlx::query_scalar(concat!(
-        include_str!("../../platform/sql/tree.sql"),
-        include_str!("sql/search.sql")
-    ))
-    .bind(a.space)
-    .bind(a.uid)
-    .bind(ai)
-    .bind(q.trim())
-    .bind(folder)
-    .bind(limit)
-    .bind(offset)
-    .bind(key)
-    .fetch_all(&mut *a.tx)
-    .await?;
-    a.tx.commit().await?;
-    Ok(rows)
-}
 pub async fn search(
     State(app): State<App>,
     h: HeaderMap,
@@ -86,22 +47,21 @@ pub async fn search(
         {
             return Err(Error(Code::BAD_REQUEST));
         }
-        let rows = sqlx::query_scalar(concat!(
-            include_str!("../../platform/sql/tree.sql"),
-            include_str!("../../platform/sql/topic-files.sql"),
-            include_str!("sql/search-cards.sql")
-        ))
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(q.folder)
-        .bind(rag::enabled().then(rag::model_id))
-        .bind(q.q.trim())
-        .bind(keyword)
-        .bind(related)
-        .bind(topics)
-        .bind(q.folders.as_deref() == Some("1"))
-        .fetch_all(&mut *a.tx)
+        let rows = repo::cards(
+            &mut a.tx,
+            params!(
+                a.space,
+                a.uid,
+                false,
+                q.folder,
+                rag::enabled().then(rag::model_id),
+                q.q.trim(),
+                keyword,
+                related,
+                topics,
+                q.folders.as_deref() == Some("1")
+            ),
+        )
         .await?;
         return Ok(Json(rows));
     }
@@ -169,11 +129,7 @@ pub async fn mcp(
     };
     if !knowledge && r["method"] == "tools/list" {
         personal::team(&mut a, &mut tools).await?;
-        let writable: bool =
-            sqlx::query_scalar("SELECT wrt_aprv_yn FROM mcp_acs_tkn WHERE tkn_sha256=$1")
-                .bind(&a.digest)
-                .fetch_one(&mut *a.tx)
-                .await?;
+        let writable: bool = repo::approval(&mut a.tx, &a.digest).await?;
         let uuid = json!({"type":"string","format":"uuid"});
         let key = json!({"type":"string","minLength":1,"maxLength":512});
         let filename = json!({"type":"string","minLength":1,"maxLength":200});
@@ -321,9 +277,7 @@ pub async fn mcp(
             }
         }
         "tools/call" if r["params"]["name"] == "list_document_types" => {
-            let types: Vec<Value> = sqlx::query_scalar(include_str!("sql/types.sql"))
-                .fetch_all(&mut *a.tx)
-                .await?;
+            let types: Vec<Value> = repo::tools(&mut a.tx).await?;
             content(json!({"types":types}))
         }
         "tools/call" if r["params"]["name"] == "search_document_notes" => {
@@ -342,17 +296,10 @@ pub async fn mcp(
             if !(1..=100).contains(&limit) || !(0..=2147483547).contains(&offset) {
                 return Ok(error(-32602, "Invalid params"));
             }
-            let row: Option<Value> = sqlx::query_scalar(concat!(
-                include_str!("../../platform/sql/tree.sql"),
-                include_str!("sql/folder.sql")
-            ))
-            .bind(a.space)
-            .bind(a.uid)
-            .bind(true)
-            .bind(args.folder_id)
-            .bind(limit + 1)
-            .bind(offset)
-            .fetch_optional(&mut *a.tx)
+            let row: Option<Value> = repo::list_files(
+                &mut a.tx,
+                params!(a.space, a.uid, true, args.folder_id, limit + 1, offset),
+            )
             .await?;
             let Some(mut result) = row else {
                 return Ok(error(-32602, "Folder not found"));

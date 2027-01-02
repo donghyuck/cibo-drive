@@ -1,5 +1,6 @@
 // DAV pull planning and transactional writes. Reject incomplete pages before computing changes.
 use super::*;
+use crate::features::svn::repo;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -112,17 +113,8 @@ pub(crate) async fn inventory(
     Ok(files)
 }
 async fn local(a: &mut Actor, folder: Uuid, hidden: bool, recursive: bool) -> Result<Vec<Local>> {
-    let mut rows:Vec<Value>=sqlx::query_scalar(r#"WITH RECURSIVE visible AS (
-      SELECT a.artcl_idntfr AS id,a.up_artcl_idntfr AS parent,a.artcl_nm AS name,a.s3_objt_key IS NULL AS folder,a.cn_ver_no AS revision,a.file_sha256 AS hash,
-      EXISTS(SELECT 1 FROM svn_folder_policy p WHERE p.folder_id=a.artcl_idntfr) AS nested
-      FROM doc_artcl a JOIN object_storage s USING(storage_id)
-      WHERE a.doc_space_idntfr=$2 AND s.owner_space_idntfr=$2 AND a.del_grp_idntfr IS NULL AND ($3 OR left(a.artcl_nm,1)<>'.')
-      ), items AS (
-        SELECT v.*,name::text AS path FROM visible v WHERE parent=$1
-        UNION ALL SELECT v.*,i.path||'/'||v.name FROM visible v JOIN items i ON v.parent=i.id WHERE $4 AND i.folder AND NOT i.nested
-      ) SELECT jsonb_build_object('id',i.id,'path',i.path,'folder',i.folder,'hash',i.hash,'revision',i.revision,'nested',i.nested,'childCount',n,'hasChildren',n>0)
-      FROM items i CROSS JOIN LATERAL (SELECT count(*) AS n FROM doc_artcl child WHERE child.up_artcl_idntfr=i.id AND child.del_grp_idntfr IS NULL) c LIMIT 2001"#)
-        .bind(folder).bind(a.space).bind(hidden).bind(recursive).fetch_all(&mut *a.tx).await?;
+    let mut rows: Vec<Value> =
+        repo::local_tree(&mut a.tx, params!(folder, a.space, hidden, recursive)).await?;
     if rows.len() > 2000 {
         return Err(too_large());
     }
@@ -339,29 +331,10 @@ pub(super) async fn handle(
     let _slot = SLOTS
         .try_acquire()
         .map_err(|_| Error(Code::TOO_MANY_REQUESTS))?;
-    sqlx::query(concat!(
-        include_str!("../../platform/sql/tree.sql"),
-        "SELECT 1 FROM tree WHERE artcl_idntfr=$4 AND s3_objt_key IS NULL"
-    ))
-    .bind(a.space)
-    .bind(a.uid)
-    .bind(false)
-    .bind(folder)
-    .fetch_one(&mut *a.tx)
-    .await?;
-    let policy="SELECT p.connection_id,p.directory,p.allow_create,p.allow_update,p.allow_delete,p.sync_baseline
-        FROM svn_folder_policy p JOIN personal_svn_connection c ON c.id=p.connection_id
-        JOIN doc_space_acs_authrt m ON m.doc_space_idntfr=p.space_id AND m.acnt_idntfr=c.account_id
-        JOIN user_acnt u ON u.acnt_idntfr=m.acnt_idntfr
-        JOIN lgn_ssn s ON s.acnt_idntfr=c.account_id AND s.ssn_tkn_sha256=$4 AND s.expry_dt>clock_timestamp() AND s.active_space_idntfr=p.space_id
-        WHERE p.folder_id=$1 AND p.space_id=$2 AND c.account_id=$3 AND u.acnt_stts_cd='active' AND m.team_role_cd IN ('editor','admin')";
+    repo::verify_pull(&mut a.tx, a.space, a.uid, folder).await?;
+
     type Link = (Uuid, String, bool, bool, bool, Value);
-    let link: Link = sqlx::query_as(policy)
-        .bind(folder)
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(&a.digest)
-        .fetch_optional(&mut *a.tx)
+    let link: Link = repo::pull_policy(&mut a, folder)
         .await?
         .ok_or_else(denied)?;
     let (id, dir, create, update, delete, baseline) = &link;
@@ -379,12 +352,7 @@ pub(super) async fn handle(
     .await
     .map_err(|_| upstream())??;
     let files = local(&mut a, folder, hidden, recursive).await?;
-    let current: Link = sqlx::query_as(policy)
-        .bind(folder)
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(&a.digest)
-        .fetch_optional(&mut *a.tx)
+    let current: Link = repo::pull_policy(&mut a, folder)
         .await?
         .ok_or_else(denied)?;
     if current != link {
@@ -514,31 +482,80 @@ pub(super) async fn handle(
     }
     if apply {
         let mut staged = Vec::new();
-        let result:Result<Value>=async{
-            let mut contents=HashMap::new();
-            for c in &batch{
-                if c["action"]=="delete"||c["folder"]==true{continue}
-                let r=remote.iter().find(|x|c["path"]==x.path).ok_or_else(conflict)?;
-                let path=if dir.is_empty(){r.path.clone()}else{format!("{dir}/{}",r.path)};
-                let response=fetch_original(&app,&login,&path,&r.etag).await?;
-                let data=bytes(response,r.size as usize).await?;
-                if data.len() as u64!=r.size{return Err(conflict())}
-                contents.insert(r.path.clone(),data);
+        let result: Result<Value> = async {
+            let mut contents = HashMap::new();
+            for c in &batch {
+                if c["action"] == "delete" || c["folder"] == true {
+                    continue;
+                }
+                let r = remote
+                    .iter()
+                    .find(|x| c["path"] == x.path)
+                    .ok_or_else(conflict)?;
+                let path = if dir.is_empty() {
+                    r.path.clone()
+                } else {
+                    format!("{dir}/{}", r.path)
+                };
+                let response = fetch_original(&app, &login, &path, &r.etag).await?;
+                let data = bytes(response, r.size as usize).await?;
+                if data.len() as u64 != r.size {
+                    return Err(conflict());
+                }
+                contents.insert(r.path.clone(), data);
             }
-            if timeout(Duration::from_secs(90),scan(&app,&login,dir,hidden,recursive)).await.map_err(|_|upstream())??!=remote{return Err(conflict())}
-            sqlx::query("SELECT 1 FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE").bind(a.space).fetch_one(&mut *a.tx).await?;
-            let locked:Link=sqlx::query_as(&format!("{policy} FOR UPDATE OF p FOR SHARE OF m,u,s,c")).bind(folder).bind(a.space).bind(a.uid).bind(&a.digest).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
-            if locked!=link||local(&mut a,folder,hidden,recursive).await?!=files{return Err(conflict())}
-            let (scoped,store):(bool,i32)=sqlx::query_as("SELECT m.root_acl_enabled,d.storage_id FROM doc_artcl d JOIN object_storage s USING(storage_id) JOIN doc_space_acs_authrt m ON m.doc_space_idntfr=d.doc_space_idntfr WHERE d.artcl_idntfr=$1 AND d.del_grp_idntfr IS NULL AND NOT s.writes_paused AND s.owner_space_idntfr=$2 AND d.doc_space_idntfr=$2 AND m.acnt_idntfr=$3 FOR SHARE OF s,d").bind(folder).bind(a.space).bind(a.uid).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
-            let mut next=base.clone();
-            let target=storage::route(&app,&mut a,store).await?;save(&app,&mut a,store,target,folder,&batch,&files,&remote,&mut next,&mut contents,&mut staged,scoped).await?;
-            next.sort_by(|a,b|order(&a.path,&b.path));
-            let saved:Value=sqlx::query_scalar("UPDATE svn_folder_policy SET sync_baseline=$1 WHERE folder_id=$2 AND space_id=$3 RETURNING sync_baseline").bind(json!(next)).bind(folder).bind(a.space).fetch_one(&mut *a.tx).await?;
-            if batch.len()==eligible.len(){return Ok(Value::Null)}
-            let cursor=batch.last().ok_or_else(conflict)?["path"].as_str().ok_or_else(conflict)?;
-            let current=local(&mut a,folder,hidden,recursive).await?;
+            if timeout(
+                Duration::from_secs(90),
+                scan(&app, &login, dir, hidden, recursive),
+            )
+            .await
+            .map_err(|_| upstream())??
+                != remote
+            {
+                return Err(conflict());
+            }
+            repo::lock_pull_space(&mut a.tx, a.space).await?;
+            let locked: Link = repo::locked_pull_policy(&mut a, folder)
+                .await?
+                .ok_or_else(denied)?;
+            if locked != link || local(&mut a, folder, hidden, recursive).await? != files {
+                return Err(conflict());
+            }
+            let (scoped, store): (bool, i32) = repo::pull_target(&mut a.tx, folder, a.space, a.uid)
+                .await?
+                .ok_or_else(denied)?;
+            let mut next = base.clone();
+            let target = storage::route(&app, &mut a, store).await?;
+            save(
+                &app,
+                &mut a,
+                PullBatch {
+                    store,
+                    target,
+                    folder,
+                    batch: &batch,
+                    files: &files,
+                    remote: &remote,
+                    next: &mut next,
+                    contents: &mut contents,
+                    staged: &mut staged,
+                    scoped,
+                },
+            )
+            .await?;
+            next.sort_by(|a, b| order(&a.path, &b.path));
+            let saved: Value =
+                repo::save_baseline(&mut a.tx, params!(json!(next), folder, a.space)).await?;
+            if batch.len() == eligible.len() {
+                return Ok(Value::Null);
+            }
+            let cursor = batch.last().ok_or_else(conflict)?["path"]
+                .as_str()
+                .ok_or_else(conflict)?;
+            let current = local(&mut a, folder, hidden, recursive).await?;
             Ok(json!({"after":cursor,"token":signature(&current,&saved,Some(cursor))?}))
-        }.await;
+        }
+        .await;
         let next = match result {
             Ok(next) => {
                 a.tx.commit().await?;
@@ -558,7 +575,7 @@ pub(super) async fn handle(
                         .await
                         .is_ok_and(|r| r.status().is_success())
                     {
-                        sqlx::query("INSERT INTO objt_del_wait(storage_id,s3_objt_key,del_after_dt) VALUES($2,$1,now()) ON CONFLICT DO NOTHING").bind(key.to_string()).bind(store).execute(&app.pool).await?;
+                        repo::queue_cleanup(&app.pool, params!(key.to_string(), store)).await?;
                     }
                 }
                 return Err(e);
@@ -616,20 +633,31 @@ fn protects_local_changes_and_nested_folders() {
     assert_eq!(changes[1]["reason"], changes[2]["reason"]);
 }
 
-async fn save(
-    app: &App,
-    a: &mut Actor,
+struct PullBatch<'a> {
     store: i32,
     target: Arc<storage::Target>,
     folder: Uuid,
-    batch: &[&Value],
-    files: &[Local],
-    remote: &[Remote],
-    next: &mut Vec<Base>,
-    contents: &mut HashMap<String, Vec<u8>>,
-    staged: &mut Vec<(Uuid, i32, Arc<storage::Target>)>,
+    batch: &'a [&'a Value],
+    files: &'a [Local],
+    remote: &'a [Remote],
+    next: &'a mut Vec<Base>,
+    contents: &'a mut HashMap<String, Vec<u8>>,
+    staged: &'a mut Vec<(Uuid, i32, Arc<storage::Target>)>,
     scoped: bool,
-) -> Result<()> {
+}
+async fn save(app: &App, a: &mut Actor, input: PullBatch<'_>) -> Result<()> {
+    let PullBatch {
+        store,
+        target,
+        folder,
+        batch,
+        files,
+        remote,
+        next,
+        contents,
+        staged,
+        scoped,
+    } = input;
     let mut dest: HashMap<String, Uuid> = files.iter().map(|f| (f.path.clone(), f.id)).collect();
     dest.insert(String::new(), folder);
     for c in batch {
@@ -638,23 +666,15 @@ async fn save(
         let name = path.rsplit('/').next().ok_or_else(conflict)?;
         let op = c["action"].as_str().ok_or_else(conflict)?;
         let existing = files.iter().find(|f| f.path == path);
-        let permitted:bool=sqlx::query_scalar("SELECT drive_root_allowed($1,$2,$5,$3) FROM doc_artcl WHERE artcl_idntfr=$4 AND doc_space_idntfr=$2 AND storage_id=$5 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL FOR SHARE")
-            .bind(a.uid).bind(a.space).bind(op).bind(parent_id).bind(store).fetch_one(&mut *a.tx).await?;
+        let permitted: bool =
+            repo::can_create(&mut a.tx, params!(a.uid, a.space, op, parent_id, store)).await?;
         if !permitted || existing.is_some_and(|x| x.nested) {
             return Err(denied());
         }
         next.retain(|b| b.path != path);
         if op == "delete" {
             let f = existing.ok_or_else(conflict)?;
-            if f.folder
-                && sqlx::query(
-                    "SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL",
-                )
-                .bind(f.id)
-                .fetch_optional(&mut *a.tx)
-                .await?
-                .is_some()
-            {
+            if f.folder && repo::lock_file(&mut a.tx, params!(f.id)).await?.is_some() {
                 return Err(conflict());
             }
             entries::apply(
@@ -711,12 +731,25 @@ async fn save(
                     return Err(conflict());
                 }
                 files::archive(a, f.id, scoped).await?;
-                if sqlx::query("UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,cn_ver_no=cn_ver_no+1,rstr_src_ver_no=NULL WHERE artcl_idntfr=$1 AND cn_ver_no=$5 AND storage_id=$7 AND up_artcl_idntfr=$6 AND del_grp_idntfr IS NULL")
-                    .bind(f.id).bind(key).bind(r.size as i64).bind(&digest).bind(f.revision).bind(parent_id).bind(store).execute(&mut *a.tx).await?.rows_affected()!=1{return Err(conflict())}
-                sqlx::query("DELETE FROM doc_artcl_txt WHERE artcl_idntfr=$1")
-                    .bind(f.id)
-                    .execute(&mut *a.tx)
-                    .await?;
+                if repo::update_file(
+                    &mut a.tx,
+                    params!(
+                        f.id,
+                        key,
+                        r.size as i64,
+                        &digest,
+                        f.revision,
+                        parent_id,
+                        store
+                    ),
+                )
+                .await?
+                .rows_affected()
+                    != 1
+                {
+                    return Err(conflict());
+                }
+                repo::clear_text(&mut a.tx, params!(f.id)).await?;
                 history = Some("file.replace")
             }
             f.id
@@ -726,21 +759,26 @@ async fn save(
             } else {
                 "file.upload"
             });
-            sqlx::query_scalar("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz,file_sha256,storage_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING artcl_idntfr")
-                .bind(a.space).bind(parent_id).bind(name).bind(key).bind(a.uid).bind(key.map(|_|r.size as i64)).bind(&digest).bind(store).fetch_one(&mut *a.tx).await?
+            repo::insert_file(
+                &mut a.tx,
+                params!(
+                    a.space,
+                    parent_id,
+                    name,
+                    key,
+                    a.uid,
+                    key.map(|_| r.size as i64),
+                    &digest,
+                    store
+                ),
+            )
+            .await?
         };
         if let Some(action) = history {
             if !r.folder {
-                sqlx::query("INSERT INTO doc_artcl_txt(artcl_idntfr) SELECT artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=$1 AND lower(artcl_nm) ~ '[.](pdf|docx|pptx|txt|md|epub|xlsx|xlsm|csv|hwpx)$'").bind(id).execute(&mut *a.tx).await?;
+                repo::queue_text(&mut a.tx, id).await?;
             }
-            sqlx::query(
-                "INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,$2,$3)",
-            )
-            .bind(a.uid)
-            .bind(action)
-            .bind(id)
-            .execute(&mut *a.tx)
-            .await?;
+            repo::log_change(&mut a.tx, params!(a.uid, action, id)).await?;
         }
         dest.insert(path.to_owned(), id);
         next.push(Base {

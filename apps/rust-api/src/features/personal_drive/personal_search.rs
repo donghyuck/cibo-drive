@@ -1,4 +1,5 @@
 use super::*;
+use crate::features::personal_drive::repo;
 use std::collections::HashSet;
 use unicode_normalization::UnicodeNormalization;
 fn fold(s: &str) -> String {
@@ -11,7 +12,18 @@ pub(super) async fn remember(
     parent: &str,
     item: &Value,
 ) -> Result<()> {
-    sqlx::query("UPDATE personal_drive_connection p SET recent_uploads=jsonb_build_array(jsonb_build_object('root_id',$3::text,'item_id',$4::text,'folded_name',$5::text,'parent_id',$6::text,'uploaded_at',statement_timestamp()))||COALESCE((SELECT jsonb_agg(u.entry ORDER BY u.pos) FROM jsonb_array_elements(p.recent_uploads) WITH ORDINALITY AS u(entry,pos) WHERE u.entry->>'item_id'<>$4 AND (u.entry->>'uploaded_at')::timestamptz>statement_timestamp()-interval '7 days'),'[]'::jsonb) WHERE p.id=$1 AND p.account_id=$2").bind(id).bind(a.uid).bind(root).bind(string(&item["id"])?).bind(fold(string(&item["name"])?)).bind(parent).execute(&mut *a.tx).await?;
+    repo::save_index(
+        &mut a.tx,
+        params!(
+            id,
+            a.uid,
+            root,
+            string(&item["id"])?,
+            fold(string(&item["name"])?),
+            parent
+        ),
+    )
+    .await?;
     Ok(())
 }
 #[derive(Deserialize)]
@@ -52,7 +64,8 @@ async fn gather(app: &Server, h: &HeaderMap, q: &Search) -> Result<Value> {
     if scoped {
         valid(q.root.as_deref().ok_or_else(bad)?, false)?;
     }
-    let drives:Vec<(Uuid,Value)>=sqlx::query_as("SELECT id,jsonb_build_array(jsonb_build_object('id',root_id,'name',root_name))||additional_roots FROM personal_drive_connection WHERE account_id=$1 AND provider='onedrive' AND root_id IS NOT NULL AND ($2::uuid IS NULL OR id=$2) ORDER BY id").bind(a.uid).bind(q.connection).fetch_all(&mut *a.tx).await?;
+    let drives: Vec<(Uuid, Value)> =
+        repo::search_connections(&mut a.tx, params!(a.uid, q.connection)).await?;
     if scoped && drives.is_empty() {
         return Err(missing());
     }
@@ -100,7 +113,8 @@ async fn gather(app: &Server, h: &HeaderMap, q: &Search) -> Result<Value> {
                 if !d.roots.contains(r) {
                     return Err(missing());
                 }
-                let mut candidates:Vec<String>=sqlx::query_scalar("SELECT item_id FROM personal_drive_connection p CROSS JOIN LATERAL jsonb_to_recordset(p.recent_uploads) AS u(root_id text,item_id text,folded_name text,uploaded_at timestamptz) WHERE p.id=$1 AND p.account_id=$2 AND u.root_id=$3 AND u.uploaded_at>now()-interval '7 days' AND strpos(u.folded_name,$4)>0 ORDER BY uploaded_at DESC LIMIT 20").bind(id).bind(a.uid).bind(root).bind(&key).fetch_all(&app.pool).await?;
+                let mut candidates: Vec<String> =
+                    repo::indexed_items(&app.pool, params!(id, a.uid, root, &key)).await?;
                 let args = Args::default();
                 let (direct, index) = tokio::join!(
                     d.list(app, root, &args, false, None),
@@ -159,7 +173,7 @@ async fn gather(app: &Server, h: &HeaderMap, q: &Search) -> Result<Value> {
             }
         }
         if let Ok(d) = loaded {
-            sqlx::query("SELECT 1 FROM personal_drive_connection WHERE id=$1 AND account_id=$2 AND provider_identity_hash=$3 AND NOT reauth_required AND jsonb_build_array(jsonb_build_object('id',root_id,'name',root_name))||additional_roots=$4").bind(id).bind(a.uid).bind(d.identity).bind(json!(d.roots)).fetch_one(&app.pool).await?;
+            repo::verify_index(&app.pool, params!(id, a.uid, d.identity, json!(d.roots))).await?;
         }
     }
     let end = management::member(app, h, false).await?;

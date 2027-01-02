@@ -1,5 +1,6 @@
 //! Route personal OAuth grants before team dispatch. Never infer a team from
 //! the account's default membership or expose the team tool table here.
+use crate::features::personal_drive::repo;
 use crate::*;
 use cloud_auth::{bad, denied, nonce, origin};
 
@@ -177,10 +178,11 @@ async fn connection(a: &mut Actor, g: &Grant, n: &str, args: &Value) -> Result<V
                 return Err(denied());
             }
         }
-        let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM (
-           SELECT provider,count(*)::int AS connected,count(*) FILTER(WHERE mcp_enabled)::int AS enabled FROM personal_mail_connection WHERE account_id=$1 AND $2 AND (provider='bizbee' OR $3) GROUP BY provider
-           UNION ALL SELECT provider,count(*)::int,count(*) FILTER(WHERE root_id IS NOT NULL AND NOT reauth_required)::int FROM personal_drive_connection WHERE account_id=$1 AND $4 GROUP BY provider
-        ) c WHERE $5::text IS NULL OR provider=$5").bind(a.uid).bind(g.mail()).bind(g.naver).bind(g.storage()).bind(provider).fetch_all(&mut *a.tx).await?;
+        let rows: Vec<Value> = repo::connection_status(
+            &mut a.tx,
+            params!(a.uid, g.mail(), g.naver, g.storage(), provider),
+        )
+        .await?;
         return Ok(
             json!({"connections":rows,"note":"Only authorized mail and storage counts. Enabled counts mail read switches or configured storage roots, not file grants. Missing results do not prove disconnection. Use manage_connection to inspect privately."}),
         );
@@ -192,18 +194,14 @@ async fn connection(a: &mut Actor, g: &Grant, n: &str, args: &Value) -> Result<V
         _ => return Err(bad()),
     };
     let key = nonce();
-    sqlx::query("SELECT 1 FROM mcp_acs_tkn WHERE tkn_idntfr=$1 FOR UPDATE")
-        .bind(g.id)
-        .fetch_one(&mut *a.tx)
-        .await?;
-    sqlx::query("DELETE FROM connection_handoff WHERE grant_id=$1 AND expires_at<=now()")
-        .bind(g.id)
-        .execute(&mut *a.tx)
-        .await?;
-    let until:String=sqlx::query_scalar("INSERT INTO connection_handoff(digest,grant_id,provider,action,expires_at)
-      SELECT $1,tkn_idntfr,$2,$3,least(expry_dt,now()+interval '10 minutes') FROM mcp_acs_tkn WHERE tkn_idntfr=$4 AND tkn_sha256=$5 AND oauth_clnt_id='cibo-chatgpt' AND expry_dt>clock_timestamp() AND pkce_challenge IS NULL
-        AND (SELECT count(*) FROM connection_handoff WHERE grant_id=$4)<20 RETURNING to_char(expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')")
-        .bind(hash(&key)).bind(provider).bind(action).bind(g.id).bind(&a.digest).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::TOO_MANY_REQUESTS))?;
+    repo::verify_token(&mut a.tx, params!(g.id)).await?;
+    repo::clear_handoff(&mut a.tx, params!(g.id)).await?;
+    let until: String = repo::create_handoff(
+        &mut a.tx,
+        params!(hash(&key), provider, action, g.id, &a.digest),
+    )
+    .await?
+    .ok_or(Error(Code::TOO_MANY_REQUESTS))?;
     Ok(
         json!({"provider":provider,"action":action,"url":format!("{}/#connect={key}",origin()),"expiresAt":until,"completed":false,"instruction":"Open once with the same Cibo account. Complete changes on Cibo Drive only. Return to chat and ask to check status."}),
     )
@@ -237,12 +235,11 @@ pub(crate) async fn dispatch(app: &App, h: &HeaderMap, r: &Value) -> Result<Opti
         bool,
         bool,
     );
-    let grant:Option<Row>=sqlx::query_as("SELECT t.tkn_idntfr,t.acnt_idntfr,t.service_scopes,coalesce(t.oauth_clnt_id='cibo-chatgpt',false),t.personal_mail_yn,t.personal_naver_yn,t.doc_space_idntfr,t.tkn_nm LIKE 'ChatGPT · Web 0.2.7 · %',m.acnt_idntfr IS NOT NULL
-       FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr) LEFT JOIN doc_space_acs_authrt m ON m.acnt_idntfr=t.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr
-       WHERE t.tkn_sha256=$1 AND a.acnt_stts_cd='active' AND t.expry_dt>clock_timestamp() AND t.pkce_challenge IS NULL
-       AND (CASE WHEN $3 THEN t.oauth_clnt_id IS NOT NULL AND t.oauth_clnt_id<>'cibo-knowledge' AND t.oauth_rsrc_url=$2 ELSE t.oauth_clnt_id IS NULL END)
-       AND (t.doc_space_idntfr IS NULL OR t.personal_mail_yn OR t.oauth_clnt_id='cibo-chatgpt')")
-       .bind(&digest).bind(resource).bind(key.starts_with("cibo_oauth_")).fetch_optional(&mut *tx).await?;
+    let grant: Option<Row> = repo::dispatch_token(
+        &mut tx,
+        params!(&digest, resource, key.starts_with("cibo_oauth_")),
+    )
+    .await?;
     let Some((id, owner, scopes, chat, company, naver, space, stable, member)) = grant else {
         return Ok(None);
     };
@@ -299,8 +296,7 @@ pub(crate) async fn dispatch(app: &App, h: &HeaderMap, r: &Value) -> Result<Opti
             else if MAIL.contains(&n)||n=="send_approved_mail"{
                 if !args["fileIds"].as_array().is_none_or(Vec::is_empty){return Err(denied());}
                 if let Some(connection)=args.get("connectionId"){
-                    sqlx::query("SELECT 1 FROM personal_mail_connection WHERE account_id=$1 AND id=$2 AND mcp_enabled AND (provider='bizbee' OR $3)")
-                      .bind(owner).bind(records::id(connection)?).bind(g.naver).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+                    repo::verify_mail(&mut a.tx, params!(owner, records::id(connection)?, g.naver)).await?.ok_or_else(denied)?;
                 }
                 let mut data=records::call(app,&mut a,n,args).await?;
                 if n=="list_mail_accounts"&&!g.naver{
@@ -322,7 +318,7 @@ pub(crate) async fn dispatch(app: &App, h: &HeaderMap, r: &Value) -> Result<Opti
 }
 
 pub async fn team(a: &mut Actor, tools: &mut Vec<Value>) -> Result<()> {
-    if a.scopes.is_some()&&sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM mcp_acs_tkn WHERE tkn_sha256=$1 AND oauth_clnt_id='cibo-chatgpt' AND acnt_idntfr=$2 AND doc_space_idntfr=$3)").bind(&a.digest).bind(a.uid).bind(a.space).fetch_one(&mut *a.tx).await?{
+    if a.scopes.is_some() && repo::team_enabled(&mut a.tx, &a.digest, a.uid, a.space).await? {
         tools.extend(HANDOFF.into_iter().map(tool));
     }
     Ok(())

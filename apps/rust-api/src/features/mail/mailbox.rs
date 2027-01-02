@@ -1,4 +1,5 @@
 // Read-only IMAP. Live credentials are restricted to the provider TLS endpoints.
+use crate::features::mail::repo;
 use crate::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use mail_parser::{MessageParser, MimeHeaders};
@@ -223,7 +224,7 @@ fn extract(
                 }
                 file["image"] = json!({"type":"image","mimeType":if png{"image/png"}else{"image/jpeg"},"data":STANDARD.encode(bytes)});
             } else if file["kind"] == "text" {
-                let data = std::str::from_utf8(&bytes).map_err(|_| unsupported())?;
+                let data = std::str::from_utf8(bytes).map_err(|_| unsupported())?;
                 if start != 0 || data.encode_utf16().count() > 24000 || data.lines().count() != 1 {
                     return Err(unsupported());
                 }
@@ -372,13 +373,12 @@ async fn perform(mut imap: Imap, q: &Input, op: &str) -> Result<Value> {
 }
 
 async fn grant(a: &mut Actor, id: Uuid, ai: bool, attachment: bool) -> Result<String> {
-    sqlx::query_scalar("SELECT p.xmin::text FROM personal_mail_connection p JOIN user_acnt u ON u.acnt_idntfr=p.account_id
-      WHERE p.id=$1 AND p.account_id=$2 AND u.acnt_stts_cd='active'
-      AND (NOT $3 OR p.attachment_enabled) AND (NOT $4 OR (p.mcp_enabled AND EXISTS (
-       SELECT FROM mcp_acs_tkn t LEFT JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr) WHERE t.acnt_idntfr=$2
-       AND (t.service_scopes IS NULL OR 'mail:read'=ANY(t.service_scopes))
-       AND t.tkn_sha256=$5 AND ((t.doc_space_idntfr=$6 AND m.acnt_idntfr IS NOT NULL AND $6<>0) OR ($6=0 AND t.personal_mail_yn AND (p.provider='bizbee' OR (t.personal_naver_yn AND t.doc_space_idntfr IS NULL AND p.provider='naver')))) AND t.expry_dt>now() AND t.pkce_challenge IS NULL)))")
-        .bind(id).bind(a.uid).bind(attachment).bind(ai).bind(&a.digest).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or(Error(Code::NOT_FOUND))
+    repo::mailbox_grant(
+        &mut a.tx,
+        params!(id, a.uid, attachment, ai, &a.digest, a.space),
+    )
+    .await?
+    .ok_or(Error(Code::NOT_FOUND))
 }
 pub async fn call(a: &mut Actor, args: &Value, op: &str, ai: bool) -> Result<Value> {
     run_call(a, args, op, ai, None).await
@@ -409,7 +409,8 @@ async fn run_call(
     let q: Input = serde_json::from_value(args.clone()).map_err(|_| bad())?;
     let attachment = op == "read_mail_attachment";
     let marker = grant(a, q.connection_id, ai, attachment).await?;
-    let (provider,address,sealed):(String,String,String)=sqlx::query_as("SELECT provider,address,sealed_password FROM personal_mail_connection WHERE id=$1 AND account_id=$2").bind(q.connection_id).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let (provider, address, sealed): (String, String, String) =
+        repo::mailbox(&mut a.tx, params!(q.connection_id, a.uid)).await?;
     let data = timeout(Duration::from_secs(20), async {
         let imap = if address == "reader@example.invalid" && isolated() {
             let port = fixture_port("CIBO_IMAP_PORT")?;
@@ -507,13 +508,15 @@ async fn connect(provider: &str, address: &str, password: &str) -> Result<Imap> 
         TcpStream::connect((host, 993)).await
     }
     .map_err(|_| invalid())?;
-    let config = ClientConfig::builder_with_provider(Arc::new(
-        tokio_rustls::rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|_| invalid())?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    // This release pins ring across HTTP, SMTP and IMAP. Keep the same
+    // provider until a coordinated TLS provider migration is tested.
+    #[expect(deprecated, reason = "rustls 0.23.49 deprecates the ring provider")]
+    let provider = tokio_rustls::rustls::crypto::ring::default_provider();
+    let config = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| invalid())?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let tls = TlsConnector::from(Arc::new(config))
         .connect(ServerName::try_from(host).map_err(|_| invalid())?, tcp)
         .await
@@ -571,10 +574,8 @@ pub(crate) async fn register(
         .await
         .map_err(|_| Error(Code::GATEWAY_TIMEOUT))??,
     );
-    let row:Value=sqlx::query_scalar("INSERT INTO personal_mail_connection(id,account_id,provider,address,sealed_password) VALUES($1,$2,$3,$4,$5)
-        RETURNING jsonb_build_object('id',id,'provider',provider,'address',address,'mcpEnabled',mcp_enabled,'attachmentEnabled',attachment_enabled,
-        'sendEnabled',send_enabled,'chatSendEnabled',chat_send_token_id IS NOT NULL,'chatSendTokenId',chat_send_token_id,'driveAttachmentEnabled',drive_attachment_enabled)")
-        .bind(id).bind(a.uid).bind(provider).bind(address).bind(sealed).fetch_one(&mut *a.tx).await?;
+    let row: Value =
+        repo::register_mailbox(&mut a.tx, params!(id, a.uid, provider, address, sealed)).await?;
     a.tx.commit().await?;
     Ok((Code::CREATED, Json(row)).into_response())
 }

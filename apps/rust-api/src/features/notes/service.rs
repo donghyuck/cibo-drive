@@ -74,6 +74,12 @@ pub(super) async fn remove(mut a: Actor, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+pub(super) async fn picture(mut a: Actor, note: Uuid) -> Result<Option<String>> {
+    let picture = repo::picture(&mut a, note).await?;
+    a.tx.commit().await?;
+    Ok(picture)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

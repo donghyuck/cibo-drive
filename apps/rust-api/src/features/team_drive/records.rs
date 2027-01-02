@@ -1,3 +1,4 @@
+use crate::features::team_drive::repo;
 use crate::*;
 use std::sync::OnceLock;
 
@@ -84,33 +85,23 @@ pub fn id(v: &Value) -> Result<Uuid> {
         .ok_or(Error(Code::BAD_REQUEST))
 }
 pub async fn versions(a: &mut Actor, file: Uuid, ai: bool) -> Result<Value> {
-    let rows: Vec<Value> = sqlx::query_scalar(include_str!("sql/versions.sql"))
-        .bind(file)
-        .bind(a.space)
-        .bind(ai)
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let rows: Vec<Value> = repo::versions(&mut a.tx, params!(file, a.space, ai)).await?;
     let head = rows.first().ok_or(Error(Code::NOT_FOUND))?;
     Ok(json!({"fileId":file,"currentRevision":head["revision"],"versions":rows}))
 }
 pub async fn mail(a: &mut Actor, ai: bool) -> Result<Value> {
-    let rows: Vec<Value> = sqlx::query_scalar(include_str!("sql/accounts.sql"))
-        .bind(a.uid)
-        .bind(ai)
-        .bind(&a.digest)
-        .bind(a.allows(&["mail:draft"]))
-        .bind(a.allows(&["mail:draft", "mail:send"]))
-        .fetch_all(&mut *a.tx)
-        .await?;
+    let access = params!(
+        a.uid,
+        ai,
+        &a.digest,
+        a.allows(&["mail:draft"]),
+        a.allows(&["mail:draft", "mail:send"])
+    );
+    let rows: Vec<Value> = repo::mail(&mut a.tx, access).await?;
     Ok(json!({"connections":rows}))
 }
 pub async fn projects(a: &mut Actor, ai: bool) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar(include_str!("sql/projects.sql"))
-        .bind(a.uid)
-        .bind(a.space)
-        .bind(ai)
-        .fetch_all(&mut *a.tx)
-        .await?)
+    Ok(repo::projects(&mut a.tx, params!(a.uid, a.space, ai)).await?)
 }
 pub async fn call(app: &Server, a: &mut Actor, n: &str, args: &Value) -> Result<Value> {
     match n {
@@ -137,20 +128,13 @@ pub async fn call(app: &Server, a: &mut Actor, n: &str, args: &Value) -> Result<
         "inspect_gitlab_ci" => gitlab::inspect(app, a, args).await,
         "list_gitlab_projects" => Ok(json!({"projects":projects(a,true).await?})),
         "list_google_svn_bindings" => {
-            let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('bindingId',b.id,'folderAtGrant',b.mcp_review_label,'svnDirectory',b.directory)
-                FROM personal_drive_connection d JOIN google_svn_binding b ON b.drive_id=d.id
-                JOIN personal_svn_connection s ON s.id=b.svn_id AND s.account_id=d.account_id
-                WHERE d.account_id=$1 AND d.provider='google' AND b.mcp_review_label IS NOT NULL
-                AND (d.root_id=b.root_id OR d.additional_roots @> jsonb_build_array(jsonb_build_object('id',b.root_id))) ORDER BY b.id")
-                .bind(a.uid).fetch_all(&mut *a.tx).await?;
+            let rows: Vec<Value> = repo::personal_drives(&mut a.tx, a.uid).await?;
             Ok(json!({"bindings":rows}))
         }
         "connection_status" => {
-            let (files,ready,pending,failed):(i64,i64,i64,i64)=sqlx::query_as(concat!(include_str!("../../platform/sql/tree.sql")," SELECT count(*),
-                count(*) FILTER(WHERE t.idx_stts_cd='ready' AND t.idx_mdl_nm=$4 AND jsonb_array_length(t.srch_sctn_list)>0),
-                count(*) FILTER(WHERE t.prcs_stts_cd IS NULL OR t.prcs_stts_cd='processing' OR (t.prcs_stts_cd='ready' AND (t.idx_stts_cd='pending' OR t.idx_mdl_nm IS DISTINCT FROM $4))),
-                count(*) FILTER(WHERE t.idx_stts_cd='failed' OR t.prcs_stts_cd='failed') FROM tree LEFT JOIN doc_artcl_txt t USING(artcl_idntfr) WHERE s3_objt_key IS NOT NULL"))
-                .bind(a.space).bind(a.uid).bind(true).bind(rag::model_id()).fetch_one(&mut *a.tx).await?;
+            let (files, ready, pending, failed): (i64, i64, i64, i64) =
+                repo::record_count(&mut a.tx, params!(a.space, a.uid, true, rag::model_id()))
+                    .await?;
             let (state, action) = if !rag::enabled() {
                 ("disabled", "서버에 임베딩 모델을 설정하세요.")
             } else if ready > 0 {
@@ -174,24 +158,16 @@ pub async fn call(app: &Server, a: &mut Actor, n: &str, args: &Value) -> Result<
         "get_workspace_permissions" => {
             if let Some(item) = args.get("itemId") {
                 let item = id(item)?;
-                let row: Value = sqlx::query_scalar(concat!(
-                    include_str!("../../platform/sql/tree.sql"),
-                    include_str!("sql/permissions.sql")
-                ))
-                .bind(a.space)
-                .bind(a.uid)
-                .bind(true)
-                .bind(item)
-                .bind(&a.digest)
-                .fetch_one(&mut *a.tx)
-                .await?;
+                let row: Value =
+                    repo::records(&mut a.tx, params!(a.space, a.uid, true, item, &a.digest))
+                        .await?;
                 Ok(
                     json!({"id":item,"name":row["name"],"folder":row["key"].is_null(),"canReadOriginal":row["original_ok"],
                   "canCreate":row["key"].is_null()&&row["create_ok"]==true,"canUpdate":row["update_ok"],"canDelete":row["delete_ok"]}),
                 )
             } else {
-                let mut rows:Vec<Value>=sqlx::query_scalar(concat!(include_str!("../../platform/sql/tree.sql")," SELECT jsonb_build_object('id',a.artcl_idntfr,'path',a.path,'storage',s.display_name) FROM tree a JOIN ai_folder_policy p ON p.folder_id=a.artcl_idntfr AND p.space_id=$1 AND p.mode='work' JOIN object_storage s ON s.storage_id=a.storage_id ORDER BY a.path LIMIT 101"))
-                    .bind(a.space).bind(a.uid).bind(true).fetch_all(&mut *a.tx).await?;
+                let mut rows: Vec<Value> =
+                    repo::children(&mut a.tx, params!(a.space, a.uid, true)).await?;
                 let more = rows.len() > 100;
                 rows.truncate(100);
                 Ok(
@@ -206,16 +182,8 @@ pub async fn call(app: &Server, a: &mut Actor, n: &str, args: &Value) -> Result<
 }
 
 async fn metadata(app: &Server, a: &mut Actor, file: Uuid) -> Result<Value> {
-    let (mut v, key, store): (Value, Uuid, i32) = sqlx::query_as(concat!(
-        include_str!("../../platform/sql/tree.sql"),
-        include_str!("sql/metadata.sql")
-    ))
-    .bind(a.space)
-    .bind(a.uid)
-    .bind(true)
-    .bind(file)
-    .fetch_one(&mut *a.tx)
-    .await?;
+    let (mut v, key, store): (Value, Uuid, i32) =
+        repo::metadata(&mut a.tx, params!(a.space, a.uid, true, file)).await?;
     let key = key.to_string();
     let target = storage::route(app, a, store).await?;
     let url = target
@@ -275,17 +243,20 @@ pub async fn text(a: &mut Actor, file: Uuid, args: &Value, ai: bool) -> Result<V
         }
         (Some(u), start as i32, end as i32)
     };
-    let mut page: Value = sqlx::query_scalar(include_str!("sql/text.sql"))
-        .bind(file)
-        .bind(a.space)
-        .bind(ai)
-        .bind(offset as i32)
-        .bind(limit as i32)
-        .bind(unit)
-        .bind(start)
-        .bind(end)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let mut page: Value = repo::text(
+        &mut a.tx,
+        params!(
+            file,
+            a.space,
+            ai,
+            offset as i32,
+            limit as i32,
+            unit,
+            start,
+            end
+        ),
+    )
+    .await?;
     if !ai {
         return Ok(page);
     }

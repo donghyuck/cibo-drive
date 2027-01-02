@@ -1,3 +1,4 @@
+use crate::features::team_drive::repo;
 use crate::*;
 use axum::extract::MatchedPath;
 use cloud_auth::{bad, denied};
@@ -84,12 +85,11 @@ async fn handle(
         _ => return Err(bad()),
     };
     let tx = &mut *a.tx;
-    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
-        .bind(a.space)
-        .fetch_one(&mut *tx)
-        .await?;
-    sqlx::query("SELECT 1 FROM doc_space_acs_authrt m JOIN user_acnt u USING(acnt_idntfr) WHERE m.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND u.acnt_stts_cd='active' AND (m.team_role_cd='admin' OR m.trash_purge_yn) FOR SHARE OF m,u").bind(a.uid).bind(a.space).fetch_optional(&mut *tx).await?.ok_or_else(denied)?;
-    let entries:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',artcl_idntfr,'batch',del_grp_idntfr,'name',artcl_nm,'trashed',del_dt::text,'storage_id',storage_id,'key',s3_objt_key,'size',file_sz,'allowed',drive_root_allowed($3,$1,storage_id,'purge')) FROM doc_artcl d JOIN object_storage USING(storage_id) WHERE doc_space_idntfr=$1 AND owner_space_idntfr=$1 AND del_grp_idntfr IS NOT NULL AND up_artcl_idntfr IS NOT NULL AND ($2::uuid IS NULL OR del_grp_idntfr=$2) ORDER BY artcl_idntfr FOR UPDATE OF d").bind(a.space).bind(id).bind(a.uid).fetch_all(&mut *tx).await?;
+    repo::lock_purge(tx, a.space).await?;
+    repo::verify_purge(tx, a.uid, a.space)
+        .await?
+        .ok_or_else(denied)?;
+    let entries: Vec<Value> = repo::purge_entry(tx, params!(a.space, id, a.uid)).await?;
     if entries.is_empty() {
         return Err(conflict());
     }
@@ -100,8 +100,10 @@ async fn handle(
         .iter()
         .map(|e| serde_json::from_value::<Uuid>(e["id"].clone()).map_err(|_| conflict()))
         .collect::<Result<Vec<_>>>()?;
-    if sqlx::query("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=ANY($1) AND NOT (artcl_idntfr=ANY($1)) LIMIT 1").bind(&ids).fetch_optional(&mut *tx).await?.is_some(){return Err(conflict())}
-    let versions:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('storage_id',storage_id,'key',s3_objt_key,'size',file_sz,'owned',EXISTS(SELECT 1 FROM object_storage s WHERE s.storage_id=v.storage_id AND s.owner_space_idntfr=$2)) FROM doc_artcl_ver v WHERE artcl_idntfr=ANY($1) ORDER BY storage_id,s3_objt_key FOR UPDATE").bind(&ids).bind(a.space).fetch_all(&mut *tx).await?;
+    if repo::lock_purge_entry(tx, params!(&ids)).await?.is_some() {
+        return Err(conflict());
+    }
+    let versions: Vec<Value> = repo::storage_usage(tx, params!(&ids, a.space)).await?;
     if versions.iter().any(|e| e["owned"] != true) {
         return Err(Error(Code::NOT_FOUND));
     }
@@ -112,11 +114,11 @@ async fn handle(
         .collect();
     let coverage = coverage(&files, &versions).await?;
     let path = if let Some(id) = id {
-        Some(sqlx::query_scalar::<_,String>("WITH RECURSIVE ancestors AS (SELECT artcl_nm,up_artcl_idntfr,0 depth FROM doc_artcl WHERE doc_space_idntfr=$1 AND artcl_idntfr=$2 UNION ALL SELECT p.artcl_nm,p.up_artcl_idntfr,depth+1 FROM ancestors JOIN doc_artcl p ON p.artcl_idntfr=ancestors.up_artcl_idntfr AND p.doc_space_idntfr=$1) SELECT artcl_nm FROM ancestors ORDER BY depth DESC").bind(a.space).bind(id).fetch_all(&mut *tx).await?)
+        Some(repo::ancestors(tx, a.space, id).await?)
     } else {
         None
     };
-    let links:Vec<Uuid>=sqlx::query_scalar("SELECT folder_id FROM svn_folder_policy WHERE space_id=$1 AND folder_id=ANY($2) ORDER BY folder_id FOR UPDATE").bind(a.space).bind(&ids).fetch_all(&mut *tx).await?;
+    let links: Vec<Uuid> = repo::purge_policy(tx, params!(a.space, &ids)).await?;
     static SECRET: OnceLock<hmac::Key> = OnceLock::new();
     let secret =
         SECRET.get_or_init(|| hmac::Key::new(hmac::HMAC_SHA256, &rand::random::<[u8; 32]>()));
@@ -137,17 +139,10 @@ async fn handle(
     }
     let queued = files.len() + versions.len();
     let objects = Value::Array(objects.cloned().collect());
-    sqlx::query("INSERT INTO objt_del_wait(storage_id,s3_objt_key,del_after_dt) SELECT storage_id,key,now() FROM jsonb_to_recordset($1) AS o(storage_id integer,key text) ON CONFLICT DO NOTHING").bind(objects).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM doc_artcl_ver WHERE artcl_idntfr=ANY($1)")
-        .bind(&ids)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) SELECT $1,'entry.purge',artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=ANY($2) AND del_grp_idntfr=artcl_idntfr").bind(a.uid).bind(&ids).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM doc_artcl WHERE doc_space_idntfr=$1 AND artcl_idntfr=ANY($2)")
-        .bind(a.space)
-        .bind(&ids)
-        .execute(&mut *tx)
-        .await?;
+    repo::queue_delete(tx, params!(objects)).await?;
+    repo::purge_versions(tx, params!(&ids)).await?;
+    repo::log_purge(tx, params!(a.uid, &ids)).await?;
+    repo::purge_file(tx, params!(a.space, &ids)).await?;
     a.tx.commit().await?;
     Ok(Json(json!({"queued":queued})))
 }

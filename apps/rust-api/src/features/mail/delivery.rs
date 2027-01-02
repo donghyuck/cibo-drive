@@ -1,5 +1,6 @@
 // Resolve metadata at review, bytes only on confirmation. Never retry an
 // ambiguous SMTP result. The comparison process has no SMTP transport.
+use crate::features::mail::repo;
 use crate::*;
 use cloud_auth::{bad, denied};
 use lettre::{
@@ -47,11 +48,11 @@ pub async fn files(
         return Err(bad());
     }
     let version = if let Some(token) = grant {
-        Some(sqlx::query_scalar("SELECT p.drive_attachment_version FROM personal_mail_connection p JOIN mcp_acs_tkn t ON p.account_id=t.acnt_idntfr
-         WHERE p.account_id=$1 AND p.id=$2 AND t.tkn_idntfr=$3 AND t.doc_space_idntfr=$4 AND t.expry_dt>clock_timestamp()
-         AND t.pkce_challenge IS NULL AND t.original_read_yn AND p.drive_attachment_enabled
-         AND (t.service_scopes IS NULL OR 'mail:draft'=ANY(t.service_scopes))")
-        .bind(a.uid).bind(connection).bind(token).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?)
+        Some(
+            repo::drive_grant(&mut a.tx, params!(a.uid, connection, token, a.space))
+                .await?
+                .ok_or_else(denied)?,
+        )
     } else {
         None
     };
@@ -65,10 +66,8 @@ pub async fn files(
         i32,
         Option<String>,
     );
-    let rows:Vec<Row>=sqlx::query_as(concat!(include_str!("../../platform/sql/tree.sql"),
-        "SELECT t.artcl_idntfr,t.artcl_nm,t.path,t.file_sz::bigint,t.cn_ver_no,t.s3_objt_key,t.storage_id,d.file_sha256
-        FROM tree t JOIN doc_artcl d USING(artcl_idntfr) WHERE t.artcl_idntfr=ANY($4) AND t.s3_objt_key IS NOT NULL ORDER BY t.artcl_idntfr"))
-        .bind(a.space).bind(a.uid).bind(grant.is_some()).bind(ids).fetch_all(&mut *a.tx).await?;
+    let rows: Vec<Row> =
+        repo::attachment(&mut a.tx, params!(a.space, a.uid, grant.is_some(), ids)).await?;
     if rows.len() != ids.len() {
         return Err(changed());
     }
@@ -194,9 +193,10 @@ pub async fn transport(
                 .ok_or_else(unavailable)?,
         ));
     }
-    let (provider,address,sealed):(String,String,String)=sqlx::query_as("SELECT p.provider,p.address,p.sealed_password FROM personal_mail_connection p JOIN user_acnt a ON p.account_id=a.acnt_idntfr
-        WHERE p.id=$1 AND p.account_id=$2 AND p.send_version=$3 AND p.send_enabled AND p.mcp_enabled AND a.acnt_stts_cd='active' FOR SHARE OF p,a")
-        .bind(connection).bind(a.uid).bind(version).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+    let (provider, address, sealed): (String, String, String) =
+        repo::transport(&mut a.tx, params!(connection, a.uid, version))
+            .await?
+            .ok_or_else(denied)?;
     if mail["from"] != address || mail["provider"] != provider {
         return Err(changed());
     }
@@ -304,7 +304,8 @@ pub async fn review_code(app: &Server, code: &str) -> Result<()> {
         if cloud_auth::origin() != "https://cibo-drive.duckdns.org" || login::master().is_empty() {
             return Err(unavailable());
         }
-        let rows:Vec<(Uuid,Uuid,String,String)>=sqlx::query_as("SELECT m.account_id,m.id,m.address,m.sealed_password FROM personal_mail_connection m JOIN user_acnt a ON a.acnt_idntfr=m.account_id WHERE a.oidc_subject=$1 AND a.acnt_stts_cd='active' AND m.address='dhson@podosw.com' AND m.provider='bizbee' AND m.send_enabled AND m.mcp_enabled LIMIT 2").bind(login::master()).fetch_all(&app.pool).await?;
+        let rows: Vec<(Uuid, Uuid, String, String)> =
+            repo::review_account(&app.pool, params!(login::master())).await?;
         let [(uid, id, address, sealed)] = rows.as_slice() else {
             return Err(unavailable());
         };

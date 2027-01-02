@@ -1,4 +1,5 @@
 use crate::cloud_auth::{bad, bytes, denied, open, seal, string, upstream};
+use crate::features::svn::repo;
 use crate::*;
 use axum::extract::MatchedPath;
 use url::Url;
@@ -110,27 +111,23 @@ async fn git(
             {
                 return Err(denied());
             }
-            sqlx::query("SELECT acnt_idntfr FROM user_acnt WHERE acnt_idntfr=$1 FOR UPDATE")
-                .bind(a.uid)
-                .fetch_one(&mut *a.tx)
-                .await?;
-            let id: Uuid = sqlx::query_scalar(
-                "SELECT id FROM gitlab_connection WHERE account_id=$1 AND origin=$2 AND user_id=$3",
-            )
-            .bind(a.uid)
-            .bind(&origin)
-            .bind(user)
-            .fetch_optional(&mut *a.tx)
-            .await?
-            .unwrap_or_else(Uuid::new_v4);
+            repo::lock_git(&mut a.tx, a.uid).await?;
+            let id: Uuid = repo::git_account_id(&mut a.tx, params!(a.uid, &origin, user))
+                .await?
+                .unwrap_or_else(Uuid::new_v4);
             let encrypted = seal(&git_aad(a.uid, id, &origin, user), token)?;
-            sqlx::query("INSERT INTO gitlab_connection(id,account_id,origin,user_id,username,sealed_token) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET username=excluded.username,sealed_token=excluded.sealed_token WHERE gitlab_connection.account_id=excluded.account_id").bind(id).bind(a.uid).bind(&origin).bind(user).bind(username).bind(encrypted).execute(&mut *a.tx).await?;
+            repo::insert_git(
+                &mut a.tx,
+                params!(id, a.uid, &origin, user, username, encrypted),
+            )
+            .await?;
             a.tx.commit().await?;
             Ok(Json(json!({"id":id,"username":username,"origin":origin})))
         }
         _ => {
             let id = records::id(&q["connectionId"])?;
-            let (origin,user,sealed):(String,i64,String)=sqlx::query_as("SELECT origin,user_id,sealed_token FROM gitlab_connection WHERE id=$1 AND account_id=$2 FOR SHARE").bind(id).bind(a.uid).fetch_one(&mut *a.tx).await?;
+            let (origin, user, sealed): (String, i64, String) =
+                repo::git_account(&mut a.tx, id, a.uid).await?;
             let token = open(&git_aad(a.uid, id, &origin, user), &sealed)?;
             if path.as_str().ends_with("/discover") {
                 let groups = q["groups"] == true;
@@ -188,7 +185,15 @@ async fn git(
             } else {
                 "(connection_id,space_id,project_id)"
             };
-            let binding:Uuid=sqlx::query_scalar(&format!("INSERT INTO gitlab_project(connection_id,space_id,project_id,project_path) VALUES($1,$2,$3,$4) ON CONFLICT {conflict} DO UPDATE SET project_path=excluded.project_path RETURNING id")).bind(id).bind((!personal).then_some(a.space)).bind(project).bind(string(&row["path_with_namespace"])?).fetch_one(&mut *a.tx).await?;
+            let binding: Uuid = repo::insert_project(
+                &mut a,
+                conflict,
+                id,
+                personal,
+                project,
+                string(&row["path_with_namespace"])?,
+            )
+            .await?;
             a.tx.commit().await?;
             Ok(Json(json!({"id":binding})))
         }
@@ -208,15 +213,23 @@ async fn configure(
     let mut ids = labels.iter().map(records::id).collect::<Result<Vec<_>>>()?;
     ids.sort();
     ids.dedup();
-    let team:Option<i32>=sqlx::query_scalar("UPDATE gitlab_project p SET review_enabled=$3 FROM gitlab_connection c WHERE p.id=$1 AND (p.space_id=$2 OR p.space_id IS NULL) AND c.id=p.connection_id AND c.account_id=$4 RETURNING p.space_id").bind(id).bind(a.space).bind(q["reviewEnabled"].as_bool().ok_or_else(bad)?).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let team: Option<i32> = repo::configure_project(
+        &mut a.tx,
+        params!(
+            id,
+            a.space,
+            q["reviewEnabled"].as_bool().ok_or_else(bad)?,
+            a.uid
+        ),
+    )
+    .await?;
     if team.is_none() && !ids.is_empty() {
         return Err(bad());
     }
-    sqlx::query("DELETE FROM gitlab_project_label WHERE project=$1")
-        .bind(id)
-        .execute(&mut *a.tx)
-        .await?;
-    let n=sqlx::query("INSERT INTO gitlab_project_label(space_id,project,label) SELECT space_id,$1,id FROM drive_label WHERE space_id=$2 AND id=ANY($3::uuid[])").bind(id).bind(a.space).bind(&ids).execute(&mut *a.tx).await?.rows_affected();
+    repo::clear_labels(&mut a.tx, id).await?;
+    let n = repo::link_label(&mut a.tx, params!(id, a.space, &ids))
+        .await?
+        .rows_affected();
     if n != ids.len() as u64 {
         return Err(bad());
     }

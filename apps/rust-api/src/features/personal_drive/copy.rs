@@ -1,4 +1,5 @@
 use super::*;
+use crate::features::personal_drive::repo;
 use axum::{body::to_bytes, http::Method};
 use std::{
     collections::{HashMap, HashSet},
@@ -42,7 +43,7 @@ async fn access(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> R
         .ok_or_else(denied)?;
     let id: Uuid = serde_json::from_value(v["drive"].clone()).map_err(|_| bad())?;
     let root = valid(v["root"].as_str().ok_or_else(bad)?, p == GOOGLE)?;
-    let identity:String=sqlx::query_scalar("SELECT provider_identity_hash FROM personal_drive_connection WHERE id=$1 AND account_id=$2 AND provider=$3 AND (root_id=$4 OR additional_roots @> jsonb_build_array(jsonb_build_object('id',$4::text))) AND NOT reauth_required FOR SHARE").bind(id).bind(a.uid).bind(p).bind(root).fetch_one(&mut *a.tx).await?;
+    let identity: String = repo::copy_provider(&mut a.tx, params!(id, a.uid, p, root)).await?;
     static GRANTS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
     let key = json!([a.uid, a.space, id, p, root, identity]).to_string();
     let now = SystemTime::now()
@@ -86,7 +87,17 @@ impl Context {
             return Err(denied());
         }
         if let Some(d) = &self.d {
-            sqlx::query("SELECT 1 FROM personal_drive_connection WHERE id=$1 AND account_id=$2 AND provider=$3 AND provider_identity_hash=$4 AND NOT reauth_required AND (root_id=$5 OR additional_roots @> jsonb_build_array(jsonb_build_object('id',$5::text))) FOR SHARE").bind(d.id).bind(a.uid).bind(&self.args.provider).bind(&d.identity).bind(&self.args.root).fetch_one(&mut *a.tx).await?;
+            repo::verify_copy(
+                &mut a.tx,
+                params!(
+                    d.id,
+                    a.uid,
+                    &self.args.provider,
+                    &d.identity,
+                    &self.args.root
+                ),
+            )
+            .await?;
         }
         Ok(a)
     }
@@ -266,11 +277,12 @@ impl Context {
     async fn single(&self, team: Uuid, personal: &str, rename: Option<&str>) -> Result<Value> {
         let mut a = self.check().await?;
         let (old, data) = if self.inward() {
-            sqlx::query("SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL AND s3_objt_key IS NULL AND drive_root_allowed($3,$2,storage_id,'create')").bind(team).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
+            repo::lock_destination(&mut a.tx, params!(team, a.space, a.uid)).await?;
             a.tx.commit().await?;
             self.read(personal).await?
         } else {
-            let (filename,n,digest):(String,i64,String)=sqlx::query_as("SELECT artcl_nm,file_sz::bigint,file_sha256 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL AND drive_root_allowed($3,$2,storage_id,'read') FOR SHARE").bind(team).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
+            let (filename, n, digest): (String, i64, String) =
+                repo::copy_source(&mut a.tx, params!(team, a.space, a.uid)).await?;
             size(n as usize)?;
             let res = files::download(State(self.app.clone()), self.h.clone(), Path(team)).await?;
             let data = to_bytes(res.into_body(), LIMIT)

@@ -1,4 +1,5 @@
 // WebDAV access is limited to HTTPS origins explicitly configured for this instance.
+use crate::features::svn::repo;
 use crate::*;
 use axum::extract::MatchedPath;
 use cloud_auth::{bad, bytes, denied, open, seal, upstream};
@@ -368,7 +369,11 @@ pub async fn connect(
     }
     let id = Uuid::new_v4();
     let encrypted = seal(&context(a.uid, id, &login), &login.password)?;
-    sqlx::query("INSERT INTO personal_svn_connection(id,account_id,address,username,sealed_password) VALUES($1,$2,$3,$4,$5)").bind(id).bind(a.uid).bind(&login.address).bind(&login.username).bind(encrypted).execute(&mut *a.tx).await?;
+    repo::create_connection(
+        &mut a.tx,
+        params!(id, a.uid, &login.address, &login.username, encrypted),
+    )
+    .await?;
     a.tx.commit().await?;
     Ok((
         Code::CREATED,
@@ -417,7 +422,8 @@ pub fn routes() -> Router<App> {
 }
 
 pub(crate) async fn credentials(a: &mut management::Account, id: Uuid) -> Result<Login> {
-    let (address,username,encrypted):(String,String,String)=sqlx::query_as("SELECT address,username,sealed_password FROM personal_svn_connection WHERE id=$1 AND account_id=$2 FOR SHARE").bind(id).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let (address, username, encrypted): (String, String, String) =
+        repo::credentials(&mut a.tx, id, a.uid).await?;
     let mut login = Login {
         address,
         username,
@@ -556,7 +562,8 @@ async fn history(
     Path(folder): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let mut a = actor(&app, &h, false).await?;
-    let rows:Vec<(Uuid,String,String,bool,bool)>=sqlx::query_as("SELECT c.id,c.username,c.address,c.id=p.connection_id,p.push_create OR p.push_update OR p.push_delete FROM personal_svn_connection c JOIN personal_svn_connection s ON s.address=c.address JOIN svn_folder_policy p ON p.connection_id=s.id WHERE p.folder_id=$1 AND p.space_id=$2 AND c.account_id=$3").bind(folder).bind(a.space).bind(a.uid).fetch_all(&mut *a.tx).await?;
+    let rows: Vec<(Uuid, String, String, bool, bool)> =
+        repo::history_account(&mut a.tx, folder, a.space, a.uid).await?;
     let accounts = rows
         .into_iter()
         .map(|(id, username, address, owner, push)| {
@@ -567,7 +574,7 @@ async fn history(
             json!({"id":id,"username":username,"owner":owner,"enabled":enabled})
         })
         .collect::<Vec<_>>();
-    let history:Vec<Value>=sqlx::query_scalar(r#"SELECT jsonb_build_object('id',id,'status',status,'message',message,'revision',revision,'created_at',to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) FROM svn_commit_review WHERE folder_id=$1 AND space_id=$2 AND actor=$3 ORDER BY created_at DESC LIMIT 20"#).bind(folder).bind(a.space).bind(a.uid).fetch_all(&mut *a.tx).await?;
+    let history: Vec<Value> = repo::history(&mut a.tx, folder, a.space, a.uid).await?;
     Ok(Json(json!({"accounts":accounts,"history":history})))
 }
 
@@ -601,13 +608,8 @@ pub(crate) async fn save_folder(
     let import = method == axum::http::Method::POST;
     let input: Policy = serde_json::from_value(v).map_err(|_| bad())?;
     let conflict = || Error(Code::CONFLICT);
-    let check="SELECT 1 FROM doc_space_acs_authrt m JOIN user_acnt u USING(acnt_idntfr) WHERE m.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND m.team_role_cd IN ('admin','editor') AND u.acnt_stts_cd='active'";
-    sqlx::query(check)
-        .bind(a.uid)
-        .bind(a.space)
-        .fetch_optional(&mut *a.tx)
-        .await?
-        .ok_or_else(denied)?;
+
+    repo::editor(&mut a).await?.ok_or_else(denied)?;
     let mut owner = management::Account {
         uid: a.uid,
         space: Some(a.space),
@@ -623,29 +625,17 @@ pub(crate) async fn save_folder(
     {
         repositories::allowed(&url.origin().ascii_serialization(), "SVN_COMMIT")?;
     }
-    let target=concat!(include_str!("../../platform/sql/tree.sql"),"SELECT storage_id,up_artcl_idntfr IS NULL,drive_root_allowed($2,$1,storage_id,$5) FROM tree WHERE artcl_idntfr=$4 AND s3_objt_key IS NULL");
+
     let action = if import { "create" } else { "update" };
-    let before: (i32, bool, bool) = sqlx::query_as(target)
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(destination)
-        .bind(action)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    let before: (i32, bool, bool) = repo::destination(&mut a, destination, action).await?;
     if !before.2 {
         return Err(denied());
     }
     if !import && before.1 {
         return Err(bad());
     }
-    let policy =
-        "SELECT connection_id,directory FROM svn_folder_policy WHERE folder_id=$1 AND space_id=$2";
-    let linked: Option<(Uuid, String)> = sqlx::query_as(policy)
-        .bind(destination)
-        .bind(a.space)
-        .fetch_optional(&mut *a.tx)
-        .await?;
+
+    let linked: Option<(Uuid, String)> = repo::link(&mut a, destination).await?;
     if let Some((id, path)) = &linked {
         if import || *id != input.connection_id || *path != input.path {
             return Err(conflict());
@@ -653,29 +643,10 @@ pub(crate) async fn save_folder(
     } else {
         read(&app, &login, Some(&input.path), 20).await?;
     }
-    sqlx::query("SELECT 1 FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
-        .bind(a.space)
-        .fetch_one(&mut *a.tx)
-        .await?;
-    sqlx::query(&format!("{check} FOR SHARE OF m,u"))
-        .bind(a.uid)
-        .bind(a.space)
-        .fetch_optional(&mut *a.tx)
-        .await?
-        .ok_or_else(denied)?;
-    let current: (i32, bool, bool) = sqlx::query_as(target)
-        .bind(a.space)
-        .bind(a.uid)
-        .bind(false)
-        .bind(destination)
-        .bind(action)
-        .fetch_one(&mut *a.tx)
-        .await?;
-    let locked: Option<(Uuid, String)> = sqlx::query_as(&format!("{policy} FOR UPDATE"))
-        .bind(destination)
-        .bind(a.space)
-        .fetch_optional(&mut *a.tx)
-        .await?;
+    repo::lock_policy(&mut a.tx, a.space).await?;
+    repo::locked_editor(&mut a).await?.ok_or_else(denied)?;
+    let current: (i32, bool, bool) = repo::destination(&mut a, destination, action).await?;
+    let locked: Option<(Uuid, String)> = repo::locked_link(&mut a, destination).await?;
     if before != current || linked != locked {
         return Err(conflict());
     }
@@ -697,41 +668,45 @@ pub(crate) async fn save_folder(
         if matches!(name, "" | "." | "..") || name.encode_utf16().count() > 200 {
             return Err(bad());
         }
-        if sqlx::query("SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND artcl_nm=$2 AND del_grp_idntfr IS NULL").bind(destination).bind(name).fetch_optional(&mut *a.tx).await?.is_some(){return Err(conflict())}
-        let id:Uuid=sqlx::query_scalar("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,storage_id,creatr_acnt_idntfr) VALUES($1,$2,$3,$4,$5) RETURNING artcl_idntfr").bind(a.space).bind(destination).bind(name).bind(before.0).bind(a.uid).fetch_one(&mut *a.tx).await?;
-        sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'folder.create',$2)").bind(a.uid).bind(id).execute(&mut *a.tx).await?;
+        if repo::verify_child(&mut a.tx, params!(destination, name))
+            .await?
+            .is_some()
+        {
+            return Err(conflict());
+        }
+        let id: Uuid = repo::create_folder(
+            &mut a.tx,
+            params!(a.space, destination, name, before.0, a.uid),
+        )
+        .await?;
+        repo::log_folder(&mut a.tx, a.uid, id).await?;
         id
     } else {
         destination
     };
-    if linked.is_none()
-        && sqlx::query(
-            "SELECT 1 FROM doc_artcl WHERE up_artcl_idntfr=$1 AND del_grp_idntfr IS NULL",
-        )
-        .bind(folder)
-        .fetch_optional(&mut *a.tx)
-        .await?
-        .is_some()
-    {
+    if linked.is_none() && repo::lock_folder(&mut a.tx, folder).await?.is_some() {
         return Err(conflict());
     }
-    if sqlx::query(
-        "SELECT 1 FROM svn_commit_review WHERE folder_id=$1 AND status IN ('running','uncertain')",
-    )
-    .bind(folder)
-    .fetch_optional(&mut *a.tx)
-    .await?
-    .is_some()
-    {
+    if repo::check_review(&mut a.tx, folder).await?.is_some() {
         return Err(conflict());
     }
     let push = input.push.as_ref();
-    sqlx::query("INSERT INTO svn_folder_policy(folder_id,space_id,connection_id,directory,allow_create,allow_update,allow_delete,push_create,push_update,push_delete)
-        VALUES($1,$2,$3,$4,$5,$6,$7,coalesce($8,false),coalesce($9,false),coalesce($10,false))
-        ON CONFLICT(folder_id) DO UPDATE SET allow_create=excluded.allow_create,allow_update=excluded.allow_update,allow_delete=excluded.allow_delete,
-        push_create=coalesce($8,svn_folder_policy.push_create),push_update=coalesce($9,svn_folder_policy.push_update),push_delete=coalesce($10,svn_folder_policy.push_delete)")
-        .bind(folder).bind(a.space).bind(input.connection_id).bind(&input.path).bind(input.create).bind(input.update).bind(input.delete)
-        .bind(push.map(|p|p.create)).bind(push.map(|p|p.update)).bind(push.map(|p|p.delete)).execute(&mut *a.tx).await?;
+    repo::save_policy(
+        &mut a.tx,
+        params!(
+            folder,
+            a.space,
+            input.connection_id,
+            &input.path,
+            input.create,
+            input.update,
+            input.delete,
+            push.map(|p| p.create),
+            push.map(|p| p.update),
+            push.map(|p| p.delete)
+        ),
+    )
+    .await?;
     a.tx.commit().await?;
     let mut settings = json!(input);
     settings["address"] = json!(login.address);

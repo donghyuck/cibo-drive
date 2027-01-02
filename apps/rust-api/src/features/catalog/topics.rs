@@ -1,5 +1,6 @@
 //! Topic classification is optional. Never trust a generated quote unless it
 //! occurs verbatim in the authorized source, with a second independent location.
+use crate::features::catalog::repo;
 use crate::*;
 use cloud_auth::upstream;
 use std::collections::HashSet;
@@ -280,29 +281,26 @@ async fn complete(
             usd / tokens? as f64
         })
     })();
-    sqlx::query("SAVEPOINT topic_usage")
-        .execute(&mut **tx)
-        .await?;
-    if sqlx::query(include_str!("sql/topic-usage.sql"))
-        .bind(space)
-        .bind(profile.url.host_str().unwrap_or(""))
-        .bind(model)
-        .bind(0i32)
-        .bind(phase)
-        .bind(tokens)
-        .bind(rate)
-        .execute(&mut **tx)
-        .await
-        .is_err()
+    repo::topic_savepoint(tx).await?;
+    if repo::store_topics(
+        tx,
+        params!(
+            space,
+            profile.url.host_str().unwrap_or(""),
+            model,
+            0i32,
+            phase,
+            tokens,
+            rate
+        ),
+    )
+    .await
+    .is_err()
     {
-        sqlx::query("ROLLBACK TO SAVEPOINT topic_usage")
-            .execute(&mut **tx)
-            .await?;
+        repo::rollback_topics(tx).await?;
         eprintln!("topic usage unavailable");
     }
-    sqlx::query("RELEASE SAVEPOINT topic_usage")
-        .execute(&mut **tx)
-        .await?;
+    repo::release_topics(tx).await?;
     let result = fetched?;
     let content = text(&result["choices"][0]["message"]["content"]);
     if content.encode_utf16().count() > 12000 {
@@ -394,7 +392,7 @@ pub async fn enrich(app: &Server, tx: &mut Tx, job: &Value, result: &mut Value) 
     selected.extend_from_slice(&indexes);
     selected.sort_unstable();
     selected.dedup();
-    let parts:Vec<Part>=sqlx::query_as("SELECT i,src_sctn_list->i FROM doc_artcl_txt,unnest($2::integer[]) i WHERE artcl_idntfr=$1 ORDER BY i").bind(id).bind(selected).fetch_all(&mut **tx).await?;
+    let parts: Vec<Part> = repo::topic_samples(tx, params!(id, selected)).await?;
     let short: Vec<_> = parts
         .iter()
         .filter(|(i, _)| indexes.contains(i))
@@ -413,10 +411,8 @@ pub async fn enrich(app: &Server, tx: &mut Tx, job: &Value, result: &mut Value) 
         .iter()
         .map(|(_, p)| text(&p["text"]).chars().take(6000).collect())
         .collect();
-    let qualified:Vec<(String,bool)>=sqlx::query_as("WITH rules AS (SELECT r->>'label' AS label, r->>'body' AS pattern, lower($1::text) ~ (r->>'title') AS named, ord
-        FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS source(r,ord))
-        SELECT label,named FROM rules WHERE named OR (SELECT count(*) FROM unnest($3::text[]) s WHERE lower(s) ~ pattern)>=2
-        ORDER BY named DESC,ord LIMIT 5").bind(name).bind(&rules).bind(body).fetch_all(&mut **tx).await?;
+    let qualified: Vec<(String, bool)> =
+        repo::narrative_samples(tx, params!(name, &rules, body)).await?;
     let title = qualified
         .first()
         .filter(|(_, named)| *named && book)
@@ -474,12 +470,7 @@ pub async fn enrich(app: &Server, tx: &mut Tx, job: &Value, result: &mut Value) 
             .map(|(s, _)| s.replace(' ', "[[:space:]]*"))
             .collect::<Vec<_>>()
             .join("|");
-        let chapters:Vec<Part>=sqlx::query_as("WITH heads AS (
-          SELECT ord::int-1 AS idx FROM doc_artcl_txt t, jsonb_array_elements(t.src_sctn_list) WITH ORDINALITY AS e(part,ord)
-          WHERE t.artcl_idntfr=$1 AND part->>'chapterTitle' ~ $2 ORDER BY ord LIMIT 96),
-          positions AS (SELECT DISTINCT idx+delta AS i FROM heads CROSS JOIN generate_series(0,3) delta)
-          SELECT i,t.src_sctn_list->i FROM positions,doc_artcl_txt t WHERE t.artcl_idntfr=$1 AND i<jsonb_array_length(t.src_sctn_list) ORDER BY i")
-          .bind(id).bind(pattern).fetch_all(&mut **tx).await?;
+        let chapters: Vec<Part> = repo::headings(tx, params!(id, pattern)).await?;
         let structured = concepts(&chapters, name);
         if !structured.is_empty() {
             result["chapterConcepts"] = json!(structured);

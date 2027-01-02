@@ -1,3 +1,4 @@
+use crate::features::personal_drive::repo;
 use crate::*;
 use cloud_auth::{bad, denied};
 #[derive(Deserialize)]
@@ -30,7 +31,9 @@ fn valid(path: &str) -> Result<()> {
 }
 async fn editor(app: &App, h: &HeaderMap) -> Result<Actor> {
     let mut a = actor(app, h, false).await?;
-    sqlx::query("SELECT 1 FROM doc_space_acs_authrt WHERE acnt_idntfr=$1 AND doc_space_idntfr=$2 AND team_role_cd IN ('admin','editor') FOR SHARE").bind(a.uid).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+    repo::verify_editor(&mut a.tx, a.uid, a.space)
+        .await?
+        .ok_or_else(denied)?;
     Ok(a)
 }
 async fn list(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Result<Json<Value>> {
@@ -89,7 +92,7 @@ async fn file(State(app): State<App>, mut h: HeaderMap, Json(v): Json<Value>) ->
     let _slot = SLOTS
         .try_acquire()
         .map_err(|_| Error(Code::TOO_MANY_REQUESTS))?;
-    sqlx::query("SELECT 1 FROM doc_artcl WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND s3_objt_key IS NULL AND del_grp_idntfr IS NULL AND drive_root_allowed($3,$2,storage_id,'create')").bind(q.parent).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    repo::verify_import(&mut a.tx, params!(q.parent, a.space, a.uid)).await?;
     let mut user = management::member(&app, &h, false).await?;
     if user.uid != a.uid || user.space != Some(a.space) {
         return Err(denied());

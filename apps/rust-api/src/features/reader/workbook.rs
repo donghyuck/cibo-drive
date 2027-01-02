@@ -83,8 +83,8 @@ fn layout(book: &Book) -> Result<BTreeMap<String, String>> {
                     if rel && e.name().as_ref() == b"Relationship" =>
                 {
                     let target = attr(&e, "Target")?;
-                    let path = if target.starts_with('/') {
-                        target[1..].into()
+                    let path = if let Some(relative) = target.strip_prefix('/') {
+                        relative.into()
                     } else {
                         format!("xl/{target}")
                     };

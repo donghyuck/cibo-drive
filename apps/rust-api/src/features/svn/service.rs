@@ -1,6 +1,7 @@
 // MCP can prepare and request approval only. The browser must confirm the
 // exact bound snapshot before any repository write.
 use crate::cloud::bindings::sync;
+use crate::features::svn::repo;
 use crate::*;
 use serde::Serialize;
 use std::{
@@ -23,7 +24,7 @@ pub struct Proposal {
     state: &'static str,
 }
 pub type Store = Mutex<HashMap<Uuid, Proposal>>;
-fn bad() -> Error {
+pub(super) fn bad() -> Error {
     Error(Code::BAD_REQUEST)
 }
 fn conflict() -> Error {
@@ -33,15 +34,9 @@ fn missing() -> Error {
     Error(Code::NOT_FOUND)
 }
 async fn grant(a: &mut Actor, token: &str, binding: Uuid) -> Result<Value> {
-    sqlx::query_scalar("SELECT jsonb_build_object('label',b.mcp_review_label,'directory',b.directory,'drive',d.id,
-       'root',b.root_id,'folder',b.folder_id,'svn',s.id,'version',b.xmin::text,'baseline',b.baseline)
-       FROM google_svn_binding b JOIN personal_drive_connection d ON d.id=b.drive_id
-       JOIN personal_svn_connection s ON s.id=b.svn_id AND s.account_id=d.account_id
-       JOIN mcp_acs_tkn t ON t.acnt_idntfr=d.account_id JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr)
-       WHERE b.id=$1 AND d.account_id=$2 AND d.provider='google' AND b.mcp_review_label IS NOT NULL
-       AND t.tkn_sha256=$3 AND t.doc_space_idntfr=$4 AND t.expry_dt>now() AND t.pkce_challenge IS NULL
-       AND (d.root_id=b.root_id OR d.additional_roots @> jsonb_build_array(jsonb_build_object('id',b.root_id)))")
-       .bind(binding).bind(a.uid).bind(token).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(missing)
+    repo::grant(&mut a.tx, params!(binding, a.uid, token, a.space))
+        .await?
+        .ok_or_else(missing)
 }
 
 #[derive(Deserialize)]
@@ -254,7 +249,7 @@ fn same_grant(actual: &Value, expected: &Value, submitted: bool) -> bool {
                 .iter()
                 .all(|&k| actual[k] == expected[k])
 }
-async fn progress(app: &Server, a: &mut Actor, id: Uuid, op: &str) -> Result<Value> {
+pub(super) async fn progress(app: &Server, a: &mut Actor, id: Uuid, op: &str) -> Result<Value> {
     let p = app
         .proposals
         .lock()
@@ -383,7 +378,7 @@ pub async fn call(app: &Server, a: &mut Actor, op: &str, args: &Value) -> Result
         entries.push(json!({"path":file.path,"folder":false,"action":if file.svn_size.is_none(){"add"}else{"modify"}}));
     }
     let id = Uuid::new_v4();
-    let expires:String=sqlx::query_scalar("SELECT to_char((clock_timestamp()+interval '590 seconds') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')").fetch_one(&mut *a.tx).await?;
+    let expires: String = repo::proposal_time(&mut a.tx).await?;
     let mut details = json!({"folder":current["label"],"directory":current["directory"],"revision":data.revision,"message":message,"entries":entries,"author":data.author});
     let review = if fixture {
         None
@@ -433,28 +428,8 @@ pub async fn call(app: &Server, a: &mut Actor, op: &str, args: &Value) -> Result
     details["state"] = json!("prepared");
     Ok(details)
 }
-async fn inspect(
-    State(app): State<App>,
-    h: HeaderMap,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Value>> {
-    let mut a = actor(&app, &h, false).await?;
-    Ok(Json(progress(&app, &mut a, id, "inspect").await?))
-}
-async fn reject(
-    State(app): State<App>,
-    h: HeaderMap,
-    Path(id): Path<Uuid>,
-    Json(args): Json<Value>,
-) -> Result<Json<Value>> {
-    let mut a = actor(&app, &h, false).await?;
-    if args["action"] == "reject" {
-        return Ok(Json(progress(&app, &mut a, id, "reject").await?));
-    }
-    if args["action"] != "approve" {
-        return Err(bad());
-    }
-    progress(&app, &mut a, id, "inspect").await?;
+
+pub(super) async fn approve(app: App, h: HeaderMap, id: Uuid, a: Actor) -> Result<Value> {
     let proposal = {
         let mut store = app.proposals.lock().await;
         let p = store.get_mut(&id).ok_or_else(missing)?;
@@ -470,10 +445,12 @@ async fn reject(
         &h,
         proposal.owner,
         &proposal.token,
-        id,
-        proposal.review.ok_or_else(conflict)?,
-        proposal.details["message"].as_str().ok_or_else(bad)?.into(),
-        proposal.grant["version"].as_str().ok_or_else(conflict)?,
+        sync::Confirmation {
+            id,
+            review: proposal.review.ok_or_else(conflict)?,
+            message: proposal.details["message"].as_str().ok_or_else(bad)?.into(),
+            version: proposal.grant["version"].as_str().ok_or_else(conflict)?,
+        },
     )
     .await;
     let mut store = app.proposals.lock().await;
@@ -491,13 +468,5 @@ async fn reject(
         "held"
     };
     item.job = Some(job.clone());
-    Ok(Json(
-        json!({"state":item.state,"expiresAt":item.expires,"job":job}),
-    ))
-}
-pub fn routes() -> Router<App> {
-    Router::new().route(
-        "/api/personal-drives/google-commit-requests/{id}",
-        get(inspect).post(reject),
-    )
+    Ok(json!({"state":item.state,"expiresAt":item.expires,"job":job}))
 }

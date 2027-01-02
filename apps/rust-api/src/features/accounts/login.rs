@@ -1,5 +1,6 @@
 //! Google Sign-In for a pre-enrolled active account in the isolated database.
 //! Test assertions and loopback signing keys are disabled for HTTPS origins.
+use crate::features::accounts::repo;
 use crate::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use ring::signature::{RsaPublicKeyComponents, RSA_PKCS1_2048_8192_SHA256};
@@ -133,11 +134,7 @@ pub async fn login(State(app): State<App>, Json(input): Json<Login>) -> Result<R
     let credential = input.credential.as_str().ok_or_else(cloud_auth::bad)?;
     let subject = verify(&app, credential).await?;
     let token = cloud_auth::nonce();
-    let inserted=sqlx::query("INSERT INTO lgn_ssn(ssn_tkn_sha256,acnt_idntfr,expry_dt,active_space_idntfr,prfl_img_url)
- SELECT $1,a.acnt_idntfr,now()+interval '8 hours',m.doc_space_idntfr,a.prfl_img_url FROM user_acnt a
- LEFT JOIN doc_space_acs_authrt m ON a.acnt_idntfr=m.acnt_idntfr AND m.default_yn
- WHERE a.oidc_issuer='https://accounts.google.com' AND a.oidc_subject=$2 AND a.acnt_stts_cd='active' AND a.withdraw_until IS NULL")
- .bind(hash(&token)).bind(subject).execute(&app.pool).await?;
+    let inserted = repo::create_session(&app.pool, params!(hash(&token), subject)).await?;
     if inserted.rows_affected() != 1 {
         return Err(Error(Code::FORBIDDEN));
     }

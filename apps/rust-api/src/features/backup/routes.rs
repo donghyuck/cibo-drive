@@ -1,29 +1,11 @@
+use super::repo::queue;
+pub(crate) use super::repo::read;
+use crate::features::backup::repo;
 use crate::*;
 use axum::{extract::MatchedPath, http::Method};
 use cloud_auth::bad;
 use std::path::PathBuf;
-use tokio::fs;
 
-pub(crate) async fn read(path: PathBuf) -> Result<Value> {
-    match fs::read(path).await {
-        Ok(buf) => serde_json::from_slice(&buf).map_err(|_| Error(Code::INTERNAL_SERVER_ERROR)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
-        Err(e) => Err(e.into()),
-    }
-}
-async fn queue(path: PathBuf) -> Result<()> {
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .await
-    {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(e.into()),
-    }
-}
 pub(crate) async fn handle(
     State(app): State<App>,
     headers: HeaderMap,
@@ -87,49 +69,9 @@ pub(crate) async fn handle(
         queue(dir.join(format!("delete-{name}"))).await?;
         return Ok((Code::ACCEPTED, Json(json!({"queued":true}))).into_response());
     }
-    sqlx::query("SELECT pg_advisory_xact_lock(73041,477)")
-        .execute(&mut *a.tx)
-        .await?;
+    repo::lock_settings(&mut a.tx).await?;
     let old = read(policy.clone()).await?;
-    let days = v
-        .get("retentionDays")
-        .or_else(|| old.get("retentionDays"))
-        .unwrap_or(&json!(14))
-        .as_i64()
-        .filter(|n| (1..=365).contains(n))
-        .ok_or_else(bad)?;
-    let time = v["time"].as_str().ok_or_else(bad)?;
-    if !v["enabled"].is_boolean()
-        || !matches!(v["frequency"].as_str(), Some("daily" | "weekly"))
-        || !v["weekday"].as_i64().is_some_and(|n| (0..=6).contains(&n))
-        || time.len() != 5
-        || !time.bytes().enumerate().all(|(i, b)| {
-            if i == 2 {
-                b == b':'
-            } else {
-                b.is_ascii_digit()
-            }
-        })
-        || &time[..2] > "23"
-        || &time[3..] > "59"
-    {
-        return Err(bad());
-    }
-    let changed = if ["enabled", "frequency", "weekday", "time"]
-        .iter()
-        .all(|k| v[*k] == old[*k])
-    {
-        old["changedAt"].clone()
-    } else {
-        json!(
-            sqlx::query_scalar::<_, String>(
-                "SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
-            )
-            .fetch_one(&mut *a.tx)
-            .await?
-        )
-    };
-    let value = json!({"enabled":v["enabled"],"frequency":v["frequency"],"weekday":v["weekday"],"time":time,"retentionDays":days,"changedAt":changed});
+    let value = super::service::policy(&mut a, v, old).await?;
     let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
     std::io::Write::write_all(&mut temp, value.to_string().as_bytes())?;
     temp.as_file().sync_all()?;

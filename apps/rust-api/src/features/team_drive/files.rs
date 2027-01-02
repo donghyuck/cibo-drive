@@ -1,3 +1,4 @@
+use crate::features::team_drive::repo;
 use crate::*;
 
 #[derive(Deserialize)]
@@ -27,11 +28,8 @@ fn validate(name: &str) -> Result<()> {
     Ok(())
 }
 async fn parent(a: &mut Actor, id: Uuid) -> Result<(u64, i32, i32)> {
-    let (limit,store,generation):(i32,i32,i32)=sqlx::query_as("SELECT s.file_upld_lmt_mib::int,d.storage_id,o.write_generation FROM doc_artcl d JOIN doc_space s USING(doc_space_idntfr)
-        JOIN object_storage o ON o.storage_id=d.storage_id AND o.owner_space_idntfr=d.doc_space_idntfr
-        WHERE d.artcl_idntfr=$1 AND d.doc_space_idntfr=$2 AND d.del_grp_idntfr IS NULL AND d.s3_objt_key IS NULL AND (d.storage_id=1 OR o.connection_state='active')
-        AND drive_root_allowed($3,$2,d.storage_id,'create') FOR SHARE OF d,o")
-        .bind(id).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let (limit, store, generation): (i32, i32, i32) =
+        repo::upload_parent(&mut a.tx, id, a.space, a.uid).await?;
     Ok((limit.clamp(0, 64) as u64 * 1024 * 1024, store, generation))
 }
 pub async fn upload(
@@ -134,10 +132,7 @@ pub(crate) async fn ingest(
     if original != (a.uid, a.space) {
         return Err(Error(Code::FORBIDDEN));
     }
-    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
-        .bind(a.space)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    repo::lock_upload(&mut a.tx, a.space).await?;
     let (current, id, epoch) = parent(&mut a, q.parent).await?;
     if (store, generation) != (id, epoch) {
         return Err(Error(Code::CONFLICT));
@@ -145,37 +140,60 @@ pub(crate) async fn ingest(
     if size > current {
         return Err(Error(Code::PAYLOAD_TOO_LARGE));
     }
-    let paused:bool=sqlx::query_scalar("SELECT writes_paused FROM object_storage WHERE storage_id=$2 AND owner_space_idntfr=$1 FOR SHARE")
-        .bind(a.space).bind(store).fetch_one(&mut *a.tx).await?;
+    let paused: bool = repo::paused(&mut a.tx, a.space, store).await?;
     if paused {
         return Err(Error(Code::CONFLICT));
     }
-    store_new(&app, a, store, q, file, size, digest, Code::CREATED).await
+    store_new(
+        &app,
+        a,
+        store,
+        q,
+        UploadContent { file, size, digest },
+        Code::CREATED,
+    )
+    .await
+}
+struct UploadContent {
+    file: tokio::fs::File,
+    size: u64,
+    digest: String,
 }
 async fn store_new(
     app: &Server,
     mut a: Actor,
     store: i32,
     q: Upload,
-    file: tokio::fs::File,
-    size: u64,
-    digest: String,
+    input: UploadContent,
     status: Code,
 ) -> Result<Response> {
+    let UploadContent { file, size, digest } = input;
     let target = storage::route(app, &mut a, store).await?;
-    let duplicate:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM doc_artcl WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND ((up_artcl_idntfr=$2 AND artcl_nm=$3) OR (file_sha256=$4 AND file_sz=$5)))")
-        .bind(a.space).bind(q.parent).bind(&q.name).bind(&digest).bind(size as i64).fetch_one(&mut *a.tx).await?;
+    let duplicate: bool = repo::duplicate(
+        &mut a.tx,
+        params!(a.space, q.parent, &q.name, &digest, size as i64),
+    )
+    .await?;
     if duplicate {
         return Err(Error(Code::CONFLICT));
     }
     let key = Uuid::new_v4();
-    let id:Uuid=sqlx::query_scalar("INSERT INTO doc_artcl(doc_space_idntfr,up_artcl_idntfr,artcl_nm,s3_objt_key,creatr_acnt_idntfr,file_sz,file_sha256,storage_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING artcl_idntfr")
-        .bind(a.space).bind(q.parent).bind(&q.name).bind(key).bind(a.uid).bind(size as i64).bind(&digest).bind(store).fetch_one(&mut *a.tx).await?;
-    sqlx::query("INSERT INTO doc_artcl_txt(artcl_idntfr) SELECT artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=$1 AND lower(artcl_nm) ~ '[.](pdf|docx|pptx|txt|md|epub|xlsx|xlsm|csv|hwpx)$'")
-        .bind(id)
-        .execute(&mut *a.tx)
-        .await?;
-    sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'file.upload',$2)").bind(a.uid).bind(id).execute(&mut *a.tx).await?;
+    let id: Uuid = repo::create_file(
+        &mut a.tx,
+        params!(
+            a.space,
+            q.parent,
+            &q.name,
+            key,
+            a.uid,
+            size as i64,
+            &digest,
+            store
+        ),
+    )
+    .await?;
+    repo::queue_text(&mut a.tx, id).await?;
+    repo::log_upload(&mut a.tx, a.uid, id).await?;
     let key = key.to_string();
     let url = target
         .bucket
@@ -238,15 +256,14 @@ fn filenames() {
 }
 
 async fn metadata(a: &mut Actor, id: Uuid) -> Result<(Uuid, i64, String, i32)> {
-    let (key,size,name,store):(Uuid,i64,String,i32)=sqlx::query_as("SELECT s3_objt_key,file_sz::bigint,artcl_nm,storage_id FROM doc_artcl
-        WHERE artcl_idntfr=$1 AND doc_space_idntfr=$2 AND del_grp_idntfr IS NULL AND s3_objt_key IS NOT NULL AND drive_root_allowed($3,$2,storage_id,'read')")
-        .bind(id).bind(a.space).bind(a.uid).fetch_one(&mut *a.tx).await?;
+    let (key, size, name, store): (Uuid, i64, String, i32) =
+        repo::file_metadata(&mut a.tx, params!(id, a.space, a.uid)).await?;
     Ok((key, size, name, store))
 }
 pub async fn retry(State(app): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Code> {
     let mut a = actor(&app, &h, false).await?;
     metadata(&mut a, id).await?;
-    sqlx::query("UPDATE doc_artcl_txt SET prcs_stts_cd='processing',fail_rsn=NULL WHERE artcl_idntfr=$1 AND prcs_stts_cd='failed'").bind(id).execute(&mut *a.tx).await?;
+    repo::retry_text(&mut a.tx, id).await?;
     a.tx.commit().await?;
     Ok(Code::NO_CONTENT)
 }
@@ -388,8 +405,23 @@ pub async fn redeem(State(app): State<App>, h: HeaderMap) -> Result<Response> {
                     .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
         })
         .ok_or(Error(Code::UNAUTHORIZED))?;
-    let (uid,space,file,revision,storage,key,token):(Uuid,i32,Uuid,i32,i32,String,Uuid)=sqlx::query_as("DELETE FROM mcp_download_request d USING mcp_acs_tkn t WHERE d.ticket_hash=$1 AND d.expires_at>now() AND d.token_id=t.tkn_idntfr RETURNING t.acnt_idntfr,t.doc_space_idntfr,d.file_id,d.revision,d.storage_id,d.object_key,d.token_id").bind(hash(ticket)).fetch_optional(&app.pool).await?.ok_or_else(cloud_auth::denied)?;
-    let (name,size):(String,Option<i64>)=sqlx::query_as(concat!(include_str!("../../platform/sql/tree.sql"),"SELECT f.artcl_nm,f.file_sz::bigint FROM tree f WHERE f.artcl_idntfr=$4 AND f.cn_ver_no=$5 AND f.storage_id=$6 AND f.s3_objt_key::text=$7 AND EXISTS(SELECT 1 FROM mcp_acs_tkn t JOIN user_acnt a USING(acnt_idntfr) JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr) WHERE t.tkn_idntfr=$8 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$1 AND t.original_read_yn AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND a.acnt_stts_cd='active')")).bind(space).bind(uid).bind(true).bind(file).bind(revision).bind(storage).bind(&key).bind(token).fetch_optional(&app.pool).await?.ok_or_else(cloud_auth::denied)?;
+    let (uid, space, file, revision, storage, key, token): (
+        Uuid,
+        i32,
+        Uuid,
+        i32,
+        i32,
+        String,
+        Uuid,
+    ) = repo::redeem_ticket(&app.pool, params!(hash(ticket)))
+        .await?
+        .ok_or_else(cloud_auth::denied)?;
+    let (name, size): (String, Option<i64>) = repo::download_file(
+        &app.pool,
+        params!(space, uid, true, file, revision, storage, &key, token),
+    )
+    .await?
+    .ok_or_else(cloud_auth::denied)?;
     let target = storage::resolve(&app, storage).await?;
     let key = Uuid::parse_str(&key)
         .map_err(|_| cloud_auth::denied())?
@@ -442,47 +474,16 @@ pub(crate) async fn restore_in(
         .uploads
         .try_acquire()
         .map_err(|_| Error(Code::SERVICE_UNAVAILABLE))?;
-    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
-        .bind(a.space)
-        .fetch_one(&mut *a.tx)
-        .await?;
-    let scoped: bool = sqlx::query_scalar(
-        "SELECT m.root_acl_enabled FROM lgn_ssn s JOIN user_acnt u USING(acnt_idntfr)
-         JOIN doc_space_acs_authrt m USING(acnt_idntfr)
-         WHERE s.ssn_tkn_sha256=$1 AND s.expry_dt>now() AND u.acnt_idntfr=$2
-         AND m.doc_space_idntfr=$3 AND s.active_space_idntfr=$3 AND u.acnt_stts_cd='active'
-         AND m.team_role_cd IN ('admin','editor')
-         FOR SHARE OF s,u,m",
-    )
-    .bind(&a.digest)
-    .bind(a.uid)
-    .bind(a.space)
-    .fetch_optional(&mut *a.tx)
-    .await?
-    .ok_or_else(denied)?;
-    let (rev, previous, current_size, current_hash,store): (i32, Option<i32>, i64, String,i32) =
-        sqlx::query_as(
-            "SELECT f.cn_ver_no,f.rstr_src_ver_no,f.file_sz::bigint,f.file_sha256,f.storage_id
-             FROM doc_artcl f JOIN doc_artcl p ON p.artcl_idntfr=f.up_artcl_idntfr
-             WHERE f.artcl_idntfr=$1 AND f.doc_space_idntfr=$2 AND f.del_grp_idntfr IS NULL
-             AND p.doc_space_idntfr=$2 AND p.del_grp_idntfr IS NULL AND p.s3_objt_key IS NULL
-             AND p.storage_id=f.storage_id AND drive_root_allowed($3,$2,f.storage_id,'update') AND f.s3_objt_key IS NOT NULL
-             AND f.file_sz IS NOT NULL AND f.file_sha256 IS NOT NULL FOR UPDATE OF f",
-        )
-        .bind(id)
-        .bind(a.space).bind(a.uid)
-        .fetch_one(&mut *a.tx)
-        .await?;
+    repo::lock_restore(&mut a.tx, a.space).await?;
+    let scoped: bool = repo::restore_session(&mut a.tx, &a.digest, a.uid, a.space)
+        .await?
+        .ok_or_else(denied)?;
+    let (rev, previous, current_size, current_hash, store): (i32, Option<i32>, i64, String, i32) =
+        repo::restore_entry(&mut a.tx, params!(id, a.space, a.uid)).await?;
     let target = storage::route(app, a, store).await?;
-    sqlx::query(
-        "SELECT 1 FROM object_storage WHERE storage_id=$2 AND owner_space_idntfr=$1
-         AND NOT writes_paused FOR SHARE",
-    )
-    .bind(a.space)
-    .bind(store)
-    .fetch_optional(&mut *a.tx)
-    .await?
-    .ok_or(Error(Code::CONFLICT))?;
+    repo::restore_storage(&mut a.tx, a.space, store)
+        .await?
+        .ok_or(Error(Code::CONFLICT))?;
     if rev == expected + 1 && previous == Some(src) {
         return Ok(Json(
             json!({"id":id,"revision":rev,"size":current_size,"sha256":current_hash}),
@@ -491,18 +492,9 @@ pub(crate) async fn restore_in(
     if rev != expected {
         return Err(Error(Code::CONFLICT));
     }
-    sqlx::query("LOCK TABLE doc_artcl_ver IN SHARE ROW EXCLUSIVE MODE")
-        .execute(&mut *a.tx)
-        .await?;
-    let (key, size, digest): (String, i64, String) = sqlx::query_as(
-        "SELECT s3_objt_key::text,file_sz::bigint,file_sha256 FROM doc_artcl_ver
-         WHERE artcl_idntfr=$1 AND cn_ver_no=$2 AND storage_id=$3",
-    )
-    .bind(id)
-    .bind(src)
-    .bind(store)
-    .fetch_one(&mut *a.tx)
-    .await?;
+    repo::lock_versions(&mut a.tx).await?;
+    let (key, size, digest): (String, i64, String) =
+        repo::version(&mut a.tx, params!(id, src, store)).await?;
     if !(0..=64 * 1024 * 1024).contains(&size) {
         return Err(Error(Code::BAD_GATEWAY));
     }
@@ -537,30 +529,10 @@ pub(crate) async fn restore_in(
     file.rewind().await?;
     let new_key = Uuid::new_v4();
     archive(a, id, scoped).await?;
-    sqlx::query(
-        "UPDATE doc_artcl SET s3_objt_key=$2,file_sz=$3,file_sha256=$4,
-         cn_ver_no=cn_ver_no+1,rstr_src_ver_no=$5 WHERE artcl_idntfr=$1",
-    )
-    .bind(id)
-    .bind(new_key)
-    .bind(size)
-    .bind(&digest)
-    .bind(src)
-    .execute(&mut *a.tx)
-    .await?;
-    sqlx::query("DELETE FROM doc_artcl_txt WHERE artcl_idntfr=$1")
-        .bind(id)
-        .execute(&mut *a.tx)
-        .await?;
-    sqlx::query("INSERT INTO doc_artcl_txt(artcl_idntfr) SELECT artcl_idntfr FROM doc_artcl WHERE artcl_idntfr=$1 AND lower(artcl_nm) ~ '[.](pdf|docx|pptx|txt|md|epub|xlsx|xlsm|csv|hwpx)$'")
-        .bind(id)
-        .execute(&mut *a.tx)
-        .await?;
-    sqlx::query("INSERT INTO chg_hstry(oprtr_acnt_idntfr,job_type_cd,trgt_idntfr) VALUES($1,'file.restore',$2)")
-        .bind(a.uid)
-        .bind(id)
-        .execute(&mut *a.tx)
-        .await?;
+    repo::restore_file(&mut a.tx, params!(id, new_key, size, &digest, src)).await?;
+    repo::clear_text(&mut a.tx, id).await?;
+    repo::restore_text(&mut a.tx, id).await?;
+    repo::log_restore(&mut a.tx, a.uid, id).await?;
     let url = target
         .bucket
         .put_object(Some(&target.credentials), &new_key.to_string())
@@ -603,24 +575,44 @@ pub(crate) async fn issue(a: &mut Actor, v: &Value) -> Result<Value> {
         })
         .ok_or_else(bad)?;
     let n = v["size"].as_u64().ok_or_else(bad)?;
-    let token:Uuid=sqlx::query_scalar("SELECT t.tkn_idntfr FROM mcp_acs_tkn t JOIN doc_space_acs_authrt m USING(acnt_idntfr,doc_space_idntfr) WHERE t.tkn_sha256=$1 AND t.acnt_idntfr=$2 AND t.doc_space_idntfr=$3 AND t.wrt_aprv_yn AND t.expry_dt>now() AND t.pkce_challenge IS NULL AND m.team_role_cd IN ('admin','editor') FOR UPDATE OF t").bind(&a.digest).bind(a.uid).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
+    let token: Uuid = repo::upload_token(&mut a.tx, &a.digest, a.uid, a.space)
+        .await?
+        .ok_or_else(denied)?;
     let folder = if let Some(v) = v.get("parentId") {
         records::id(v)?
     } else {
-        sqlx::query_scalar("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND up_artcl_idntfr IS NULL AND storage_id=1").bind(a.space).fetch_one(&mut *a.tx).await?
+        repo::upload_folder(&mut a.tx, a.space).await?
     };
     let (max, store, _) = parent(a, folder).await?;
     if n > max {
         return Err(Error(Code::PAYLOAD_TOO_LARGE));
     }
-    let generation:i32=sqlx::query_scalar("SELECT write_generation FROM object_storage WHERE storage_id=$3 AND owner_space_idntfr=$1 AND NOT writes_paused AND ai_allowed($1,$2,'create') FOR SHARE").bind(a.space).bind(folder).bind(store).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
-    if sqlx::query_scalar::<_,i64>("SELECT count(*) FROM mcp_upld_req WHERE tkn_idntfr=$1 AND expry_dt>now() AND write_generation=$2").bind(token).bind(generation).fetch_one(&mut *a.tx).await?>=32{return Err(Error(Code::TOO_MANY_REQUESTS))}
+    let generation: i32 = repo::write_generation(&mut a.tx, params!(a.space, folder, store))
+        .await?
+        .ok_or_else(denied)?;
+    if repo::ticket_count(&mut a.tx, params!(token, generation)).await? >= 32 {
+        return Err(Error(Code::TOO_MANY_REQUESTS));
+    }
     let job: Uuid = if let Some(id) = v.get("jobId") {
-        sqlx::query_scalar("SELECT id FROM ai_job WHERE id=$1 AND actor=$2 AND space_id=$3 AND active_until>now() AND closed_at IS NULL FOR SHARE").bind(records::id(id)?).bind(a.uid).bind(a.space).fetch_one(&mut *a.tx).await?
+        repo::open_job(&mut a.tx, params!(records::id(id)?, a.uid, a.space)).await?
     } else {
-        sqlx::query_scalar("INSERT INTO ai_job(space_id,actor,client_name,title,active_until,explicit_job) SELECT doc_space_idntfr,acnt_idntfr,coalesce(oauth_clnt_id,tkn_nm),'파일 작업',now()+interval '24 hours',false FROM mcp_acs_tkn WHERE tkn_idntfr=$1 RETURNING id").bind(token).fetch_one(&mut *a.tx).await?
+        repo::create_job(&mut a.tx, params!(token)).await?
     };
-    sqlx::query("INSERT INTO mcp_upld_req(req_sha256,tkn_idntfr,up_artcl_idntfr,artcl_nm,file_sz,file_sha256,storage_id,write_generation,job_id) VALUES($1,$2,$3,$4,$5,$6,$9,$7,$8)").bind(hash(&ticket)).bind(token).bind(folder).bind(name).bind(n as i32).bind(sha).bind(generation).bind(job).bind(store).execute(&mut *a.tx).await?;
+    repo::create_ticket(
+        &mut a.tx,
+        params!(
+            hash(&ticket),
+            token,
+            folder,
+            name,
+            n as i32,
+            sha,
+            generation,
+            job,
+            store
+        ),
+    )
+    .await?;
     Ok(
         json!({"jobId":job,"uploadUrl":format!("{}/api/mcp-uploads",cloud_auth::origin()),"method":"PUT","contentType":"application/octet-stream","uploadToken":ticket,"expiresInSeconds":600}),
     )
@@ -636,13 +628,9 @@ pub(crate) async fn accept(State(app): State<App>, h: HeaderMap, body: Body) -> 
         })
         .ok_or(Error(Code::UNAUTHORIZED))?;
     let key = hash(ticket);
-    let sql="SELECT t.acnt_idntfr,t.doc_space_idntfr,u.up_artcl_idntfr,u.artcl_nm,u.file_sz::bigint,u.file_sha256,j.id,m.root_acl_enabled,u.storage_id FROM mcp_upld_req u JOIN mcp_acs_tkn t ON t.tkn_idntfr=u.tkn_idntfr JOIN user_acnt a ON a.acnt_idntfr=t.acnt_idntfr JOIN doc_space_acs_authrt m ON m.acnt_idntfr=t.acnt_idntfr AND m.doc_space_idntfr=t.doc_space_idntfr JOIN ai_job j ON j.id=u.job_id AND j.actor=t.acnt_idntfr AND j.space_id=t.doc_space_idntfr JOIN object_storage s ON s.storage_id=u.storage_id AND s.owner_space_idntfr=t.doc_space_idntfr WHERE u.req_sha256=$1 AND u.expry_dt>clock_timestamp() AND t.expry_dt>clock_timestamp() AND t.pkce_challenge IS NULL AND t.wrt_aprv_yn AND a.acnt_stts_cd='active' AND m.team_role_cd IN ('admin','editor') AND NOT s.writes_paused AND u.write_generation=s.write_generation AND j.closed_at IS NULL AND j.active_until>clock_timestamp() AND u.repl_artcl_idntfr IS NULL AND u.base_sha256 IS NULL AND drive_root_allowed(t.acnt_idntfr,t.doc_space_idntfr,u.storage_id,'create') AND ai_allowed(t.doc_space_idntfr,u.up_artcl_idntfr,'create')";
+
     type Ticket = (Uuid, i32, Uuid, String, i64, String, Uuid, bool, i32);
-    let row: Ticket = sqlx::query_as(sql)
-        .bind(&key)
-        .fetch_optional(&app.pool)
-        .await?
-        .ok_or_else(denied)?;
+    let row: Ticket = repo::ticket(&app.pool, &key).await?.ok_or_else(denied)?;
     if header(&h, "content-type") != Some("application/octet-stream")
         || header(&h, "content-encoding").unwrap_or("identity") != "identity"
         || !(0..=64 * 1024 * 1024).contains(&row.4)
@@ -675,13 +663,8 @@ pub(crate) async fn accept(State(app): State<App>, h: HeaderMap, body: Body) -> 
     file.flush().await?;
     file.rewind().await?;
     let mut tx = app.pool.begin().await?;
-    sqlx::query("SELECT doc_space_idntfr FROM doc_space WHERE doc_space_idntfr=$1 FOR UPDATE")
-        .bind(row.1)
-        .fetch_one(&mut *tx)
-        .await?;
-    let checked: Ticket = sqlx::query_as(&format!("{sql} FOR UPDATE OF u FOR SHARE OF t,a,m,j,s"))
-        .bind(&key)
-        .fetch_optional(&mut *tx)
+    repo::lock_accept(&mut tx, params!(row.1)).await?;
+    let checked: Ticket = repo::locked_ticket(&mut tx, &key)
         .await?
         .ok_or_else(denied)?;
     if row != checked {
@@ -689,21 +672,10 @@ pub(crate) async fn accept(State(app): State<App>, h: HeaderMap, body: Body) -> 
     }
 
     if row.7 {
-        sqlx::query("SET LOCAL ROLE cibo_drive_scoped")
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(
-            "SELECT set_config('cibo.drive_actor',$1,true),set_config('cibo.drive_space',$2,true)",
-        )
-        .bind(row.0.to_string())
-        .bind(row.1.to_string())
-        .execute(&mut *tx)
-        .await?;
+        repo::restrict_role(&mut tx).await?;
+        repo::set_actor(&mut tx, params!(row.0.to_string(), row.1.to_string())).await?;
     }
-    sqlx::query("SELECT set_config('cibo.ai_job',$1,true)")
-        .bind(row.6.to_string())
-        .execute(&mut *tx)
-        .await?;
+    repo::set_job(&mut tx, params!(row.6.to_string())).await?;
     let mut a = Actor {
         uid: row.0,
         space: row.1,
@@ -720,8 +692,8 @@ pub(crate) async fn accept(State(app): State<App>, h: HeaderMap, body: Body) -> 
         return Err(Error(Code::PAYLOAD_TOO_LARGE));
     }
     // A repeated PUT with the same ticket and identical bytes is idempotent.
-    let existing:Option<Uuid>=sqlx::query_scalar("SELECT artcl_idntfr FROM doc_artcl WHERE doc_space_idntfr=$1 AND up_artcl_idntfr=$2 AND artcl_nm=$3 AND file_sz=$4 AND file_sha256=$5 AND del_grp_idntfr IS NULL AND storage_id=$6")
-        .bind(a.space).bind(row.2).bind(&row.3).bind(n).bind(&row.5).bind(store).fetch_optional(&mut *a.tx).await?;
+    let existing: Option<Uuid> =
+        repo::uploaded_file(&mut a.tx, params!(a.space, row.2, &row.3, n, &row.5, store)).await?;
     if let Some(id) = existing {
         return Ok(Json(json!({"id":id,"size":n,"sha256":row.5})).into_response());
     }
@@ -733,36 +705,26 @@ pub(crate) async fn accept(State(app): State<App>, h: HeaderMap, body: Body) -> 
             parent: row.2,
             name: row.3,
         },
-        file,
-        n as u64,
-        row.5,
+        UploadContent {
+            file,
+            size: n as u64,
+            digest: row.5,
+        },
         Code::OK,
     )
     .await
 }
 
 pub(crate) async fn archive(a: &mut Actor, id: Uuid, scoped: bool) -> Result<()> {
-    for sql in [
-        include_str!("sql/archive.sql"),
-        include_str!("sql/prune-count.sql"),
-    ] {
-        sqlx::query(sql).bind(id).execute(&mut *a.tx).await?;
-    }
+    repo::archive(a, id).await?;
     // Match Node's global retention budget regardless of the actor's root visibility.
     // Only the fixed eviction statement runs under the original role.
     if scoped {
-        sqlx::query("SET LOCAL ROLE NONE")
-            .execute(&mut *a.tx)
-            .await?;
+        repo::reset_role(&mut a.tx).await?;
     }
-    sqlx::query(include_str!("sql/prune-size.sql"))
-        .bind(1024_i64.pow(3))
-        .execute(&mut *a.tx)
-        .await?;
+    repo::prune_size(&mut a.tx, params!(1024_i64.pow(3))).await?;
     if scoped {
-        sqlx::query("SET LOCAL ROLE cibo_drive_scoped")
-            .execute(&mut *a.tx)
-            .await?;
+        repo::restore_role(&mut a.tx).await?;
     }
     Ok(())
 }
