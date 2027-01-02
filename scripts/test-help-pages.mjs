@@ -6,6 +6,12 @@ import assert from 'node:assert/strict';
 
 const {packageVersion} = JSON.parse(readFileSync('apps/web/app/chatgpt-plugin.json', 'utf8'));
 const server = express()
+  // Match Caddy's public page rewrite before Express encounters Next's segment directories.
+  .use((req, _res, next) => {
+    if (/^\/(about|guide|support|terms|privacy)$/.test(req.path))
+      req.url = req.url.replace(req.path, req.path + '.html');
+    next();
+  })
   .use(
     express.static('apps/web/out', { extensions: ['html'], redirect: false }),
   )
@@ -149,6 +155,21 @@ try {
           );
           await page.locator('.policy-contents a[href="#support"]').click();
           assert.ok(page.url().endsWith('#support'));
+        }
+        await page.goto(origin + '/guide');
+        await page.locator('.archive-navigation a[href="/guide"][aria-current]').waitFor();
+        await page.getByRole('heading', { level: 1, name: ko ? '사용 가이드' : 'User guide' }).waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        const rail = await page.locator('.archive-rail').elementHandle();
+        const height = await rail.evaluate(el => el.offsetHeight);
+        for (const route of ['support','terms','privacy','about','guide']) {
+          const link = page.locator('.archive-navigation a[href="/' + route + '"]');
+          await link.scrollIntoViewIfNeeded();
+          const before = await link.boundingBox();
+          await link.click();
+          await page.locator('.archive-navigation a[aria-current][href="/' + route + '"]').waitFor();
+          assert.equal(await rail.evaluate(el => el.isConnected && el.offsetHeight), height);
+          assert.ok(Math.abs((await link.boundingBox()).x - before.x) <= 1, route);
         }
         assert.deepEqual(errors, []);
         console.log(locale, theme, width, 'OK');

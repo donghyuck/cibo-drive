@@ -1,4 +1,4 @@
-import type { StorageCapacity } from '../app/storage-usage';
+import type { StorageCapacity } from '../src/features/workspace/storage-usage';
 
 const gib = 1024 ** 3;
 export const sampleStorageCapacity: Record<string, StorageCapacity | undefined> = {

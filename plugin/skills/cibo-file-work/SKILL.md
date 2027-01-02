@@ -1,6 +1,6 @@
 ---
 name: cibo-file-work
-description: ChatGPT 및 Dot에서 시보드라이브 원본 읽기, 개선본·새 버전 저장, Google Drive와 SVN의 변경 검토, 동기화 방향 추천, 회의록에 따른 WBS 수정, 파일 생성·교체, 작업별 이력 검토, 충돌 해결과 Google Drive 작업 파일의 SVN 커밋 검토·승인 요청·결과 확인을 요청할 때 사용한다. ChatGPT 및 Codex에 연결한 Cibo Drive 도구를 이용한다.
+description: Read originals and save revisions in Cibo Drive from ChatGPT or Dot. Update work breakdown structures from meeting notes, create or replace files, review change history, compare Google Drive and SVN, recommend a sync direction, resolve conflicts, and request approval for SVN commits or check their results.
 ---
 
 ChatGPT의 Cibo Drive 연결 또는 재인증 안내가 표시되면 사용자가 직접 승인할 때까지 기다린다. 채팅으로 비밀번호나 인증 코드를 받지 않는다. 인증 전에는 검색어와 자료를 보내지 않는다. connection_status만 보이면 빈 인자로 한 번 확인한다. 도구가 전혀 없으면 이 대화에서 Cibo Drive 도구를 사용할 수 없다고 알린다. 인증 실패나 검색 결과 없음으로 추정하지 않는다. 거부 시 중단하고 승인 후에는 요청된 읽기 작업만 이어서 처리한다.

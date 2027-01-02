@@ -1,5 +1,4 @@
 {
-  "version": "0.2.8",
   "interface": {
     "supportURL": "https://cibo-drive.duckdns.org/support",
     "shortDescription": "Find and compare work files",
@@ -69,6 +68,6 @@
     }
   },
   "publication": {
-    "release_notes": "Version 0.2.8 declares OAuth for the remote MCP server. Team document reading is the default. Additional permissions require consent."
+    "release_notes": "Improved account connection guidance and MYBOX file handling. Team document reading remains the default. Additional permissions require consent."
   }
 }

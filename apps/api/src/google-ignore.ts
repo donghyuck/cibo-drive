@@ -1,3 +1,4 @@
+import { core, input } from './rust-core.js';
 import { z } from 'zod';
 import { HttpError } from './drive-db.js';
 
@@ -33,6 +34,13 @@ export function parseIgnore(value: unknown) {
 // Single names match at any depth. Paths with / are relative to the binding.
 // One * per segment, ** as an entire segment. No user-supplied regex.
 export function ignoreMatcher(rules: string[]) {
+  if (core) {
+    const wasm=core, suffix=rules.join('\n');
+    return (path:string,folder:boolean)=>{
+      const name=path.normalize('NFC');
+      return !!input(wasm,name+suffix).ignored(Buffer.byteLength(name),Number(folder));
+    };
+  }
   const patterns = rules.map((rule) => {
     const dir = rule.endsWith('/');
     const key = dir ? rule.slice(0, -1) : rule;

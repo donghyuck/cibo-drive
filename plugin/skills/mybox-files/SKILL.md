@@ -1,6 +1,6 @@
 ---
 name: mybox-files
-description: 네이버 MYBOX(마이박스, MBox)에서 프로젝트 자료나 원본을 찾아 읽고 사용자가 요청한 수정본을 새 파일로 저장할 때 사용합니다.
+description: Find and read project files in Naver MYBOX (MBox). Save requested revisions as new files while preserving the originals.
 ---
 
 ChatGPT의 Cibo Drive 연결 또는 재인증 안내가 표시되면 사용자가 직접 승인할 때까지 기다린다. 채팅으로 비밀번호나 인증 코드를 받지 않는다. 인증 전에는 검색어와 자료를 보내지 않는다. connection_status만 보이면 빈 인자로 한 번 확인한다. 도구가 전혀 없으면 이 대화에서 Cibo Drive 도구를 사용할 수 없다고 알린다. 인증 실패나 검색 결과 없음으로 추정하지 않는다. 거부 시 중단하고 승인 후에는 요청된 읽기 작업만 이어서 처리한다.

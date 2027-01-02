@@ -10,7 +10,7 @@ The login verifier is the lowercase SHA-256 digest of a random 32-byte base64url
 
 Browser sessions last one hour. Access tokens last up to 30 minutes and refresh cannot extend the session. Sessions and OAuth grants are local to one API process. Restart invalidates sessions. Expired requests are inaccessible after 30 minutes or session expiry, whichever comes first. Logout revokes the session and its grants. Synthetic Atlas plan URLs are public. Mail and SVN proposals have no delivery or commit transport. The original sign-in tab must stay in the same browser profile for approvals. No real recipients or private file contents should be used.
 
-Run npm run build -w @cibo/api and node scripts/check-reviewer.mjs. This tests the isolated API, not ChatGPT routing. ATLAS_CAPTURE=yes emits synthetic results without access tokens. Do not enable CIBO_SELF_CHECK unless explicitly authorized to send an owner-only test email.
+Run npm run build -w @cibo/api and node apps/api/compat/check-reviewer.mjs. This tests the isolated API, not ChatGPT routing. ATLAS_CAPTURE=yes emits synthetic results without access tokens. Do not enable CIBO_SELF_CHECK unless explicitly authorized to send an owner-only test email.
 
 ## ChatGPT web verification
 

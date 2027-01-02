@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
-import { DriveTheme,useDriveAppearance } from '../drive-theme';
+import { DriveTheme,useDriveAppearance } from '../../src/shared/theme/drive-theme';
 export function PublicTheme({children}: {children:ReactNode}) {
   const path = usePathname();
   const theme=useDriveAppearance();

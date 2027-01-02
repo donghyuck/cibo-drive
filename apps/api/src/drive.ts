@@ -1,3 +1,4 @@
+import {rustReads} from './rust-reads.js';
 import { measure, withUpload } from './transfer.js';
 import { inviteRoutes } from './member-auto-approval.js';
 import { rootScopedPool, withRootAccess, requireEntryRootPermission } from './root-access.js';
@@ -198,6 +199,8 @@ export function driveRouter(runtime: Settings) {
   router.use(express.json({ limit: '16kb' }));
   const shares = teamShares(db,original);
   router.use('/shared', shares.guest);
+  const nativeRead = rustReads(origin,clientId);
+  router.get('/config', nativeRead);
   router.get('/config', (_req, res) => res.json({ clientId }));
   router.post('/login', async (req, res) => {
     if (!clientId) throw new HttpError(503, 'Google 로그인 설정이 필요합니다.');
@@ -349,6 +352,7 @@ export function driveRouter(runtime: Settings) {
       throw new HttpError(403, '관리 권한이 필요합니다.');
     next();
   });
+  router.get(['/admin/storage','/team/storage','/admin/backup','/document-types','/storage-roots','/upload-policy','/keywords'],nativeRead);
   async function closeAccount(req:express.Request,res:express.Response,permanent:boolean){
     const actor=res.locals.user;
     const id=permanent?req.params.id:actor.id;

@@ -101,3 +101,38 @@ test('upgrade recognizes a completed legacy slot after manual failure', async (t
   assert.equal(await f.step(20), 0);
   assert.equal(await f.step(1440), 1);
 });
+
+test('worker persists a scheduled plan and consumes a simultaneous manual request once', async t => {
+  const f = await fixture(t);
+  const settings = join(f.status, '../..');
+  const start = '2026-11-30T18:00:00.000Z';
+  await f.manual();
+  const decision = { trigger:'scheduled', scheduled:{
+    slot:start, attempts:1, startedAt:start, outcome:'running',
+  }};
+  let runs = 0;
+  await tick(settings, Date.parse(start), async days => {
+    assert.equal(days, 14);
+    assert.deepEqual((await f.state()).scheduled, decision.scheduled);
+    runs++;
+  }, input => {
+    assert.equal(input.now, start);
+    assert.equal(input.manual, true);
+    return structuredClone(decision);
+  });
+  assert.equal(runs, 1);
+  assert.equal((await f.state()).scheduled.outcome, 'success');
+  assert.equal(await f.step(1), 0);
+});
+
+test('planner errors leave the request available without starting a backup', async t => {
+  const f = await fixture(t);
+  await f.manual();
+  const settings = join(f.status, '../..');
+  let runs = 0;
+  await assert.rejects(tick(settings, Date.now(), async () => runs++, () => {
+    throw new Error('planner unavailable');
+  }), /planner unavailable/);
+  assert.equal(runs, 0);
+  assert.equal(await f.step(1), 1);
+});

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { OAuthConsent } from '../app/oauth-consent';
-import { DriveLocale, useDriveLocale } from '../app/drive-language';
+import { OAuthConsent } from '../src/features/workspace/oauth-consent';
+import { DriveLocale, useDriveLocale } from '../src/shared/i18n/drive-language';
 import ko from '../app/locales/ko.json';
 import en from '../app/locales/en.json';
 

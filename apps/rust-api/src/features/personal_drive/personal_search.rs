@@ -1,0 +1,213 @@
+use super::*;
+use crate::features::personal_drive::repo;
+use std::collections::HashSet;
+use unicode_normalization::UnicodeNormalization;
+fn fold(s: &str) -> String {
+    s.nfc().collect::<String>().to_lowercase()
+}
+pub(super) async fn remember(
+    a: &mut management::Account,
+    id: Uuid,
+    root: &str,
+    parent: &str,
+    item: &Value,
+) -> Result<()> {
+    repo::save_index(
+        &mut a.tx,
+        params!(
+            id,
+            a.uid,
+            root,
+            string(&item["id"])?,
+            fold(string(&item["name"])?),
+            parent
+        ),
+    )
+    .await?;
+    Ok(())
+}
+#[derive(Deserialize)]
+pub(super) struct Search {
+    q: Option<String>,
+    connection: Option<Uuid>,
+    root: Option<String>,
+    stream: Option<String>,
+}
+async fn indexed(app: &Server, d: &Drive, root: &str, question: &str) -> Result<Vec<String>> {
+    let escaped: String = question
+        .replace('\'', "''")
+        .bytes()
+        .map(|b| format!("%{b:02X}"))
+        .collect();
+    let url = format!(
+        "{}/search(q='{escaped}')?$top=20&$select=id,file",
+        d.base(root)?
+    );
+    let page = request(app.http.get(url).bearer_auth(&d.access)).await?;
+    Ok(page["value"]
+        .as_array()
+        .ok_or_else(upstream)?
+        .iter()
+        .filter(|v| v["file"].is_object())
+        .filter_map(|v| v["id"].as_str().map(str::to_owned))
+        .take(20)
+        .collect())
+}
+async fn gather(app: &Server, h: &HeaderMap, q: &Search) -> Result<Value> {
+    let mut a = management::member(app, h, false).await?;
+    let question = q.q.as_deref().unwrap_or("").trim();
+    if question.is_empty() || question.encode_utf16().count() > 200 {
+        return Err(bad());
+    }
+    let key = fold(question);
+    let scoped = q.connection.is_some();
+    if scoped {
+        valid(q.root.as_deref().ok_or_else(bad)?, false)?;
+    }
+    let drives: Vec<(Uuid, Value)> =
+        repo::search_connections(&mut a.tx, params!(a.uid, q.connection)).await?;
+    if scoped && drives.is_empty() {
+        return Err(missing());
+    }
+    a.tx.commit().await?;
+    let mut results = Vec::new();
+    let mut failures = Vec::new();
+    if !scoped && a.space.is_some() {
+        let team = actor(app, h, false).await?;
+        if team.uid != a.uid || Some(team.space) != a.space {
+            return Err(denied());
+        }
+        match discovery::find(team, question, None, false, Some(20), 0, None).await {
+            Ok(hits) => {
+                for hit in hits {
+                    let id = string(&hit["id"])?;
+                    results.push(json!({"id":id,"name":hit["name"],"location":hit["location"],"source":hit["location"][0].as_str().unwrap_or("Cibo Drive"),"href":format!("/api/files/{id}")}));
+                }
+            }
+            Err(_) => failures
+                .push(json!({"source":"Cibo Drive","reason":"팀 저장소를 검색하지 못했습니다."})),
+        }
+    }
+    for (id, roots) in drives {
+        let mut current = management::member(app, h, false).await?;
+        if current.uid != a.uid {
+            return Err(denied());
+        }
+        let loaded = Drive::load(app, &mut current, id, "/onedrive/").await;
+        current.tx.commit().await?;
+        let mut seen = HashSet::new();
+        let roots = roots.as_array().ok_or_else(upstream)?;
+        if scoped && !roots.iter().any(|r| r["id"].as_str() == q.root.as_deref()) {
+            return Err(missing());
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+        for r in roots
+            .iter()
+            .filter(|r| !scoped || r["id"].as_str() == q.root.as_deref())
+        {
+            let root = valid(string(&r["id"])?, false)?;
+            let source = format!("OneDrive · {}", string(&r["name"])?);
+            let before = results.len();
+            let scan = async {
+                let d = loaded.as_ref().map_err(|_| upstream())?;
+                if !d.roots.contains(r) {
+                    return Err(missing());
+                }
+                let mut candidates: Vec<String> =
+                    repo::indexed_items(&app.pool, params!(id, a.uid, root, &key)).await?;
+                let args = Args::default();
+                let (direct, index) = tokio::join!(
+                    d.list(app, root, &args, false, None),
+                    indexed(app, d, root, question)
+                );
+                if let Ok((rows, _)) = direct {
+                    for f in rows {
+                        if f["folder"] == false && fold(string(&f["name"])?).contains(&key) {
+                            candidates.push(string(&f["id"])?.to_owned())
+                        }
+                    }
+                }
+                let mut failed = index.is_err();
+                let ranked = index.unwrap_or_default();
+                candidates.retain(|i| !ranked.contains(i));
+                candidates.extend(ranked.iter().cloned());
+                for item in candidates {
+                    if seen.contains(&item) {
+                        continue;
+                    }
+                    let chain = match d.chain(app, root, &item).await {
+                        Ok(c) => c,
+                        Err(Error(Code::NOT_FOUND | Code::FORBIDDEN)) => continue,
+                        Err(_) => {
+                            failed = true;
+                            continue;
+                        }
+                    };
+                    let f = chain.last().ok_or_else(missing)?;
+                    if d.folder(f)
+                        || (!ranked.contains(&item) && !fold(string(&f["name"])?).contains(&key))
+                    {
+                        continue;
+                    }
+                    let mut hit = if scoped { d.public(f) } else { json!({}) };
+                    let params = url::form_urlencoded::Serializer::new(String::new())
+                        .append_pair("root", root)
+                        .append_pair("item", &item)
+                        .finish();
+                    hit["id"] = json!(item);
+                    hit["name"] = f["name"].clone();
+                    hit["location"] = json!([r["name"]]);
+                    hit["source"] = json!(source);
+                    hit["href"] = json!(format!("/api/personal-drives/{id}/open?{params}"));
+                    seen.insert(item);
+                    results.push(hit);
+                }
+                if failed {
+                    Err(upstream())
+                } else {
+                    Ok(())
+                }
+            };
+            if !matches!(tokio::time::timeout_at(deadline, scan).await, Ok(Ok(()))) {
+                failures.push(json!({"source":source,"reason":if before==results.len(){"OneDrive를 검색하지 못했습니다. 연결 상태를 확인하세요."}else{"일부 OneDrive 검색 결과만 확인했습니다."}}))
+            }
+        }
+        if let Ok(d) = loaded {
+            repo::verify_index(&app.pool, params!(id, a.uid, d.identity, json!(d.roots))).await?;
+        }
+    }
+    let end = management::member(app, h, false).await?;
+    if end.uid != a.uid || end.space != a.space {
+        return Err(denied());
+    }
+    Ok(json!({"results":results,"failures":failures}))
+}
+pub(super) async fn search(
+    State(app): State<App>,
+    h: HeaderMap,
+    Query(q): Query<Search>,
+) -> Result<Response> {
+    let output = gather(&app, &h, &q).await?;
+    if q.stream.as_deref() != Some("1") {
+        return Ok(Json(output).into_response());
+    }
+    let mut events = String::new();
+    for row in output["results"].as_array().into_iter().flatten() {
+        events.push_str(&format!(
+            "data: {}\n\n",
+            json!({"results":[row],"failures":[],"done":false})
+        ));
+    }
+    events.push_str(&format!(
+        "data: {}\n\n",
+        json!({"results":output["results"],"failures":output["failures"],"done":true})
+    ));
+    Ok((
+        [
+            ("content-type", "text/event-stream"),
+            ("cache-control", "private, no-store, no-transform"),
+        ],
+        events,
+    )
+        .into_response())
+}

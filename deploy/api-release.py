@@ -6,6 +6,7 @@ import json
 import os
 import re
 from pathlib import Path
+import select
 import signal
 import subprocess
 import tarfile
@@ -125,6 +126,37 @@ def archive_ids(archive):
     return ids
 
 
+def chunks(source, paced):
+    # Keep only a small window of this archive in the page cache on small VMs.
+    while data := source.read(MIB):
+        yield data
+        if paced:
+            if hasattr(os, 'posix_fadvise'):
+                os.posix_fadvise(source.fileno(), source.tell() - len(data),
+                                 len(data), os.POSIX_FADV_DONTNEED)
+            if available() < RESERVE:
+                guard(RESERVE)
+
+
+def feed_image(source, pipe, deadline):
+    fd = pipe.fileno()
+    os.set_blocking(fd, False)
+    for data in chunks(source, True):
+        start = time.monotonic()
+        remaining = memoryview(data)
+        while remaining:
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Image feed timed out')
+            if not select.select([], [fd], [], .25)[1]:
+                if available() < RESERVE:
+                    guard(RESERVE)
+                continue
+            remaining = remaining[os.write(fd, remaining):]
+        # Limit the stream to 5 MiB/s, including time waiting on the daemon.
+        time.sleep(max(0, .2 - (time.monotonic() - start)))
+    pipe.close()
+
+
 def import_image(args, required):
     """Consume only a trusted, externally built archive with out-of-band IDs."""
     if not re.fullmatch('sha256:[0-9a-f]{64}', args.image_id or ''):
@@ -132,9 +164,10 @@ def import_image(args, required):
     if not re.fullmatch('[0-9a-f]{64}', args.sha256 or ''):
         raise ValueError('Expected archive SHA-256')
     guard(required)
+    paced = getattr(args, 'low_memory', False)
     with open(args.archive, 'rb') as source:
         digest = hashlib.sha256()
-        for chunk in iter(lambda: source.read(1024 * 1024), b''):
+        for chunk in chunks(source, paced):
             digest.update(chunk)
         if digest.hexdigest() != args.sha256:
             raise ValueError('Archive checksum mismatch')
@@ -147,11 +180,15 @@ def import_image(args, required):
         guard(required)
         # Avoid buffering the archive in RAM. Cancel the CLI on pressure and
         # never start a candidate until the daemon has finished loading.
-        with subprocess.Popen(['docker', 'image', 'load', '--quiet'], stdin=source,
+        with subprocess.Popen(['docker', 'image', 'load', '--quiet'], stdin=subprocess.PIPE if paced else source,
                               stdout=subprocess.DEVNULL) as loader:
             try:
                 deadline = time.monotonic() + 600
+                if paced:
+                    feed_image(source, loader.stdin, deadline)
                 while loader.poll() is None:
+                    if paced and available() < RESERVE:
+                        guard(RESERVE)
                     if available() < RESERVE or time.monotonic() >= deadline:
                         raise RuntimeError('Image load aborted: memory pressure or timeout')
                     time.sleep(.25)
@@ -313,6 +350,7 @@ if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     action = cli.add_mutually_exclusive_group(required=True)
     action.add_argument('--archive', type=Path)
+    cli.add_argument('--low-memory', action='store_true', help='Pace verified Docker image import on small hosts')
     cli.add_argument('--sha256')
     cli.add_argument('--image-id')
     action.add_argument('--rollback', action='store_true')

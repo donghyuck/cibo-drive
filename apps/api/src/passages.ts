@@ -1,3 +1,4 @@
+import { core, input } from './rust-core.js';
 import {spansIn,type CellSpan,type TableSpan} from './office-evidence.js';
 import type pg from 'pg';
 import { transaction } from './drive-db.js';
@@ -43,7 +44,10 @@ export function splitPassages(segments: Segment[]) {
     while (offset < chars.length) {
       const limit = Math.min(offset + 800, chars.length);
       let stop = limit;
-      if (limit < chars.length) {
+      if (core && limit < chars.length) {
+        stop=offset+input(core,chars.slice(offset,limit).join('')).passage(
+          Number(source.unit==='chapter'),Number(chars[offset-1]==='\n'));
+      } else if (limit < chars.length) {
         // Prefer the latest paragraph or line ending, then a word boundary.
         // Pack short paragraphs together without crossing a source segment.
         let paragraphBreak = offset;

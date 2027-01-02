@@ -1,3 +1,4 @@
+import { core, input } from './rust-core.js';
 import { extname } from 'node:path';
 import { Readable } from 'node:stream';
 import { HttpError } from './drive-db.js';
@@ -28,6 +29,7 @@ const mimeExtensions: Record<string, string> = {
 };
 export function attachmentFormat(name: string, type: string) {
   const ext = extname(name).toLowerCase() || mimeExtensions[type] || '';
+  if (core) return {ext,kind:['unsupported','image','text'][input(core,ext).attachment()]};
   return {
     ext,
     kind: images.has(ext) ? 'image' : formats.has(ext) ? 'text' : 'unsupported',

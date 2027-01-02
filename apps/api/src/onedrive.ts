@@ -1,3 +1,4 @@
+import { core } from './rust-core.js';
 import { z } from 'zod';
 import { HttpError, nameOf } from './drive-db.js';
 
@@ -46,6 +47,7 @@ export const oneDriveToken = z.object({
 export type OneDriveToken = z.infer<typeof oneDriveToken>;
 
 function fail(status: number): never {
+  if (core) status=core.onedrive(status);
   if (status === 401 || status === 403)
     throw new HttpError(403, 'OneDrive 권한을 확인하거나 다시 연결하세요.');
   if (status === 404)

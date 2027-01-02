@@ -1,6 +1,6 @@
 ---
 name: trace-history
-description: Cibo Drive의 문서 버전, 메일 요청, Google Drive와 SVN의 차이, GitLab 커밋 중 여러 출처를 연결해 변경 경위나 반영 여부를 추적할 때 사용한다.
+description: Trace how a change evolved or verify whether a request was implemented by comparing Cibo Drive document versions, email requests, Google Drive and SVN differences, and GitLab commits.
 ---
 
 ChatGPT의 Cibo Drive 연결 또는 재인증 안내가 표시되면 사용자가 직접 승인할 때까지 기다린다. 채팅으로 비밀번호나 인증 코드를 받지 않는다. 인증 전에는 검색어와 자료를 보내지 않는다. connection_status만 보이면 빈 인자로 한 번 확인한다. 도구가 전혀 없으면 이 대화에서 Cibo Drive 도구를 사용할 수 없다고 알린다. 인증 실패나 검색 결과 없음으로 추정하지 않는다. 거부 시 중단하고 승인 후에는 요청된 읽기 작업만 이어서 처리한다.

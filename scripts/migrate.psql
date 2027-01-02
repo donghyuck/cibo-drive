@@ -1,0 +1,381 @@
+-- Run with psql -X -f scripts/migrate.psql on a dedicated connection.
+\set ON_ERROR_STOP on
+BEGIN;
+SELECT pg_advisory_xact_lock(383201);
+-- Capture pre-upgrade state before applying any DDL.
+SELECT (SELECT to_regclass(current_schema() || '.object_storage') AS id) IS NULL AS apply_storageid \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.doc_space_acs_authrt') AND attname='default_yn' AND NOT attisdropped) AS apply_teammembership \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.lgn_ssn') AND attname='active_space_idntfr' AND NOT attisdropped) AS apply_webteamscope \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.object_storage') AND attname='team_managed' AND NOT attisdropped) AS apply_teamstoragemanagement \gset
+SELECT (SELECT to_regclass(current_schema() || '.personal_drive_connection') AS id) IS NULL AS apply_personaldrives \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.personal_drive_connection') AND attname='additional_roots' AND NOT attisdropped) AS apply_personaldrivefolders \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.personal_drive_connection') AND attname='recent_uploads' AND NOT attisdropped) AS apply_personaluploadsearch \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.personal_drive_connection') AND attname='recent_trash' AND NOT attisdropped) AS apply_personaldrivetrash \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.user_acnt') AND attname='prfl_img_url' AND NOT attisdropped) AS apply_accountavatar \gset
+SELECT (SELECT to_regclass(current_schema() || '.personal_svn_connection') AS tab) IS NULL AS apply_personalsvn \gset
+SELECT (SELECT to_regclass(current_schema() || '.svn_access_policy') AS tab) IS NULL AS apply_svnpolicy \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass(current_schema() || '.mcp_acs_tkn') AND conname='personal_mcp_read_only') AS apply_personalgitlab \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.mcp_acs_tkn') AND attname='service_scopes' AND NOT attisdropped) AS apply_services \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.mcp_acs_tkn') AND attname='personal_mail_yn' AND NOT attisdropped) AS apply_companymail \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.google_svn_binding') AND attname='mcp_history' AND NOT attisdropped) AS apply_history \gset
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(current_schema() || '.google_svn_binding') AND attname='mcp_wbs_file' AND NOT attisdropped) AS apply_wbs \gset
+SELECT (SELECT to_regclass(current_schema() || '.embed_daily_usage') AS id) IS NULL AS apply_dailyusage \gset
+SELECT :'apply_storageid'::boolean OR
+       :'apply_teammembership'::boolean OR
+       :'apply_webteamscope'::boolean OR
+       :'apply_teamstoragemanagement'::boolean OR
+       :'apply_personaldrives'::boolean OR
+       :'apply_personaldrivefolders'::boolean OR
+       :'apply_personaluploadsearch'::boolean OR
+       :'apply_personaldrivetrash'::boolean OR
+       :'apply_accountavatar'::boolean OR
+       :'apply_personalsvn'::boolean OR
+       :'apply_svnpolicy'::boolean OR
+       :'apply_personalgitlab'::boolean OR
+       :'apply_services'::boolean OR
+       :'apply_companymail'::boolean OR
+       :'apply_history'::boolean OR
+       :'apply_wbs'::boolean OR
+       :'apply_dailyusage'::boolean AS lock_backup \gset
+\if :lock_backup
+  SELECT pg_advisory_xact_lock(73041, 16);
+\endif
+SELECT EXISTS (SELECT FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relname='accounts') AS legacy,
+       EXISTS (SELECT FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relname='user_acnt') AS modern \gset
+\if :modern
+  \if :legacy
+    DO $$ BEGIN RAISE EXCEPTION 'Conflicting Cibo Drive schemas'; END $$;
+  \endif
+\else
+  \if :legacy
+    -- The original schema already contains seed data.
+  \else
+    \ir ../apps/api/migrations/001-initial.sql
+  \endif
+  \ir ../apps/api/migrations/002-standard-names.sql
+\endif
+
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='doc_artcl'::regclass AND attname='del_grp_idntfr' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/003-trash.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.doc_artcl_txt') AS table_name) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/004-document-text.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.mcp_acs_tkn') AS table_name) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/005-mcp-token.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='doc_artcl'::regclass AND attname='file_sz' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/006-file-details.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='doc_artcl_txt'::regclass AND attname='thmb_img' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/007-book-thumbnails.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='doc_artcl_txt'::regclass AND attname='srch_sctn_list' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/008-search-passages.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.doc_sctn_idx') AS name) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/009-passage-embeddings.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='mcp_acs_tkn'::regclass AND attname='oauth_rsrc_url' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/010-mcp-oauth.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.mcp_rfrsh_tkn_hstry') AS name) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/011-mcp-oauth-refresh-history.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='mcp_acs_tkn'::regclass AND attname='oauth_clnt_id' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/012-oauth-client.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.mcp_upld_req') AS id) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/013-mcp-write.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.objt_del_wait') AS id) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/014-mcp-edit.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.mcp_trash_cfm') AS id) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/015-mcp-trash.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.doc_artcl_ver') AS id) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/016-file-versions.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='doc_artcl'::regclass AND attname='rstr_src_ver_no' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/017-file-version-restore.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='doc_space_acs_authrt'::regclass AND attname='trash_purge_yn' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/018-trash-purge.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.embed_use_stats') AS id) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/019-embedding-usage.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='doc_space'::regclass AND attname='file_upld_lmt_mib' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/020-upload-limit.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='lgn_ssn'::regclass AND attname='prfl_img_url' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/021-session-avatar.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='mcp_acs_tkn'::regclass AND attname='frst_inq_dt' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/022-chatgpt-first-read.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='doc_artcl_txt'::regclass AND attname='catalog_json' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/023-document-catalog.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.doc_cmp_sctn') AS id) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/024-comparison-passages.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='doc_cmp_sctn'::regclass AND attname='search_body' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/025-passage-search-body.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.doc_sctn_prefix') AS id) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/026-space-candidates.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='doc_artcl_txt'::regclass AND attname='cmp_src_meta' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/027-comparison-metadata.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.doc_type_def') AS id) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/028-document-types-and-keywords.sql
+\endif
+\if :apply_storageid
+  \ir ../apps/api/migrations/029-storage-identity.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.embedding_secret') AS id) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/030-managed-storage.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='object_storage'::regclass AND attname='writes_paused' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/031-storage-writes.sql
+\endif
+SELECT NOT (SELECT atthasdef FROM pg_attribute WHERE attrelid='mcp_upld_req'::regclass AND attname='storage_id' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/032-legacy-oci-upload-default.sql
+\endif
+\if :apply_teammembership
+  \ir ../apps/api/migrations/033-team-membership-and-storage-ownership.sql
+\endif
+\if :apply_webteamscope
+  \ir ../apps/api/migrations/034-web-session-team-scope.sql
+\endif
+\if :apply_teamstoragemanagement
+  \ir ../apps/api/migrations/035-team-managed-storage.sql
+\endif
+\if :apply_personaldrives
+  \ir ../apps/api/migrations/036-personal-drives.sql
+\endif
+\if :apply_personaldrivefolders
+  \ir ../apps/api/migrations/037-personal-drive-folders.sql
+\endif
+\if :apply_personaluploadsearch
+  \ir ../apps/api/migrations/038-personal-drive-recent-uploads.sql
+\endif
+\if :apply_personaldrivetrash
+  \ir ../apps/api/migrations/039-personal-drive-trash.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.catalog_isbn_setting') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/040-isbn-enrichment.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.team_file_share') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/041-team-file-shares.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.personal_mail_connection') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/042-personal-mail.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.document_note') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/043-document-notes.sql
+\endif
+\if :apply_accountavatar
+  \ir ../apps/api/migrations/044-account-avatar.sql
+\endif
+\if :apply_personalsvn
+  \ir ../apps/api/migrations/045-personal-svn.sql
+\endif
+\if :apply_svnpolicy
+  \ir ../apps/api/migrations/046-svn-access-policy.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.svn_folder_policy') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/047-svn-folder-policy.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='svn_folder_policy' AND column_name='sync_baseline') AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/048-svn-pull-baseline.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.mcp_download_request') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/049-mcp-originals.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.ai_folder_policy') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/050-ai-folder-policy.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='mcp_upld_req'::regclass AND attname='base_sha256' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/051-mcp-rework.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.ai_job') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/052-ai-jobs.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.svn_commit_review') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/053-svn-commit.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='personal_drive_oauth'::regclass AND attname='provider' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/054-google-drive.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.google_svn_binding') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/055-google-svn.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='google_svn_binding'::regclass AND attname='mcp_review_label' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/056-google-svn-review.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='google_svn_binding'::regclass AND attname='sync_state' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/057-google-selection.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='personal_drive_oauth'::regclass AND attname='request_write' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/058-google-initial-scope.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='google_svn_binding'::regclass AND attname='commit_log' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/059-google-commit.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.drive_label') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/060-drive-labels.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='svn_folder_policy'::regclass AND attname='push_create' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/061-team-svn-push.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='ai_folder_policy'::regclass AND attname='chatgpt_reader' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/062-dot-originals.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.gitlab_connection') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/063-gitlab.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='personal_mail_connection'::regclass AND attname='attachment_enabled' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/064-mail-attachments.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.model_setting') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/065-model-settings.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='personal_mail_connection'::regclass AND attname='send_enabled' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/066-mail-send.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='personal_mail_connection'::regclass AND attname='drive_attachment_enabled' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/067-mail-drive-attachments.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='personal_drive_connection'::regclass AND attname='mybox_revision' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/068-mybox.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.team_drive_permission') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  SELECT pg_advisory_xact_lock(73041, 16);
+  \ir ../apps/api/migrations/069-team-drive-permissions.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='personal_mail_connection'::regclass AND attname='chat_send_token_id' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/070-mail-chat-approval.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.member_auto_approval') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/071-member-auto-approval.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_policy WHERE polrelid='doc_sctn_idx'::regclass AND polname='scoped_document' AND obj_description(oid,'pg_policy')='072: uncorrelated visible parent document set') AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/072-scoped-index-visibility.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='personal_drive_connection'::regclass AND attname='credential_revision' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/073-personal-drive-renewal.sql
+\endif
+SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='user_acnt'::regclass AND attname='onboarding_seen_at' AND NOT attisdropped) AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/074-onboarding-first-access.sql
+\endif
+\if :apply_personalgitlab
+  \ir ../apps/api/migrations/075-personal-gitlab.sql
+\endif
+\if :apply_dailyusage
+  \ir ../apps/api/migrations/076-daily-usage.sql
+\endif
+\if :apply_wbs
+  \ir ../apps/api/migrations/077-google-wbs.sql
+\endif
+\if :apply_history
+  \ir ../apps/api/migrations/078-svn-history-access.sql
+\endif
+\if :apply_companymail
+  \ir ../apps/api/migrations/079-personal-company-mail.sql
+\endif
+\if :apply_services
+  \ir ../apps/api/migrations/080-oauth-services.sql
+\endif
+SELECT (SELECT to_regclass(current_schema() || '.reviewer_drive') AS tab) IS NULL AS apply_step \gset
+\if :apply_step
+  \ir ../apps/api/migrations/081-reviewer-drive.sql
+\endif
+
+ALTER TABLE user_acnt ADD COLUMN IF NOT EXISTS withdraw_until timestamptz;
+CREATE TABLE IF NOT EXISTS team_invite (
+    id uuid PRIMARY KEY, recipient uuid NOT NULL REFERENCES user_acnt ON DELETE CASCADE,
+    issuer uuid NOT NULL REFERENCES user_acnt ON DELETE CASCADE,
+    space_id integer NOT NULL REFERENCES doc_space ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL DEFAULT now()+interval '7 days', UNIQUE(recipient,space_id));
+SELECT to_regclass(current_schema() || '.connection_handoff') IS NULL AS apply_step \gset
+\if :apply_step
+  ALTER TABLE mcp_acs_tkn ADD COLUMN personal_naver_yn boolean NOT NULL DEFAULT false;
+  CREATE TABLE connection_handoff (
+    digest text PRIMARY KEY, grant_id uuid NOT NULL REFERENCES mcp_acs_tkn ON DELETE CASCADE,
+    provider text NOT NULL, action text NOT NULL, expires_at timestamptz NOT NULL);
+  CREATE INDEX handoff_expiry ON connection_handoff(expires_at);
+  CREATE INDEX handoff_grant ON connection_handoff(grant_id);
+\endif
+SELECT EXISTS (SELECT FROM pg_roles WHERE rolname='cibo_drive_scoped') AS scoped \gset
+\if :scoped
+  GRANT SELECT, DELETE ON team_invite TO cibo_drive_scoped;
+  GRANT SELECT, INSERT, DELETE ON connection_handoff TO cibo_drive_scoped;
+\endif
+UPDATE user_acnt SET oidc_issuer='https://accounts.google.com'
+  WHERE oidc_issuer='https://user_acnt.google.com';
+COMMIT;
