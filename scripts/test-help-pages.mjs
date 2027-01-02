@@ -6,6 +6,12 @@ import assert from 'node:assert/strict';
 
 const {packageVersion} = JSON.parse(readFileSync('apps/web/app/chatgpt-plugin.json', 'utf8'));
 const server = express()
+  // Match Caddy's public page rewrite before Express encounters Next's segment directories.
+  .use((req, _res, next) => {
+    if (/^\/(about|guide|support|terms|privacy)$/.test(req.path))
+      req.url = req.url.replace(req.path, req.path + '.html');
+    next();
+  })
   .use(
     express.static('apps/web/out', { extensions: ['html'], redirect: false }),
   )
@@ -152,6 +158,7 @@ try {
         }
         await page.goto(origin + '/guide');
         await page.locator('.archive-navigation a[href="/guide"][aria-current]').waitFor();
+        await page.getByRole('heading', { level: 1, name: ko ? '사용 가이드' : 'User guide' }).waitFor();
         await page.evaluate(() => document.fonts.ready);
         const rail = await page.locator('.archive-rail').elementHandle();
         const height = await rail.evaluate(el => el.offsetHeight);
