@@ -481,6 +481,14 @@ def test(server):
         payload=dict(target,parent="root",name="ticket.txt",size=len(BINARY),sha256=hashlib.sha256(BINARY).hexdigest())
         client.rpc("tools/call",dict(name="prepare_mybox_upload",arguments=payload),True)
         subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],ctx['root'],ctx['actor']['id'],'enable-write'],check=True)
+        transfers={"prepare_file_upload","prepare_mybox_download","prepare_mybox_upload"}
+        hints=("readOnlyHint","destructiveHint","openWorldHint","idempotentHint")
+        def transfer_hints(server):
+            return {tool["name"]:{key:tool["annotations"][key] for key in hints}
+                    for tool in server.rpc("tools/list",{})["tools"] if tool["name"] in transfers}
+        actual=transfer_hints(client)
+        assert set(actual)==transfers and actual==transfer_hints(node)
+        assert all(value is False for flags in actual.values() for value in flags.values())
         put=ticket("prepare_mybox_upload",payload)
         client.call("mybox-transfer",BINARY,201,method="PUT",**put)
         client.call("mybox-transfer",BINARY,403,method="PUT",**put)

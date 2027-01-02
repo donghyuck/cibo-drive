@@ -77,6 +77,17 @@ def contract(port):
             return {t['name']:t for t in c.rpc('tools/list',{})['tools']}
         a,b=catalog(node),catalog(rust)
         assert a==b,sorted(k for k in a.keys()|b.keys() if a.get(k)!=b.get(k))
+        uri=b['compare_documents']['_meta']['ui']['resourceUri']
+        init=rust.rpc('initialize',{'protocolVersion':'2025-06-18','capabilities':{},
+                                    'clientInfo':{'name':'fixture','version':'1'}})
+        assert 'resources' in init['capabilities']
+        assert [item['uri'] for item in rust.rpc('resources/list',{})['resources']]==[uri]
+        assert rust.rpc('resources/templates/list',{})['resourceTemplates']==[]
+        assert rust.rpc('resources/read',{'uri':uri})['contents']==node.rpc('resources/read',{'uri':uri})['contents']
+        denied=json.loads(rust.call('mcp',{'jsonrpc':'2.0','id':2,'method':'resources/read',
+                          'params':{'uri':'ui://cibo-drive/unknown'}},Cookie='',
+                          Authorization='Bearer '+ctx['token'],Accept='application/json, text/event-stream'))
+        assert denied['error']['code']==-32002 and 'result' not in denied
         print('RAG CATALOG',len(a),len(b),sorted(a.keys()-b.keys()),flush=True)
         for mode in ('web','mcp'):
             for q,expected in [('시작일',0),('April',1)]:
