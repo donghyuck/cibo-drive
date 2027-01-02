@@ -66,6 +66,29 @@ def free_memory():
     raise RuntimeError('Missing Linux MemAvailable')
 
 
+def verify_candidate(active, candidate):
+    # Compare actual stopped container settings without logging credentials.
+    def settings(container):
+        config = container['Config']
+        env = dict(item.split('=', 1) for item in config['Env'] if '=' in item)
+        prefixes = ('CIBO_', 'DATABASE_', 'GOOGLE_', 'MICROSOFT_', 'S3_', 'OAUTH_',
+                    'ATLAS_', 'SMTP_', 'SESSION_', 'JWT_', 'AWS_')
+        limits = ('Memory', 'MemorySwap', 'MemoryReservation', 'NanoCpus', 'CpuQuota',
+                  'CpuPeriod', 'CpuShares', 'CpusetCpus', 'PidsLimit')
+        return {
+            'resources': [container['HostConfig'].get(key) for key in limits],
+            'environment': {k: v for k, v in env.items() if k.startswith(prefixes)},
+            'mounts': sorted((m['Source'], m['Destination'], m['RW']) for m in container['Mounts']),
+            'user': config.get('User'),
+            'compose files': config['Labels'].get('com.docker.compose.project.config_files'),
+        }
+
+    before, after = settings(active), settings(candidate)
+    for key in before:
+        if before[key] != after[key]:
+            raise RuntimeError('Candidate differs in ' + key)
+
+
 def guard(required):
     # Never wait on an actual shortage. A transient PSI spike can outlast
     # Docker startup, so wait for it to clear before advancing the release.
@@ -310,6 +333,8 @@ def deploy_locked(args):
             # Also gate a stopped rollback slot. Never set a marker on a live API.
             if inspect(candidate, 'State.Running') != 'false':
                 raise RuntimeError('Expected a stopped API candidate')
+            if not args.rollback:
+                verify_candidate(*json.loads(run('docker', 'inspect', current, candidate)))
             with tempfile.NamedTemporaryFile() as marker:
                 run('docker', 'cp', marker.name, candidate + ':' + HOLD)
             guard(required)
