@@ -33,6 +33,17 @@ jobs:
             sleep 2
           done
           exit 1
+      - name: Restore encrypted snapshots and verify team isolation
+        env:
+          CIBO_EXTRACT_PYTHON: ${{ github.workspace }}/apps/api/extraction/.venv/bin/python
+          CIBO_STATIC_EXPORT: "true"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y age postgresql-client-17
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          node --env-file=.env --import tsx --test --test-concurrency=1 \
+            scripts/recovery/storage-compat.integration.mjs \
+            scripts/recovery/two-team-restore.integration.mjs
       - name: Install local SVN tools if missing
         run: |
           if ! command -v svnmucc >/dev/null; then
