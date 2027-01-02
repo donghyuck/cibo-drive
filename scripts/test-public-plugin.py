@@ -41,6 +41,10 @@ class PackageTest(unittest.TestCase):
         portal = package('--public-preview')
         self.assertEqual(website, portal)
         desktop = package('--marketplace')
+        for files in (portal, desktop):
+            manifest = json.loads(files['plugin.json'])
+            notes = manifest['extensions']['com.openai']['publication']['release_notes']
+            self.assertTrue(notes.startswith(f"Version {manifest['version']}. "))
         self.assertEqual(set(desktop), set(portal))
         connection = json.loads(desktop['mcp.json'])
         server = connection['mcpServers']['cibo-drive']
