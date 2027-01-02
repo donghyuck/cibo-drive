@@ -94,6 +94,11 @@ test('restore two teams with their originals, versions, vectors and live access 
   const secondSourceBucket = prefix + '-source-team';
   await createBuckets(sourceStorage, [sourceEnv.S3_BUCKET, secondSourceBucket]);
   await migrate(source.db);
+  const reviewerId = randomUUID();
+  await source.db.query(
+    "INSERT INTO reviewer_drive(id,storage_id,prefix,principal,display_name) VALUES($1,1,'reviewer/atlas/','atlas-review','Atlas')",
+    [reviewerId],
+  );
   const sealedModel=sealSecret(sourceEnv,JSON.stringify(['model-setting','inference','https://model.example.test/v1/chat']),'local-model-fixture');
   await source.db.query("INSERT INTO model_setting(kind,revision,endpoint,enabled,model,dimensions,sealed_key) VALUES('inference',1,'https://model.example.test/v1/chat',false,'mock',0,$1)",[sealedModel]);
   const { rows: [{ id: user }] } = await source.db.query(
@@ -218,6 +223,8 @@ test('restore two teams with their originals, versions, vectors and live access 
   await restoreSnapshot(unpacked, manifest, restored.db, restored.url, (id) => ({
     s3: recovery.s3, bucket: targets.get(id),
   }));
+  assert.equal(manifest.state.reviewer_drive.count, 1);
+  assert.deepEqual((await restored.db.query('SELECT id FROM reviewer_drive')).rows, [{ id: reviewerId }]);
   await migrate(restored.db);
   assert.deepEqual((await restored.db.query('SELECT model,enabled,sealed_key FROM model_setting')).rows,[{model:'mock',enabled:false,sealed_key:sealedModel}]);
   assert.deepEqual((await embeddings(restored.db)).rows, sourceVectors);

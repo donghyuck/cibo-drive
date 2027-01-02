@@ -33,6 +33,31 @@ jobs:
             sleep 2
           done
           exit 1
+      - name: Restore encrypted snapshots and verify team isolation
+        env:
+          CIBO_EXTRACT_PYTHON: ${{ github.workspace }}/apps/api/extraction/.venv/bin/python
+          CIBO_STATIC_EXPORT: "true"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y age
+          # Use the same pinned client version as the disposable database.
+          tools=$(mktemp -d)
+          image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q db)")
+          cat > "$tools/pg_dump" <<'SH'
+          #!/bin/bash
+          set -eu
+          dir=$(dirname "${!#}")
+          exec docker run --rm --network host --user "$(id -u):$(id -g)" \
+            -e PGHOST -e PGPORT -e PGDATABASE -e PGUSER -e PGPASSWORD -e PGSSLMODE \
+            -v "$dir:$dir" --entrypoint "$(basename "$0")" IMAGE_ID "$@"
+          SH
+          sed -i "s/IMAGE_ID/$image/" "$tools/pg_dump"
+          chmod +x "$tools/pg_dump"
+          ln -s pg_dump "$tools/pg_restore"
+          export PATH="$tools:$PATH"
+          node --env-file=.env --import tsx --test --test-concurrency=1 \
+            scripts/recovery/storage-compat.integration.mjs \
+            scripts/recovery/two-team-restore.integration.mjs
       - name: Install local SVN tools if missing
         run: |
           if ! command -v svnmucc >/dev/null; then

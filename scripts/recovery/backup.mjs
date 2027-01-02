@@ -50,6 +50,7 @@ try {
       'mcp_acs_tkn',
       ...[
         'team_file_share','team_file_share_access','catalog_isbn_lookup',
+        'connection_handoff', 'team_invite',
         'mcp_rfrsh_tkn_hstry',
         'mcp_upld_req',
         'mcp_download_request',
@@ -90,6 +91,9 @@ try {
       '--no-owner',
       '--no-privileges',
       '--schema=public',
+      // Never reactivate temporary connection grants or pending invitations.
+      '--exclude-table-data=public.connection_handoff',
+      '--exclude-table-data=public.team_invite',
       '--exclude-table-data=public.lgn_ssn',
       '--exclude-table-data=public.mcp_acs_tkn',
       '--exclude-table-data=public.team_file_share',

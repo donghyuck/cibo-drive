@@ -54,7 +54,7 @@ export async function verifyApp(db, s3, bucket, manifest, resolveStorage) {
       [createHash('sha256').update(session).digest('hex'), user.acnt_idntfr],
     );
     browser = await chromium.launch({ channel: 'chrome' });
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: 'ko-KR' });
     await page.context().addCookies([
       {
         name: 'cibo_session',
