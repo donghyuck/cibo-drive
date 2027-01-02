@@ -90,6 +90,10 @@ def exercise(client, password):
         assert result['demo'] is True
         return result['result']
 
+    labels, = [t for t in client.rpc('tools/list', {})['tools'] if t['name']=='list_labels']
+    assert 'project labels' in labels['description'] and 'sources' in labels['description']
+    assert labels['annotations']['readOnlyHint'] is True
+    assert call('list_labels') == [{'name':'Atlas','sources':['Team plans','Sample mailbox','Atlas Demo']}]
     assert call('connection_status')['team']=='Atlas'
     assert 'cibo-demo-unit' in call('search_passages',question='cibo-demo-unit')[0]['text']
     mail = call('list_mail_accounts')['connections'][0]['id']

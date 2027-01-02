@@ -46,7 +46,11 @@ fn catalog(scope: &str) -> Value {
         let name=t["name"].as_str().unwrap_or_default();
         if !allowed(name,scope){return false;}
         let read=!matches!(name,"prepare_mail_draft"|"prepare_google_svn_commit");
-        t["description"]=json!(format!("Atlas simulation only. No external changes. {}",t["description"].as_str().unwrap_or(name)));
+        let description = match name {
+            "list_labels" => "List project labels in the Atlas demo workspace and the sample sources associated with each label. Use this to identify which sources share a project label before comparing documents and email.",
+            _ => t["description"].as_str().unwrap_or(name),
+        };
+        t["description"]=json!(format!("Atlas simulation only. No external changes. {description}"));
         t["annotations"]=json!({"readOnlyHint":read,"destructiveHint":false,"openWorldHint":false,"idempotentHint":read});
         true
     });
