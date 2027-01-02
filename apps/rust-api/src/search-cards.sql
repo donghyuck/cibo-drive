@@ -27,7 +27,7 @@ SELECT jsonb_build_object('id',f.artcl_idntfr,'name',f.artcl_nm,'size',f.file_sz
 FROM tree f
  JOIN doc_artcl d ON d.artcl_idntfr=f.artcl_idntfr
  LEFT JOIN doc_artcl_txt t ON t.artcl_idntfr=f.artcl_idntfr
- CROSS JOIN LATERAL (SELECT CASE WHEN t.catalog_rev_no=f.cn_ver_no THEN t.catalog_json END AS cat) current_catalog
+ CROSS JOIN LATERAL (SELECT CASE WHEN t.catalog_rev_no=f.cn_ver_no THEN t.catalog_json END AS cat) search_catalog
 CROSS JOIN LATERAL (SELECT lower(normalize($6::text,NFC)) AS q, lower(normalize(f.artcl_nm,NFC)) AS filename) n
 LEFT JOIN LATERAL (
  SELECT title AS matched_title_alias FROM doc_artcl_txt catalog
