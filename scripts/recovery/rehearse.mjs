@@ -111,7 +111,7 @@ try {
   const ids = new Set([1, ...(m.storageIds ?? objects.map(f => m.version === 3 ? f.storageId : 1))]);
   const stores = new Map([...ids].map(id => [id, {endpoint,region:'us-east-1',
     bucket:resolveStorage(id).bucket,access,secret}]));
-  const api = await launchRust({url,schema,stores});
+  const api = await launchRust({url,schema,stores,recovery:true});
   let checks;
   try { checks = await verifyApp(db, api.base, m); }
   finally { await api.stop(); }

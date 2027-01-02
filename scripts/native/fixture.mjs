@@ -22,11 +22,11 @@ export async function migrateFixture(url, schema) {
     {...pgEnv(url), PGOPTIONS:'-c search_path=' + schema});
 }
 
-export async function launchRust({url, schema, stores, reviewer}) {
+export async function launchRust({url, schema, stores, reviewer, recovery = false}) {
   local(url, 'postgresql:');
   assert.match(schema, schemaName);
-  const env = {CIBO_FIXTURE:'isolated', CIBO_SCHEMA:schema, DATABASE_URL:url,
-    CIBO_STORAGE_BINDING_MODE:'recovery'};
+  const env = {CIBO_FIXTURE:'isolated', CIBO_SCHEMA:schema, DATABASE_URL:url};
+  if (recovery) env.CIBO_STORAGE_BINDING_MODE = 'recovery';
   for (const [id,store] of stores) {
     assert.ok(Number.isSafeInteger(id) && id > 0);
     local(store.endpoint, 'http:');
