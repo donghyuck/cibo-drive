@@ -95,6 +95,8 @@ def build(output, mode=None):
         manifest_path = 'plugin.json'
         schema = 'https://agent-plugins.org/schemas/1.0.0/'
         listing = json.loads((root / 'plugin/public-preview.json').read_text(encoding='utf-8'))
+        publication = listing['publication']
+        publication['release_notes'] = f"Version {version}. {publication['release_notes']}"
         interface = {**manifest['interface'], **listing['interface']}
         descriptor = {
             '$schema': schema + 'plugin.schema.json',
@@ -103,7 +105,7 @@ def build(output, mode=None):
             'homepage': interface['websiteURL'], 'author': manifest['author'],
             'extensions': {'com.openai': {
                 'interface': interface, 'review': listing['review'],
-                'publication': listing['publication'],
+                'publication': publication,
             }},
         }
         if not (args.public_preview or args.website or args.marketplace):
