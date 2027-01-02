@@ -1,4 +1,4 @@
-import { UiText as LocalizedUiText } from '../../drive-language';
+import { UiText as LocalizedUiText } from '../../../src/shared/i18n/drive-language';
 import { PolicyDocument } from '../policy-document';
 
 export const metadata = { title: '서비스 이용약관 | Cibo Drive' };

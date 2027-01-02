@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import {tables} from './state.mjs';
 
 test('native backup tracks every reference digest and temporary-data exclusion', () => {
-  const native = JSON.parse(readFileSync(new URL('../../apps/rust-api/src/worker/schema.json', import.meta.url)));
+  const native = JSON.parse(readFileSync(new URL('../../apps/rust-api/src/workers/backup/schema.json', import.meta.url)));
   const reference = readFileSync(new URL('backup.mjs', import.meta.url), 'utf8');
   const excluded = [...reference.matchAll(/--exclude-table-data=public\.(\w+)/g)].map(m => m[1]);
   assert.deepEqual(native.tables, tables);

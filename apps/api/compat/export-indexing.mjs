@@ -6,7 +6,7 @@ const db = {async query(sql, params) {
   assert.equal(params.length, 7);
   const query = sql.split('\n').map(line => line.trimEnd()).join('\n').trim();
   assert(query.startsWith('WITH RECURSIVE tree'));
-  referenceQuery('index-list.sql',
+  referenceQuery('features/mcp/sql/index-list.sql',
     'SELECT to_jsonb(snapshot) FROM (\n' + query + '\n) snapshot\n');
   return {rows: [{allowed:true,root_exists:true,entries:[]}]};
 }};

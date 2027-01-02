@@ -1,11 +1,11 @@
-import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../app/drive-language';
-import { SettingSwitch } from '../app/setting-switch';
-import {StorageUsage} from '../app/storage-usage';
+import {UiText as LocalizedUiText, useDriveLocale as useUiLocale} from '../src/shared/i18n/drive-language';
+import { SettingSwitch } from '../src/shared/ui/setting-switch';
+import {StorageUsage} from '../src/features/workspace/storage-usage';
 import {sampleStorageCapacity} from './storage-capacity';
-import {WorkspacePage} from './workspace-page';
+import {WorkspacePage} from '../src/features/workspace/workspace-page';
 import {useState} from 'react';
 import {Plus} from 'lucide-react';
-import {OneDriveLogo} from './onedrive-logo';
+import {OneDriveLogo} from '../src/shared/ui/onedrive-logo';
 import {locations,makeLocation,save} from './locations';
 
 export function StoragePlugins({onOpen,onChange}:{onOpen:(id:string)=>void;onChange:()=>Promise<void>}) {

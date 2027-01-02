@@ -1,13 +1,13 @@
-import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../app/drive-language';
-import {FileLayoutSwitch, CloseButton} from '../app/workspace-buttons';
-import {UploadProgressButton,type UploadState} from '../app/upload-progress-button';
+import { UiMessage, UiText as LocalizedUiText, useDriveLocale as useUiLocale } from '../src/shared/i18n/drive-language';
+import {FileLayoutSwitch, CloseButton} from '../src/shared/ui/workspace-buttons';
+import {UploadProgressButton,type UploadState} from '../src/features/team-drive/upload-progress-button';
 import {useRef,useState,type ReactNode} from 'react';
 import {ChevronRight,ExternalLink,FileText,Folder as FolderIcon,Search} from 'lucide-react';
-import {ContentSkeleton} from '../app/content-skeleton';
-import {api} from '../app/drive-api';
+import {ContentSkeleton} from '../src/shared/ui/content-skeleton';
+import {api} from '../src/shared/api/drive-api';
 import type {Folder} from '../src/folder';
-import {FileDropNotice,useFileDrop} from './file-drop';
-import {WorkspacePage} from './workspace-page';
+import {FileDropNotice,useFileDrop} from '../src/shared/ui/file-drop';
+import {WorkspacePage} from '../src/features/workspace/workspace-page';
 import docs from './documents.json';
 import {folders,markRecent,originFor,pathFor,personalRecentIds,recordPersonalOpen,saved,save,sourceUrl} from './locations';
 

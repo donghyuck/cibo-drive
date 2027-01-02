@@ -21,6 +21,7 @@
 !apps/web/app/
 !apps/web/app/**
 !apps/web/next.config.ts
+!apps/web/tsconfig.preview.json
 !deploy/
 !deploy/Caddyfile
 !apps/api/extraction/

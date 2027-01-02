@@ -46,6 +46,7 @@ jobs:
           rustc --version
           bash core/build.sh
           cargo fmt --check
+          cargo clippy --release --locked --tests --no-deps -- --cap-lints warn
           cargo test --release --locked -q
           cargo build --release --locked -q
       - name: Build local and OCI backup workers and check dependencies

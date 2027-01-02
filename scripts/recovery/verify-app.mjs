@@ -11,7 +11,7 @@ import {proxyRust, port} from '../native/gateway.mjs';
 import {digest} from './state.mjs';
 
 export function verifyApp(db, base, manifest) {
-  const tree = readFileSync(new URL('../../apps/rust-api/src/tree.sql', import.meta.url),'utf8');
+  const tree = readFileSync(new URL('../../apps/rust-api/src/platform/sql/tree.sql', import.meta.url),'utf8');
   return checkRestored(db, manifest, tree, user => [user.doc_space_idntfr,user.acnt_idntfr,true],
     port, app => app.use(proxyRust(base)));
 }

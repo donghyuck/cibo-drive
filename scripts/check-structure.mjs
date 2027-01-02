@@ -1,0 +1,63 @@
+// Inspect source dependencies separately from static runtime imports.
+import { globSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+
+const roots = ['apps/web/app', 'apps/web/src', 'apps/api/src'];
+const files = roots.flatMap(root => globSync(root + '/**/*.{ts,tsx}'))
+  .filter(path => !path.endsWith('.d.ts')).sort();
+const names = new Set(files);
+const graph = new Map();
+const config = JSON.parse(readFileSync('apps/web/tsconfig.json', 'utf8'));
+const aliases = config.compilerOptions.paths;
+for (const [fileAlias, [path]] of Object.entries(aliases)) {
+  assert(path.startsWith('./src/'), fileAlias + ' must use a production implementation');
+}
+
+function target(file, specifier) {
+  const path = aliases[specifier]?.[0];
+  if (!path && !specifier.startsWith('.')) return;
+  const base = path ? join('apps/web', path) : join(dirname(file), specifier.replace(/\.js$/, ''));
+  assert(!base.startsWith('apps/web/design-preview/'), file + ' imports ' + base);
+  return ['', '.ts', '.tsx', '/index.ts', '/index.tsx'].map(ext => base + ext).find(x => names.has(x));
+}
+
+for (const file of files) {
+  const source = readFileSync(file, 'utf8');
+  for (const {fileName} of ts.preProcessFile(source, true, true).importedFiles) {
+    const dep = target(file, fileName);
+    if (!dep || !file.startsWith('apps/web/src/')) continue;
+    assert(!dep.startsWith('apps/web/app/'), file + ' imports route code ' + dep);
+    if (!file.startsWith('apps/web/src/features/')) {
+      assert(!dep.startsWith('apps/web/src/features/'), file + ' imports feature ' + dep);
+    }
+  }
+  const js = ts.transpileModule(source, {
+    fileName: file,
+    compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve },
+  }).outputText;
+  const statements = ts.createSourceFile(file, js, ts.ScriptTarget.Latest).statements;
+  graph.set(file, statements.filter(s => ts.isImportDeclaration(s) || ts.isExportDeclaration(s))
+    .map(s => s.moduleSpecifier && target(file, s.moduleSpecifier.text)).filter(Boolean));
+}
+
+// The frozen Node reference still has one mutual dependency.
+const legacy = ['apps/api/src/drive-db.ts', 'apps/api/src/root-access.ts'];
+const visited = new Set();
+const stack = [];
+function walk(file) {
+  const start = stack.indexOf(file);
+  if (start !== -1) {
+    const cycle = stack.slice(start);
+    assert.deepEqual([...cycle].sort(), legacy, 'Runtime cycle ' + cycle.join(' -> '));
+    return;
+  }
+  if (visited.has(file)) return;
+  visited.add(file);
+  stack.push(file);
+  for (const dep of graph.get(file)) walk(dep);
+  stack.pop();
+}
+files.forEach(walk);
+console.log('Checked module boundaries and static import cycles in', files.length, 'files');
