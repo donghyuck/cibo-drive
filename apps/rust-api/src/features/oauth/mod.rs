@@ -1,2 +1,2 @@
-pub(crate) mod oauth;
+pub(crate) mod routes;
 pub(crate) mod reviewer;
