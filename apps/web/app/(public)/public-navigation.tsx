@@ -1,5 +1,6 @@
 'use client';
 import { useLayoutEffect, useRef } from 'react';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { LanguageSelector, useDriveLocale } from '../drive-language';
 import { ThemeSwitch } from '../drive-theme';
@@ -19,7 +20,9 @@ export function PublicNavigation() {
     const reveal = () => {
       const item = active.getBoundingClientRect();
       const frame = nav.getBoundingClientRect();
-      nav.scrollLeft += item.left - frame.left + (item.width - frame.width) / 2;
+      // Keep an already visible link under the pointer, including after font loading.
+      if (item.left < frame.left - 1) nav.scrollLeft += item.left - frame.left;
+      else if (item.right > frame.right + 1) nav.scrollLeft += item.right - frame.right;
       edges();
     };
     const observer = new ResizeObserver(reveal);
@@ -39,7 +42,7 @@ export function PublicNavigation() {
   return <>
     <nav ref={menu} className="archive-navigation" aria-label={t('public.navigation')}>
       {pages.map(([href, name]) =>
-        <a key={href} href={href} aria-current={href === path ? 'page' : undefined}>{name}</a>
+        <Link key={href} href={href} aria-current={href === path ? 'page' : undefined}>{name}</Link>
       )}
     </nav>
     <div className="public-header-actions"><LanguageSelector/><ThemeSwitch/></div>

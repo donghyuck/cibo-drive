@@ -50,6 +50,19 @@ class ResourceTest(unittest.TestCase):
                         free_memory=lambda: free, memory_pressure=lambda: False):
             return check()
 
+    def test_standalone_inherits_both_slots_and_worker_limits(self):
+        for overrides in ('', 'CIBO_API_MEMORY_MIB=250\nCIBO_EXTRACTION_MEMORY_MIB=278\nCIBO_API_CPUS=0.75\nCIBO_EXTRACTION_CPU_SHARES=320\n'):
+            base = render('compose.yml', settings=overrides)
+            rust = render('compose.yml', 'compose.rust.yml', settings=overrides+'CIBO_EXTRACTION_IMAGE=worker:test\n')
+            for name in ('api', 'api-green', 'extraction'):
+                for key in ('mem_limit','memswap_limit','cpus','cpu_shares','pids_limit','read_only'):
+                    self.assertEqual(base[name].get(key), rust[name].get(key), (name,key))
+            for name in ('api','api-green'):
+                self.assertIn('cibo-rust-api --healthcheck', rust[name]['healthcheck']['test'][-1])
+                self.assertEqual(base[name]['image'],rust[name]['image'])
+            self.assertEqual(rust['extraction']['command'],['--extract'])
+            self.assertEqual(rust['extraction']['image'],'worker:test')
+
     def test_existing_installs_and_examples(self):
         defaults = dict(api=(232, 112, 0), web=(64, 42, 0), extraction=(256, 64, 0),
                         objects=(352, 240, 0), backup=(180, 72, .5))

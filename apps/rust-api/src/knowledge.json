@@ -1,0 +1,5 @@
+{
+  "search_files": "Find titles by filename or keyword. Verify any note matches against the source text.",
+  "search_passages": "Search document passages by question. Copy the matching location and Markdown link. segment and resultIndex are never page numbers. Preserve every URL parameter. For multiple conditions use a focused source-language question and one fields entry per condition. Check documents[].conditionEvidence.",
+  "read_file_text": "Read text and citations by fileId. Follow nextOffset within the same range. Chapter numbers are extraction ordinals."
+}

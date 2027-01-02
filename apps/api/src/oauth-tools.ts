@@ -1,3 +1,4 @@
+import { core } from './rust-core.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 // Never derive grants from discovery metadata. The verified token is the
@@ -52,10 +53,12 @@ export class OAuthToolServer extends McpServer {
     const securitySchemes = [{type: 'oauth2', scopes: required}];
     const spec = {...config, _meta: {securitySchemes, ...config._meta}};
     const access = this.access;
-    if (access && required.some(s => !access.granted.has(s))) {
+    const granted = required.reduce((bits,s,i)=>access?.granted.has(s) ? bits | (1<<i) : bits,0);
+    const mask = core && required.length < 32 ? core.missing((1<<required.length)-1,granted) : undefined;
+    if (access && (mask===undefined ? required.some(s=>!access.granted.has(s)) : mask!==0)) {
       // Register the original schema but never install the privileged handler.
       // No retry or execution of a pending action on the server after consent.
-      const missing = required.filter(s => !access.granted.has(s));
+      const missing = required.filter((s,i) => mask===undefined ? !access.granted.has(s) : !!(mask & (1<<i)));
       const scopes = [...access.granted, ...missing];
       const resource = new URL('/.well-known/oauth-protected-resource/api/mcp', access.origin);
       const reason = 'Additional permission required for ' + missing.join(' ');

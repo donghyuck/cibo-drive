@@ -6,7 +6,7 @@ import {once} from 'node:events';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdtemp,readFile,writeFile,rm,cp} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {networkInterfaces,tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import express from 'express';
@@ -18,6 +18,27 @@ import {objectStorage} from './object-storage.js';
 
 const cmd=promisify(execFile);
 const docker=async(...args:string[])=>(await cmd('docker',args)).stdout.trim();
+// Starting the bridge also creates host veth interfaces. The TLS listener
+// can be ready before later address notifications reach Chromium. Require a
+// quiet network before browser startup, never suppress or retry a failed probe.
+async function waitForStableTestNetwork() {
+  if (process.platform !== 'linux') return;
+  const start = performance.now();
+  let changed = start;
+  let previous = '';
+  while (performance.now() - start < 15_000) {
+    const snapshot = JSON.stringify(networkInterfaces());
+    if (snapshot !== previous) {
+      previous = snapshot;
+      changed = performance.now();
+    } else if (performance.now() - changed >= 3_000) {
+      return;
+    }
+    await delay(100);
+  }
+  throw Error('Docker network addresses did not settle before HTTPS test');
+}
+
 test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000},async t=>{
   const image=process.env.CIBO_TEST_WEB_IMAGE!;
   assert.ok(image,'Set CIBO_TEST_WEB_IMAGE to a previous web image');
@@ -29,16 +50,22 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   const admin=new pg.Pool({connectionString});
   const db=new pg.Pool({connectionString,options:'-c search_path='+id});
   const storage=objectStorage({...process.env,CIBO_STORAGE_BINDING_MODE:'managed'},db);
-  const app=express(), server=app.listen(0,'127.0.0.1');
+  // Linux containers cannot reach the host loopback via host-gateway.
+  // Listen only on the disposable bridge and remove it after closing the server.
+  await docker('network','create',id);
+  const host=process.platform==='linux'
+    ? await docker('network','inspect','--format','{{(index .IPAM.Config 0).Gateway}}',id)
+    : '127.0.0.1';
+  const app=express(), server=app.listen(0,host);
   await once(server,'listening');
-  const browser=await chromium.launch({channel:'chrome'});
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   let running=true;
   t.after(async()=>{
     running=false;
-    await browser.close();
+    await browser?.close();
     await docker('rm','-fv',id,id+'api').catch(()=>{});
-    await docker('network','rm',id).catch(()=>{});
     server.closeAllConnections();server.close();
+    await docker('network','rm',id).catch(()=>{});
     await storage.closeStorage();await db.end();
     await admin.query('DROP SCHEMA IF EXISTS '+id+' CASCADE');await admin.end();
     await rm(dir,{recursive:true,force:true});
@@ -49,11 +76,10 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   await cmd('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
     '-addext','subjectAltName=DNS:localhost','-keyout',key,'-out',cert]);
   await writeFile(join(dir,'tls.caddy'),'tls /test/cert.pem /test/key.pem\n');
-  await docker('network','create',id);
   const address=server.address();
   assert.ok(address&&typeof address==='object');
   await docker('run','-d','--name',id+'api','--network',id,'--network-alias','api',
-    '--add-host','host.docker.internal:host-gateway',image,'caddy','reverse-proxy','--from',':4000',
+    '--add-host','host.docker.internal:'+(process.platform==='linux'?host:'host-gateway'),image,'caddy','reverse-proxy','--from',':4000',
     '--to','http://host.docker.internal:'+address.port);
   await docker('run','-d','--name',id,'--network',id,'--memory','64m','-e','GOMEMLIMIT=42MiB',
     '-p','127.0.0.1::443','-e','SITE_ADDRESS=localhost','-v',dir+':/test:ro',
@@ -61,9 +87,14 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   let origin='https://localhost:'+ (await docker('port',id,'443/tcp')).split(':').pop();
   app.use('/api',driveRouter({...storage,db,origin,clientId:'test',masterSubject:'owner',
     verify:async token=>{assert.equal(token,id);return {subject:'owner',email:'owner@example.test'}}}));
+  // Docker adds host interfaces while starting the two proxies. Launch Chrome
+  // after the bridge and TLS listener are live so startup network changes do
+  // not abort baseline requests. The monitored window still includes every switch.
+  await cmd("curl",["--cacert",cert,"--retry","5","--retry-all-errors","-fsS",origin+"/api/config"]);
+  await waitForStableTestNetwork();
+  browser=await chromium.launch({channel:'chrome'});
   const context=await browser.newContext({ignoreHTTPSErrors:true});
   const p=await context.newPage();
-  await cmd("curl",["--cacert",cert,"--retry","5","--retry-all-errors","-fsS",origin+"/api/config"]);
   const login=await context.request.post(origin+'/api/login',{headers:{Origin:origin},data:{credential:id}});
   assert.equal(login.status(),204,await login.text());
   const cookies=async()=> (await context.cookies()).map(c=>c.name+'='+c.value).join(';');
@@ -96,6 +127,12 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   await docker('exec',id,'dd','if=/dev/zero','of=/tmp/warm-cache','bs=1M','count=24');
   const initialMax=await memory('baseline');
   const failures:string[]=[];
+  const started=Date.now();
+  let phase='baseline';
+  watcher.on('requestfailed',request=>{
+    t.diagnostic(JSON.stringify({phase,ms:Date.now()-started,path:new URL(request.url()).pathname,
+      networkError:request.failure()?.errorText}));
+  });
   let count=0;
   const monitor=(async()=>{
     while(running){
@@ -127,7 +164,9 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   await assert.rejects(cmd('python3',[badScript,'--origin',origin,'--container',id,'--bootstrap','--site',site]),/wget/);
   assert.equal(await docker('exec',id,'cat','/etc/caddy/Caddyfile'),installed);
   assert.equal(await get('/'),baseline);
+  phase='bootstrap';
   await release('--bootstrap','--site',site);
+  phase='after-switch';
   await checkChallenge('after-switch');
   await memory('deployed');
   assert.equal(await get('/'),html);
@@ -149,6 +188,7 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   assert.equal(await tab.evaluate(async path=>(await fetch(path,{cache:'reload'})).text(),fresh),freshChunk);
   await tab.reload({waitUntil:'domcontentloaded'});
   await tab.locator('.drive-shell').waitFor({timeout:10000});
+  phase='rollback';
   await release('--site',site,'--check','/usr/bin/false').then(()=>assert.fail('expected rollback'),e=>assert.match(e.stdout,/Restored/));
   assert.equal(await get('/'),baseline);
   await checkChallenge('after-restore');
@@ -157,6 +197,7 @@ test('live HTTPS web switch, session, cached tabs and rollback',{timeout:180000}
   assert.equal(await get('/'),html);
   await release('--rollback');
   assert.equal(await get('/'),baseline);
+  phase='regular';
   await release('--site',site);
   assert.equal(await get('/'),html);
   await memory('regular');

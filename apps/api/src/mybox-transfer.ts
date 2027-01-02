@@ -1,3 +1,4 @@
+import { core } from './rust-core.js';
 import express from 'express';
 import { randomBytes, createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -43,6 +44,13 @@ export function transfers(settings: Settings) {
   const box = mybox(settings);
   async function authorize(owner: Owner, hash: string, write: boolean) {
     const row = (await settings.db.query(tokenAccess('$1'), [hash])).rows[0];
+    if (core) {
+      if (!row || !core.mybox(Number(row.status==='active'),Number(row.member===owner.id),
+        Number(row.space===owner.space_id),Number(row.service_scopes===null),
+        Number(!!row.service_scopes?.includes('storage:read')),Number(!!row.service_scopes?.includes('storage:write')),
+        Number(!!row.writable),Number(write))) throw denied();
+      return;
+    }
     if (
       row?.status !== 'active' ||
       row.member !== owner.id ||

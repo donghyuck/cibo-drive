@@ -101,6 +101,9 @@ test(
     }));
     const app = express(),
       server = app.listen(0, '127.0.0.1');
+    // Browser tasks can leave the API request pool idle between uploads.
+    // Keep the fixture socket alive across reader navigation without retrying writes.
+    server.keepAliveTimeout = 120_000;
     await once(server, 'listening');
     t.after(
       () =>
