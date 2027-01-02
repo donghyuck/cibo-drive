@@ -12,6 +12,7 @@ const run = (command, ...args) => execFileSync(command, args, { env, stdio: 'inh
 const npm = (...args) => run(process.execPath, process.env.npm_execpath, ...args);
 const node = (...args) => run(process.execPath, ...args);
 
+node('scripts/check-structure.mjs');
 npm('run', 'typecheck');
 npm('test');
 run(env.CIBO_EXTRACT_PYTHON, '-m', 'unittest', 'discover', '-s', 'apps/api/extraction');
@@ -20,6 +21,7 @@ run('python3', 'deploy/tests/test_resources.py');
 run('python3', 'scripts/test-public-plugin.py');
 node('--test', 'scripts/recovery/*.test.mjs', 'scripts/recovery/oci/*.test.mjs');
 npm('run', 'build');
+node('scripts/check-web-preview.mjs');
 const { packageVersion } = JSON.parse(readFileSync('apps/web/app/chatgpt-plugin.json', 'utf8'));
 const zip = 'apps/web/out/downloads/cibo-drive-' + packageVersion + '.zip';
 run('unzip', '-tq', zip);

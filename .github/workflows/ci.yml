@@ -24,6 +24,13 @@ jobs:
       - run: npm ci --prefix scripts/recovery/oci
       - name: Check API, extraction, recovery, build, package, OAuth, reviewer and UI
         run: npm run test:checks
+      - name: Check preview export in a separate output directory
+        run: |
+          mv apps/web/out "$RUNNER_TEMP/production-site"
+          bash apps/web/design-preview/build.sh
+          node scripts/check-web-preview.mjs --preview
+          mv apps/web/out "$RUNNER_TEMP/preview-site"
+          mv "$RUNNER_TEMP/production-site" apps/web/out
       - name: Start development storage
         run: |
           cp .env.example .env
