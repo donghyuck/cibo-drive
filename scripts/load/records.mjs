@@ -54,7 +54,7 @@ try {
     assert.equal(result.rowCount,1);
     await db.query("UPDATE lgn_ssn SET active_space_idntfr=1 WHERE acnt_idntfr=$1",[result.rows[0].acnt_idntfr]);
   }else if(process.argv[5]==='catalog'){
-    const catalog={keywords:['Pilot'],keywordKeys:['pilot'],keywordAliases:['alias']};
+    const catalog={keywords:['Pilot'],keywordKeys:['pilot'],keywordAliases:['alias'],browseTopics:['Pilot topic'],topics:['Related topic']};
     await db.query('UPDATE doc_artcl_txt t SET catalog_rev_no=f.cn_ver_no,catalog_json=$1 FROM doc_artcl f WHERE t.artcl_idntfr=f.artcl_idntfr AND f.artcl_idntfr=$2',[JSON.stringify(catalog),file]);
   }else{
   const segments=['프로젝트 시작일은 1월 5일입니다.','The project ends in April.'].map((text,i)=>({text,unit:'line',start:i+1,end:i+1}));

@@ -360,6 +360,17 @@ def contract(candidate):
         errors=[]
         subprocess.run(['node','--env-file=.env','scripts/load/records.mjs',ctx['schema'],saved['id'],ctx['actor']['id'],'catalog'],check=True)
         assert json.loads(node.call('keywords'))==[dict(key='pilot',label='Pilot',count=1)]
+        for client in (node,rust):
+            for scope in ('','&folderId='+ctx['root']):
+                assert json.loads(client.call('keywords?topics=1'+scope))==[dict(key='pilot topic',label='Pilot topic',count=1)]
+                url='search?q=&cards=1&folders=1&topics=1&keyword=pilot+topic'+scope
+                for suffix in ('','&related=related+topic'):
+                    cards=json.loads(client.call(url+suffix))
+                    assert [c['id'] for c in cards]==[saved['id']]
+                    assert cards[0]['ancestor_ids'][-1]==ctx['root'] and cards[0]['keywords']==['Pilot']
+                assert json.loads(client.call(url+'&related=other'))==[]
+                assert json.loads(client.call('search?cards=1&topics=1&keyword=pilot'+scope))==[]
+            client.call('search?cards=1&related=other&keyword=pilot',status=400)
         for path in ('personal-svn','personal-svn/folders/'+ctx['root']+'/settings','personal-mail/sending','personal-mail/chat-send-connections',
                      'recent-files?ids='+saved['id']+','+saved['id']+',474d2008-6672-455c-8c13-984590b436d6',
                      'files/'+saved['id']+'/info','question-status','question-status?file='+saved['id'],

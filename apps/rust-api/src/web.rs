@@ -132,6 +132,7 @@ async fn policy(State(app): State<App>, h: HeaderMap) -> Result<Json<Value>> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct KeywordQuery {
+    topics: Option<String>,
     folder_id: Option<Uuid>,
 }
 async fn keywords(
@@ -140,13 +141,44 @@ async fn keywords(
     Query(q): Query<KeywordQuery>,
 ) -> Result<Response> {
     let mut a = actor(&app, &h, false).await?;
-    let terms:Vec<Value>=sqlx::query_scalar(concat!(include_str!("tree.sql"),"
+    if let Some(folder) = q.folder_id {
+        sqlx::query(concat!(
+            include_str!("tree.sql"),
+            "SELECT 1 FROM tree WHERE artcl_idntfr=$4 AND s3_objt_key IS NULL"
+        ))
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(false)
+        .bind(folder)
+        .fetch_one(&mut *a.tx)
+        .await?;
+    }
+    let sql = if q.topics.as_deref() == Some("1") {
+        concat!(
+            include_str!("tree.sql"),
+            include_str!("topic-files.sql"),
+            "SELECT jsonb_build_object('key',lower(label),'label',min(label),'count',count(DISTINCT id))
+             FROM files CROSS JOIN LATERAL jsonb_array_elements_text(primary_topics) AS topic(label)
+             GROUP BY lower(label) ORDER BY count(DISTINCT id) DESC,lower(label) LIMIT 20"
+        )
+    } else {
+        concat!(
+            include_str!("tree.sql"),
+            "
       SELECT jsonb_build_object('key',term.key,'label',coalesce(min(t.catalog_json->'keywords'->>(term.pos::int-1)),term.key),
         'count',count(DISTINCT f.artcl_idntfr))
       FROM tree f JOIN doc_artcl_txt t USING(artcl_idntfr)
       CROSS JOIN LATERAL jsonb_array_elements_text(t.catalog_json->'keywordKeys') WITH ORDINALITY AS term(key,pos)
       WHERE f.s3_objt_key IS NOT NULL AND t.catalog_rev_no=f.cn_ver_no AND ($4::uuid IS NULL OR $4=ANY(f.ids))
-      GROUP BY term.key ORDER BY count(DISTINCT f.artcl_idntfr) DESC,term.key LIMIT 20"))
-      .bind(a.space).bind(a.uid).bind(false).bind(q.folder_id).fetch_all(&mut *a.tx).await?;
+      GROUP BY term.key ORDER BY count(DISTINCT f.artcl_idntfr) DESC,term.key LIMIT 20"
+        )
+    };
+    let terms: Vec<Value> = sqlx::query_scalar(sql)
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(false)
+        .bind(q.folder_id)
+        .fetch_all(&mut *a.tx)
+        .await?;
     Ok(([("cache-control", "private, no-store")], Json(terms)).into_response())
 }

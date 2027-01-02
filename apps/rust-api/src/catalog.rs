@@ -162,6 +162,7 @@ async fn related(
     let rows: Vec<Value> = sqlx::query_scalar(concat!(
         "SELECT to_jsonb(x) FROM (",
         include_str!("tree.sql"),
+        include_str!("topic-files.sql"),
         include_str!("relations.sql"),
         ") x"
     ))

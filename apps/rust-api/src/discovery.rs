@@ -5,6 +5,10 @@ use super::*;
 pub struct WebQuery {
     #[serde(default)]
     q: String,
+    cards: Option<String>,
+    folders: Option<String>,
+    topics: Option<String>,
+    related: Option<String>,
     keyword: Option<String>,
     #[serde(rename = "folderId")]
     folder: Option<Uuid>,
@@ -66,6 +70,44 @@ pub async fn search(
     h: HeaderMap,
     Query(q): Query<WebQuery>,
 ) -> Result<Json<Vec<Value>>> {
+    if q.cards.as_deref() == Some("1") {
+        let mut a = actor(&app, &h, false).await?;
+        let topics = q.topics.as_deref() == Some("1");
+        let clean = |v: String| v.split_whitespace().collect::<Vec<_>>().join(" ");
+        let keyword = q.keyword.map(clean);
+        let related = q.related.map(clean);
+        if (keyword.is_none() && q.q.trim().is_empty())
+            || q.q.encode_utf16().count() > 200
+            || (related.is_some() && (!topics || keyword.is_none()))
+            || keyword
+                .iter()
+                .chain(&related)
+                .any(|k| k.is_empty() || k.encode_utf16().count() > 80)
+        {
+            return Err(Error(Code::BAD_REQUEST));
+        }
+        let rows = sqlx::query_scalar(concat!(
+            include_str!("tree.sql"),
+            include_str!("topic-files.sql"),
+            include_str!("search-cards.sql")
+        ))
+        .bind(a.space)
+        .bind(a.uid)
+        .bind(false)
+        .bind(q.folder)
+        .bind(rag::enabled().then(rag::model_id))
+        .bind(q.q.trim())
+        .bind(keyword)
+        .bind(related)
+        .bind(topics)
+        .bind(q.folders.as_deref() == Some("1"))
+        .fetch_all(&mut *a.tx)
+        .await?;
+        return Ok(Json(rows));
+    }
+    if q.related.is_some() {
+        return Err(Error(Code::BAD_REQUEST));
+    }
     Ok(Json(
         find(
             actor(&app, &h, false).await?,

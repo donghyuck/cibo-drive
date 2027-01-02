@@ -150,6 +150,20 @@ try {
           await page.locator('.policy-contents a[href="#support"]').click();
           assert.ok(page.url().endsWith('#support'));
         }
+        await page.goto(origin + '/guide');
+        await page.locator('.archive-navigation a[href="/guide"][aria-current]').waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        const rail = await page.locator('.archive-rail').elementHandle();
+        const height = await rail.evaluate(el => el.offsetHeight);
+        for (const route of ['support','terms','privacy','about','guide']) {
+          const link = page.locator('.archive-navigation a[href="/' + route + '"]');
+          await link.scrollIntoViewIfNeeded();
+          const before = await link.boundingBox();
+          await link.click();
+          await page.locator('.archive-navigation a[aria-current][href="/' + route + '"]').waitFor();
+          assert.equal(await rail.evaluate(el => el.isConnected && el.offsetHeight), height);
+          assert.ok(Math.abs((await link.boundingBox()).x - before.x) <= 1, route);
+        }
         assert.deepEqual(errors, []);
         console.log(locale, theme, width, 'OK');
         await page.close();

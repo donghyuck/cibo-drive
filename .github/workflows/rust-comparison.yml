@@ -150,6 +150,14 @@ jobs:
           npm ci --prefix scripts/recovery/oci
       - name: Build static web assets and run repository checks
         run: npm run test:checks
+      - name: Archive tested public site
+        if: matrix.mode == 'node'
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-site-${{ github.sha }}
+          path: apps/web/out/
+          if-no-files-found: error
+          retention-days: 3
       - name: Start isolated database and object storage
         run: |
           cp .env.example .env

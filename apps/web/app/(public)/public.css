@@ -611,3 +611,8 @@ html[lang="en"] .archive-about .archive-intro h1 {letter-spacing:-.04em;font-siz
   mask-image:linear-gradient(transparent,#000 95%);
   opacity:.18;z-index:-1;pointer-events:none;
 }
+
+/* Keep the shared rail in place across public routes and active states. */
+html:has(.public-site) { scrollbar-gutter: stable; }
+.public-site.shell .archive-navigation a { font-weight: 600; }
+.public-site.shell:has(.archive-about) .archive-navigation a { min-height: 44px; }
