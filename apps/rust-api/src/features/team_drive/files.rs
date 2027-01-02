@@ -150,18 +150,23 @@ pub(crate) async fn ingest(
     if paused {
         return Err(Error(Code::CONFLICT));
     }
-    store_new(&app, a, store, q, file, size, digest, Code::CREATED).await
+    store_new(&app, a, store, q, UploadContent {file, size, digest}, Code::CREATED).await
+}
+struct UploadContent {
+    file: tokio::fs::File,
+    size: u64,
+    digest: String,
+
 }
 async fn store_new(
     app: &Server,
     mut a: Actor,
     store: i32,
     q: Upload,
-    file: tokio::fs::File,
-    size: u64,
-    digest: String,
+    input: UploadContent,
     status: Code,
 ) -> Result<Response> {
+    let UploadContent { file, size, digest } = input;
     let target = storage::route(app, &mut a, store).await?;
     let duplicate:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM doc_artcl WHERE doc_space_idntfr=$1 AND del_grp_idntfr IS NULL AND ((up_artcl_idntfr=$2 AND artcl_nm=$3) OR (file_sha256=$4 AND file_sz=$5)))")
         .bind(a.space).bind(q.parent).bind(&q.name).bind(&digest).bind(size as i64).fetch_one(&mut *a.tx).await?;
@@ -733,9 +738,7 @@ pub(crate) async fn accept(State(app): State<App>, h: HeaderMap, body: Body) -> 
             parent: row.2,
             name: row.3,
         },
-        file,
-        n as u64,
-        row.5,
+        UploadContent {file, size: n as u64, digest: row.5},
         Code::OK,
     )
     .await

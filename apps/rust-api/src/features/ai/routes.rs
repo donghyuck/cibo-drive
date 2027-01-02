@@ -1,7 +1,7 @@
 use crate::*;
 use cloud_auth::{bad, denied};
 async fn role(a: &mut Actor) -> Result<String> {
-    Ok(sqlx::query_scalar("SELECT team_role_cd FROM doc_space_acs_authrt m JOIN user_acnt a USING(acnt_idntfr) WHERE m.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND a.acnt_stts_cd='active' FOR SHARE OF m,a").bind(a.uid).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?)
+    sqlx::query_scalar("SELECT team_role_cd FROM doc_space_acs_authrt m JOIN user_acnt a USING(acnt_idntfr) WHERE m.acnt_idntfr=$1 AND m.doc_space_idntfr=$2 AND a.acnt_stts_cd='active' FOR SHARE OF m,a").bind(a.uid).bind(a.space).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)
 }
 async fn jobs(
     State(app): State<App>,

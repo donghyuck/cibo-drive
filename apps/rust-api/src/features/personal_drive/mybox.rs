@@ -394,19 +394,24 @@ pub(crate) async fn operation(
     data: Bytes,
 ) -> Result<Response> {
     let a = management::member(&app, &h, false).await?;
-    with_account(app, h, op, method, id, q, data, a, None).await
+    with_account(app, h, DriveRequest {op, method, id, q, data}, a, None).await
 }
-async fn with_account(
-    app: App,
-    h: HeaderMap,
-    op: &str,
+struct DriveRequest<'a> {
+    op: &'a str,
     method: Method,
     id: Uuid,
     q: HashMap<String, String>,
     data: Bytes,
+
+}
+async fn with_account(
+    app: App,
+    h: HeaderMap,
+    input: DriveRequest<'_>,
     mut a: Account,
     expected: Option<String>,
 ) -> Result<Response> {
+    let DriveRequest { op, method, id, q, data } = input;
     if !enabled() {
         return Err(missing());
     }
@@ -954,7 +959,7 @@ pub(crate) async fn redeem(
     if !t.live() || t.authorize(&mut a.tx).await?.0 != t.revision {
         return Err(denied());
     }
-    let mut response = with_account(app, h, op, method, t.drive, q, data, a, Some(t.stamp)).await?;
+    let mut response = with_account(app, h, DriveRequest {op, method, id: t.drive, q, data}, a, Some(t.stamp)).await?;
     response
         .headers_mut()
         .insert("cache-control", "private, no-store".parse().unwrap());

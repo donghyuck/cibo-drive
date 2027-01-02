@@ -470,10 +470,12 @@ async fn reject(
         &h,
         proposal.owner,
         &proposal.token,
-        id,
-        proposal.review.ok_or_else(conflict)?,
-        proposal.details["message"].as_str().ok_or_else(bad)?.into(),
-        proposal.grant["version"].as_str().ok_or_else(conflict)?,
+        sync::Confirmation {
+            id,
+            review: proposal.review.ok_or_else(conflict)?,
+            message: proposal.details["message"].as_str().ok_or_else(bad)?.into(),
+            version: proposal.grant["version"].as_str().ok_or_else(conflict)?,
+        },
     )
     .await;
     let mut store = app.proposals.lock().await;

@@ -142,7 +142,8 @@ pub async fn token(
     let next = secret();
     let digest = hash(&proof);
     let mut tx = app.pool.begin().await?;
-    let grant: Option<(Uuid, bool, bool, bool, Option<Vec<String>>)> =
+    type GrantRow = (Uuid, bool, bool, bool, Option<Vec<String>>);
+    let grant: Option<GrantRow> =
         sqlx::query_as(include_str!("sql/rotate.sql"))
             .bind(&digest)
             .bind(&resource)

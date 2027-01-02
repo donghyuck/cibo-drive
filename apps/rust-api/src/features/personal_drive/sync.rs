@@ -1209,16 +1209,21 @@ pub(crate) async fn proposal(
         Ok(json!({"rows":c.output["rows"],"hasExclusions":!l.exclude.is_empty(),"checkedAt":at}))
     }
 }
+pub(crate) struct Confirmation<'a> {
+    pub(crate) id: Uuid,
+    pub(crate) review: Uuid,
+    pub(crate) message: String,
+    pub(crate) version: &'a str,
+}
 pub(crate) async fn confirm(
     app: &Server,
     h: &HeaderMap,
     uid: Uuid,
     token: &str,
-    id: Uuid,
-    review: Uuid,
-    message: String,
-    version: &str,
+    input: Confirmation<'_>,
+
 ) -> Result<Value> {
+    let Confirmation { id, review, message, version } = input;
     let _slot = SLOTS
         .try_acquire()
         .map_err(|_| Error(Code::TOO_MANY_REQUESTS))?;

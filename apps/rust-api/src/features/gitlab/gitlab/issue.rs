@@ -23,7 +23,7 @@ pub fn failure(stage: &str) -> Value {
     json!({"stage":stage,"state":"lookup_failed","reason":"request_failed"})
 }
 fn belongs(p: &Project, row: &Value) -> bool {
-    row["project_id"] == p.id || row["project_id"] == p.id.to_string()
+    row["project_id"] == p.id || row["project_id"].as_str().is_some_and(|id| id == p.id.to_string())
 }
 fn relates(body: &str, id: u64) -> bool {
     let mut words = body.split_whitespace();

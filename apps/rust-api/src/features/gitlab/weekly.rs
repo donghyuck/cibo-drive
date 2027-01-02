@@ -83,36 +83,21 @@ pub fn validate(w: &Value) -> Result<()> {
 }
 
 fn day_kst(v: &Value) -> Option<Date> {
-    let Some(s) = v.as_str() else { return None };
-    let Some(mut day) = s.get(..10).and_then(date) else {
-        return None;
-    };
+    let s = v.as_str()?;
+    let mut day = s.get(..10).and_then(date)?;
     if s.len() > 10 {
-        let Some(hour) = s.get(11..13).and_then(|s| s.parse::<i32>().ok()) else {
-            return None;
-        };
-        let Some(min) = s.get(14..16).and_then(|s| s.parse::<i32>().ok()) else {
-            return None;
-        };
+        let hour = s.get(11..13).and_then(|s| s.parse::<i32>().ok())?;
+        let min = s.get(14..16).and_then(|s| s.parse::<i32>().ok())?;
         let delta = if s.ends_with('Z') {
             0
         } else {
-            let Some(z) = s.get(s.len().saturating_sub(6)..) else {
-                return None;
-            };
-            let Some(hours) = z.get(1..3).and_then(|s| s.parse::<i32>().ok()) else {
-                return None;
-            };
-            let Some(minutes) = z.get(4..6).and_then(|s| s.parse::<i32>().ok()) else {
-                return None;
-            };
+            let z = s.get(s.len().saturating_sub(6)..)?;
+            let hours = z.get(1..3).and_then(|s| s.parse::<i32>().ok())?;
+            let minutes = z.get(4..6).and_then(|s| s.parse::<i32>().ok())?;
             (hours * 60 + minutes) * if z.starts_with('-') { -1 } else { 1 }
         };
         let shift = (hour * 60 + min + 540 - delta).div_euclid(1440);
-        let Some(kst) = day.checked_add(time::Duration::days(shift.into())) else {
-            return None;
-        };
-        day = kst;
+        day = day.checked_add(time::Duration::days(shift.into()))?;
     }
     Some(day)
 }

@@ -59,7 +59,7 @@ rust_tests() (
   # Network is used only while preparing the toolchain and locked dependencies.
   docker build --quiet -t cibo-rust-mac:local -f - . <<'BUILD'
 FROM rust:1-trixie
-RUN rustup component add rustfmt && rustup target add wasm32-unknown-unknown
+RUN rustup component add rustfmt clippy && rustup target add wasm32-unknown-unknown
 WORKDIR /work
 COPY Cargo.lock Cargo.toml ./
 RUN mkdir src && touch src/main.rs && cargo fetch --locked
@@ -97,6 +97,7 @@ BUILD
       cargo fmt --check
       mkdir -p target
       rustc --edition 2021 --target wasm32-unknown-unknown --crate-type cdylib -O core/lib.rs -o target/core.wasm
+      cargo clippy --locked --tests --no-deps -- -D warnings
       cargo test --locked --bin cibo-rust-api
     '
   node core/check.mjs

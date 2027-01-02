@@ -531,7 +531,7 @@ pub(super) async fn handle(
             if locked!=link||local(&mut a,folder,hidden,recursive).await?!=files{return Err(conflict())}
             let (scoped,store):(bool,i32)=sqlx::query_as("SELECT m.root_acl_enabled,d.storage_id FROM doc_artcl d JOIN object_storage s USING(storage_id) JOIN doc_space_acs_authrt m ON m.doc_space_idntfr=d.doc_space_idntfr WHERE d.artcl_idntfr=$1 AND d.del_grp_idntfr IS NULL AND NOT s.writes_paused AND s.owner_space_idntfr=$2 AND d.doc_space_idntfr=$2 AND m.acnt_idntfr=$3 FOR SHARE OF s,d").bind(folder).bind(a.space).bind(a.uid).fetch_optional(&mut *a.tx).await?.ok_or_else(denied)?;
             let mut next=base.clone();
-            let target=storage::route(&app,&mut a,store).await?;save(&app,&mut a,store,target,folder,&batch,&files,&remote,&mut next,&mut contents,&mut staged,scoped).await?;
+            let target=storage::route(&app,&mut a,store).await?;save(&app,&mut a,PullBatch{store,target,folder,batch:&batch,files:&files,remote:&remote,next:&mut next,contents:&mut contents,staged:&mut staged,scoped}).await?;
             next.sort_by(|a,b|order(&a.path,&b.path));
             let saved:Value=sqlx::query_scalar("UPDATE svn_folder_policy SET sync_baseline=$1 WHERE folder_id=$2 AND space_id=$3 RETURNING sync_baseline").bind(json!(next)).bind(folder).bind(a.space).fetch_one(&mut *a.tx).await?;
             if batch.len()==eligible.len(){return Ok(Value::Null)}
@@ -616,20 +616,25 @@ fn protects_local_changes_and_nested_folders() {
     assert_eq!(changes[1]["reason"], changes[2]["reason"]);
 }
 
-async fn save(
-    app: &App,
-    a: &mut Actor,
+struct PullBatch<'a> {
     store: i32,
     target: Arc<storage::Target>,
     folder: Uuid,
-    batch: &[&Value],
-    files: &[Local],
-    remote: &[Remote],
-    next: &mut Vec<Base>,
-    contents: &mut HashMap<String, Vec<u8>>,
-    staged: &mut Vec<(Uuid, i32, Arc<storage::Target>)>,
+    batch: &'a [&'a Value],
+    files: &'a [Local],
+    remote: &'a [Remote],
+    next: &'a mut Vec<Base>,
+    contents: &'a mut HashMap<String, Vec<u8>>,
+    staged: &'a mut Vec<(Uuid, i32, Arc<storage::Target>)>,
     scoped: bool,
+}
+async fn save(
+    app: &App,
+    a: &mut Actor,
+    input: PullBatch<'_>,
+
 ) -> Result<()> {
+    let PullBatch { store, target, folder, batch, files, remote, next, contents, staged, scoped } = input;
     let mut dest: HashMap<String, Uuid> = files.iter().map(|f| (f.path.clone(), f.id)).collect();
     dest.insert(String::new(), folder);
     for c in batch {

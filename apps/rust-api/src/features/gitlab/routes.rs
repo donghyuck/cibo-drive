@@ -395,7 +395,8 @@ pub async fn inspect(app: &Server, a: &mut Actor, args: &Value) -> Result<Value>
     }
     let binding = records::id(&found["bindingId"])?;
     let project = resolve(a, binding, true).await?;
-    if found["path"] != project.path || found["projectId"] != project.id.to_string() {
+    let project_id = project.id.to_string();
+    if found["path"] != project.path || found["projectId"] != project_id {
         return Err(Error(Code::NOT_FOUND));
     }
     let mut issues = Vec::new();

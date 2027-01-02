@@ -223,7 +223,7 @@ fn extract(
                 }
                 file["image"] = json!({"type":"image","mimeType":if png{"image/png"}else{"image/jpeg"},"data":STANDARD.encode(bytes)});
             } else if file["kind"] == "text" {
-                let data = std::str::from_utf8(&bytes).map_err(|_| unsupported())?;
+                let data = std::str::from_utf8(bytes).map_err(|_| unsupported())?;
                 if start != 0 || data.encode_utf16().count() > 24000 || data.lines().count() != 1 {
                     return Err(unsupported());
                 }
@@ -507,11 +507,7 @@ async fn connect(provider: &str, address: &str, password: &str) -> Result<Imap> 
         TcpStream::connect((host, 993)).await
     }
     .map_err(|_| invalid())?;
-    let config = ClientConfig::builder_with_provider(Arc::new(
-        tokio_rustls::rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|_| invalid())?
+    let config = ClientConfig::builder()
     .with_root_certificates(roots)
     .with_no_client_auth();
     let tls = TlsConnector::from(Arc::new(config))

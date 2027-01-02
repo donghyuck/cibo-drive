@@ -280,8 +280,9 @@ pub(crate) async fn call(app: &App, a: &mut Actor, op: &str, args: &Value) -> Re
     check(a, true).await?;
     let saved=request(app.http.post(endpoint("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,sha256Checksum")).bearer_auth(&token).header("content-type",format!("multipart/related; boundary={boundary}")).body(body)).await?;
     let file = safe_id(string(&saved["id"]).map_err(|_| upstream())?)?;
+    let expected_size = data.len().to_string();
     let verified = saved["name"] == name
-        && saved["size"] == data.len().to_string()
+        && saved["size"] == expected_size
         && saved["sha256Checksum"] == sha;
     if binary {
         return Ok(

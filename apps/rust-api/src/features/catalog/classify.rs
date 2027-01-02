@@ -48,7 +48,7 @@ fn derive(name: &str, samples: &[(i32, Value)], definitions: Vec<(String, Vec<St
         let excerpt: String = text.trim_start().chars().take(120).collect();
         if snippets.len() < 3
             && excerpt.chars().count() >= 8
-            && seen.insert((&part["unit"]).to_string() + ":" + &part["start"].to_string())
+            && seen.insert(part["unit"].to_string() + ":" + &part["start"].to_string())
         {
             snippets.push(json!({"segment":segment,"offset":text.chars().take_while(|c|c.is_whitespace()).count(),"text":excerpt.trim_end(),"unit":part["unit"],"start":part["start"]}));
         }
@@ -78,7 +78,7 @@ fn derive(name: &str, samples: &[(i32, Value)], definitions: Vec<(String, Vec<St
             candidates.push(((strength, matched.len()), id, matched));
         }
     }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
     let kind = candidates
         .first()
         .filter(|x| candidates.get(1).is_none_or(|v| x.0 != v.0))
@@ -110,7 +110,7 @@ fn derive(name: &str, samples: &[(i32, Value)], definitions: Vec<(String, Vec<St
         }
     }
     let mut words: Vec<_> = freq.into_iter().filter(|(_, n)| *n > 1).collect();
-    words.sort_by(|a, b| b.1.cmp(&a.1));
+    words.sort_by_key(|a| std::cmp::Reverse(a.1));
     let topics: Vec<_> = words
         .iter()
         .filter(|(w, n)| *n >= 3 && (has(&title, w) || has(&head, w)))

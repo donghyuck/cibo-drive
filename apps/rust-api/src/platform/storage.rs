@@ -647,7 +647,7 @@ async fn read_library(
 ) -> Result<Option<Vec<Value>>> {
     let r = app
         .http
-        .get(t.bucket.get_object(Some(&t.credentials), &key).sign(ttl))
+        .get(t.bucket.get_object(Some(&t.credentials), key).sign(ttl))
         .timeout(Duration::from_secs(8))
         .send()
         .await?;
@@ -656,7 +656,7 @@ async fn read_library(
     }
     let body = bytes(r.error_for_status()?, 1600000).await?;
     let files: Vec<Value> = serde_json::from_str(&cloud_auth::open(
-        &key,
+        key,
         std::str::from_utf8(&body).map_err(|_| upstream())?,
     )?)
     .map_err(|_| upstream())?;
