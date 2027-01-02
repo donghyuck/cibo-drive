@@ -1,7 +1,7 @@
 import {Dropdown, SearchInput} from '../../shared/ui/ui-controls';
 import { UiText as LocalizedUiText, useDriveLocale } from '../../shared/i18n/drive-language';
 import { LoadingImage } from '../../shared/ui/loading-image';
-import keywordWelcome from '../../../app/keyword-welcome.webp';
+import keywordWelcome from './keyword-welcome.webp';
 import { Check, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../shared/api/drive-api';

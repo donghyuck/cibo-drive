@@ -28,7 +28,7 @@ if args.public_preview and (not args.release_output or args.standalone or args.w
     parser.error('--public-preview requires its own --output')
 if args.standalone and not args.release_output:
     parser.error('--standalone requires --output')
-meta = json.loads((web / "chatgpt-plugin.json").read_text(encoding="utf-8"))
+meta = json.loads((web.parent / "src/shared/config/chatgpt-plugin.json").read_text(encoding="utf-8"))
 package_version = meta.pop("packageVersion")
 if args.website:
     if args.tag or args.output or args.release_output:

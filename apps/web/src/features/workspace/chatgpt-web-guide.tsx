@@ -1,8 +1,8 @@
 'use client';
 
 import {useState} from 'react';
-import {websiteURL} from '../../../app/chatgpt-plugin.json';
-import '../../../app/chatgpt-web-guide.css';
+import {websiteURL} from '../../shared/config/chatgpt-plugin.json';
+import './chatgpt-web-guide.css';
 import {Copy, Download, ExternalLink} from 'lucide-react';
 import {useDriveLocale} from '../../shared/i18n/drive-language';
 

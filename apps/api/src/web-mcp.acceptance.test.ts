@@ -1053,7 +1053,7 @@ test(
     await setting(editor,'AI Agent 연결');
     const connectLink = editor.getByRole('link', { name: 'ChatGPT에서 연결' });
     const { packageVersion } = JSON.parse(
-      await readFile(new URL('../../web/app/chatgpt-plugin.json', import.meta.url), 'utf8'),
+      await readFile(new URL('../../web/src/shared/config/chatgpt-plugin.json', import.meta.url), 'utf8'),
     );
     const desktopGuide = editor.locator('.mcp-connections details').filter({
       has: editor.locator('a[download][href$=".zip"]'),

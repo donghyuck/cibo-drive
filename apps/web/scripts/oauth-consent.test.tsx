@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { OAuthConsent } from '../src/features/workspace/oauth-consent';
 import { DriveLocale, useDriveLocale } from '../src/shared/i18n/drive-language';
-import ko from '../app/locales/ko.json';
-import en from '../app/locales/en.json';
+import ko from '../src/shared/i18n/locales/ko.json';
+import en from '../src/shared/i18n/locales/en.json';
 
 function Preview({language, scope, team}: {language:'ko'|'en';scope:string;team?:string}) {
   const defaults=useDriveLocale();

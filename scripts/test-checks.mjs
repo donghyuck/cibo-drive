@@ -22,7 +22,7 @@ run('python3', 'scripts/test-public-plugin.py');
 node('--test', 'scripts/recovery/*.test.mjs', 'scripts/recovery/oci/*.test.mjs');
 npm('run', 'build');
 node('scripts/check-web-preview.mjs');
-const { packageVersion } = JSON.parse(readFileSync('apps/web/app/chatgpt-plugin.json', 'utf8'));
+const { packageVersion } = JSON.parse(readFileSync('apps/web/src/shared/config/chatgpt-plugin.json', 'utf8'));
 const zip = 'apps/web/out/downloads/cibo-drive-' + packageVersion + '.zip';
 run('unzip', '-tq', zip);
 node('--import', 'tsx', 'apps/api/compat/check-oauth-local.mjs', zip);

@@ -6,7 +6,7 @@ import { PolicyDocument } from './policy-document';
 import { useDriveLocale } from '../../src/shared/i18n/drive-language';
 import { ChatGPTWebGuide } from '../../src/features/workspace/chatgpt-web-guide';
 import {Manual} from './showcase';
-import plugin from '../chatgpt-plugin.json';
+import plugin from '../../src/shared/config/chatgpt-plugin.json';
 
 export function HelpPage({ support = false }: { support?: boolean }) {
   const { label: l, t } = useDriveLocale();

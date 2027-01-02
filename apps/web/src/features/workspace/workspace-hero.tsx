@@ -1,14 +1,14 @@
 import { LoadingImage } from '../../shared/ui/loading-image';
 import type { ReactNode } from 'react';
-import archive from '../../../app/workspace-ink-archive.webp';
-import home from '../../../app/workspace-ink-home.webp';
-import search from '../../../app/workspace-ink-search.webp';
-import integrated from '../../../app/workspace-ink-integrated.webp';
-import keywords from '../../../app/workspace-ink-keywords.webp';
-import connections from '../../../app/workspace-ink-connections.webp';
-import plugins from '../../../app/workspace-ink-plugins.webp';
-import approval from '../../../app/workspace-ink-approval.webp';
-import trash from '../../../app/workspace-trash.webp';
+import archive from './workspace-ink-archive.webp';
+import home from './workspace-ink-home.webp';
+import search from './workspace-ink-search.webp';
+import integrated from './workspace-ink-integrated.webp';
+import keywords from './workspace-ink-keywords.webp';
+import connections from './workspace-ink-connections.webp';
+import plugins from './workspace-ink-plugins.webp';
+import approval from './workspace-ink-approval.webp';
+import trash from './workspace-trash.webp';
 
 const artwork = {
   drive: archive,
