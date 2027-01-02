@@ -19,7 +19,7 @@ def package(*flags):
             # Exercise the actual website output path without touching live downloads.
             (base / 'scripts').mkdir()
             (base / 'apps/web').mkdir(parents=True)
-            for source in ('plugin', 'apps/web/app'):
+            for source in ('plugin', 'apps/web/app', 'apps/web/src'):
                 (base / source).symlink_to(root / source, target_is_directory=True)
             script = shutil.copy(script, base / 'scripts')
             subprocess.run([sys.executable, script, '--website'], check=True)
